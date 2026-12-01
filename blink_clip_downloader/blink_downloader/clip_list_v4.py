@@ -118,6 +118,26 @@ async def _request_page(
     return response
 
 
+def _usable_clips(
+    page: dict[str, Any], since: datetime
+) -> tuple[list[dict[str, Any]], bool, bool]:
+    """The page's clips at or after *since*, whether any entry was usable, and
+    whether the whole page is older than *since* (which ends the list)."""
+    entries = [e for e in page["media"] if isinstance(e, dict)]
+    usable = [c for e in entries if (c := normalise_entry(e)) is not None]
+    stamps = [t for e in entries if (t := _created(e)) is not None]
+    kept = [c for c in usable if (_created(c) or since) >= since]
+    # Newest first, but pages are not strictly ordered across their edges, so
+    # only a whole page older than *since* ends the list early.
+    all_older = bool(stamps) and len(stamps) == len(entries) and max(stamps) < since
+    return kept, bool(usable), all_older
+
+
+def _next_key(page: dict[str, Any]) -> str | None:
+    key = page.get("pagination_key")
+    return str(key) if key not in (None, "") else None
+
+
 async def fetch_clips(
     blink: Any,
     since: datetime,
@@ -148,21 +168,16 @@ async def fetch_clips(
         if page is None:
             return (clips, False) if page_number else None
 
-        entries = [e for e in page["media"] if isinstance(e, dict)]
-        usable = [c for e in entries if (c := normalise_entry(e)) is not None]
-        stamps = [t for e in entries if (t := _created(e)) is not None]
-        clips.extend(c for c in usable if (_created(c) or since) >= since)
-        empty_pages = 0 if usable else empty_pages + 1
+        kept, any_usable, all_older = _usable_clips(page, since)
+        clips.extend(kept)
+        empty_pages = 0 if any_usable else empty_pages + 1
 
-        next_key = page.get("pagination_key")
-        next_key = str(next_key) if next_key not in (None, "") else None
-        # Newest first, but pages are not strictly ordered across their edges,
-        # so only a whole page older than *since* ends the list early.
+        next_key = _next_key(page)
         if (
-            not entries
+            not any(isinstance(e, dict) for e in page["media"])
             or next_key is None
             or next_key == key
-            or (stamps and len(stamps) == len(entries) and max(stamps) < since)
+            or all_older
             or empty_pages >= _MAX_EMPTY_PAGES
         ):
             return clips, True

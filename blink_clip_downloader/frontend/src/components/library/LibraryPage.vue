@@ -215,7 +215,7 @@ watch(dateRange, (range) => {
  *  not, show what is there rather than an empty grid that reads as lost
  *  clips. Only the untouched default does this: a range or filter someone
  *  chose is theirs, and keeps the explanation instead. */
-async function widenEmptyDefaultRange() {
+function widenEmptyDefaultRange() {
   const onlyTheDefault =
     dateRange.value === 'week' &&
     !search.value.trim() &&
