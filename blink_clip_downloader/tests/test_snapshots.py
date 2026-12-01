@@ -121,13 +121,15 @@ async def test_a_picture_that_ends_early_is_never_served(
     damaged = cut_short(whole_jpeg(1))
     fresh = whole_jpeg(2)
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
+    with caplog.at_level(logging.INFO, logger=LOGGER):
         served = await SnapshotKeeper().latest(CAMERA, damaged, Blink(fresh))
 
     assert served == fresh
     assert "'Front Door'" in caplog.text
     assert "not a whole picture" in caplog.text
     assert f"{len(damaged)} bytes" in caplog.text
+    # Recovered on the next ask, so nothing here is a warning (BCD-63).
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 async def test_the_last_whole_picture_is_kept_while_blink_cannot_help() -> None:
