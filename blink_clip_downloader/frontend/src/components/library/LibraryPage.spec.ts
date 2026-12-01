@@ -1158,6 +1158,15 @@ describe('LibraryPage', () => {
     }
   })
 
+  it('counts only saved clips when an older server reports no archived count', async () => {
+    mockFetch({ '/api/stats': { ...STATS, total_count: 7, archived_count: undefined } }, [])
+    useLibraryStore().selectCamera('front')
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(wrapper.text()).toContain('your library holds 7 clips')
+    wrapper.unmount()
+  })
+
   it('asks for archived clips as well as saved ones, so a month moving into a ZIP never empties it', async () => {
     mockFetch()
     const wrapper = mountLibrary()
