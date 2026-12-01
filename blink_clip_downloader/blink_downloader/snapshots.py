@@ -116,7 +116,10 @@ class SnapshotKeeper:
         if camera.whole:
             camera.held = cached
         elif cached:
-            _LOGGER.warning(
+            # INFO, not WARNING: Blink often hands out a thumbnail it is still
+            # writing and the next ask gets the whole one (BCD-63). It becomes
+            # a WARNING in _recover only if every ask fails.
+            _LOGGER.info(
                 "Security Feed: the latest snapshot Blink gave for %r is not a whole "
                 "picture (%s, %d bytes), so it will not be shown",
                 loggable(name),
