@@ -53,6 +53,32 @@ CAMERA_IDENTITIES_FILE = Path("/data/camera_identities.json")
 # rather than silently retrying the same broken token refresh forever.
 AUTH_FATAL_EXCEPTIONS = (TokenRefreshFailed, LoginError, UnauthorizedError)
 
+# Blink answers a local-storage manifest request with "Manifest stale, please
+# rerequest" (code 2102) when a newer manifest appeared in between; asking again
+# a moment later gets it (BCD-64).
+_MANIFEST_STALE_CODE = "'code': 2102"
+_MANIFEST_RETRY_DELAY_SECONDS = 2.0
+
+
+class _StaleManifestFilter(logging.Filter):
+    """Lower blinkpy's ERROR for a stale manifest to INFO: it is a request to ask again.
+
+    The add-on asks again once (``_refresh_local_storage_manifest``) and warns
+    itself if that fails too, so the first answer is not an error.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            record.levelno >= logging.ERROR
+            and _MANIFEST_STALE_CODE in record.getMessage()
+        ):
+            record.levelno = logging.INFO
+            record.levelname = "INFO"
+        return True
+
+
+logging.getLogger("blinkpy.sync_module").addFilter(_StaleManifestFilter())
+
 # Blink returns up to 25 clips per page by default.
 _PAGE_SIZE = 25
 # Defensive cap on pagination (~10k clips) — guards against a pathological
@@ -1485,6 +1511,27 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 # every cycle, until the add-on is restarted.
                 raise
             return None
+
+        if getattr(sync, "_local_storage", {}).get("manifest_stale") is True:
+            # blinkpy has already said why (stale manifest); ask once more.
+            await asyncio.sleep(_MANIFEST_RETRY_DELAY_SECONDS)
+            try:
+                await sync.update_local_storage_manifest()
+            except Exception as exc:
+                if isinstance(exc, AUTH_FATAL_EXCEPTIONS):
+                    raise
+                _LOGGER.warning(
+                    "Could not refresh local-storage manifest for %r: %s",
+                    sync_name,
+                    exc,
+                )
+                return None
+            if sync._local_storage.get("manifest_stale") is True:
+                _LOGGER.warning(
+                    "Blink did not give a fresh local-storage manifest for %r "
+                    "after asking twice; trying again next poll",
+                    sync_name,
+                )
 
         manifest = getattr(sync, "_local_storage", {}).get("manifest") or set()
         if not manifest:
