@@ -1124,12 +1124,12 @@ class _FrozenClock(datetime):
     ],
 )
 async def test_day_and_week_counts_across_month_and_year_boundaries(
-    db: ClipDatabase, instant: datetime
+    db: ClipDatabase, instant: datetime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Today / This week / the camera counts and the Library's date filter
     must not lose a clip when "7 days ago" lands in the previous month or
     year (BCD-61 was reported on the first of December)."""
-    _FrozenClock.frozen = instant
+    monkeypatch.setattr(_FrozenClock, "frozen", instant)
     with (
         _local_timezone("America/Halifax"),
         mock.patch("blink_downloader.database.sql.datetime", _FrozenClock),
