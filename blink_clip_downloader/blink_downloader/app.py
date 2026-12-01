@@ -348,6 +348,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
         self._running = False
         self._session_downloads = 0
+        # Whether the notice that Blink has listed no clip for hours has been
+        # sent for the current silence (BCD-61); cleared when a clip is listed.
+        self._quiet_feed_announced = False
         # Fast-poll state: epoch time until which we poll at fast_poll_interval.
         self._fast_poll_until: float = 0.0
         self._bg_tasks: list[asyncio.Task] = []
@@ -1014,6 +1017,30 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             notification_id="blink_direct_access_login",
         )
 
+    async def _announce_quiet_feed(self, quiet_hours: int | None) -> None:
+        """Tell Home Assistant once that Blink has listed no clip for hours.
+
+        Whatever the reason (Blink changing or stopping its clip list, an
+        expired subscription, a filter), the clips already saved stay in the
+        Library, and a stalled feed should not need someone to open an empty
+        week to notice. Sent even with ``notify_ha`` off, once per silence.
+        """
+        if quiet_hours is None:
+            self._quiet_feed_announced = False
+            return
+        if self._quiet_feed_announced:
+            return
+        self._quiet_feed_announced = True
+        await self._notifier.announce(
+            f"Blink has not listed a new clip for {quiet_hours} hours. Your saved "
+            "clips are still in the Library. If your cameras have recorded since, "
+            "the add-on may need an update, Blink's subscription may have "
+            "changed, or camera_filter, motion_only or time_window_* may be "
+            "excluding clips. The add-on log says more.",
+            title="Blink Clips: no new clips",
+            notification_id="blink_clip_feed_quiet",
+        )
+
     async def _run_poll_loop(self) -> None:
         """Poll Blink until shutdown, healing what can be healed in place.
 
@@ -1325,9 +1352,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             return
 
         downloaded = await self._downloader.download_new_clips()
-        self._media_server.extra_status["download_retries"] = (
-            self._downloader.download_retry_status()
-        )
+        retries = self._downloader.download_retry_status()
+        self._media_server.extra_status["download_retries"] = retries
+        await self._announce_quiet_feed(retries.get("quiet_hours"))
 
         # Augment with clips from the Sync Module's USB local storage.
         if self._config.download_local_storage:

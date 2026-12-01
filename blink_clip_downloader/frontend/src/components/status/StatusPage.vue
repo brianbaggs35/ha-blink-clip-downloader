@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import Card from 'primevue/card'
+import Message from 'primevue/message'
 import Skeleton from 'primevue/skeleton'
 import { getActivity, getCameras, getStats } from '../../api/clips'
 import { getAiStatus } from '../../api/ai'
@@ -41,6 +42,17 @@ const diskClass = computed(() => {
 })
 const frameStats = computed(() => aiStatus.value?.analysis_stats)
 const downloadRetries = computed(() => stats.value?.download_retries)
+// When the newest clip the Library holds was recorded, so a feed that has
+// stopped shows here instead of only as an empty Library. Stale after a day
+// while Blink is connected: a quiet night is not.
+const STALE_CLIP_MS = 24 * 60 * 60 * 1000
+const newestClip = computed(() => {
+  const at = stats.value?.newest_clip_at
+  if (!at) return null
+  const ms = Date.parse(at)
+  if (Number.isNaN(ms)) return null
+  return { text: fmtTs(at), stale: Boolean(stats.value?.connected) && Date.now() - ms > STALE_CLIP_MS }
+})
 
 function clipCount(n: number): string {
   return `${n} clip${n === 1 ? '' : 's'}`
@@ -110,6 +122,10 @@ watch(() => refresh.tick, load)
         :readings="batteryStatus"
         @select-camera="selectedBatteryCamera = $event"
       />
+      <Message v-if="downloadRetries?.quiet_hours" severity="warn" :closable="false" data-testid="quiet-feed">
+        Blink has not listed a new clip for {{ downloadRetries.quiet_hours }} hours. Your saved clips are still in the
+        Library. If your cameras have recorded since, check the add-on log and that the add-on is up to date.
+      </Message>
       <div id="status-grid" class="status-grid">
         <Card>
           <template #title><h3 style="margin: 0; font: inherit; color: inherit">📡 Blink Connection</h3></template>
@@ -158,6 +174,10 @@ watch(() => refresh.tick, load)
             <div class="status-row">
               <span class="lbl">This week</span>
               <span class="val">{{ stats?.week_count ?? 0 }}</span>
+            </div>
+            <div v-if="newestClip" class="status-row" data-testid="newest-clip">
+              <span class="lbl">Newest clip</span>
+              <span class="val wrap" :class="newestClip.stale ? 'warn' : ''">{{ newestClip.text }}</span>
             </div>
             <div class="status-row">
               <span class="lbl">Starred</span>

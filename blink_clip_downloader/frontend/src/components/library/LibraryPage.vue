@@ -2,6 +2,7 @@
 import { readLocal, writeLocal } from '../../localStorage'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
+import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import ProgressBar from 'primevue/progressbar'
 import ScrollTop from 'primevue/scrolltop'
@@ -131,15 +132,19 @@ const usedStorageLabel = computed(() => {
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`
   return `${mb} MB`
 })
+// Every range starts at a local midnight, the same instant the server's own
+// Today / This week counts start from (database/sql.py's _local_day_bounds),
+// so the number on a stat card is the number of clips the matching filter
+// lists. "This week" used to start exactly seven days ago, to the minute,
+// which hid the clips from the first hours of that day (BCD-61).
+const DAYS_BACK: Record<string, number> = { today: 0, yesterday: 1, week: 7, month: 30 }
+
 function sinceDate(range: string): string | null {
+  const back = DAYS_BACK[range]
+  if (back === undefined) return null
   const d = new Date()
-  if (range === 'today') d.setHours(0, 0, 0, 0)
-  else if (range === 'yesterday') {
-    d.setDate(d.getDate() - 1)
-    d.setHours(0, 0, 0, 0)
-  } else if (range === 'week') d.setDate(d.getDate() - 7)
-  else if (range === 'month') d.setDate(d.getDate() - 30)
-  else return null
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - back)
   return d.toISOString()
 }
 
@@ -175,12 +180,17 @@ const filtersActive = computed(
     library.currentCamera !== 'all',
 )
 
+/** Every clip the Library can list: saved ones plus those moved into a monthly ZIP. */
+function libraryClipCount(): number {
+  return (stats.value?.total_count ?? 0) + (stats.value?.archived_count ?? 0)
+}
+
 /** Why the grid is empty, said out loud when the library itself is not: a
  *  date or other filter that matches nothing looks exactly like lost clips
  *  (BCD-61), so it names the filter, how many clips exist and how far back
  *  the newest one is. `null` means the library really is empty. */
 const emptyReason = computed(() => {
-  const total = stats.value?.total_count ?? 0
+  const total = libraryClipCount()
   if (!filtersActive.value || total <= 0) return null
   const parts = [`Nothing matches the current filters, but your library holds ${total.toLocaleString()} clips.`]
   const range = DATE_RANGE_LABELS[dateRange.value]
@@ -192,6 +202,34 @@ const emptyReason = computed(() => {
   }
   return parts.join(' ')
 })
+
+/** Set when the untouched default range (This week) came back empty and the
+ *  Library widened itself to all time, so the clips shown are older than the
+ *  range the page says it is on (BCD-61). */
+const widenedNotice = ref('')
+watch(dateRange, (range) => {
+  if (range) widenedNotice.value = ''
+})
+
+/** The Library opens on This week. When that is empty but the library is
+ *  not, show what is there rather than an empty grid that reads as lost
+ *  clips. Only the untouched default does this: a range or filter someone
+ *  chose is theirs, and keeps the explanation instead. */
+async function widenEmptyDefaultRange() {
+  const onlyTheDefault =
+    dateRange.value === 'week' &&
+    !search.value.trim() &&
+    !sourceFilter.value &&
+    !tagFilter.value &&
+    !starredOnly.value &&
+    !notifiedOnly.value &&
+    !recognizedOnly.value &&
+    library.currentCamera === 'all'
+  if (!onlyTheDefault || clips.value.length || libraryClipCount() <= 0) return
+  widenedNotice.value =
+    'There are no clips from the last 7 days, so older clips are shown. Pick a date range to narrow them.'
+  dateRange.value = ''
+}
 
 function clearFilters() {
   search.value = ''
@@ -205,7 +243,14 @@ function clearFilters() {
 }
 
 function buildFilters(page: number): ClipFilters {
-  const filters: ClipFilters = { limit: PAGE_SIZE, offset: page * PAGE_SIZE, sort: sortOrder.value }
+  // Archived clips are listed too: a month moving into its ZIP must never make
+  // the Library look empty (BCD-61). They play from the ZIP.
+  const filters: ClipFilters = {
+    limit: PAGE_SIZE,
+    offset: page * PAGE_SIZE,
+    sort: sortOrder.value,
+    includeArchived: true,
+  }
   if (library.currentCamera !== 'all') filters.camera = library.currentCamera
   if (search.value.trim()) filters.search = search.value.trim()
   const since = sinceDate(dateRange.value)
@@ -267,6 +312,7 @@ async function loadClipsForDate(date: string) {
       limit: PAGE_SIZE,
       offset: 0,
       sort: sortOrder.value,
+      includeArchived: true,
     })
     if (seq !== requestSeq) return
     clips.value = result
@@ -598,7 +644,7 @@ function onStarred(id: string, starred: boolean) {
 
 let pollTimer: ReturnType<typeof setInterval>
 onMounted(() => {
-  void loadAll()
+  void loadAll().then(widenEmptyDefaultRange)
   // Auto-refresh every 60s when the modal is closed, mirroring the pre-Vue
   // UI's interval — only stats/cameras, never the grid, so browsing isn't
   // interrupted mid-scroll.
@@ -799,6 +845,14 @@ onUnmounted(() => {
           </div>
         </div>
         <template v-else>
+          <Message
+            v-if="widenedNotice"
+            severity="info"
+            :closable="false"
+            data-testid="widened-notice"
+            style="grid-column: 1 / -1"
+            >{{ widenedNotice }}</Message
+          >
           <ClipCard
             v-for="c in clips"
             :key="c.id"

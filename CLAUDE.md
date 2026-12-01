@@ -776,6 +776,15 @@ scenery/location language scoped to what a given camera can actually see —
 don't let language meant for one camera (e.g. "the driveway") leak into a
 prompt for a camera that can't see that thing.
 
+## Temporary blinkpy workaround (BCD-61, remove when blinkpy is fixed)
+
+Blink's cloud stopped returning new clips from the clip list blinkpy 0.25.9 reads (issue
+fronzbot/blinkpy#1354). `clip_list_v4.py` plus a few methods on `BlinkDownloader` read the v4
+list instead. When a blinkpy release fixes it: bump the `blinkpy>=` pin and delete the
+workaround. The step-by-step list is in `clip_list_v4.py`'s docstring, and
+`grep -rn BLINKPY-1354 .` finds every site. Keep the quiet-feed warning, Library widening and
+archived-clip browsing; they are not part of the workaround.
+
 ## Camera config (`camera_configs.json`)
 
 Per-camera `description`, `custom_prompt`, `is_car_camera`, and `car_zone`

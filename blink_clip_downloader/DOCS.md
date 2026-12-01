@@ -395,12 +395,33 @@ The Library tab opens on **This week**, and its **Today**, **This week** and
 the filters, so a filter can match nothing while the sidebar still lists every clip. When the
 grid is empty and the library is not, it explains why: how many clips the library holds,
 which date range is empty and when the newest clip is from (`newest_clip_at` on
-`/api/stats`), with **Show all time** and **Clear all filters** buttons. The list is paged on
-the server (48 clips at a time, **Load more…** for the next page), so a library of tens of
-thousands of clips opens as quickly as a small one. Archived clips are not in the Library;
-they are on the Storage tab. Reconnecting Google Drive does not change which clips the Library
-lists. If the newest clip is older than you expect, the add-on has not stored a newer one:
-look at the Status tab (Blink connection and last download) and the add-on log.
+`/api/stats`), with **Show all time** and **Clear all filters** buttons. If you have not
+touched the filters and **This week** is empty, the Library shows older clips instead and says
+so, rather than opening on an empty grid. The list is paged on the server (48 clips at a time,
+**Load more…** for the next page), so a library of tens of thousands of clips opens as quickly
+as a small one. Clips that have moved into a monthly ZIP (see `archive_after_days`) are listed
+too, marked **Archived**; opening one takes it out of its ZIP into `/data/archive_cache` (the
+20 most recently opened are kept) and plays it from there, so archiving never makes the Library
+look empty. The Storage tab still manages the ZIPs. Reconnecting Google Drive does not change
+which clips the Library lists. If the newest clip is older than you expect, the add-on has not
+stored a newer one: the Status tab shows the newest clip's date, and a warning when Blink has
+listed no new clip for 12 hours (the add-on also sends a Home Assistant notification, once
+until clips start arriving again). See [Blink stops listing new clips](#blink-stops-listing-new-clips).
+
+#### Blink stops listing new clips
+
+In late November 2026 Blink's cloud stopped returning new recordings from the clip list that
+the `blinkpy` library reads (`/api/v1/accounts/<id>/media/changed`): the request succeeds
+with an empty list, so nothing looks wrong, but nothing new is downloaded
+([blinkpy issue 1354](https://github.com/fronzbot/blinkpy/issues/1354)). Until `blinkpy`
+reads the newer list itself, the add-on asks Blink's newer clip list
+(`/api/v4/accounts/<id>/media`) first and falls back to the old one if that does not work. The
+first time the newer list works the add-on also looks back 30 days, once, so clips recorded
+while the old list was empty are fetched (already saved clips are skipped). **This is a
+temporary workaround** and is deleted when `blinkpy` is fixed. Clips you already have are never
+touched by it. If Blink lists nothing new for 12 hours, the Status tab and a Home Assistant
+notification say so; check that clips appear in the Blink app, then look for
+`Blink has listed no new clips` in the add-on log.
 
 ### Event-Driven Instant Download
 

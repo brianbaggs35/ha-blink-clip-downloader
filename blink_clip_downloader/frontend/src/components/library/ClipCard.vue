@@ -43,6 +43,13 @@ const thumbFailed = ref(false)
         <div class="clip-time">{{ fmtTs(clip.timestamp) }}</div>
         <div class="clip-meta">
           <Tag v-if="clip.source" severity="secondary" :value="clip.source" class="src-pill" />
+          <Tag
+            v-if="clip.archived"
+            severity="info"
+            value="Archived"
+            class="archived-pill"
+            title="Kept in a monthly ZIP; it plays from there"
+          />
           <span v-if="clip.duration">⏱ {{ fmtDur(clip.duration) }}</span>
           <span>{{ fmtSize(clip.size_bytes) }}</span>
           <Tag v-for="tag in clip.tags" :key="tag" :value="tag" class="tag-pill" />

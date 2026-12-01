@@ -66,6 +66,8 @@ export interface DownloadRetries {
   retrying: number
   // Kept failing for over 6 hours and stopped being asked for, last 7 days.
   given_up: number
+  // Whole hours Blink has listed no clip for, once that passes 12; else null.
+  quiet_hours?: number | null
 }
 
 export interface LibraryStats {

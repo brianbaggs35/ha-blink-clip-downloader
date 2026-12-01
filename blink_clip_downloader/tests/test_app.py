@@ -68,6 +68,29 @@ async def test_poll_cycle_publishes_download_retries_for_the_status_tab(app):
     }
 
 
+async def test_a_silent_blink_feed_is_announced_once_and_again_after_it_recovers(app):
+    """Blink listing nothing for hours reaches Home Assistant as one notice per
+    silence, not one per poll (BCD-61)."""
+    app._notifier.announce = AsyncMock(return_value=True)
+    quiet = {"retrying": 0, "given_up": 0, "quiet_hours": 13}
+    ok = {"retrying": 0, "given_up": 0, "quiet_hours": None}
+    app._downloader.download_retry_status = MagicMock(
+        side_effect=[quiet, quiet, ok, quiet]
+    )
+
+    for _ in range(2):
+        await app._poll_cycle()
+    app._notifier.announce.assert_awaited_once()
+    kwargs = app._notifier.announce.await_args.kwargs
+    assert kwargs["notification_id"] == "blink_clip_feed_quiet"
+    assert "13 hours" in app._notifier.announce.await_args.args[0]
+    assert "still in the Library" in app._notifier.announce.await_args.args[0]
+
+    await app._poll_cycle()  # recovered
+    await app._poll_cycle()  # silent again
+    assert app._notifier.announce.await_count == 2
+
+
 async def test_poll_cycle_refreshes_camera_state(app):
     """Every poll cycle must refresh Blink's own camera state (images,
     motion, battery, online status) — nothing else in the app does this,

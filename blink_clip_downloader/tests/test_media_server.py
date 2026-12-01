@@ -378,6 +378,143 @@ async def test_list_clips_archived_filter(client: TestClient, db: ClipDatabase) 
     assert [c["id"] for c in data_default] == ["regular1"]
 
 
+async def test_list_clips_archived_all_lists_both(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    """The Library asks for archived=all, so clips moved into a monthly ZIP
+    stay listed (BCD-61); the default and archived=1 are unchanged."""
+    await db.add_clip(_make_clip("regular1", timestamp="2024-06-02T08:00:00+00:00"))
+    await db.add_clip(_make_clip("archived1", timestamp="2024-05-01T08:00:00+00:00"))
+    await db.mark_archived("archived1", "/archives/2024-05.zip")
+
+    data = await (await client.get("/api/clips?archived=all")).json()
+    assert [c["id"] for c in data] == ["regular1", "archived1"]
+    assert [bool(c["archived"]) for c in data] == [False, True]
+    assert [c["id"] for c in await (await client.get("/api/clips")).json()] == [
+        "regular1"
+    ]
+
+
+async def test_the_library_keeps_its_clips_when_blink_returns_nothing_and_the_archiver_ran(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    """BCD-61 regression: Blink's clip list went empty, the 30-day archiver
+    moved the older clips into a monthly ZIP, and the Library showed nothing.
+    Everything downloaded is in the database and on disk, so it all still
+    lists, and an archived clip still plays."""
+    from blink_downloader.archiver import ClipArchiver
+
+    now = datetime.now(UTC)
+    clips: dict[str, datetime] = {
+        "recent1": now - timedelta(days=3),
+        "recent2": now - timedelta(days=20),
+        "old1": now - timedelta(days=45),
+        "old2": now - timedelta(days=60),
+    }
+    for clip_id, when in clips.items():
+        path = tmp_path / "clips" / "Front Door" / f"{clip_id}.mp4"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(f"video-{clip_id}".encode())
+        await db.add_clip(
+            _make_clip(clip_id, path=str(path), timestamp=when.isoformat())
+        )
+
+    archiver = ClipArchiver(
+        db, tmp_path / "archives", archive_after_days=30, enabled=True
+    )
+    assert len(await archiver.run()) == 2
+
+    # Blink listing nothing changes nothing that is stored.
+    listed = await (await client.get("/api/clips?archived=all")).json()
+    assert [c["id"] for c in listed] == ["recent1", "recent2", "old1", "old2"]
+    assert {c["id"] for c in listed if c["archived"]} == {"old1", "old2"}
+    # Archived ones are named as such to the player and play from their ZIP.
+    resp = await client.get("/api/clips/old2/stream")
+    assert resp.status == 200
+    assert await resp.read() == b"video-old2"
+
+    stats = await (await client.get("/api/stats")).json()
+    assert stats["total_count"] == 2
+    assert stats["archived_count"] == 2
+
+
+async def test_an_archived_clip_that_is_not_in_its_zip_is_not_found(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    import zipfile
+
+    zip_path = tmp_path / "blink_archive_2024-05.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/other.mp4", b"x")
+    await db.add_clip(_make_clip("gone", path=str(tmp_path / "gone.mp4")))
+    await db.mark_archived("gone", str(zip_path))
+    assert (await client.get("/api/clips/gone/stream")).status == 404
+
+    # Not archived at all, or archived with no ZIP named: also 404.
+    await db.add_clip(_make_clip("plain", path=str(tmp_path / "plain.mp4")))
+    assert (await client.get("/api/clips/plain/stream")).status == 404
+    await db.mark_archived("plain", "")
+    assert (await client.get("/api/clips/plain/stream")).status == 404
+
+    # A ZIP that cannot be read.
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    await db.add_clip(_make_clip("broken", path=str(tmp_path / "broken.mp4")))
+    await db.mark_archived("broken", str(bad))
+    assert (await client.get("/api/clips/broken/stream")).status == 404
+
+
+async def test_taking_an_archived_clip_out_of_its_zip_fails_cleanly(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    import zipfile
+
+    zip_path = tmp_path / "blink_archive_2024-05.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/bad.mp4", b"x")
+    await db.add_clip(_make_clip("bad", path=str(tmp_path / "bad.mp4")))
+    await db.mark_archived("bad", str(zip_path))
+    with patch(
+        "blink_downloader.media_server.library.extract_archive_member",
+        side_effect=OSError("disk full"),
+    ):
+        assert (await client.get("/api/clips/bad/stream")).status == 404
+
+
+async def test_the_archive_cache_is_reused_and_keeps_only_the_newest_clips(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    import os
+    import zipfile
+
+    from blink_downloader.media_server import library
+
+    zip_path = tmp_path / "blink_archive_2024-05.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for n in range(4):
+            zf.writestr(f"Front Door/c{n}.mp4", f"clip-{n}".encode())
+    for n in range(4):
+        await db.add_clip(_make_clip(f"c{n}", path=str(tmp_path / f"c{n}.mp4")))
+        await db.mark_archived(f"c{n}", str(zip_path))
+
+    with patch.object(library, "_ARCHIVE_CACHE_KEEP", 2):
+        for n in range(3):
+            resp = await client.get(f"/api/clips/c{n}/stream")
+            assert await resp.read() == f"clip-{n}".encode()
+            # Distinct modification times, oldest first.
+            os.utime(library.ARCHIVE_CACHE_DIR / f"c{n}.mp4", (1000 + n, 1000 + n))
+        # Opening one again does not extract it again; it is now the newest.
+        with patch.object(library, "extract_archive_member") as extract:
+            resp = await client.get("/api/clips/c2/stream")
+            assert await resp.read() == b"clip-2"
+            extract.assert_not_called()
+        # A fourth pushes the oldest out.
+        await (await client.get("/api/clips/c3/stream")).read()
+
+    cached = sorted(f.name for f in library.ARCHIVE_CACHE_DIR.iterdir())
+    assert cached == ["c2.mp4", "c3.mp4"]
+
+
 async def test_list_clips_notified_filter(db: ClipDatabase, tmp_path: Path) -> None:
     await db.add_clip(_make_clip("n1"))
     await db.add_clip(_make_clip("n2"))

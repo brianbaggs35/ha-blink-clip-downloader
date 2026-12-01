@@ -58,6 +58,13 @@ describe('ClipCard', () => {
     expect(wrapper.find('.no-thumb').exists()).toBe(true)
   })
 
+  it('marks a clip that lives in a monthly ZIP', () => {
+    const archived = mount(ClipCard, { props: { clip: { ...CLIP, archived: true }, selected: false } })
+    expect(archived.find('.archived-pill').text()).toBe('Archived')
+    const live = mount(ClipCard, { props: { clip: { ...CLIP, archived: false }, selected: false } })
+    expect(live.find('.archived-pill').exists()).toBe(false)
+  })
+
   it('omits the duration text, source pill, and star/notified badges when absent', () => {
     const minimal: ClipListItem = { ...CLIP, duration: 0, source: '', starred: false, notified: false, tags: [] }
     const wrapper = mount(ClipCard, { props: { clip: minimal, selected: false } })
