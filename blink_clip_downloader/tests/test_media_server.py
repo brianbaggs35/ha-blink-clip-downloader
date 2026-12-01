@@ -515,6 +515,26 @@ async def test_the_archive_cache_is_reused_and_keeps_only_the_newest_clips(
     assert cached == ["c2.mp4", "c3.mp4"]
 
 
+def test_the_clip_just_taken_out_of_a_zip_survives_pruning_even_when_it_looks_oldest(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    from blink_downloader.media_server import library
+
+    for n in range(3):
+        f = tmp_path / f"c{n}.mp4"
+        f.write_bytes(b"x")
+        os.utime(f, (1000 + n, 1000 + n))
+    just_written = tmp_path / "c0.mp4"  # oldest time, as on a coarse clock
+    with (
+        patch.object(library, "ARCHIVE_CACHE_DIR", tmp_path),
+        patch.object(library, "_ARCHIVE_CACHE_KEEP", 1),
+    ):
+        library.LibraryRoutesMixin._prune_archive_cache(just_written)
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["c0.mp4", "c2.mp4"]
+
+
 async def test_list_clips_notified_filter(db: ClipDatabase, tmp_path: Path) -> None:
     await db.add_clip(_make_clip("n1"))
     await db.add_clip(_make_clip("n2"))
