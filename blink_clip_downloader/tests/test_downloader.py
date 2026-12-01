@@ -4566,7 +4566,7 @@ async def test_get_camera_snapshot_replaces_a_cached_image_that_ends_early(
     camera = _front_door(dl, cut_short(whole_jpeg(1)))
     camera.get_thumbnail = AsyncMock(return_value=_thumbnail_response(whole))
 
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(logging.INFO):
         first = await dl.get_camera_snapshot("Front Door")
         second = await dl.get_camera_snapshot("Front Door")
 
