@@ -138,6 +138,41 @@ def _next_key(page: dict[str, Any]) -> str | None:
     return str(key) if key not in (None, "") else None
 
 
+async def _page_or_none(
+    blink: Any,
+    since: datetime,
+    key: str | None,
+    method: str,
+    page_number: int,
+    fatal: tuple[type[BaseException], ...],
+) -> dict[str, Any] | None:
+    """One page, or ``None`` when it failed or was not a list (*fatal* is raised)."""
+    try:
+        return await _request_page(blink, since, key, method)
+    except fatal:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _LOGGER.debug("v4 clip list (%s, page %d) failed: %s", method, page_number, exc)
+        return None
+
+
+def _list_is_over(
+    page: dict[str, Any],
+    key: str | None,
+    next_key: str | None,
+    all_older: bool,
+    empty_pages: int,
+) -> bool:
+    """Whether this page ends the list."""
+    return (
+        not any(isinstance(e, dict) for e in page["media"])
+        or next_key is None
+        or next_key == key
+        or all_older
+        or empty_pages >= _MAX_EMPTY_PAGES
+    )
+
+
 async def fetch_clips(
     blink: Any,
     since: datetime,
@@ -156,15 +191,7 @@ async def fetch_clips(
     key: str | None = None
     empty_pages = 0
     for page_number in range(MAX_PAGES):
-        try:
-            page = await _request_page(blink, since, key, method)
-        except fatal:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            _LOGGER.debug(
-                "v4 clip list (%s, page %d) failed: %s", method, page_number, exc
-            )
-            return (clips, False) if page_number else None
+        page = await _page_or_none(blink, since, key, method, page_number, fatal)
         if page is None:
             return (clips, False) if page_number else None
 
@@ -173,13 +200,7 @@ async def fetch_clips(
         empty_pages = 0 if any_usable else empty_pages + 1
 
         next_key = _next_key(page)
-        if (
-            not any(isinstance(e, dict) for e in page["media"])
-            or next_key is None
-            or next_key == key
-            or all_older
-            or empty_pages >= _MAX_EMPTY_PAGES
-        ):
+        if _list_is_over(page, key, next_key, all_older, empty_pages):
             return clips, True
         key = next_key
 
