@@ -219,10 +219,12 @@ async def test_a_failed_first_request_is_not_usable_but_a_later_failure_is_incom
     odd = AsyncMock(side_effect=[_page([_entry(2)], key="k1"), "garbage"])
     with patch("blink_downloader.clip_list_v4.blink_api.http_post", odd):
         result = await fetch_clips(_blink(), SINCE, "post")
-    assert result is not None and result[1] is False
+    assert result is not None
+    assert result[1] is False
 
 
 async def test_an_expired_sign_in_is_raised_not_swallowed():
+    blink = _blink()
     with (
         patch(
             "blink_downloader.clip_list_v4.blink_api.http_post",
@@ -230,7 +232,7 @@ async def test_an_expired_sign_in_is_raised_not_swallowed():
         ),
         pytest.raises(_Fatal),
     ):
-        await fetch_clips(_blink(), SINCE, "post", fatal=(_Fatal,))
+        await fetch_clips(blink, SINCE, "post", fatal=(_Fatal,))
 
 
 async def test_pages_with_nothing_usable_end_the_list_after_a_few():
