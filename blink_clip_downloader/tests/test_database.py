@@ -1038,6 +1038,21 @@ async def test_get_stats_empty(db: ClipDatabase) -> None:
     assert stats["total_count"] == 0
     assert stats["starred_count"] == 0
     assert stats["recognized_count"] == 0
+    assert stats["newest_clip_at"] == ""
+
+
+async def test_get_stats_newest_clip_at_is_the_newest_listable_clip(
+    db: ClipDatabase,
+) -> None:
+    """A date filter that matches nothing reports how far back the library
+    goes, so the newest *archived* clip must not count: the Library would not
+    list it either."""
+    await db.add_clip(_make_clip("old", timestamp="2024-05-01T08:00:00+00:00"))
+    await db.add_clip(_make_clip("new", timestamp="2024-06-01T08:00:00+00:00"))
+    await db.add_clip(_make_clip("zipped", timestamp="2024-07-01T08:00:00+00:00"))
+    await db.mark_archived("zipped", "/archives/2024-07.zip")
+    stats = await db.get_stats()
+    assert stats["newest_clip_at"] == "2024-06-01T08:00:00+00:00"
 
 
 async def test_get_stats_counts(db: ClipDatabase) -> None:

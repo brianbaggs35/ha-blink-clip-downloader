@@ -2150,3 +2150,13 @@ body.kiosk .secfeed-customize {
 body.kiosk .secfeed-page {
   padding-top: 0.6rem;
 }
+
+/* Buttons under the Library's "No clips found" explanation (BCD-61). */
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  margin-top: -2.5rem;
+  padding-bottom: 3rem;
+}

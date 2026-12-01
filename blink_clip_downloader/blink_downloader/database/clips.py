@@ -556,7 +556,11 @@ class ClipLibraryMixin(_DatabaseBase):
         return [_row_to_dict(r) for r in rows]
 
     async def get_stats(self) -> dict[str, Any]:
-        """Return aggregate statistics for the library."""
+        """Return aggregate statistics for the library.
+
+        ``newest_clip_at`` is the timestamp of the newest non-archived clip
+        (``""`` when there is none).
+        """
         if self._pool is None:
             return {}
 
@@ -603,6 +607,17 @@ class ClipLibraryMixin(_DatabaseBase):
         results: dict[str, Any] = {}
         for key, (sql, params) in queries.items():
             results[key] = await self._pool.fetchval(_qm(sql), *params) or 0
+
+        # The newest clip the Library can list (not archived), so a date
+        # filter that matches nothing can say how far back the library really
+        # goes instead of looking like the clips are gone. Empty string, not
+        # None, for an empty library: the stats are all plain values.
+        results["newest_clip_at"] = (
+            await self._pool.fetchval(
+                "SELECT MAX(timestamp) FROM clips WHERE archived=FALSE"
+            )
+            or ""
+        )
 
         return results
 

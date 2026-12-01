@@ -77,6 +77,8 @@ export interface LibraryStats {
   yesterday_count: number
   week_count: number
   recognized_count: number
+  /** Timestamp of the newest clip the Library can list; empty when there is none. */
+  newest_clip_at?: string
   disk?: DiskStats
   connected?: boolean
   account_id?: string
