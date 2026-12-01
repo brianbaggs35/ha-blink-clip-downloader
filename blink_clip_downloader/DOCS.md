@@ -388,6 +388,20 @@ above zero.
 | `certfile` | `fullchain.pem` | Certificate (chain) file name inside `/ssl`. Only used with `ssl` on. |
 | `keyfile` | `privkey.pem` | Private key file name inside `/ssl`. Only used with `ssl` on. |
 
+#### An empty Library
+
+The Library tab opens on **This week**, and its **Today**, **This week** and
+**Recognized** numbers and the camera counts in the sidebar are worked out separately from
+the filters, so a filter can match nothing while the sidebar still lists every clip. When the
+grid is empty and the library is not, it explains why: how many clips the library holds,
+which date range is empty and when the newest clip is from (`newest_clip_at` on
+`/api/stats`), with **Show all time** and **Clear all filters** buttons. The list is paged on
+the server (48 clips at a time, **Load more…** for the next page), so a library of tens of
+thousands of clips opens as quickly as a small one. Archived clips are not in the Library;
+they are on the Storage tab. Reconnecting Google Drive does not change which clips the Library
+lists. If the newest clip is older than you expect, the add-on has not stored a newer one:
+look at the Status tab (Blink connection and last download) and the add-on log.
+
 ### Event-Driven Instant Download
 
 | Option | Default | Description |

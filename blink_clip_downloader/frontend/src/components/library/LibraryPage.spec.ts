@@ -55,6 +55,11 @@ function mountLibrary() {
   return mount(LibraryPage)
 }
 
+function lastClipsUrl() {
+  const urls = vi.mocked(fetch).mock.calls.map((c) => c[0] as string)
+  return urls.filter((u) => u.startsWith('/api/clips?')).at(-1) ?? ''
+}
+
 function findByText(wrapper: ReturnType<typeof mountLibrary>, text: string) {
   return wrapper.findAll('button').find((b) => b.text().includes(text))!
 }
@@ -1011,6 +1016,97 @@ describe('LibraryPage', () => {
     useRefreshStore().bump()
     await flushPromises()
     expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBefore)
+    wrapper.unmount()
+  })
+
+  it('keeps the clips "Load more…" added when a silent refresh swaps the first page in (BCD-62)', async () => {
+    const page = (ids: string[]) => ids.map((id) => clip({ id }))
+    const firstPage = Array.from({ length: 48 }, (_, i) => `a${i}`)
+    const secondPage = Array.from({ length: 48 }, (_, i) => `b${i}`)
+    // After the refresh a new clip arrives, pushing a47 off the first page.
+    const refreshedFirstPage = ['fresh', ...firstPage.slice(0, 47)]
+    let refreshed = false
+    mockFetch({
+      '/api/clips?': (url: string) => {
+        if (url.includes('offset=48')) return page(secondPage)
+        return page(refreshed ? refreshedFirstPage : firstPage)
+      },
+    })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAllComponents({ name: 'ClipCard' })).toHaveLength(96)
+
+    refreshed = true
+    useRefreshStore().bump()
+    await flushPromises()
+
+    const ids = wrapper.findAllComponents({ name: 'ClipCard' }).map((c) => c.props('clip').id)
+    expect(ids).toEqual(['fresh', ...firstPage.slice(0, 47), ...secondPage])
+    // The next page is still the one after the last page loaded.
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(fetch).mock.calls.at(-1)?.[0] as string).toContain('offset=96')
+    wrapper.unmount()
+  })
+
+  it('explains an empty date range instead of looking like lost clips (BCD-61)', async () => {
+    mockFetch({ '/api/stats': { ...STATS, total_count: 3561, newest_clip_at: '2026-11-20T10:00:00+00:00' } }, [])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('No clips found')
+    expect(text).toContain('holds 3,561 clips')
+    expect(text).toContain('There are none in the last 7 days.')
+    expect(text).toContain(`The newest one is from ${new Date('2026-11-20T10:00:00+00:00').toLocaleString()}.`)
+    wrapper.unmount()
+  })
+
+  it('names each date range and skips a newest-clip date it cannot read', async () => {
+    mockFetch({ '/api/stats': { ...STATS, newest_clip_at: 'not a date' } }, [])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('The newest one is from')
+    expect(wrapper.text()).toContain('There are none in the last 7 days.')
+    wrapper.unmount()
+  })
+
+  it('"Show all time" and "Clear all filters" put the filters back and reload', async () => {
+    vi.useFakeTimers()
+    try {
+      mockFetch({ '/api/stats': { ...STATS, total_count: 12 } }, [])
+      const wrapper = mountLibrary()
+      await flushPromises()
+      expect(lastClipsUrl()).toContain('since=')
+
+      await findByText(wrapper, 'Show all time').trigger('click')
+      await vi.advanceTimersByTimeAsync(400)
+      await flushPromises()
+      expect(lastClipsUrl()).not.toContain('since=')
+
+      // Another filter is still on, so the way back is "Clear all filters".
+      useLibraryStore().selectCamera('front')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Nothing matches the current filters')
+      expect(wrapper.findAll('button').find((b) => b.text().includes('Show all time'))).toBeUndefined()
+      await findByText(wrapper, 'Clear all filters').trigger('click')
+      await vi.advanceTimersByTimeAsync(400)
+      await flushPromises()
+      expect(useLibraryStore().currentCamera).toBe('all')
+      expect(lastClipsUrl()).not.toContain('camera=')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the plain empty message when the library itself is empty', async () => {
+    mockFetch({ '/api/stats': { ...STATS, total_count: 0 } }, [])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Try adjusting filters or tap Sync to fetch new clips.')
+    expect(wrapper.findAll('button').find((b) => b.text().includes('Show all time'))).toBeUndefined()
     wrapper.unmount()
   })
 

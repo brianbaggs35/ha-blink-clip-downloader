@@ -127,6 +127,12 @@ reuses Home Assistant's existing `/ssl/fullchain.pem` and `/ssl/privkey.pem`
 by default; use a hostname covered by that certificate. See
 [HTTPS on the direct port](blink_clip_downloader/DOCS.md#https-on-the-direct-port).
 
+The Library tab opens on **This week**. If nothing was recorded in that range, or any
+filter matches nothing, it says how many clips the library holds and when the newest one
+is from, and offers **Show all time** and **Clear all filters**. The camera counts in the
+sidebar always count every clip, whatever the filters are. If the newest clip is older than
+you expect, the add-on has not stored a newer one: check the Status tab and the add-on log.
+
 ### Updating from 4.0.2 or earlier
 
 Expect this specific update to take roughly **10-20 minutes**, well beyond
