@@ -22,6 +22,51 @@ _LOGGER = logging.getLogger(__name__)
 _YIELD_EVERY_N_CLIPS = 20
 
 
+def find_archive_member(
+    archive_path: Path | str, camera: str, file_path: Path | str
+) -> str | None:
+    """The name of a clip's member inside its monthly ZIP, or ``None``.
+
+    ``_archive_month`` writes ``f"{camera}/{file name}"``. A camera rename
+    changes the database name but cannot rewrite an existing ZIP, so the
+    source path's own camera folder is tried next, then a file name that is
+    unique in the archive.
+    """
+    try:
+        with zipfile.ZipFile(archive_path) as zf:
+            names = zf.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return None
+    filename = Path(str(file_path)).name
+    exact = f"{camera or 'unknown'}/{filename}"
+    if exact in names:
+        return exact
+    for parent in Path(str(file_path)).parents:
+        candidate = f"{parent.name}/{filename}"
+        if parent.name and candidate in names:
+            return candidate
+    same_name = [name for name in names if Path(name).name == filename]
+    return same_name[0] if len(same_name) == 1 else None
+
+
+def extract_archive_member(archive_path: Path | str, member: str, dest: Path) -> None:
+    """Write *member* of *archive_path* to *dest*, through a temporary file so a
+    half-written clip is never left where a player could find it."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    try:
+        with (
+            zipfile.ZipFile(archive_path) as zf,
+            zf.open(member) as src,
+            tmp.open("wb") as out,
+        ):
+            while chunk := src.read(1024 * 1024):
+                out.write(chunk)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 class ClipArchiver:
     """Groups clips by calendar month and compresses them into ZIP archives.
 

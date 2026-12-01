@@ -16,6 +16,8 @@ export interface ClipFilters {
   notified?: boolean
   recognized?: boolean
   archived?: boolean
+  /** List archived clips too (`archived=all`); `archived: true` still means only those. */
+  includeArchived?: boolean
   archivePath?: string
 }
 
@@ -38,6 +40,7 @@ function buildQuery(filters: ClipFilters): string {
   }
   // starred has a meaningful explicit-false state ("only unstarred
   // clips"), so it's checked against undefined rather than truthiness.
+  if (filters.includeArchived && !filters.archived) params.set('archived', 'all')
   if (filters.starred !== undefined) params.set('starred', filters.starred ? '1' : '0')
   if (filters.limit !== undefined) params.set('limit', String(filters.limit))
   if (filters.offset !== undefined) params.set('offset', String(filters.offset))

@@ -72,6 +72,9 @@ class ClipTracker:
         # front" of list(a_set) discards an arbitrary subset instead.
         self._downloaded: dict[str, None] = {}
         self._list_cursor: datetime | None = None
+        # Which clip list the downloaded ids and the cursor came from ("" until
+        # the v4 list has been read); see BlinkDownloader._v4_backfill_since. BLINKPY-1354: temporary.
+        self._list_api = ""
         self._failures: dict[str, FailedDownload] = {}
         self._stats: dict = {
             "total_downloaded": 0,
@@ -130,6 +133,17 @@ class ClipTracker:
     def increment_session_count(self) -> None:
         self._stats["session_count"] += 1
 
+    @property
+    def list_api(self) -> str:
+        """``"v4"`` once the clip list of Blink's current API has been read."""
+        return self._list_api
+
+    def set_list_api(self, name: str) -> None:
+        """Record which clip list is being read, and save it at once."""
+        if name != self._list_api:
+            self._list_api = name
+            self.save()
+
     def set_list_cursor(self, when: datetime) -> None:
         """Set the ``since`` the next request for Blink's clip list uses.
 
@@ -185,6 +199,7 @@ class ClipTracker:
             "last_download_time": (
                 self._list_cursor.isoformat() if self._list_cursor else None
             ),
+            "list_api": self._list_api,
             "failed_downloads": {
                 clip_id: {
                     "attempts": record.attempts,
@@ -242,6 +257,7 @@ class ClipTracker:
             raw_time = data.get("last_download_time")
             if raw_time:
                 self._list_cursor = as_utc(datetime.fromisoformat(raw_time))
+            self._list_api = str(data.get("list_api") or "")
             self._stats = {**self._stats, **data.get("stats", {})}
         except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
             _LOGGER.warning(

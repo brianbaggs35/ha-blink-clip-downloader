@@ -9,6 +9,7 @@ import os
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from unittest import mock
 from unittest.mock import AsyncMock
 
 import pytest
@@ -1055,6 +1056,19 @@ async def test_get_stats_newest_clip_at_is_the_newest_listable_clip(
     assert stats["newest_clip_at"] == "2024-06-01T08:00:00+00:00"
 
 
+async def test_get_newest_clip_timestamp_counts_archived_clips(
+    db: ClipDatabase,
+) -> None:
+    """The downloader reaches back to the newest clip it holds, archived or
+    not, when it starts reading Blink's v4 clip list (BCD-61)."""
+    assert await db.get_newest_clip_timestamp() == ""
+    await db.add_clip(_make_clip("a", timestamp="2024-05-01T08:00:00+00:00"))
+    await db.add_clip(_make_clip("z", timestamp="2024-07-01T08:00:00+00:00"))
+    await db.mark_archived("z", "/archives/2024-07.zip")
+    assert await db.get_newest_clip_timestamp() == "2024-07-01T08:00:00+00:00"
+    assert await ClipDatabase().get_newest_clip_timestamp() == ""
+
+
 async def test_get_stats_counts(db: ClipDatabase) -> None:
     today = datetime.now(UTC).isoformat()
     await db.add_clip(_make_clip("c1", timestamp=today, size_bytes=2_000_000))
@@ -1084,6 +1098,77 @@ async def test_get_stats_today_count_uses_local_calendar_day(
         stats = await db.get_stats()
     assert stats["today_count"] == (1 if is_local_today else 0)
     assert stats["yesterday_count"] == (0 if is_local_today else 1)
+
+
+class _FrozenClock(datetime):
+    """``datetime`` whose ``now()`` is a fixed instant, for month/year rollovers."""
+
+    frozen = datetime(2026, 12, 1, 6, 34, 30, tzinfo=UTC)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.frozen.astimezone(tz) if tz else cls.frozen.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize(
+    "instant",
+    [
+        # The morning BCD-61 was reported: the first of December, just after
+        # local midnight in Halifax (UTC-4), still the 30th of November in UTC.
+        datetime(2026, 12, 1, 6, 34, 30, tzinfo=UTC),
+        # The year rolling over, and a leap day just behind a March 1st.
+        datetime(2027, 1, 1, 5, 10, 0, tzinfo=UTC),
+        datetime(2028, 3, 1, 4, 30, 0, tzinfo=UTC),
+        # The end of a month, to see the 7-day window reach back into the last.
+        datetime(2026, 11, 30, 23, 59, 0, tzinfo=UTC),
+    ],
+)
+async def test_day_and_week_counts_across_month_and_year_boundaries(
+    db: ClipDatabase, instant: datetime
+) -> None:
+    """Today / This week / the camera counts and the Library's date filter
+    must not lose a clip when "7 days ago" lands in the previous month or
+    year (BCD-61 was reported on the first of December)."""
+    _FrozenClock.frozen = instant
+    with (
+        _local_timezone("America/Halifax"),
+        mock.patch("blink_downloader.database.sql.datetime", _FrozenClock),
+        mock.patch("blink_downloader.database.clips.datetime", _FrozenClock),
+    ):
+        midnight = instant.astimezone().replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        minute = timedelta(minutes=1)
+        stamps = {
+            "today": midnight + minute,
+            "yesterday": midnight - timedelta(hours=1),
+            "week_edge": midnight - timedelta(days=7) + minute,
+            "too_old": midnight - timedelta(days=8),
+        }
+        for name, ts in stamps.items():
+            await db.add_clip(
+                _make_clip(name, timestamp=ts.astimezone(UTC).isoformat())
+            )
+
+        stats = await db.get_stats()
+        assert stats["today_count"] == 1
+        assert stats["yesterday_count"] == 1
+        assert stats["week_count"] == 3
+        assert stats["total_count"] == 4
+
+        (camera,) = await db.get_camera_stats()
+        assert camera["today"] == 1
+        assert camera["this_week"] == 3
+
+        # What the browser sends for "This week": local midnight seven days
+        # ago, in UTC (the same instant the This week count starts from).
+        since = (
+            (midnight - timedelta(days=7))
+            .astimezone(UTC)
+            .strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        )
+        listed = await db.get_clips(ClipFilters(since=since))
+        assert {c["id"] for c in listed} == {"today", "yesterday", "week_edge"}
 
 
 async def test_get_stats_recognized_count(db: ClipDatabase) -> None:

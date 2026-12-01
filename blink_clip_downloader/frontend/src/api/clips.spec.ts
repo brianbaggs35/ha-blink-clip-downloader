@@ -77,6 +77,16 @@ describe('clips api', () => {
     expect(url).toContain('archived=1')
   })
 
+  it('listClips(): includeArchived asks for archived=all, and archived=true still wins', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse([]))
+    await listClips({ includeArchived: true })
+    expect(vi.mocked(fetch).mock.calls[0][0] as string).toContain('archived=all')
+    await listClips({ includeArchived: true, archived: true })
+    const url = vi.mocked(fetch).mock.calls[1][0] as string
+    expect(url).toContain('archived=1')
+    expect(url).not.toContain('archived=all')
+  })
+
   it('listClips(): archived omitted when not set', async () => {
     vi.mocked(fetch).mockResolvedValue(jsonResponse([]))
     await listClips()

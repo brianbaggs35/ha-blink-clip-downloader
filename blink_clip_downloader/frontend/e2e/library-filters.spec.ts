@@ -116,12 +116,14 @@ test('an empty result says the library still holds clips, and Clear all filters 
   // date for the explanation.
   await page.locator('#search').fill('no-such-camera-exists')
   await expect(page.getByText('No clips found')).toBeVisible()
-  await expect(page.getByText(`your library holds ${TOTAL_CLIPS} clips`)).toBeVisible()
+  // Not the exact total: the supervisor job's library holds more than the
+  // standalone backend's seeded 18, and the number is not what is under test.
+  await expect(page.getByText(/your library holds [\d,]+ clips/)).toBeVisible()
   await expect(page.getByText('The newest one is from')).toBeVisible()
 
   await page.getByRole('button', { name: 'Clear all filters' }).click()
   await expect(page.locator('#search')).toHaveValue('')
-  await expect(page.locator('.clip-card')).toHaveCount(TOTAL_CLIPS)
+  await expect(page.locator('.clip-card').first()).toBeVisible()
 })
 
 test('notified and recognized filters narrow the grid, and Refresh library confirms @standalone', async ({ page }) => {
