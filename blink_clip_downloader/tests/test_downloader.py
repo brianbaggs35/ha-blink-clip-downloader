@@ -5332,3 +5332,87 @@ async def test_refresh_camera_state_reraises_auth_fatal_exceptions(
 
     with caplog.at_level("WARNING"), pytest.raises(type(exc)):
         await dl.refresh_camera_state()
+
+
+# ---------------------------------------------------------------------------
+# A stale local-storage manifest is asked for again once (BCD-64)
+# ---------------------------------------------------------------------------
+
+
+def _stale_sync(first_stale, results):
+    """A sync module whose manifest is stale after each call, per ``results``.
+
+    ``results`` is the list of ``manifest_stale`` values left behind by
+    successive ``update_local_storage_manifest`` calls (an exception instance
+    is raised instead).
+    """
+    item = MagicMock()
+    item.id = 1
+    sync = MagicMock()
+    sync.local_storage = True
+    sync._local_storage = {"manifest": {item}, "manifest_stale": first_stale}
+    outcomes = list(results)
+
+    async def update():
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        sync._local_storage["manifest_stale"] = outcome
+
+    sync.update_local_storage_manifest = AsyncMock(side_effect=update)
+    return sync
+
+
+async def test_a_stale_manifest_is_requested_again_once_and_used(dl, monkeypatch):
+    monkeypatch.setattr("blink_downloader.downloader._MANIFEST_RETRY_DELAY_SECONDS", 0)
+    sync = _stale_sync(True, [True, False])
+    manifest = await dl._refresh_local_storage_manifest("Net", sync)
+    assert manifest == sync._local_storage["manifest"]
+    assert sync.update_local_storage_manifest.await_count == 2
+
+
+async def test_a_manifest_that_stays_stale_is_a_warning_not_a_third_ask(
+    dl, monkeypatch, caplog
+):
+    monkeypatch.setattr("blink_downloader.downloader._MANIFEST_RETRY_DELAY_SECONDS", 0)
+    sync = _stale_sync(True, [True, True])
+    with caplog.at_level(logging.WARNING):
+        await dl._refresh_local_storage_manifest("Net", sync)
+    assert sync.update_local_storage_manifest.await_count == 2
+    assert "did not give a fresh local-storage manifest" in caplog.text
+
+
+async def test_a_fresh_manifest_is_not_asked_for_twice(dl):
+    sync = _stale_sync(False, [False])
+    await dl._refresh_local_storage_manifest("Net", sync)
+    assert sync.update_local_storage_manifest.await_count == 1
+
+
+async def test_a_failure_while_asking_again_skips_the_sync_module(
+    dl, monkeypatch, caplog
+):
+    monkeypatch.setattr("blink_downloader.downloader._MANIFEST_RETRY_DELAY_SECONDS", 0)
+    sync = _stale_sync(True, [True, RuntimeError("boom")])
+    with caplog.at_level(logging.WARNING):
+        assert await dl._refresh_local_storage_manifest("Net", sync) is None
+    assert "Could not refresh local-storage manifest" in caplog.text
+
+
+async def test_an_auth_failure_while_asking_again_propagates(dl, monkeypatch):
+    monkeypatch.setattr("blink_downloader.downloader._MANIFEST_RETRY_DELAY_SECONDS", 0)
+    sync = _stale_sync(True, [True, UnauthorizedError("no")])
+    with pytest.raises(UnauthorizedError):
+        await dl._refresh_local_storage_manifest("Net", sync)
+
+
+def test_blinkpys_stale_manifest_error_is_logged_as_info(caplog):
+    logger = logging.getLogger("blinkpy.sync_module")
+    with caplog.at_level(logging.INFO, logger="blinkpy.sync_module"):
+        logger.error(
+            "Could not extract manifest ID from response: %s",
+            {"message": "Manifest stale, please rerequest", "code": 2102},
+        )
+        logger.error("Could not extract manifest request ID from response: %s", None)
+    stale, other = caplog.records
+    assert stale.levelno == logging.INFO
+    assert other.levelno == logging.ERROR
