@@ -749,3 +749,81 @@ async def test_prune_orphaned_archives_runs_regardless_of_enabled(
     removed = await archiver.prune_orphaned_archives()
 
     assert removed == 1
+
+
+# ---------------------------------------------------------------------------
+# find_archive_member / extract_archive_member (the Library plays archived clips)
+# ---------------------------------------------------------------------------
+
+
+def _zip_with(path, *names):
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as zf:
+        for name in names:
+            zf.writestr(name, b"data:" + name.encode())
+    return path
+
+
+def test_find_archive_member_exact_name(tmp_path):
+    from blink_downloader.archiver import find_archive_member
+
+    zp = _zip_with(tmp_path / "a.zip", "Front Door/c1.mp4", "Garage/c1.mp4")
+    assert find_archive_member(zp, "Garage", "/x/y/c1.mp4") == "Garage/c1.mp4"
+
+
+def test_find_archive_member_after_a_camera_rename(tmp_path):
+    """The row says the camera is now "Porch"; the ZIP still has it under the
+    folder the file was written to."""
+    from blink_downloader.archiver import find_archive_member
+
+    zp = _zip_with(tmp_path / "a.zip", "Front Door/c1.mp4", "Garage/c2.mp4")
+    assert (
+        find_archive_member(zp, "Porch", "/share/Front Door/2026-10-01/c1.mp4")
+        == "Front Door/c1.mp4"
+    )
+    # Folder name unknown, but the file name is unique in the ZIP.
+    assert find_archive_member(zp, "Porch", "/somewhere/else/c2.mp4") == "Garage/c2.mp4"
+    # A camera with no name at all is filed under "unknown".
+    zp2 = _zip_with(tmp_path / "b.zip", "unknown/c3.mp4")
+    assert find_archive_member(zp2, "", "/x/c3.mp4") == "unknown/c3.mp4"
+
+
+def test_find_archive_member_refuses_to_guess_between_two(tmp_path):
+    from blink_downloader.archiver import find_archive_member
+
+    zp = _zip_with(tmp_path / "a.zip", "One/c1.mp4", "Two/c1.mp4")
+    assert find_archive_member(zp, "Three", "/x/c1.mp4") is None
+    assert find_archive_member(zp, "Three", "/x/absent.mp4") is None
+
+
+def test_find_archive_member_unreadable_zip(tmp_path):
+    from blink_downloader.archiver import find_archive_member
+
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"nope")
+    assert find_archive_member(bad, "Cam", "/x/c1.mp4") is None
+    assert find_archive_member(tmp_path / "missing.zip", "Cam", "/x/c1.mp4") is None
+
+
+def test_extract_archive_member_writes_the_file_and_leaves_no_partial(tmp_path):
+    from blink_downloader.archiver import extract_archive_member
+
+    zp = _zip_with(tmp_path / "a.zip", "Cam/c1.mp4")
+    dest = tmp_path / "cache" / "c1.mp4"
+    extract_archive_member(zp, "Cam/c1.mp4", dest)
+    assert dest.read_bytes() == b"data:Cam/c1.mp4"
+    assert not list(dest.parent.glob("*.part"))
+
+
+def test_extract_archive_member_cleans_up_when_the_member_is_missing(tmp_path):
+    import pytest
+
+    from blink_downloader.archiver import extract_archive_member
+
+    zp = _zip_with(tmp_path / "a.zip", "Cam/c1.mp4")
+    dest = tmp_path / "cache" / "c2.mp4"
+    with pytest.raises(KeyError):
+        extract_archive_member(zp, "Cam/c2.mp4", dest)
+    assert not dest.exists()
+    assert not list(dest.parent.glob("*.part"))

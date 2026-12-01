@@ -18,6 +18,7 @@ from pathlib import Path
 import aiofiles
 from aiohttp import web
 
+from ..archiver import extract_archive_member, find_archive_member
 from ..database import ClipFilters
 from .storage import StorageRoutesMixin
 from .support import (
@@ -33,6 +34,11 @@ _LOGGER = logging.getLogger(__name__)
 # Now when no trigger_download callback was wired in. A copy rather than an
 # import because app.py imports this package, not the other way round.
 _TRIGGER_FILE = Path("/data/trigger_download")
+# Clips taken out of a monthly ZIP so a player can seek in them (BCD-61), and
+# how many are kept: the oldest-opened are deleted past this, and the whole
+# folder is recreated by opening a clip again.
+ARCHIVE_CACHE_DIR = Path("/data/archive_cache")
+_ARCHIVE_CACHE_KEEP = 20
 
 
 class LibraryRoutesMixin(StorageRoutesMixin):
@@ -69,7 +75,11 @@ class LibraryRoutesMixin(StorageRoutesMixin):
             starred = None
         notified_only = q.get("notified") == "1"
         recognized_only = q.get("recognized") == "1"
-        archived = q.get("archived") == "1"
+        # "1": only archived clips (the Storage tab); "all": archived and not
+        # (the Library, which must never look empty because a month's clips
+        # moved into a ZIP); anything else: clips that are not archived.
+        archived_raw = q.get("archived")
+        archived = None if archived_raw == "all" else archived_raw == "1"
         min_confidence = (
             self._analysis_queue.min_confidence if self._analysis_queue else 0.0
         )
@@ -157,7 +167,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
 
         file_path = Path(clip["file_path"])
         if not file_path.exists():
-            raise web.HTTPNotFound(text="Clip file not found on disk")
+            file_path = await self._file_from_archive(clip)
 
         # aiohttp's FileResponse uses the OS sendfile() syscall on Linux,
         # bypassing the Python interpreter for the actual byte transfer.
@@ -174,6 +184,55 @@ class LibraryRoutesMixin(StorageRoutesMixin):
                 "Cache-Control": "public, max-age=3600",
             },
         )
+
+    async def _file_from_archive(self, clip: dict) -> Path:
+        """Take an archived clip out of its monthly ZIP so it can be played.
+
+        The clip's row says which ZIP holds it; the file is written once to
+        ``ARCHIVE_CACHE_DIR`` and reused until pruned. A clip that is not
+        archived, or whose ZIP no longer holds it, is a 404 as before.
+        """
+        missing = web.HTTPNotFound(text="Clip file not found on disk")
+        if not clip.get("archived") or not clip.get("archive_path"):
+            raise missing
+        member = await asyncio.to_thread(
+            find_archive_member,
+            clip["archive_path"],
+            str(clip.get("camera") or ""),
+            clip["file_path"],
+        )
+        if member is None:
+            raise missing
+        dest = ARCHIVE_CACHE_DIR / f"{clip['id']}{Path(member).suffix or '.mp4'}"
+        if not dest.exists():
+            try:
+                await asyncio.to_thread(
+                    extract_archive_member, clip["archive_path"], member, dest
+                )
+            except (zipfile.BadZipFile, KeyError, OSError) as exc:
+                _LOGGER.warning(
+                    "Could not take %s out of %s: %s",
+                    member,
+                    clip["archive_path"],
+                    exc,
+                )
+                raise missing from exc
+            await asyncio.to_thread(self._prune_archive_cache, dest)
+        else:
+            dest.touch()
+        return dest
+
+    @staticmethod
+    def _prune_archive_cache(keep: Path) -> None:
+        """Delete the oldest cached clips beyond ``_ARCHIVE_CACHE_KEEP``."""
+        files = sorted(
+            (f for f in ARCHIVE_CACHE_DIR.iterdir() if f.is_file()),
+            key=lambda f: f.stat().st_mtime,
+            reverse=True,
+        )
+        for old in files[_ARCHIVE_CACHE_KEEP:]:
+            if old != keep:
+                old.unlink(missing_ok=True)
 
     async def _handle_thumbnail(self, request: web.Request) -> web.StreamResponse:
         clip_id = request.match_info["id"]

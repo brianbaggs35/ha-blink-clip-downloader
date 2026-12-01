@@ -87,11 +87,12 @@ const AI_STATUS = {
   },
 }
 
-function mockFetch() {
+function mockFetch(statsOverride: Record<string, unknown> = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
-      if (url.startsWith('/api/stats')) return Promise.resolve({ ok: true, json: () => Promise.resolve(STATS) })
+      if (url.startsWith('/api/stats'))
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ...STATS, ...statsOverride }) })
       if (url.startsWith('/api/cameras')) return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMERAS) })
       if (url.startsWith('/api/activity')) return Promise.resolve({ ok: true, json: () => Promise.resolve(ACTIVITY) })
       if (url.startsWith('/api/ai/status')) return Promise.resolve({ ok: true, json: () => Promise.resolve(AI_STATUS) })
@@ -138,6 +139,53 @@ describe('StatusPage', () => {
     await flushPromises()
     const lastDownloadRow = wrapper.findAll('.status-row').find((r) => r.text().startsWith('Last download'))!
     expect(lastDownloadRow.find('.val').classes()).toContain('wrap')
+  })
+
+  it('shows the newest clip and marks it when a connected feed has gone quiet for a day', async () => {
+    const stale = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString()
+    mockFetch({ newest_clip_at: stale })
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    const row = wrapper.find('[data-testid="newest-clip"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('Newest clip')
+    expect(row.find('.val').classes()).toContain('warn')
+  })
+
+  it('does not warn about a recent newest clip, a disconnected account or an unreadable date', async () => {
+    mockFetch({ newest_clip_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() })
+    let wrapper = mount(StatusPage)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="newest-clip"] .val').classes()).not.toContain('warn')
+
+    mockFetch({ connected: false, newest_clip_at: '2020-01-01T00:00:00Z' })
+    wrapper = mount(StatusPage)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="newest-clip"] .val').classes()).not.toContain('warn')
+
+    mockFetch({ newest_clip_at: 'not a date' })
+    wrapper = mount(StatusPage)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="newest-clip"]').exists()).toBe(false)
+
+    mockFetch({})
+    wrapper = mount(StatusPage)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="newest-clip"]').exists()).toBe(false)
+  })
+
+  it('warns when Blink has listed no clip for hours, and says the saved clips are safe', async () => {
+    mockFetch({ download_retries: { retrying: 0, given_up: 0, quiet_hours: 30 } })
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    const banner = wrapper.find('[data-testid="quiet-feed"]')
+    expect(banner.text()).toContain('has not listed a new clip for 30 hours')
+    expect(banner.text()).toContain('saved clips are still in the Library')
+
+    mockFetch({ download_retries: { retrying: 0, given_up: 0, quiet_hours: null } })
+    const calm = mount(StatusPage)
+    await flushPromises()
+    expect(calm.find('[data-testid="quiet-feed"]').exists()).toBe(false)
   })
 
   it('hides the download retry rows when nothing is owed', async () => {

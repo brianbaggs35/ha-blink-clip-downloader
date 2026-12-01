@@ -467,3 +467,25 @@ def test_has_history_reflects_an_earlier_run(tmp_path):
     tracker.mark_downloaded("clip-1")
     tracker.save()
     assert ClipTracker(path).has_history is True
+
+
+def test_list_api_is_remembered_across_restarts(tmp_path):
+    """Which clip list the cursor came from decides whether the first v4 poll
+    reaches back (BCD-61), so it must survive a restart."""
+    path = tmp_path / "tracker.json"
+    tracker = ClipTracker(path)
+    assert tracker.list_api == ""
+
+    tracker.set_list_api("v4")
+    assert ClipTracker(path).list_api == "v4"
+
+    # Setting the same value again does not rewrite the file.
+    path.unlink()
+    tracker.set_list_api("v4")
+    assert not path.exists()
+
+
+def test_a_tracker_file_from_before_list_api_reads_as_unset(tmp_path):
+    path = tmp_path / "tracker.json"
+    path.write_text(json.dumps({"downloaded_ids": ["a"]}), encoding="utf-8")
+    assert ClipTracker(path).list_api == ""

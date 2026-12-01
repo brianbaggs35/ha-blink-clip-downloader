@@ -1055,6 +1055,8 @@ describe('LibraryPage', () => {
     mockFetch({ '/api/stats': { ...STATS, total_count: 3561, newest_clip_at: '2026-11-20T10:00:00+00:00' } }, [])
     const wrapper = mountLibrary()
     await flushPromises()
+    // Even all time came back empty here, so the chosen range is picked by hand.
+    await selectOption(wrapper, 'date-range', 'This week')
     const text = wrapper.text()
     expect(text).toContain('No clips found')
     expect(text).toContain('holds 3,561 clips')
@@ -1067,8 +1069,9 @@ describe('LibraryPage', () => {
     mockFetch({ '/api/stats': { ...STATS, newest_clip_at: 'not a date' } }, [])
     const wrapper = mountLibrary()
     await flushPromises()
+    await selectOption(wrapper, 'date-range', 'Today')
     expect(wrapper.text()).not.toContain('The newest one is from')
-    expect(wrapper.text()).toContain('There are none in the last 7 days.')
+    expect(wrapper.text()).toContain('There are none today.')
     wrapper.unmount()
   })
 
@@ -1077,6 +1080,10 @@ describe('LibraryPage', () => {
     try {
       mockFetch({ '/api/stats': { ...STATS, total_count: 12 } }, [])
       const wrapper = mountLibrary()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(400)
+      await selectOption(wrapper, 'date-range', 'Yesterday')
+      await vi.advanceTimersByTimeAsync(400)
       await flushPromises()
       expect(lastClipsUrl()).toContain('since=')
 
@@ -1099,6 +1106,75 @@ describe('LibraryPage', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('shows older clips when the default This week is empty but the library is not (BCD-61)', async () => {
+    vi.useFakeTimers()
+    try {
+      mockFetch(
+        {
+          '/api/stats': { ...STATS, total_count: 3591 },
+          '/api/clips?': (url: string) => (url.includes('since=') ? [] : [clip({ id: 'older' })]),
+        },
+        [],
+      )
+      const wrapper = mountLibrary()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(400)
+      await flushPromises()
+      expect(lastClipsUrl()).not.toContain('since=')
+      expect(wrapper.findAllComponents({ name: 'ClipCard' }).map((c) => c.props('clip').id)).toEqual(['older'])
+      expect(wrapper.find('[data-testid="widened-notice"]').text()).toContain('no clips from the last 7 days')
+
+      // Choosing a range by hand is the person's own: the notice goes.
+      await selectOption(wrapper, 'date-range', 'This month')
+      expect(wrapper.find('[data-testid="widened-notice"]').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('also widens when every clip the library holds has moved into a monthly ZIP (BCD-61)', async () => {
+    vi.useFakeTimers()
+    try {
+      mockFetch(
+        {
+          '/api/stats': { ...STATS, total_count: 0, archived_count: 13288 },
+          '/api/clips?': (url: string) => (url.includes('since=') ? [] : [clip({ id: 'zipped', archived: true })]),
+        },
+        [],
+      )
+      const wrapper = mountLibrary()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(400)
+      await flushPromises()
+      expect(lastClipsUrl()).toContain('archived=all')
+      expect(wrapper.findAllComponents({ name: 'ClipCard' }).map((c) => c.props('clip').id)).toEqual(['zipped'])
+      expect(wrapper.find('[data-testid="widened-notice"]').exists()).toBe(true)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks for archived clips as well as saved ones, so a month moving into a ZIP never empties it', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(lastClipsUrl()).toContain('archived=all')
+    wrapper.unmount()
+  })
+
+  it('leaves a camera or other filter someone already set alone when This week is empty', async () => {
+    mockFetch({ '/api/stats': { ...STATS, total_count: 12 } }, [])
+    useLibraryStore().selectCamera('front')
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(lastClipsUrl()).toContain('since=')
+    expect(wrapper.find('[data-testid="widened-notice"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Nothing matches the current filters')
+    wrapper.unmount()
   })
 
   it('keeps the plain empty message when the library itself is empty', async () => {
@@ -1730,6 +1806,34 @@ describe('LibraryPage', () => {
       expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBefore)
       const lastCall = vi.mocked(fetch).mock.calls.at(-1)?.[0] as string
       expect(lastCall).toContain('since=')
+    }
+    wrapper.unmount()
+  })
+
+  it('starts each date range at a local midnight, also across a month boundary (BCD-61)', async () => {
+    // The first of December, shortly after midnight: "7 days ago" is in the
+    // previous month, and the clips from that day's first hours must be listed
+    // because the This week count (a local midnight too) includes them.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(2026, 11, 1, 2, 34, 30))
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    const since = () => {
+      const url = lastClipsUrl()
+      expect(url).toContain('since=')
+      return decodeURIComponent(url.match(/since=([^&]+)/)![1]!)
+    }
+    expect(since()).toBe(new Date(2026, 10, 24, 0, 0, 0).toISOString())
+    for (const [label, expected] of [
+      ['Today', new Date(2026, 11, 1)],
+      ['Yesterday', new Date(2026, 10, 30)],
+      ['This month', new Date(2026, 10, 1)],
+    ] as const) {
+      await selectOption(wrapper, 'date-range', label)
+      await vi.advanceTimersByTimeAsync(400)
+      await flushPromises()
+      expect(since()).toBe(expected.toISOString())
     }
     wrapper.unmount()
   })

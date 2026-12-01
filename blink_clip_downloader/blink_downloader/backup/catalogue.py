@@ -114,6 +114,7 @@ LEFT_OUT: dict[str, str] = {
     "trigger_download": "A one-poll signal, not state.",
     "clip_library.db": "The pre-5.0.0 library, imported once at upgrade and not used since.",
     "moondream_packages": "Software installed from the AI tab; install it there again.",
+    "archive_cache": "Clips taken out of a monthly ZIP so they can be played; made again when one is opened.",
     "model_cache": "Downloaded models; fetched again the first time they are needed.",
     "postgresql": "The raw database files; the records are carried instead, in a readable form.",
 }

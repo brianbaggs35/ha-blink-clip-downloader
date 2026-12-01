@@ -33,7 +33,8 @@ class ClipFilters:
     """Which clips a Library query should match.
 
     Every field is a condition that narrows the result; all defaulted, so
-    ``ClipFilters()`` means "everything that is not archived". Grouped
+    ``ClipFilters()`` means "everything that is not archived"; ``archived=None``
+    means archived and not. Grouped
     because they arrive together — the Library's filter bar sends them as
     one set of query parameters — and because a query taking fifteen
     loose arguments is one positional slip away from filtering by the
@@ -47,7 +48,7 @@ class ClipFilters:
     source: str | None = None
     tag: str | None = None
     search: str | None = None
-    archived: bool = False
+    archived: bool | None = False
     archive_path: str | None = None
     notified_only: bool = False
     recognized_only: bool = False
@@ -295,8 +296,11 @@ class ClipLibraryMixin(_DatabaseBase):
             "WHERE ar2.clip_id = clips.id))"
         )
 
-        where: list[str] = ["archived = ?"]
-        params: list[Any] = [archived]
+        where: list[str] = []
+        params: list[Any] = []
+        if archived is not None:
+            where.append("archived = ?")
+            params.append(archived)
 
         if camera and camera != "all":
             where.append(_WHERE_CAMERA)
@@ -340,7 +344,8 @@ class ClipLibraryMixin(_DatabaseBase):
         sql = (
             f"SELECT *, {notified_exists} AS notified, "
             f"{face_recognized_exists} AS face_recognized FROM clips "
-            f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?"
+            f"{'WHERE ' + ' AND '.join(where) if where else ''} "
+            f"ORDER BY {order} LIMIT ? OFFSET ?"
         )
         params = [min_confidence, *params, limit, offset]
 
@@ -486,6 +491,12 @@ class ClipLibraryMixin(_DatabaseBase):
             cutoff,
         )
         return [_row_to_dict(r) for r in rows]
+
+    async def get_newest_clip_timestamp(self) -> str:
+        """The timestamp of the newest clip held, archived or not, else ``""``."""
+        if self._pool is None:
+            return ""
+        return await self._pool.fetchval("SELECT MAX(timestamp) FROM clips") or ""
 
     async def get_archived_clip_records(self) -> list[dict[str, Any]]:
         """Return ``{id, archive_path, camera, file_path}`` for every clip
