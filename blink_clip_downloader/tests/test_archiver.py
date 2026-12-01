@@ -757,8 +757,6 @@ async def test_prune_orphaned_archives_runs_regardless_of_enabled(
 
 
 def _zip_with(path, *names):
-    import zipfile
-
     with zipfile.ZipFile(path, "w") as zf:
         for name in names:
             zf.writestr(name, b"data:" + name.encode())
