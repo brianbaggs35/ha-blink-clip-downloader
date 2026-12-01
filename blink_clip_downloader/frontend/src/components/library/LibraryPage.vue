@@ -156,6 +156,54 @@ function untilDate(range: string): string | null {
   return d.toISOString()
 }
 
+const DATE_RANGE_LABELS: Record<string, string> = {
+  today: 'today',
+  yesterday: 'yesterday',
+  week: 'in the last 7 days',
+  month: 'in the last 30 days',
+}
+
+const filtersActive = computed(
+  () =>
+    !!search.value.trim() ||
+    !!dateRange.value ||
+    !!sourceFilter.value ||
+    !!tagFilter.value ||
+    starredOnly.value ||
+    notifiedOnly.value ||
+    recognizedOnly.value ||
+    library.currentCamera !== 'all',
+)
+
+/** Why the grid is empty, said out loud when the library itself is not: a
+ *  date or other filter that matches nothing looks exactly like lost clips
+ *  (BCD-61), so it names the filter, how many clips exist and how far back
+ *  the newest one is. `null` means the library really is empty. */
+const emptyReason = computed(() => {
+  const total = stats.value?.total_count ?? 0
+  if (!filtersActive.value || total <= 0) return null
+  const parts = [`Nothing matches the current filters, but your library holds ${total.toLocaleString()} clips.`]
+  const range = DATE_RANGE_LABELS[dateRange.value]
+  if (range) parts.push(`There are none ${range}.`)
+  const newest = stats.value?.newest_clip_at
+  if (newest) {
+    const when = new Date(newest)
+    if (!Number.isNaN(when.getTime())) parts.push(`The newest one is from ${when.toLocaleString()}.`)
+  }
+  return parts.join(' ')
+})
+
+function clearFilters() {
+  search.value = ''
+  dateRange.value = ''
+  sourceFilter.value = ''
+  tagFilter.value = ''
+  starredOnly.value = false
+  notifiedOnly.value = false
+  recognizedOnly.value = false
+  library.selectCamera('all')
+}
+
 function buildFilters(page: number): ClipFilters {
   const filters: ClipFilters = { limit: PAGE_SIZE, offset: page * PAGE_SIZE, sort: sortOrder.value }
   if (library.currentCamera !== 'all') filters.camera = library.currentCamera
@@ -190,6 +238,15 @@ async function loadClips(page: number, silent = false) {
   try {
     const result = await listClips(buildFilters(page))
     if (seq !== requestSeq) return
+    if (page === 0 && silent && currentPage.value > 0) {
+      // A background refresh swaps the first page in place and keeps what
+      // "Load more…" had already added (BCD-62). Clips that have since
+      // shifted down into the tail are dropped from it by id, and the page
+      // counter and the button stay as they were.
+      const fresh = new Set(result.map((c) => c.id))
+      clips.value = result.concat(clips.value.slice(PAGE_SIZE).filter((c) => !fresh.has(c.id)))
+      return
+    }
     clips.value = page === 0 ? result : clips.value.concat(result)
     hasMore.value = result.length === PAGE_SIZE
     currentPage.value = page
@@ -731,9 +788,16 @@ onUnmounted(() => {
         <div v-if="loadingInitial" style="grid-column: 1 / -1; padding: 2.5rem">
           <LoadingIndicator label="Loading clips…" />
         </div>
-        <EmptyState v-else-if="!clips.length" title="No clips found">
-          Try adjusting filters or tap Sync to fetch new clips.
-        </EmptyState>
+        <div v-else-if="!clips.length" style="grid-column: 1 / -1">
+          <EmptyState title="No clips found">
+            <template v-if="emptyReason">{{ emptyReason }}</template>
+            <template v-else>Try adjusting filters or tap Sync to fetch new clips.</template>
+          </EmptyState>
+          <div v-if="emptyReason" class="empty-actions">
+            <Button v-if="dateRange" size="small" label="Show all time" @click="dateRange = ''" />
+            <Button outlined size="small" label="Clear all filters" @click="clearFilters" />
+          </div>
+        </div>
         <template v-else>
           <ClipCard
             v-for="c in clips"
