@@ -31,7 +31,14 @@ other HA install types but that's not the primary support target
 (see `CONTRIBUTING.md`). The add-on's base image is Debian (`*-base-debian:trixie`,
 glibc) as of 4.1.0, not Alpine — PyTorch (a dependency of the optional
 computer-vision pipeline, see below) has no wheels for musl/Alpine on any
-architecture.
+architecture. Since 6.2.4 (BCD-66) the add-on runs on **Python 3.14.10**, copied
+from the official `python:3.14.10-slim-trixie` image's `/usr/local` into the
+Dockerfile's final stage — trixie itself only has 3.13, so an `apt-get install
+python3` silently ran everything on 3.13. The Debian libraries that interpreter
+links against are installed by name (the RUN right after the copy fails the build
+if any is missing). CI's `Tests`/`Lint` matrix still has a 3.13.18 leg because
+`requires-python` stays `>=3.13`; the 3.14 leg, the `.python-version` file, the
+smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
 
 ## Directory layout (`blink_clip_downloader/`)
 

@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  PYTHON_VERSION: "3.13.18"
+  PYTHON_VERSION: "3.14.10"
   # Built and loaded locally within this same workflow run only (never
   # pushed to a registry) — a fixed lowercase name avoids "repository name
   # must be lowercase" failures when github.repository_owner has uppercase
@@ -37,11 +37,11 @@ jobs:
     strategy:
       matrix:
         # Keep the check label stable if the exact Python patch version changes.
-        python-version: ["3.13.18", "3.14"]
+        python-version: ["3.13.18", "3.14.10"]
         include:
           - python-version: "3.13.18"
             label: "3.13"
-          - python-version: "3.14"
+          - python-version: "3.14.10"
             label: "3.14"
 
     env:
@@ -139,11 +139,11 @@ jobs:
     strategy:
       matrix:
         # Keep the check label stable if the exact Python patch version changes.
-        python-version: ["3.13.18", "3.14"]
+        python-version: ["3.13.18", "3.14.10"]
         include:
           - python-version: "3.13.18"
             label: "3.13"
-          - python-version: "3.14"
+          - python-version: "3.14.10"
             label: "3.14"
 
     env:
