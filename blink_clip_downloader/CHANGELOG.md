@@ -1,5 +1,15 @@
 # Changelog
 
+## 6.2.4
+
+### Bug fixes
+
+- BCD-67: this release is version 6.2.4. Nothing else changes in this entry; the fixes and updates that follow it are listed below as they land.
+
+### Dependency Updates
+
+### Release Workflow
+
 ## 6.2.3
 
 ### Bug fixes
