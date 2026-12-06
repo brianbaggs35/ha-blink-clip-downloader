@@ -8,6 +8,8 @@
 
 ### Dependency Updates
 
+- BCD-68: updated every frontend and backend dependency that has a newer release, except video.js (stays on 8.24.2, its version 10 is BCD-60) and TypeScript (stays on 6.0.3, no patch release is out). Frontend: Vue 3.5.47, PrimeVue 5.0.6, PrimeIcons 8.1.0, Inter 5.3.1, Vite 8.4.1, `@vitejs/plugin-vue` 6.1.1, vue-tsc 3.4.0, ESLint 10.16.0, `eslint-plugin-vue` 10.13.0, `eslint-config-prettier` 10.1.9, globals 17.15.0, Prettier 3.10.2, js-yaml 5.5.1 and Playwright 1.65.2, plus the lockfile's transitive packages. The root `e2e` scripts get ESLint 10.16.0, globals 17.15.0 and Playwright 1.65.2. Backend: the minimum versions of `anthropic` (2.17.0), `openai` (3.65.0), `ultralytics` (8.4.228) and `transformers` (5.26.0) in `pyproject.toml`, `requirements.txt` and, for the last two, the pins in the Dockerfile's computer-vision block, which also moves `filelock` to 4.3.3. CI and CLAUDE.md use Ruff 0.17.6. Every other Python dependency was already on its latest release, and so was npm (12.2.3).
+
 ### Release Workflow
 
 ## 6.2.3
