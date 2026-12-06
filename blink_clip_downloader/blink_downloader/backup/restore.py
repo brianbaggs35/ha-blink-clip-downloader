@@ -50,7 +50,7 @@ from ..database.backup import (
     RestoreSession,
 )
 from ..library_scanner import IMPORTED_CLIP_ID_PREFIX, clip_media_present
-from .archive import BackupArchive, BackupError, MemberInfo
+from .archive import PROBLEM_TEXT, BackupArchive, BackupError, MemberInfo, Problem
 from .catalogue import DATA_DIR, DATA_DIRS, DATA_FILES, DataDir, DataFile
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,7 +71,6 @@ _PLAIN_DETAIL = {
     _REPLACED: "Replaced with the backup's copy.",
     _KEPT: "Already here; left as it is.",
 }
-_HISTORY_UNREADABLE = "The download history in the backup cannot be read."
 
 
 @dataclass(frozen=True)
@@ -387,7 +386,7 @@ async def _merge(
         # A record that is not what this version writes. The transaction has
         # been rolled back by the time this is caught.
         _LOGGER.warning("A record in the backup could not be used: %r", exc)
-        raise BackupError("The backup holds a record this version cannot use.") from exc
+        raise BackupError(Problem.RECORD_UNUSABLE) from exc
 
 
 async def preview_restore(db: ClipDatabase, archive: BackupArchive) -> DatabaseOutcome:
@@ -482,10 +481,10 @@ def _read_downloaded_ids(archive: BackupArchive, name: str) -> list[str]:
     try:
         document = json.loads(archive.read_file(name))
     except ValueError as exc:
-        raise BackupError(_HISTORY_UNREADABLE) from exc
+        raise BackupError(Problem.HISTORY_UNREADABLE) from exc
     ids = document.get("downloaded_ids") if isinstance(document, dict) else None
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-        raise BackupError(_HISTORY_UNREADABLE)
+        raise BackupError(Problem.HISTORY_UNREADABLE)
     return ids
 
 
@@ -566,7 +565,7 @@ async def restore_files(
 
 def _reason(exc: Exception) -> str:
     if isinstance(exc, BackupError):
-        return str(exc)
+        return PROBLEM_TEXT[exc.problem]
     if isinstance(exc, OSError):
         return exc.strerror or str(exc)
     return "Unexpected error; see the add-on logs."
