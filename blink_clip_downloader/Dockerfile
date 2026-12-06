@@ -183,7 +183,10 @@ RUN : "apt cache bust: ${APT_CACHE_BUST}" \
 # are already there, and before every pip3 call so each of them uses it. The
 # check fails the build, rather than the running add-on, if the interpreter
 # is not the one this image is meant to ship, or cannot load a module that
-# depends on one of the Debian libraries above.
+# depends on one of the Debian libraries above. pip is upgraded in the same step
+# because the official image's pip 26.2.2 vendors urllib3 2.7.0 and msgpack 1.1.2,
+# which Trivy reports as HIGH with fixes (pip 26.3 vendors 2.8.0 and 1.2.4); Debian's
+# python3-pip, used before BCD-66, unbundled them, so this is new with the image.
 COPY --from=python-runtime /usr/local /usr/local
 # Explicit rather than relying on the base image's default PATH: s6's
 # `with-contenv` hands the services this value, and `exec python3` in
@@ -192,6 +195,7 @@ ENV PATH=/usr/local/bin:${PATH}
 RUN ldconfig \
     && test "$(command -v python3)" = /usr/local/bin/python3 \
     && test "$(command -v pip3)" = /usr/local/bin/pip3 \
+    && pip3 install --no-cache-dir --upgrade "pip>=26.3" \
     && python3 -c "import sys; assert sys.version_info[:3] == (3, 14, 10), sys.version; import bz2, ctypes, dbm.gnu, decimal, lzma, readline, sqlite3, ssl, uuid, zlib, pyexpat; print('Python', sys.version.split()[0], ssl.OPENSSL_VERSION)"
 
 # Install Python dependencies first (Docker layer cache)

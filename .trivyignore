@@ -1,0 +1,13 @@
+# Trivy reads this file from the repository root when CI scans the built image
+# (ci.yaml's two Trivy steps). Every entry needs a date, a reason and a way to
+# tell when it can go.
+
+# CVE-2025-47273 (setuptools PackageIndex path traversal), added 2026-12-06
+# (BCD-66). Trivy reads it from pip's own vendor list: pip/_vendor/vendor.txt
+# pins `setuptools==70.3.0`, which is pip's vendored copy of pkg_resources only.
+# The flaw is in setuptools.package_index.PackageIndex, which that copy does
+# not contain and pip never imports; the setuptools this image installs is
+# 84.2.1, long past the fix (78.1.1). Remove this entry when pip stops vendoring
+# a setuptools older than 78.1.1 (check pip/_vendor/vendor.txt after each pip
+# upgrade; pip 26.3 still pins 70.3.0).
+CVE-2025-47273
