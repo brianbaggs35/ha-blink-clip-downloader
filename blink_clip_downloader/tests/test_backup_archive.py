@@ -14,10 +14,12 @@ from blink_downloader.backup.archive import (
     FORMAT_NAME,
     FORMAT_VERSION,
     MANIFEST_MEMBER,
+    PROBLEM_TEXT,
     BackupArchive,
     BackupError,
     BackupManifest,
     MemberInfo,
+    Problem,
     RecordWriter,
     decode_row,
     describe_file,
@@ -248,33 +250,36 @@ def _manifest(**changes: Any) -> bytes:
         (b"[]", "not an object"),
         (_manifest(format="something-else"), "not made by this add-on"),
         (_manifest(format_version=0), "format version is not valid"),
-        (_manifest(format_version="1"), "no valid 'format_version'"),
-        (_manifest(format_version=True), "no valid 'format_version'"),
-        (_manifest(addon_version=None), "no valid 'addon_version'"),
-        (_manifest(created_at=5), "no valid 'created_at'"),
-        (_manifest(clip_folder=[]), "no valid 'clip_folder'"),
+        (_manifest(format_version="1"), "missing a value.*\\(format_version\\)"),
+        (_manifest(format_version=True), "missing a value.*\\(format_version\\)"),
+        (_manifest(addon_version=None), "missing a value.*\\(addon_version\\)"),
+        (_manifest(created_at=5), "missing a value.*\\(created_at\\)"),
+        (_manifest(clip_folder=[]), "missing a value.*\\(clip_folder\\)"),
         (_manifest(tables=[]), "no list of tables"),
         (_manifest(files="x"), "no list of files"),
-        (_manifest(tables={"clips": "x"}), "entry for clips is malformed"),
+        (
+            _manifest(tables={"clips": "x"}),
+            "manifest entries is malformed.*\\(clips\\)",
+        ),
         (
             _manifest(tables={"clips": {"size": 1, "sha256": "0" * 64}}),
-            "no valid 'rows'",
+            "missing a value.*\\(rows\\)",
         ),
         (
             _manifest(tables={"clips": {"size": -1, "sha256": "0" * 64, "rows": 0}}),
-            "entry for clips is malformed",
+            "manifest entries is malformed.*\\(clips\\)",
         ),
         (
             _manifest(tables={"clips": {"size": 1, "sha256": "0" * 64, "rows": -1}}),
-            "entry for clips is malformed",
+            "manifest entries is malformed.*\\(clips\\)",
         ),
         (
             _manifest(tables={"clips": {"size": 1, "sha256": "short", "rows": 0}}),
-            "entry for clips is malformed",
+            "manifest entries is malformed.*\\(clips\\)",
         ),
         (
             _manifest(files={"camera_configs.json": {"size": "1", "sha256": "0" * 64}}),
-            "no valid 'size'",
+            "missing a value.*\\(size\\)",
         ),
     ],
 )
@@ -291,7 +296,7 @@ def test_a_backup_from_a_newer_format_tells_you_to_update() -> None:
 
 def test_a_table_this_version_does_not_know_is_refused_not_ignored() -> None:
     raw = _manifest(tables={"mystery": {"size": 1, "sha256": "0" * 64, "rows": 0}})
-    with pytest.raises(BackupError, match="does not know \\(mystery\\)"):
+    with pytest.raises(BackupError, match="does not know.*\\(mystery\\)"):
         parse_manifest(raw)
 
 
@@ -313,7 +318,9 @@ def test_a_file_the_catalogue_does_not_carry_is_refused(name: str) -> None:
 def test_a_credential_cannot_be_smuggled_in_as_a_member(path: Path) -> None:
     """The names a restore would write are the catalogue's, whatever the ZIP says."""
     make_archive(path, extra={"files/auth_credentials.json": b"{}"})
-    with pytest.raises(BackupError, match="which its manifest does not list"):
+    with pytest.raises(
+        BackupError, match="its manifest does not list.*files/auth_credentials.json"
+    ):
         BackupArchive.open(path)
 
 
@@ -336,7 +343,7 @@ def test_a_member_the_manifest_does_not_list_is_refused(path: Path) -> None:
         tables={"clips": records(CLIP)},
         extra={"files/camera_configs.json": b"[]"},
     )
-    with pytest.raises(BackupError, match="files/camera_configs.json.*does not list"):
+    with pytest.raises(BackupError, match="does not list.*files/camera_configs.json"):
         BackupArchive.open(path)
 
 
@@ -457,3 +464,31 @@ def test_a_file_too_large_to_hold_in_memory_is_refused(
     monkeypatch.setattr(archive_module, "MAX_FILE_BYTES", 10)
     with pytest.raises(BackupError, match="too large to restore"):
         archive.read_file("camera_configs.json")
+
+
+# ---------------------------------------------------------------------------
+# What a person is told is one of a fixed set of sentences (BCD-65)
+# ---------------------------------------------------------------------------
+
+
+def test_every_problem_has_its_own_sentence_to_show() -> None:
+    """The page's answer is looked up by problem, so none may be missing."""
+    assert set(PROBLEM_TEXT) == set(Problem)
+    assert all(PROBLEM_TEXT[problem] == problem.value for problem in Problem)
+    assert len(set(PROBLEM_TEXT.values())) == len(Problem)
+
+
+def test_what_the_file_said_rides_along_for_the_log_not_the_sentence() -> None:
+    error = BackupError(Problem.UNKNOWN_TABLE, "mystery")
+    assert (error.problem, error.detail) == (Problem.UNKNOWN_TABLE, "mystery")
+    assert str(error) == f"{Problem.UNKNOWN_TABLE.value} (mystery)"
+    assert "mystery" not in PROBLEM_TEXT[error.problem]
+    assert str(BackupError(Problem.NOT_OURS)) == Problem.NOT_OURS.value
+
+
+def test_a_refusal_names_the_particulars_in_its_detail() -> None:
+    raw = _manifest(tables={"mystery": {"size": 1, "sha256": "0" * 64, "rows": 0}})
+    with pytest.raises(BackupError) as caught:
+        parse_manifest(raw)
+    assert caught.value.problem is Problem.UNKNOWN_TABLE
+    assert caught.value.detail == "mystery"

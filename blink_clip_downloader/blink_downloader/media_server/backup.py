@@ -43,6 +43,7 @@ from aiohttp import web
 from .. import __version__
 from ..backup import (
     CHUNK_BYTES,
+    PROBLEM_TEXT,
     BackupArchive,
     BackupError,
     RestoreHooks,
@@ -56,6 +57,7 @@ from ..backup import (
     summarize,
 )
 from ..gdrive_client import GDriveClient
+from ..log_text import loggable
 from .core import _MediaServerBase
 from .support import _GDRIVE_NOT_AVAILABLE, _json_object
 
@@ -64,6 +66,9 @@ _LOGGER = logging.getLogger(__name__)
 #: The folder inside the connected Drive folder that backups go in, next to
 #: the date folders clips are filed under.
 _DRIVE_FOLDER = "Backups"
+
+#: For a problem with no sentence of its own, which would be a bug.
+_UNKNOWN_PROBLEM = "The backup cannot be used. The add-on logs have the reason."
 
 _BACKUP_BUSY = "Another backup or restore is already running. Try again in a moment."
 
@@ -112,7 +117,9 @@ def _failure(
 ) -> web.HTTPException:
     """The response for something that went wrong while *doing* something.
 
-    A :class:`BackupError` already says what is wrong with the file. Anything
+    A :class:`BackupError` says what is wrong with the file, in one of the fixed
+    sentences of ``Problem`` looked up by problem (never the error's own text,
+    which also carries what the file said: that goes to the log). Anything
     else is logged in full and answered with the part a person can act on:
     the operating system's reason when it was one this add-on has words for
     (never the system's own text or a file name), else a pointer to the log.
@@ -120,7 +127,10 @@ def _failure(
     half, which rolls back.
     """
     if isinstance(exc, BackupError):
-        text = str(exc) + (" Nothing was changed." if unchanged else "")
+        _LOGGER.warning("%s was refused: %s", doing, loggable(str(exc)))
+        text = PROBLEM_TEXT.get(exc.problem, _UNKNOWN_PROBLEM)
+        if unchanged:
+            text += " Nothing was changed."
         return web.HTTPUnprocessableEntity(text=text)
     _LOGGER.error("%s failed", doing, exc_info=exc)
     reason = None

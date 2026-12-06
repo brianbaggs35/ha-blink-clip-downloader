@@ -1199,6 +1199,18 @@ Rules that are each a real hazard, with where they are pinned:
   bounds member count, declared size and record size, and checks every part's
   size, SHA-256 and line count. A backup from a newer format or with unknown
   tables is refused with "update the add-on", never half-read.
+- **What a person is told about a bad file is a fixed sentence, never the
+  exception's text (BCD-65).** `BackupError(problem, detail)` takes a member of
+  `backup.archive.Problem` (the sentence, written once) and the particulars the
+  file supplied (a member name, a version) as `detail`, which only `str(exc)` and
+  so the log carries. `media_server/backup.py`'s `_failure` answers with
+  `PROBLEM_TEXT.get(exc.problem, ...)`, a lookup in a constant dict, and
+  `restore._reason` does the same for the restore report. This is also what
+  clears CodeQL's *information exposure through an exception* alert on the 422:
+  a lookup keyed by the problem has no data-flow path from the exception, where
+  `str(exc)` or `exc.problem.value` do. Adding a refusal means adding a `Problem`;
+  `test_every_problem_has_its_own_sentence_to_show` and the route test that checks
+  a hostile name never reaches the page keep it that way.
 - **Not reachable with the access token.** `access_control.TOKEN_ROUTES` must
   never list a `/api/backup/` route (a backup holds face data and settings);
   `tests/test_media_server_access.py` asserts it.
