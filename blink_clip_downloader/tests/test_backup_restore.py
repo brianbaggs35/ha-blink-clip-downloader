@@ -14,7 +14,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from blink_downloader.backup import (
+    PROBLEM_TEXT,
     BackupArchive,
+    Problem,
     RestoreHooks,
     create_backup,
     restore_backup,
@@ -1137,3 +1139,14 @@ async def test_the_summary_describes_the_backup_and_what_restoring_would_do(
     assert summary["verified_parts"] == len(archive.manifest.members())
     assert {t["name"] for t in summary["tables"]} == {t.name for t in BACKUP_TABLES}
     assert summary["clips"]["already_here"] == 3
+
+
+async def test_a_file_the_backup_holds_badly_is_reported_in_fixed_words(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """The restore report carries the sentence for the problem, not the file's words."""
+    archive = _files_archive(tmp_path, {"downloaded_clip_ids.json": b"{not json"})
+    result = await _restore(
+        db, archive, hooks=RestoreHooks(merge_downloaded_ids=lambda _ids: 0)
+    )
+    assert result.files[0].detail == PROBLEM_TEXT[Problem.HISTORY_UNREADABLE]

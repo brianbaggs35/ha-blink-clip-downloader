@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import re
 import zipfile
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -699,16 +701,14 @@ async def test_a_restore_that_fails_says_nothing_was_changed(
 async def test_a_backup_the_merge_cannot_use_says_nothing_was_changed(
     api: _Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from blink_downloader.backup import BackupError
+    from blink_downloader.backup import BackupError, Problem
 
     upload_id = await _send(api, await _backup_bytes(api, tmp_path))
     await api.client.post(f"/api/backup/uploads/{upload_id}/inspect")
     monkeypatch.setattr(
         routes,
         "restore_backup",
-        AsyncMock(
-            side_effect=BackupError("The backup holds a record that cannot be read.")
-        ),
+        AsyncMock(side_effect=BackupError(Problem.RECORD_UNREADABLE)),
     )
     resp = await api.client.post(f"/api/backup/uploads/{upload_id}/restore")
     assert resp.status == 422
@@ -751,3 +751,32 @@ async def test_stopping_the_server_throws_away_an_upload_it_still_holds(
     path = api.server._restore_staging.get(upload_id).path
     await api.server.stop()
     assert not path.exists()
+
+
+async def test_a_refusal_never_repeats_what_the_file_said(
+    api: _Api, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The page gets the fixed sentence; the file's own words go to the log."""
+    from blink_downloader.backup import PROBLEM_TEXT, Problem
+    from blink_downloader.backup.archive import FORMAT_NAME, FORMAT_VERSION
+
+    manifest = {
+        "format": FORMAT_NAME,
+        "format_version": FORMAT_VERSION,
+        "addon_version": "6.1.4",
+        "created_at": "now",
+        "clip_folder": "/share",
+        "tables": {"mystery<script>": {"size": 1, "sha256": "0" * 64, "rows": 0}},
+        "files": {},
+    }
+    forged = tmp_path / "forged.zip"
+    with zipfile.ZipFile(forged, "w") as target:
+        target.writestr("manifest.json", json.dumps(manifest))
+
+    upload_id = await _send(api, forged.read_bytes())
+    with caplog.at_level(logging.WARNING):
+        resp = await api.client.post(f"/api/backup/uploads/{upload_id}/inspect")
+
+    assert resp.status == 422
+    assert await resp.text() == PROBLEM_TEXT[Problem.UNKNOWN_TABLE]
+    assert "mystery" in caplog.text
