@@ -15,8 +15,11 @@ nothing the manifest does not list. The sizes the ZIP declares are bounded
 before any member is read, and a record is bounded as it is read, so a
 hostile file costs time at worst, not memory.
 
-Anything wrong with the file raises :class:`BackupError`, whose message is
-written to be shown to the person who chose the file.
+Anything wrong with the file raises :class:`BackupError`. What it says is one
+of the fixed sentences in :class:`Problem`, written to be shown to the person
+who chose the file; the particulars that came out of the file (a member's name,
+a version number) ride along as ``detail`` for the log and are never part of
+what the page shows.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import zipfile
 import zlib
 from collections.abc import Generator, Iterator, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any
 
@@ -59,12 +63,96 @@ _BYTES_KEY = "$bytes"
 _ENCRYPTED_FLAG = 0x1
 
 
+class Problem(StrEnum):
+    """Everything that can be wrong with a backup, as the sentence to show.
+
+    A closed list on purpose: the text a person reads is always one of these,
+    looked up through :data:`PROBLEM_TEXT`, never built from the file or from
+    an exception, so nothing the file contains can reach the screen. Each says
+    what to do next where there is something to do.
+    """
+
+    RECORD_TOO_LARGE = "A record in the backup is far larger than any real one."
+    RECORD_UNREADABLE = "The backup holds a record that cannot be read."
+    RECORD_NOT_AN_OBJECT = "The backup holds a record that is not in the expected form."
+    RECORD_UNUSABLE = "The backup holds a record this version cannot use."
+    HISTORY_UNREADABLE = "The download history in the backup cannot be read."
+    DAMAGED = (
+        "The backup is damaged (a part of it does not match its checksum). "
+        "Download it again, or use a different copy."
+    )
+    UNKNOWN_TABLE = (
+        "The backup holds data this version does not know. "
+        "It was probably made by a newer version; update the add-on first."
+    )
+    UNKNOWN_FILE = (
+        "The backup holds a file this version does not know. "
+        "It was probably made by a newer version; update the add-on first."
+    )
+    NEWER_FORMAT = (
+        "This backup was made by a newer version of the add-on. "
+        "Update the add-on, then try again."
+    )
+    INCOMPLETE = "The backup is incomplete: a part its manifest lists is missing."
+    PART_TOO_LARGE = "A part of the backup is too large to restore."
+    NOT_READABLE = (
+        "That file is not a readable backup. It may be damaged, or not a backup at all."
+    )
+    MANIFEST_VALUE = (
+        "That is not a usable backup: its manifest is missing a value "
+        "or has one that is not valid."
+    )
+    MANIFEST_ENTRY = (
+        "That is not a usable backup: one of its manifest entries is malformed."
+    )
+    MANIFEST_NO_TABLES = (
+        "That is not a usable backup: its manifest has no list of tables."
+    )
+    MANIFEST_NO_FILES = (
+        "That is not a usable backup: its manifest has no list of files."
+    )
+    MANIFEST_NOT_JSON = "That is not a usable backup: its manifest is not valid JSON."
+    MANIFEST_NOT_OBJECT = "That is not a usable backup: its manifest is not an object."
+    MANIFEST_TOO_LARGE = (
+        "That is not a usable backup: its manifest is far larger than any real one."
+    )
+    NOT_OURS = "That is not a usable backup: it was not made by this add-on."
+    BAD_FORMAT_VERSION = "That is not a usable backup: its format version is not valid."
+    TOO_MANY_MEMBERS = (
+        "That is not a usable backup: it holds far more files than a backup does."
+    )
+    DUPLICATE_MEMBER = "That is not a usable backup: it holds the same file twice."
+    UNREASONABLE_SIZE = (
+        "That is not a usable backup: it would expand to an unreasonable size."
+    )
+    # A sentence about a ZIP that is encrypted, not a credential.
+    PASSWORD_PROTECTED = "That is not a usable backup: it is password-protected."  # nosec B105
+    UNLISTED_MEMBER = (
+        "That is not a usable backup: it holds a file its manifest does not list."
+    )
+    ZIP_FEATURE = (
+        "That is not a usable backup: it uses a ZIP feature backups never use."
+    )
+    NO_MANIFEST = "That is not a usable backup: it has no manifest.json."
+
+
+#: Every :class:`Problem`'s sentence, by problem. The page's answer is looked
+#: up here rather than read off the exception.
+PROBLEM_TEXT: dict[Problem, str] = {problem: problem.value for problem in Problem}
+
+
 class BackupError(Exception):
     """A backup, or a request to use one, that cannot be honoured.
 
-    The message is for the person at the screen, so it says what to do next
-    where there is something to do.
+    *problem* is what to tell the person at the screen; *detail* is what the
+    file said that led to it (a member's name, a version), for the log only.
+    ``str()`` of the error carries both, which is what a log line wants.
     """
+
+    def __init__(self, problem: Problem, detail: str = "") -> None:
+        super().__init__(problem.value + (f" ({detail})" if detail else ""))
+        self.problem = problem
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -155,13 +243,13 @@ def _revive(value: dict[str, Any]) -> Any:
 def decode_row(line: bytes) -> dict[str, Any]:
     """One record from a line written by :func:`encode_row`."""
     if len(line) > MAX_RECORD_BYTES:
-        raise BackupError("A record in the backup is far larger than any real one.")
+        raise BackupError(Problem.RECORD_TOO_LARGE)
     try:
         row = json.loads(line, object_hook=_revive)
     except ValueError as exc:  # binascii.Error, a bad $bytes value, is one
-        raise BackupError("The backup holds a record that cannot be read.") from exc
+        raise BackupError(Problem.RECORD_UNREADABLE) from exc
     if not isinstance(row, dict):
-        raise BackupError("The backup holds a record that is not in the expected form.")
+        raise BackupError(Problem.RECORD_NOT_AN_OBJECT)
     return row
 
 
@@ -223,32 +311,25 @@ def write_archive(
 
 
 def _damaged(what: str) -> BackupError:
-    return BackupError(
-        f"The backup is damaged ({what} does not match its checksum). "
-        "Download it again, or use a different copy."
-    )
-
-
-def _not_valid(why: str) -> BackupError:
-    return BackupError(f"That is not a usable backup: {why}.")
+    return BackupError(Problem.DAMAGED, what)
 
 
 def _field(raw: Mapping[str, Any], key: str, kind: type) -> Any:
     value = raw.get(key)
     # bool is an int to Python, and no count in a manifest is a boolean.
     if not isinstance(value, kind) or isinstance(value, bool):
-        raise _not_valid(f"its manifest has no valid '{key}'")
+        raise BackupError(Problem.MANIFEST_VALUE, key)
     return value
 
 
 def _member_info(name: str, raw: object, *, is_table: bool) -> MemberInfo:
     if not isinstance(raw, dict):
-        raise _not_valid(f"its manifest entry for {name} is malformed")
+        raise BackupError(Problem.MANIFEST_ENTRY, name)
     size = _field(raw, "size", int)
     digest = _field(raw, "sha256", str)
     rows = _field(raw, "rows", int) if is_table else None
     if size < 0 or (rows is not None and rows < 0) or len(digest) != 64:
-        raise _not_valid(f"its manifest entry for {name} is malformed")
+        raise BackupError(Problem.MANIFEST_ENTRY, name)
     return MemberInfo(
         table_member(name) if is_table else file_member(name),
         size,
@@ -259,30 +340,24 @@ def _member_info(name: str, raw: object, *, is_table: bool) -> MemberInfo:
 
 def _parse_tables(raw: object) -> dict[str, MemberInfo]:
     if not isinstance(raw, dict):
-        raise _not_valid("its manifest has no list of tables")
+        raise BackupError(Problem.MANIFEST_NO_TABLES)
     tables: dict[str, MemberInfo] = {}
     for name, entry in raw.items():
         try:
             backup_table(name)
         except KeyError:
-            raise BackupError(
-                f"The backup holds data this version does not know ({name}). "
-                "It was probably made by a newer version; update the add-on first."
-            ) from None
+            raise BackupError(Problem.UNKNOWN_TABLE, name) from None
         tables[name] = _member_info(name, entry, is_table=True)
     return tables
 
 
 def _parse_files(raw: object) -> dict[str, MemberInfo]:
     if not isinstance(raw, dict):
-        raise _not_valid("its manifest has no list of files")
+        raise BackupError(Problem.MANIFEST_NO_FILES)
     files: dict[str, MemberInfo] = {}
     for name, entry in raw.items():
         if classify_member(name) is None:
-            raise BackupError(
-                f"The backup holds a file this version does not know ({name}). "
-                "It was probably made by a newer version; update the add-on first."
-            )
+            raise BackupError(Problem.UNKNOWN_FILE, name)
         files[name] = _member_info(name, entry, is_table=False)
     return files
 
@@ -292,19 +367,16 @@ def parse_manifest(raw: bytes) -> BackupManifest:
     try:
         document = json.loads(raw)
     except ValueError:
-        raise _not_valid("its manifest is not valid JSON") from None
+        raise BackupError(Problem.MANIFEST_NOT_JSON) from None
     if not isinstance(document, dict):
-        raise _not_valid("its manifest is not an object")
+        raise BackupError(Problem.MANIFEST_NOT_OBJECT)
     if document.get("format") != FORMAT_NAME:
-        raise _not_valid("it was not made by this add-on")
+        raise BackupError(Problem.NOT_OURS)
     version = _field(document, "format_version", int)
     if version > FORMAT_VERSION:
-        raise BackupError(
-            "This backup was made by a newer version of the add-on "
-            f"(backup format {version}). Update the add-on, then try again."
-        )
+        raise BackupError(Problem.NEWER_FORMAT, f"backup format {version}")
     if version < 1:
-        raise _not_valid("its format version is not valid")
+        raise BackupError(Problem.BAD_FORMAT_VERSION)
     return BackupManifest(
         addon_version=_field(document, "addon_version", str),
         created_at=_field(document, "created_at", str),
@@ -319,20 +391,20 @@ def _check_structure(archive: zipfile.ZipFile, manifest: BackupManifest) -> None
     infos = [info for info in archive.infolist() if not info.is_dir()]
     names = [info.filename for info in infos]
     if len(names) > MAX_MEMBERS:
-        raise _not_valid("it holds far more files than a backup does")
+        raise BackupError(Problem.TOO_MANY_MEMBERS)
     if len(set(names)) != len(names):
-        raise _not_valid("it holds the same file twice")
+        raise BackupError(Problem.DUPLICATE_MEMBER)
     if sum(info.file_size for info in infos) > MAX_UNCOMPRESSED_BYTES:
-        raise _not_valid("it would expand to an unreasonable size")
+        raise BackupError(Problem.UNREASONABLE_SIZE)
     if any(info.flag_bits & _ENCRYPTED_FLAG for info in infos):
-        raise _not_valid("it is password-protected")
+        raise BackupError(Problem.PASSWORD_PROTECTED)
     listed = {MANIFEST_MEMBER, *(member.name for member in manifest.members())}
     if set(names) != listed:
         extra = sorted(set(names) - listed)
         if extra:
-            raise _not_valid(f"it holds {extra[0]}, which its manifest does not list")
+            raise BackupError(Problem.UNLISTED_MEMBER, extra[0])
         missing = sorted(listed - set(names))
-        raise BackupError(f"The backup is incomplete: {missing[0]} is missing.")
+        raise BackupError(Problem.INCOMPLETE, missing[0])
 
 
 def _check_member(archive: zipfile.ZipFile, member: MemberInfo) -> None:
@@ -368,12 +440,9 @@ class BackupArchive:
                 for member in manifest.members():
                     _check_member(archive, member)
         except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
-            raise BackupError(
-                "That file is not a readable backup. It may be damaged, "
-                "or not a backup at all."
-            ) from exc
+            raise BackupError(Problem.NOT_READABLE) from exc
         except RuntimeError as exc:  # NotImplementedError, an unknown method, is one
-            raise _not_valid("it uses a ZIP feature backups never use") from exc
+            raise BackupError(Problem.ZIP_FEATURE) from exc
         return cls(path, manifest)
 
     @staticmethod
@@ -381,9 +450,9 @@ class BackupArchive:
         try:
             info = archive.getinfo(MANIFEST_MEMBER)
         except KeyError:
-            raise _not_valid("it has no manifest.json") from None
+            raise BackupError(Problem.NO_MANIFEST) from None
         if info.file_size > MAX_MANIFEST_BYTES:
-            raise _not_valid("its manifest is far larger than any real one")
+            raise BackupError(Problem.MANIFEST_TOO_LARGE)
         return parse_manifest(archive.read(MANIFEST_MEMBER))
 
     def iter_rows(
@@ -407,15 +476,13 @@ class BackupArchive:
         with zipfile.ZipFile(self.path) as archive, archive.open(member.name) as handle:
             while line := handle.readline(MAX_RECORD_BYTES + 1):
                 if len(line) > MAX_RECORD_BYTES:
-                    raise BackupError(
-                        "A record in the backup is far larger than any real one."
-                    )
+                    raise BackupError(Problem.RECORD_TOO_LARGE)
                 yield line
 
     def read_file(self, name: str) -> bytes:
         """The whole of the file called *name* (relative to ``files/``)."""
         member = self.manifest.files[name]
         if member.size > MAX_FILE_BYTES:
-            raise BackupError(f"{name} in the backup is too large to restore.")
+            raise BackupError(Problem.PART_TOO_LARGE, name)
         with zipfile.ZipFile(self.path) as archive:
             return archive.read(member.name)

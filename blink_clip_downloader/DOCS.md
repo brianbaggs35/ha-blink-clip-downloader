@@ -2755,7 +2755,11 @@ privacy banner.
    work on the direct port and fail in the sidebar), then checked end to end: every
    part against its checksum and record count, and that the ZIP holds nothing its
    manifest does not list. A file that is not a backup, was edited, or is from a
-   newer version of the add-on is refused with the reason.
+   newer version of the add-on is refused with the reason. The reason is always one
+   of a fixed set of sentences the add-on wrote ("That is not a usable backup: it is
+   password-protected.", "The backup is damaged ... Download it again, or use a
+   different copy."); anything the file itself said, such as the name of a part it
+   holds that this version does not know, is written to the add-on log, not shown.
 2. **Look at the summary.** For each kind of record: how many are in the backup,
    how many would be added, and how many are already here. It names the settings
    that would be written, the clips that would come back without a video, and
