@@ -51,6 +51,15 @@ RUN --mount=type=secret,id=primevue_license_key,env=VITE_PRIMEVUE_LICENSE_KEY \
 # release publish, .github/workflows/ci.yaml's build job) drive the
 # target architecture via their own --platform/platforms input, same as
 # Supervisor's own local build does — nothing else needed to change.
+# Python 3.14.10 comes from the official python image rather than Debian: trixie
+# ships 3.13.5 and has no 3.14 package, so `apt-get install python3` would
+# quietly run the add-on (and every `pip3 install` below) on 3.13 (BCD-66).
+# Only /usr/local is taken from this stage (the interpreter, its shared
+# libpython, the standard library and pip); the final stage below installs
+# the Debian libraries it links against. Same Debian release (trixie, glibc)
+# as the base image, so the binaries run unchanged on both architectures.
+FROM python:3.14.10-slim-trixie AS python-runtime
+
 FROM ghcr.io/home-assistant/base-debian:trixie
 
 # Base image switched from Alpine to Debian (trixie, glibc) in 4.1.0 — the
@@ -61,8 +70,10 @@ FROM ghcr.io/home-assistant/base-debian:trixie
 # affecting a much larger and more central set of dependencies. Debian's
 # "*-base-debian" images ship no interpreter at all (unlike the old
 # "*-base-python" Alpine images), so Python itself is installed explicitly
-# below. Trixie (Debian 13) ships Python 3.13 by default, satisfying this
-# project's requires-python = ">=3.13".
+# below: since BCD-66 it is Python 3.14.10 copied from the official python
+# image (see the python-runtime stage above), not Debian trixie's own 3.13,
+# which still satisfies this project's requires-python = ">=3.13" but is not
+# what ships.
 #
 # PIP_BREAK_SYSTEM_PACKAGES: Debian's system pip refuses "externally managed
 # environment" installs (PEP 668) by default. This container is single
@@ -91,8 +102,13 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1
 ENV TORCH_HOME=/data/model_cache/torch
 ENV HF_HOME=/data/model_cache/hf
 
-# python3-dev + build-essential: compile any C-extension wheel without a
-# prebuilt manylinux wheel for this Python version.
+# build-essential: compile any C-extension wheel without a prebuilt
+# manylinux wheel for this Python version (the interpreter's own headers
+# arrive with the python-runtime copy below, in /usr/local/include).
+# libbz2-1.0, libdb5.3t64, libexpat1, libgdbm6t64, liblzma5, libncursesw6,
+# libreadline8t64, libsqlite3-0, libuuid1, libzstd1: the shared libraries the
+# official python image's interpreter and its extension modules link against
+# (that image keeps them from its own build step; this one has to install them).
 # libjpeg-dev + zlib1g-dev: required by Pillow.
 # libgl1 + libglib2.0-0: required by opencv (cv2) at import time, even with
 # the "headless" wheel — several of its dynamic library dependencies are
@@ -143,8 +159,10 @@ RUN : "apt cache bust: ${APT_CACHE_BUST}" \
     && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y \
         build-essential ca-certificates cmake ffmpeg \
-        libffi-dev libgl1 libglib2.0-0 libjpeg-dev libssl-dev \
-        postgresql-17 python3 python3-dev python3-pip zlib1g-dev \
+        libbz2-1.0 libdb5.3t64 libexpat1 libffi-dev libgdbm6t64 libgl1 \
+        libglib2.0-0 libjpeg-dev liblzma5 libncursesw6 libreadline8t64 \
+        libsqlite3-0 libssl-dev libuuid1 libzstd1 \
+        postgresql-17 zlib1g-dev \
     && rm -rf /var/lib/apt/lists/* \
     # The base image ships /usr/bin/tempio (HA's config-templating helper).
     # Nothing in this add-on uses it, and its statically-linked Go runtime
@@ -160,6 +178,21 @@ RUN : "apt cache bust: ${APT_CACHE_BUST}" \
     # if it wasn't created in the first place (e.g. a base image that
     # already suppresses service auto-start on package install).
     && (pg_dropcluster --stop 17 main || echo "INFO: no default postgresql cluster to drop")
+
+# Python 3.14.10 (BCD-66). Placed after the apt layer so the libraries it needs
+# are already there, and before every pip3 call so each of them uses it. The
+# check fails the build, rather than the running add-on, if the interpreter
+# is not the one this image is meant to ship, or cannot load a module that
+# depends on one of the Debian libraries above.
+COPY --from=python-runtime /usr/local /usr/local
+# Explicit rather than relying on the base image's default PATH: s6's
+# `with-contenv` hands the services this value, and `exec python3` in
+# rootfs/etc/services.d/blink-downloader/run must find /usr/local/bin first.
+ENV PATH=/usr/local/bin:${PATH}
+RUN ldconfig \
+    && test "$(command -v python3)" = /usr/local/bin/python3 \
+    && test "$(command -v pip3)" = /usr/local/bin/pip3 \
+    && python3 -c "import sys; assert sys.version_info[:3] == (3, 14, 10), sys.version; import bz2, ctypes, dbm.gnu, decimal, lzma, readline, sqlite3, ssl, uuid, zlib, pyexpat; print('Python', sys.version.split()[0], ssl.OPENSSL_VERSION)"
 
 # Install Python dependencies first (Docker layer cache)
 COPY requirements.txt /tmp/requirements.txt
@@ -228,34 +261,17 @@ RUN ( \
         # of jaraco.context/wheel/packaging under setuptools/_vendor, and a
         # clean uninstall removes the old vendor bundle along with the
         # rest of the old version's files — an --ignore-installed install
-        # (as used for wheel below) would instead leave the old vendor
-        # bundle on disk alongside the new one, still on disk and still
-        # flagged by a CVE scan even though nothing imports it anymore.
+        # would instead leave the old vendor bundle on disk alongside the
+        # new one, still flagged by a CVE scan even though nothing imports
+        # it anymore.
         #
-        # wheel is different: Debian's python3-pip apt package (installed
-        # above) hard-depends on python3-wheel, which ships to
-        # /usr/lib/python3/dist-packages with no RECORD file (dpkg tracks
-        # its files itself, not pip) — a plain --upgrade can't cleanly
-        # uninstall it first ("Cannot uninstall wheel: no RECORD file"), and
-        # that failure isn't caught by this block's own `|| echo` fallback
-        # below since it's chained with `&&` inside the parens, so it
-        # silently skipped every package after it (ultralytics/opencv/
-        # transformers/facenet-pytorch) the first time this was tried.
-        # --ignore-installed installs the patched version into /usr/local's
-        # site-packages without needing to remove the apt-owned one first;
-        # Python resolves /usr/local before /usr/lib so the new version is
-        # what actually runs, but the old copy still physically exists and
-        # would still surface as a CVE finding (Docker Scout's Python-
-        # ecosystem detection walks for *.dist-info regardless of whether
-        # apt or pip put it there), so it's deleted directly below instead
-        # of just being shadowed. Removing apt's copy of a file, not the apt
-        # package (python3-wheel is never `apt-get remove`d — that would take
-        # python3-pip down with it): safe because nothing after this point in
-        # the build re-runs apt-get against it.
-        && pip3 install --no-cache-dir --upgrade "setuptools>=84.2.1" \
-        && pip3 install --no-cache-dir --upgrade --ignore-installed "wheel>=0.48.0" \
-        && rm -rf /usr/lib/python3/dist-packages/wheel \
-            /usr/lib/python3/dist-packages/wheel-*.dist-info \
+        # wheel: the official python image installs pip only, so unlike the
+        # Debian python3-pip package this image used before BCD-66 (which
+        # hard-depended on an apt-owned python3-wheel with no pip RECORD
+        # file, needing --ignore-installed and a manual delete of its files),
+        # there is no second copy to shadow or remove: a plain --upgrade is
+        # enough, and nothing apt owns is left for a CVE scan to find.
+        && pip3 install --no-cache-dir --upgrade "setuptools>=84.2.1" "wheel>=0.48.0" \
         && pip3 install --no-cache-dir --only-binary :all: \
             "filelock==4.3.3" \
             # lap isn't in ultralytics' own declared dependencies (`pip show
