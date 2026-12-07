@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { appPathname, test, expect } from './coverage-fixtures'
 
 // Live View is otherwise entirely out of e2e reach — actually starting a
@@ -109,7 +113,7 @@ test('adopts an already-active session on mount, without needing a camera click'
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
 
   await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible()
-  await expect(page.locator('#page-liveview .video-js-wrap')).not.toHaveClass(/video-hidden/)
+  await expect(page.locator('#page-liveview .player-wrap')).not.toHaveClass(/video-hidden/)
 })
 
 test('shows a toast when stopping the live view session fails', async ({ page }) => {
@@ -232,7 +236,7 @@ test('renders and stops a mocked live session without a real Blink account', asy
   await page.getByRole('button', { name: 'Front Door', exact: true }).click()
 
   await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible()
-  await expect(page.locator('#page-liveview .video-js-wrap')).not.toHaveClass(/video-hidden/)
+  await expect(page.locator('#page-liveview .player-wrap')).not.toHaveClass(/video-hidden/)
   await page.getByRole('button', { name: '■ Stop' }).click()
   await expect(page.getByText('Select a camera above to start watching.')).toBeVisible()
   await expect(page.getByRole('button', { name: '■ Stop' })).toHaveCount(0)
@@ -280,11 +284,11 @@ test('a session that starts out "starting" is picked up as soon as it goes live'
 
   // Still starting: the placeholder is up and the player is not shown yet.
   await expect(page.getByText('Starting live view…')).toBeVisible()
-  await expect(page.locator('#page-liveview .video-js-wrap')).toHaveClass(/video-hidden/)
+  await expect(page.locator('#page-liveview .player-wrap')).toHaveClass(/video-hidden/)
 
   // It has to reach the player from polling alone, and quickly: four polls
   // at the slow 4s cadence would be 16s, well past this timeout.
-  await expect(page.locator('#page-liveview .video-js-wrap')).not.toHaveClass(/video-hidden/, { timeout: 6000 })
+  await expect(page.locator('#page-liveview .player-wrap')).not.toHaveClass(/video-hidden/, { timeout: 6000 })
   await expect(page.getByText('Starting live view…')).toHaveCount(0)
   expect(polls).toBeGreaterThan(STILL_STARTING_POLLS)
 
@@ -427,4 +431,60 @@ test('the server ending a session with an error surfaces it and resets to the pi
   await expect(page.getByText('ffmpeg exited unexpectedly (simulated E2E error).')).toBeVisible({ timeout: 6000 })
   await expect(page.getByText('Select a camera above to start watching.')).toBeVisible()
   await expect(page.getByRole('button', { name: '■ Stop' })).toHaveCount(0)
+})
+
+// What the stream is, not what plays it here: live_view.py writes an H.264
+// MPEG-TS playlist, and the Chromium Playwright ships cannot decode H.264, so
+// this serves a VP9 fragmented-MP4 HLS playlist made by ffmpeg instead. hls.js
+// plays that in any Chromium, which is what makes it a real check that the page
+// hands the playlist to the player (and the player to hls.js) and that frames
+// come out the other end.
+test('plays the session playlist through hls.js and clears the error banner once frames arrive', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-hls-'))
+  execFileSync('ffmpeg', [
+    ...['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=320x180:rate=15'],
+    ...['-c:v', 'libvpx-vp9', '-b:v', '150k', '-g', '15', '-f', 'hls', '-hls_time', '2'],
+    ...['-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4'],
+    ...['-hls_segment_filename', join(dir, 'seg%d.m4s'), join(dir, 'index.m3u8')],
+  ])
+  const files = new Map([
+    ['stream.m3u8', { type: 'application/vnd.apple.mpegurl', body: readFileSync(join(dir, 'index.m3u8')) }],
+    ['init.mp4', { type: 'video/mp4', body: readFileSync(join(dir, 'init.mp4')) }],
+    ...[0, 1, 2, 3].map(
+      (n) => [`seg${n}.m4s`, { type: 'video/iso.segment', body: readFileSync(join(dir, `seg${n}.m4s`)) }] as const,
+    ),
+  ])
+  const requested: string[] = []
+  const session = { active: true, session_id: 'hls-session', camera: 'Front Door', state: 'live' }
+  await page.route('**/api/liveview/**', async (route) => {
+    const path = appPathname(route.request().url())
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    if (path === '/api/liveview/cameras') return json({ cameras: ['Front Door'] })
+    if (path === '/api/liveview/status') return json(session)
+    if (path === '/api/liveview/start') return json(session)
+    if (path === '/api/liveview/stop' || path === '/api/liveview/heartbeat') return json({ ok: true })
+    const file = files.get(path.split('/').pop() ?? '')
+    if (path.startsWith('/api/liveview/hls/hls-session/') && file) {
+      requested.push(path.split('/').pop()!)
+      return route.fulfill({ status: 200, contentType: file.type, body: file.body })
+    }
+    return route.fallback()
+  })
+
+  await page.goto('/')
+  await page.locator('.app-nav-tab[data-tab="liveview"]').click()
+  await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
+  await page.getByRole('button', { name: 'Front Door', exact: true }).click()
+
+  const video = page.locator('#page-liveview hlsjs-video')
+  // Frames are actually decoded and shown...
+  await expect
+    .poll(() => video.evaluate((el) => (el as HTMLVideoElement).currentTime), { timeout: 15_000 })
+    .toBeGreaterThan(0.5)
+  await expect(page.locator('#page-liveview .player-wrap')).not.toHaveClass(/video-hidden/)
+  // ...from the playlist and segments the player fetched, with nothing
+  // reported as wrong.
+  expect(requested).toEqual(expect.arrayContaining(['stream.m3u8', 'init.mp4', 'seg0.m4s']))
+  await expect(page.getByText(/Live view playback failed/)).toHaveCount(0)
 })

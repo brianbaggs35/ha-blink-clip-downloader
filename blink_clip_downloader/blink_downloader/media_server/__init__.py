@@ -1,4 +1,4 @@
-"""HTTP media server: REST API + embedded SPA with Video.js media player.
+"""HTTP media server: REST API + embedded SPA with Video.js 10 media player.
 
 :class:`MediaServer` is one class, exactly as before, assembled here from
 one mixin per tab of the web UI. The API is big because the UI is big, and

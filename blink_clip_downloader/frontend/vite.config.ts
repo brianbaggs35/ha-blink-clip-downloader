@@ -21,11 +21,19 @@ const OUT_DIR = fileURLToPath(new URL('../blink_downloader/static', import.meta.
 // coverage counters into the actual shipped add-on image.
 const COVERAGE = process.env.VITE_COVERAGE === 'true'
 
+// The Video.js 10 player is a set of custom elements, not Vue components. Vue
+// must be told which tags they are, or it tries to resolve each as a component
+// and warns. Listed exactly, never as a pattern, so a misspelled component name
+// still gets that warning.
+const VIDEOJS_ELEMENTS = new Set(['video-player', 'video-skin', 'live-video-player', 'live-video-skin', 'hlsjs-video'])
+
 // https://vite.dev/config/
 export default defineConfig({
   base: BASE,
   plugins: [
-    vue(),
+    vue({
+      template: { compilerOptions: { isCustomElement: (tag) => VIDEOJS_ELEMENTS.has(tag) } },
+    }),
     // Instruments source for Istanbul-style coverage collection, read back
     // out of the running page as `window.__coverage__` by
     // e2e/coverage-fixtures.ts — mirrors vitest.config.ts's own
