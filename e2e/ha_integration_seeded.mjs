@@ -19,6 +19,7 @@
 // Usage: node ha_integration_seeded.mjs <ha-base-url> <addon-slug> <panel-title>
 
 import { chromium } from "playwright";
+import { openSidebarPanel } from "./lib/ha_sidebar.mjs";
 
 const [baseUrl, addonSlug, panelTitle] = process.argv.slice(2);
 if (!baseUrl || !addonSlug || !panelTitle) {
@@ -62,8 +63,7 @@ try {
   await page.getByRole("button", { name: /log in/i }).click();
   await page.waitForURL(/\/home\//, { timeout: 20000 });
 
-  await page.getByText(panelTitle, { exact: true }).click();
-  await page.waitForURL((url) => url.pathname.includes(addonSlug), { timeout: 15000 });
+  await openSidebarPanel(page, addonSlug, panelTitle);
 
   const frame = await waitForIngressFrame(page);
   if (!frame) throw new Error("no ingress iframe appeared");
