@@ -1,41 +1,49 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import SelectButton from 'primevue/selectbutton'
 
-let errorHandler: (() => void) | undefined
-let playingHandler: (() => void) | undefined
 let fakePlayerErrorValue: { message: string } | null = null
 const mountedWrappers: Array<ReturnType<typeof mount>> = []
 
-const fakePlayerError = vi.fn(() => fakePlayerErrorValue)
-
+// Video.js 10's live player is <hlsjs-video>, a media element. jsdom has no
+// media engine (and treats the tag as a plain element), so what the page calls
+// on it is backed by these mocks: `src` records each source assigned.
 const fakePlayer = {
   src: vi.fn(),
   play: vi.fn().mockResolvedValue(undefined),
   pause: vi.fn(),
-  dispose: vi.fn(),
-  error: fakePlayerError,
-  // Default: already ready, so existing tests that don't care about ready()
-  // timing see the same behavior as if there were no ready() wrap at all.
-  // Tests that specifically exercise the wrap override this per-test.
-  ready: vi.fn((cb: () => void) => cb()),
-  on: vi.fn((event: string, cb: () => void) => {
-    if (event === 'error') errorHandler = cb
-    if (event === 'playing') playingHandler = cb
-  }),
 }
 
-// `browser` is real Video.js API the component reads to decide whether VHS
-// should override the browser's own HLS player (see ensurePlayer) — the mock
-// has to carry it or the component throws on mount.
-vi.mock('video.js', () => ({
-  default: Object.assign(
-    vi.fn(() => fakePlayer),
-    { browser: { IS_ANY_SAFARI: false } },
-  ),
-}))
-vi.mock('video.js/dist/video-js.css', () => ({}))
+// The real elements register themselves with `customElements`; the spec only
+// needs the page's own markup.
+vi.mock('@videojs/html/live-video/player', () => ({}))
+vi.mock('@videojs/html/live-video/skin', () => ({}))
+vi.mock('@videojs/html/media/hlsjs-video', () => ({}))
+
+const ELEMENT_DESCRIPTORS = Object.getOwnPropertyDescriptors(HTMLElement.prototype)
+const PLAYER_MEMBERS = ['play', 'pause', 'source', 'error'] as const
+
+beforeAll(() => {
+  Object.defineProperties(HTMLElement.prototype, {
+    play: { configurable: true, value: () => fakePlayer.play() },
+    pause: { configurable: true, value: () => fakePlayer.pause() },
+    source: { configurable: true, get: () => null, set: (v: unknown) => fakePlayer.src(v) },
+    error: { configurable: true, get: () => fakePlayerErrorValue },
+  })
+})
+
+afterAll(() => {
+  for (const name of PLAYER_MEMBERS) {
+    if (ELEMENT_DESCRIPTORS[name]) Object.defineProperty(HTMLElement.prototype, name, ELEMENT_DESCRIPTORS[name])
+    else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]
+  }
+})
+
+/** Fire a media event on the page's player, as the browser would. */
+function fire(name: 'error' | 'playing') {
+  mountedWrappers.at(-1)!.find('hlsjs-video').element.dispatchEvent(new Event(name))
+}
 
 import LiveViewPage from './LiveViewPage.vue'
 import { useRefreshStore } from '../../stores/refresh'
@@ -103,8 +111,6 @@ describe('LiveViewPage', () => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
     vi.clearAllMocks()
-    errorHandler = undefined
-    playingHandler = undefined
     fakePlayerErrorValue = null
   })
 
@@ -145,9 +151,11 @@ describe('LiveViewPage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(fakePlayer.src).toHaveBeenCalledWith([
-      { src: '/api/liveview/hls/s1/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
+    expect(fakePlayer.src).toHaveBeenCalledWith({
+      src: '/api/liveview/hls/s1/stream.m3u8',
+      type: 'application/vnd.apple.mpegurl',
+      preferPlayback: 'mse',
+    })
     expect(wrapper.findComponent(SelectButton).props('modelValue')).toBe('Front Door')
   })
 
@@ -204,12 +212,11 @@ describe('LiveViewPage', () => {
     expect(fetchMock.mock.calls.find(([url]) => url === '/api/liveview/heartbeat')).toBeFalsy()
   })
 
-  it("makes VHS override the browser's own HLS player everywhere but Safari", async () => {
+  it("asks for hls.js rather than the browser's own HLS player everywhere but Safari", async () => {
     // Chromium ships a built-in HLS player now, so canPlayType() answers
-    // "maybe" there. Hard-coding overrideNative to false handed this live
-    // MPEG-TS playlist to that native player, which fails the whole source
-    // with MEDIA_ERR_SRC_NOT_SUPPORTED ("The media could not be loaded...")
-    // over a stream that was working fine.
+    // "maybe" there. Trusting it handed this live MPEG-TS playlist to that
+    // native player, which fails the whole source with
+    // MEDIA_ERR_SRC_NOT_SUPPORTED over a stream that was working fine.
     const routes: Routes = {
       cameras: ['Front Door'],
       status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
@@ -218,17 +225,19 @@ describe('LiveViewPage', () => {
     mountPage()
     await flushPromises()
 
-    const videojs = vi.mocked((await import('video.js')).default)
-    const options = videojs.mock.calls[0][1] as {
-      html5: { vhs: { overrideNative: boolean }; nativeAudioTracks: boolean; nativeVideoTracks: boolean }
-    }
-    expect(options.html5.vhs.overrideNative).toBe(true)
-    // VHS manages its own tracks; the native ones must be off alongside it.
-    expect(options.html5.nativeAudioTracks).toBe(false)
-    expect(options.html5.nativeVideoTracks).toBe(false)
+    expect(fakePlayer.src).toHaveBeenCalledWith({
+      src: '/api/liveview/hls/s1/stream.m3u8',
+      type: 'application/vnd.apple.mpegurl',
+      preferPlayback: 'mse',
+    })
   })
 
-  it('shows a toast when the Video.js player itself reports an error', async () => {
+  it('leaves Safari to its own HLS player, the only one that works on iOS', async () => {
+    const agent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+      )
     const routes: Routes = {
       cameras: ['Front Door'],
       status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
@@ -237,16 +246,28 @@ describe('LiveViewPage', () => {
     mountPage()
     await flushPromises()
 
-    expect(errorHandler).toBeTypeOf('function')
-    errorHandler?.()
-    errorHandler?.()
+    expect(fakePlayer.src).toHaveBeenCalledWith(expect.objectContaining({ preferPlayback: 'native' }))
+    agent.mockRestore()
+  })
+
+  it('shows a toast when the player itself reports an error', async () => {
+    const routes: Routes = {
+      cameras: ['Front Door'],
+      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+    }
+    vi.stubGlobal('fetch', routedFetch(routes))
+    mountPage()
+    await flushPromises()
+
+    fire('error')
+    fire('error')
 
     const toast = useToastStore()
     expect(toast.isError).toBe(true)
     expect(toast.message).toBe('Live view playback error')
   })
 
-  it('shows a useful fallback when Video.js does not provide an error message', async () => {
+  it('shows a useful fallback when the player does not provide an error message', async () => {
     const routes: Routes = {
       cameras: ['Front Door'],
       status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
@@ -256,7 +277,7 @@ describe('LiveViewPage', () => {
     await flushPromises()
 
     fakePlayerErrorValue = null
-    errorHandler?.()
+    fire('error')
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).toContain('Live view playback failed. The stream could not be decoded by this browser.')
@@ -283,7 +304,7 @@ describe('LiveViewPage', () => {
   })
 
   it('retries a failed playback against the same live session, then gives up', async () => {
-    // Video.js never retries a source it has errored on, so without this the
+    // A source the player has errored on is not retried, so without this the
     // first failure would leave a dead player for the rest of the session
     // even though the stream itself recovers a segment or two later.
     vi.useFakeTimers()
@@ -299,7 +320,7 @@ describe('LiveViewPage', () => {
     fakePlayerErrorValue = { message: 'The media could not be loaded' }
 
     for (let attempt = 0; attempt < 3; attempt++) {
-      errorHandler?.()
+      fire('error')
       await wrapper.vm.$nextTick()
       expect(wrapper.text()).toContain('Live view playback failed: The media could not be loaded')
       await vi.advanceTimersByTimeAsync(4000)
@@ -309,7 +330,7 @@ describe('LiveViewPage', () => {
 
     // Four failures in a row is the stream's final answer — stop re-loading
     // it and leave the error on screen.
-    errorHandler?.()
+    fire('error')
     await vi.advanceTimersByTimeAsync(12000)
     await flushPromises()
     expect(fakePlayer.src).toHaveBeenCalledTimes(4)
@@ -391,78 +412,13 @@ describe('LiveViewPage', () => {
     await flushPromises()
 
     fakePlayerErrorValue = { message: 'The media could not be loaded' }
-    errorHandler?.()
+    fire('error')
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).toContain('Live view playback failed')
 
-    playingHandler?.()
+    fire('playing')
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).not.toContain('Live view playback failed')
-  })
-
-  it('does not strand a session that was not live when player.ready() fired', async () => {
-    // ready() can fire after the status this source was queued for has moved
-    // on. Bailing out is right, but the session must not be recorded as
-    // sourced on the way out: every later poll reports that same id, so it
-    // would be mistaken for already-playing and never loaded at all.
-    vi.useFakeTimers()
-    let readyCallback: (() => void) | undefined
-    fakePlayer.ready.mockImplementationOnce((cb: () => void) => {
-      readyCallback = cb
-    })
-    const routes: Routes = {
-      cameras: ['Front Door'],
-      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
-    }
-    vi.stubGlobal('fetch', routedFetch(routes))
-    mountPage()
-    await flushPromises()
-
-    // Momentarily not live, so the queued callback declines to source.
-    routes.status = { active: true, session_id: 's1', camera: 'Front Door', state: 'starting' }
-    await vi.advanceTimersByTimeAsync(4000)
-    await flushPromises()
-    readyCallback?.()
-    expect(fakePlayer.src).not.toHaveBeenCalled()
-
-    routes.status = { active: true, session_id: 's1', camera: 'Front Door', state: 'live' }
-    await vi.advanceTimersByTimeAsync(4000)
-    await flushPromises()
-    expect(fakePlayer.src).toHaveBeenCalledWith([
-      { src: '/api/liveview/hls/s1/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
-  })
-
-  it('sourcing the player waits for player.ready() instead of calling src() immediately', async () => {
-    // Video.js's tech (VHS, for HLS) isn't necessarily mounted the instant
-    // videojs() returns — calling .src() before player.ready() fires used
-    // to produce a spurious, immediately-superseded "media could not be
-    // loaded" error even though the source itself was fine. Defer ready()'s
-    // callback here (unlike the shared fakePlayer default, which invokes it
-    // synchronously) to prove src()/play() genuinely wait for it rather
-    // than firing eagerly.
-    let readyCallback: (() => void) | undefined
-    fakePlayer.ready.mockImplementationOnce((cb: () => void) => {
-      readyCallback = cb
-    })
-    const routes: Routes = {
-      cameras: ['Front Door'],
-      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
-    }
-    vi.stubGlobal('fetch', routedFetch(routes))
-    mountPage()
-    await flushPromises()
-
-    expect(fakePlayer.src).not.toHaveBeenCalled()
-    expect(fakePlayer.play).not.toHaveBeenCalled()
-    expect(readyCallback).toBeTypeOf('function')
-
-    readyCallback?.()
-
-    expect(fakePlayer.src).toHaveBeenCalledWith([
-      { src: '/api/liveview/hls/s1/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
-    expect(fakePlayer.play).toHaveBeenCalled()
   })
 
   it('swallows a rejected play() promise when a live session source is applied (e.g. autoplay blocked)', async () => {
@@ -497,11 +453,9 @@ describe('LiveViewPage', () => {
     expect(fetchMock.mock.calls.some((c) => c[0] === '/api/liveview/stop')).toBe(true)
   })
 
-  it('does not source a queued player callback after Stop invalidates the session', async () => {
-    let readyCallback: (() => void) | undefined
-    fakePlayer.ready.mockImplementationOnce((cb: () => void) => {
-      readyCallback = cb
-    })
+  it('ignores a playback error that arrives after Stop', async () => {
+    // The player can report the stream it was just told to drop; that is not
+    // a failure of anything the person is still watching.
     const routes: Routes = {
       cameras: ['Front Door'],
       status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
@@ -511,42 +465,15 @@ describe('LiveViewPage', () => {
     await flushPromises()
 
     const stopBtn = wrapper.findAll('button').find((b) => b.text().includes('Stop'))
-    expect(stopBtn).toBeTruthy()
     await stopBtn!.trigger('click')
     await flushPromises()
 
-    readyCallback?.()
-    errorHandler?.()
-    expect(fakePlayer.src).not.toHaveBeenCalled()
+    fakePlayer.src.mockClear()
+    fire('error')
+    await flushPromises()
     expect(useToastStore().isError).toBe(false)
-  })
-
-  it('does not source a queued callback after the backend reports a different session', async () => {
-    vi.useFakeTimers()
-    let staleReadyCallback: (() => void) | undefined
-    fakePlayer.ready.mockImplementationOnce((cb: () => void) => {
-      staleReadyCallback = cb
-    })
-    const routes: Routes = {
-      cameras: ['Front Door', 'Backyard'],
-      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
-    }
-    vi.stubGlobal('fetch', routedFetch(routes))
-    const wrapper = mountPage()
-    await flushPromises()
-
-    routes.status = { active: true, session_id: 's2', camera: 'Backyard', state: 'live' }
-    await vi.advanceTimersByTimeAsync(4000)
-    await flushPromises()
-    staleReadyCallback?.()
-
-    expect(fakePlayer.src).not.toHaveBeenCalledWith([
-      { src: '/api/liveview/hls/s1/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
-    expect(fakePlayer.src).toHaveBeenCalledWith([
-      { src: '/api/liveview/hls/s2/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
-    wrapper.unmount()
+    expect(wrapper.text()).not.toContain('Live view playback failed')
+    expect(fakePlayer.src).not.toHaveBeenCalled()
   })
 
   it('selecting a camera starts a session and shows a starting placeholder', async () => {
@@ -588,7 +515,7 @@ describe('LiveViewPage', () => {
     await wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Front Door')
     await flushPromises()
 
-    expect(wrapper.find('.video-js-wrap').classes()).toContain('video-hidden')
+    expect(wrapper.find('.player-wrap').classes()).toContain('video-hidden')
     expect(fakePlayer.src).not.toHaveBeenCalled()
   })
 
@@ -713,9 +640,11 @@ describe('LiveViewPage', () => {
     await vi.advanceTimersByTimeAsync(4000)
     await flushPromises()
 
-    expect(fakePlayer.src).toHaveBeenCalledWith([
-      { src: '/api/liveview/hls/s1/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
+    expect(fakePlayer.src).toHaveBeenCalledWith({
+      src: '/api/liveview/hls/s1/stream.m3u8',
+      type: 'application/vnd.apple.mpegurl',
+      preferPlayback: 'mse',
+    })
   })
 
   it('surfaces an error message reported by the status poll', async () => {
@@ -855,9 +784,11 @@ describe('LiveViewPage', () => {
     await wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Backyard')
     await flushPromises()
 
-    expect(fakePlayer.src).toHaveBeenLastCalledWith([
-      { src: '/api/liveview/hls/s2/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
+    expect(fakePlayer.src).toHaveBeenLastCalledWith({
+      src: '/api/liveview/hls/s2/stream.m3u8',
+      type: 'application/vnd.apple.mpegurl',
+      preferPlayback: 'mse',
+    })
     expect(wrapper.findComponent(SelectButton).props('modelValue')).toBe('Backyard')
   })
 
@@ -879,7 +810,7 @@ describe('LiveViewPage', () => {
     )
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.find('.video-js-wrap').classes()).not.toContain('video-hidden')
+    expect(wrapper.find('.player-wrap').classes()).not.toContain('video-hidden')
 
     await wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Backyard')
     await wrapper.vm.$nextTick()
@@ -887,11 +818,11 @@ describe('LiveViewPage', () => {
     // Mid-switch: `status` still reports the old camera as active/live
     // (it hasn't changed yet), but the video must stay hidden rather than
     // keep showing Front Door's stream next to the "starting" placeholder.
-    expect(wrapper.find('.video-js-wrap').classes()).toContain('video-hidden')
+    expect(wrapper.find('.player-wrap').classes()).toContain('video-hidden')
 
     resolveStart({ active: true, session_id: 's2', camera: 'Backyard', state: 'live' })
     await flushPromises()
-    expect(wrapper.find('.video-js-wrap').classes()).not.toContain('video-hidden')
+    expect(wrapper.find('.player-wrap').classes()).not.toContain('video-hidden')
   })
 
   it('pressing stop while switching cameras resets immediately and stops the new session once it arrives', async () => {
@@ -939,12 +870,14 @@ describe('LiveViewPage', () => {
     // s1 (Front Door) was legitimately sourced back on mount, when it was
     // still live — what must never happen is s2 (Backyard) getting sourced
     // after Stop was pressed.
-    expect(fakePlayer.src).not.toHaveBeenCalledWith([
-      { src: '/api/liveview/hls/s2/stream.m3u8', type: 'application/x-mpegURL' },
-    ])
+    expect(fakePlayer.src).not.toHaveBeenCalledWith({
+      src: '/api/liveview/hls/s2/stream.m3u8',
+      type: 'application/vnd.apple.mpegurl',
+      preferPlayback: 'mse',
+    })
   })
 
-  it('unmounting stops the active session and disposes the player', async () => {
+  it('unmounting stops the active session and the player', async () => {
     const routes: Routes = {
       cameras: ['Front Door'],
       status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
@@ -959,7 +892,7 @@ describe('LiveViewPage', () => {
 
     const stopCall = fetchMock.mock.calls.find(([url]) => url === '/api/liveview/stop')
     expect(stopCall).toBeTruthy()
-    expect(fakePlayer.dispose).toHaveBeenCalled()
+    expect(fakePlayer.pause).toHaveBeenCalled()
   })
 
   it('navigating away and back before the stop request lands does not re-select the stopped camera', async () => {
@@ -1063,7 +996,7 @@ describe('LiveViewPage', () => {
 
     const stopCall = fetchMock.mock.calls.find(([url]) => url === '/api/liveview/stop')
     expect(stopCall).toBeFalsy()
-    expect(fakePlayer.dispose).not.toHaveBeenCalled()
+    expect(fakePlayer.pause).not.toHaveBeenCalled()
   })
 
   it('a status poll reporting the session ended resets to picker state', async () => {

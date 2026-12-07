@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { test, expect } from './coverage-fixtures'
 
@@ -68,7 +72,8 @@ test('starring a clip from the modal updates the grid immediately and survives a
 
   await card.click()
   const modal = openModal(page)
-  const starBtn = modal.getByRole('button', { name: /Star/ })
+  // Anchored: the player's own "Start casting" button also contains "Star".
+  const starBtn = modal.getByRole('button', { name: /^[☆★] Star/ })
   await expect(starBtn).toHaveText('☆ Star')
   await starBtn.click()
   await expect(starBtn).toHaveText('★ Starred')
@@ -683,4 +688,93 @@ test('the Boxes toggle renders nothing for a clip the detector never ran on', as
   await expect(modal.getByRole('button', { name: '⬚ Boxes on' })).toBeVisible()
   await expect(modal.locator('[data-testid="detection-overlay"]')).toHaveCount(0)
   await expect(page.locator('.toast')).toHaveCount(0)
+})
+
+// The seeded clips are placeholder bytes, and the Chromium Playwright ships
+// cannot decode H.264 anyway, so a clip that really plays is a short VP9 file
+// made by ffmpeg and served for every clip's stream. VP9 in MP4 plays in any
+// Chromium, which is what lets these two tests drive the real player.
+function servePlayableClips(page: Page) {
+  const file = join(mkdtempSync(join(tmpdir(), 'clip-')), 'clip.mp4')
+  execFileSync('ffmpeg', [
+    ...['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=12:size=320x180:rate=15'],
+    ...['-c:v', 'libvpx-vp9', '-b:v', '150k', file],
+  ])
+  const body = readFileSync(file)
+  return page.route('**/api/clips/*/stream*', async (route) => {
+    const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '')
+    const start = range ? Number(range[1]) : 0
+    const end = range?.[2] ? Number(range[2]) : body.length - 1
+    await route.fulfill({
+      status: range ? 206 : 200,
+      headers: {
+        'content-type': 'video/mp4',
+        'accept-ranges': 'bytes',
+        ...(range ? { 'content-range': `bytes ${start}-${end}/${body.length}` } : {}),
+      },
+      body: body.subarray(start, end + 1),
+    })
+  })
+}
+
+test('plays a clip in the player, and the keys and controls drive it', async ({ page }) => {
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  const playing = () => video.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime > 0.3)
+  await expect.poll(playing, { timeout: 15_000 }).toBe(true)
+  // The first picture retires the stand-in thumbnail.
+  await expect(modal.locator('.video-poster')).toHaveCount(0)
+
+  // Space pauses and resumes.
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true)
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
+
+  // Right arrow jumps ten seconds, left goes back (and never below zero).
+  const before = await video.evaluate((el: HTMLVideoElement) => el.currentTime)
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThan(before + 5)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(5)
+
+  // M mutes, L loops.
+  await page.keyboard.press('m')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.muted)).toBe(true)
+  await page.keyboard.press('l')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.loop)).toBe(true)
+  await expect(modal.locator('.modal-options input[type="checkbox"]').nth(1)).toBeChecked()
+
+  // The player's own controls are there: its settings menu offers the speed.
+  await modal.getByRole('button', { name: /settings/i }).click()
+  await expect(modal.getByRole('menuitem', { name: /Speed/ })).toBeVisible()
+})
+
+test('the keys the modal owns mean the same thing while the player has focus', async ({ page }) => {
+  // With focus on the picture the player's own bindings are live too: M would
+  // mute twice (so not at all), and L would seek ten seconds instead of looping,
+  // if the modal did not keep those keys to itself.
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(3)
+
+  // Clicking the picture gives the player focus.
+  await modal.locator('video-skin').click({ position: { x: 200, y: 120 } })
+  await page.keyboard.press('m')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.muted)).toBe(true)
+
+  const before = await video.evaluate((el: HTMLVideoElement) => el.currentTime)
+  await page.keyboard.press('l')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.loop)).toBe(true)
+  expect(await video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(before + 5)
+
+  // Down is the next clip here; to the player it is volume.
+  const title = await modal.locator('.modal-title').textContent()
+  await page.keyboard.press('ArrowDown')
+  await expect(modal.locator('.modal-title')).not.toHaveText(title ?? '')
 })

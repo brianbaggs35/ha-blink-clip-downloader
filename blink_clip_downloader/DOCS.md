@@ -2157,8 +2157,11 @@ from any browser without leaving Home Assistant.
   thresholds and cameras, plus a **Notification Channels** panel to test-send
   an email/Discord message/mobile push before enabling that channel for real
   — see [Home Assistant Integration](#home-assistant-integration) below.
-- **Video.js player** — in-browser streaming with play/pause, seek, fullscreen, PiP,
-  loop, autoplay-next, theater mode, and playback-rate selection.
+- **Video.js 10 player** — in-browser streaming with play/pause, seek, volume,
+  fullscreen, PiP, loop, autoplay-next, theater mode, and playback speed
+  (the ⚙ menu on the player), plus the keyboard shortcuts below. While the player has
+  focus, its own extra shortcuts also work: `K` play/pause, `J` seek back 10 s,
+  `0`–`9` jump to that tenth of the clip, and `<` `>` change the speed.
 - **Per-clip AI Analysis panel** — each clip modal includes a collapsible 🤖 **AI
   Analysis** section showing the suspicion badge, confidence score, AI summary, and
   model/timestamp. An **Analyze Now** button triggers analysis on demand; a
@@ -2189,6 +2192,10 @@ from any browser without leaving Home Assistant.
   toggle in the nav bar lets you override. Preference is saved across page loads.
 
 ### Keyboard shortcuts
+
+The same keys work whether or not the picture has focus. Where the player
+has its own meaning for a key (`↑ ↓` volume, `L` seek forward), the
+shortcuts below win.
 
 | Key | Action |
 |-----|--------|

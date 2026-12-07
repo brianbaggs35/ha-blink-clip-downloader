@@ -488,7 +488,7 @@ class LiveViewManager:
         # -c copy: stream copy, no re-encode — near-zero CPU, matching this
         # add-on's existing "cheap on a Raspberry Pi" performance bar.
         # delete_segments is load-bearing (without it, segments pile up in
-        # /tmp for the whole session); omit_endlist is what makes Video.js
+        # /tmp for the whole session); omit_endlist is what makes the player
         # treat the manifest as genuinely live. Relative output paths (not
         # absolute) are required, not cosmetic: cwd=hls_dir is what makes
         # ffmpeg write bare relative segment names into the manifest, which
@@ -671,7 +671,7 @@ class LiveViewManager:
         """Mark the HLS manifest as finished once ffmpeg has exited.
 
         ffmpeg is run with ``omit_endlist`` (see ``_spawn_ffmpeg``) so
-        Video.js treats a *healthy* session as genuinely live — but that
+        the player treats a *healthy* session as genuinely live — but that
         means the manifest never gains a terminal ``#EXT-X-ENDLIST`` tag on
         its own, including when the session ends for a completely mundane
         reason (Blink's own live-view sessions run for a limited duration
@@ -681,7 +681,7 @@ class LiveViewManager:
         nothing actually crashed). Without this, a browser still watching
         has no way to distinguish "buffering, more is coming" from "this is
         over" — it just keeps re-requesting a next segment that will never
-        arrive until Video.js gives up and raises a generic, unhelpful
+        arrive until the player gives up and raises a generic, unhelpful
         "the media could not be loaded" error instead of cleanly finishing
         playback of what was actually a complete, successful recording.
         Appending the end marker to whatever ffmpeg last published lets any
@@ -781,7 +781,7 @@ class LiveViewManager:
         """Return whether ffmpeg has published a complete, playable playlist.
 
         The manifest merely existing isn't enough to call the session "live":
-        ffmpeg creates it before writing a segment, and Video.js can fatally
+        ffmpeg creates it before writing a segment, and the player can fatally
         error if it is sourced against an empty or partially-written manifest.
         ``temp_file`` makes ffmpeg's final rename atomic, while checking the
         referenced segment here also protects against an incomplete or stale

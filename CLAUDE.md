@@ -11,7 +11,7 @@ Add-ons → Repositories*). It currently contains a single add-on:
   (via [blinkpy](https://github.com/fronzbot/blinkpy)) and downloads camera
   clips to local storage, with retention/quota management, HA notifications,
   a bundled-PostgreSQL clip library, eight selectable AI providers (two of
-  them, Hugging Face and Replicate, added in 6.1.2), a Vue 3 + PrimeVue web UI (Video.js
+  them, Hugging Face and Replicate, added in 6.1.2), a Vue 3 + PrimeVue web UI (Video.js 10
   player) including a one-camera-at-a-time Live View tab (blinkpy's
   live-view session, bridged through ffmpeg into HLS — see `live_view.py`),
   a Security Assistant tab (a multi-chat Q&A over the system's own records, text only,
@@ -845,7 +845,25 @@ removed in 5.0.0.
   suite alone (no `npm run build` first) means `static/` won't exist;
   `_handle_index` reports that clearly (500 + "run `npm run build`") rather
   than serving nothing. Video.js is bundled into the Vue build's own JS
-  (`components/library/ClipModal.vue`), not loaded from a CDN.
+  (`components/library/ClipModal.vue`, `components/liveview/LiveViewPage.vue`), not loaded
+  from a CDN. It is **Video.js 10 (6.2.4, BCD-60), a rewrite, not a newer 8**: the `video.js`
+  npm package no longer holds a player (its 10.x only throws for v8 patterns), the player
+  is `@videojs/html`'s custom elements (`<video-player><video-skin><video>` for the
+  Library, `<live-video-player><live-video-skin><hlsjs-video>` for Live View, which needs
+  `@videojs/hlsjs-video` + `hls.js` for the MPEG-TS playlist). The media element is a native
+  media element, so the components drive it directly (`play()`, `currentTime`, events) --
+  there is no `videojs()` player object. Rules worth knowing: `vite.config.ts` lists the
+  five tags in `isCustomElement` (exact names, shared with Vitest); the skin's controls are
+  in shadow DOM, so only its documented `--media-*` custom properties can be styled (see
+  `.player-wrap` in `base.css`); the skin binds keys while the player has focus (Up/Down
+  volume, `L` seek) that this app uses itself, so `ClipModal` listens in the **capture**
+  phase and `stopPropagation()`s the keys in `OWN_KEYS` (`library-modal.spec.ts` fails without
+  it); Live View asks hls.js for MSE playback everywhere but Safari (`preferPlayback`),
+  because Chromium's built-in HLS cannot play the live MPEG-TS playlist; specs mock
+  the elements' imports and back the few `HTMLMediaElement` members the components touch
+  with mocks (jsdom has no media engine -- `test-setup.ts` stubs `play`/`pause`/`load`); the
+  e2e specs play real VP9 media made by ffmpeg because the Chromium Playwright ships cannot
+  decode H.264.
 - **Page-per-tab convention**: each nav tab is a `<TabName>Page.vue` in its
   own `components/<area>/` directory (e.g. `components/vehicles/VehiclesPage.vue`,
   `components/biometrics/BiometricsPage.vue`), composed of the page itself
@@ -1600,7 +1618,7 @@ remaining interaction specs run through ingress. Three checks are worth
 knowing about specifically, because each
 guards something no other suite can see:
 `checkMediaThroughIngress` (in the post-seed pass) asserts a **206 with a
-correct `Content-Range`** for a `Range` request — Video.js needs that to
+correct `Content-Range`** for a `Range` request — the player needs that to
 seek, and ingress silently dropping it would break scrubbing for everyone
 while the clip still appeared to play; it needs the real files
 `ha_integration_setup.sh seed-media` generates with the image's own ffmpeg,

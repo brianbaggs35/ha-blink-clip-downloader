@@ -294,8 +294,7 @@ When behavior is unclear, inspect the implementation and tests before making ass
 
 ## Notes
 
-- Video.js package does not get updated to version 10 yet due to breaking changes. The project uses
-version 8.24.2 currently and will continue to update the patch versions until we can upgrade to
-version 10.
+- Video.js is on version 10 (`@videojs/html`, with `@videojs/hlsjs-video` and `hls.js` for Live View).
+Version 10 is a rewrite built from custom elements; the `video.js` npm package no longer contains a player.
 - Typescript package does not get updated to version 7 yet due to breaking changes. The project uses
 version 6.0.3 right now and will continue to update the patch versions until we can upgrade to version 7.

@@ -21,23 +21,10 @@ async function selectOption(wrapper: ReturnType<typeof mountLibrary>, selectId: 
   await flushPromises()
 }
 
-const fakePlayer = {
-  src: vi.fn(),
-  load: vi.fn(),
-  play: vi.fn().mockResolvedValue(undefined),
-  pause: vi.fn(),
-  dispose: vi.fn(),
-  on: vi.fn(),
-  fluid: vi.fn(),
-  loop: vi.fn(),
-  muted: vi.fn().mockReturnValue(false),
-  paused: vi.fn().mockReturnValue(true),
-  currentTime: vi.fn().mockReturnValue(0),
-  duration: vi.fn().mockReturnValue(100),
-  requestFullscreen: vi.fn(),
-}
-vi.mock('video.js', () => ({ default: vi.fn(() => fakePlayer) }))
-vi.mock('video.js/dist/video-js.css', () => ({}))
+// The Video.js 10 elements register themselves with `customElements`; these
+// specs only need the modal's own markup.
+vi.mock('@videojs/html/video/player', () => ({}))
+vi.mock('@videojs/html/video/skin', () => ({}))
 
 import ClipModal from './ClipModal.vue'
 import LibraryPage from './LibraryPage.vue'

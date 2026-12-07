@@ -693,8 +693,8 @@ async function checkIngressApi(page, issuesList) {
  * neither of which shows up as a broken-looking page:
  *
  *  - The Content-Security-Policy. A missing `worker-src 'self' blob:`
- *    once broke Live View completely: Video.js's VHS engine transmuxes
- *    HLS segments in a Worker created from a blob: URL, the browser fell
+ *    once broke Live View completely: the player's HLS engine (hls.js)
+ *    transmuxes HLS segments in a Worker created from a blob: URL, the browser fell
  *    back to script-src, blocked the worker, and the player sat on a
  *    black frame with no error anywhere but the console. Library clips
  *    kept working, because a plain MP4 needs no worker — so the app

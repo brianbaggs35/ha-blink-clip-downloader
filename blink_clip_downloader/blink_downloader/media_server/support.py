@@ -124,8 +124,8 @@ _MAX_ARCHIVE_CLIPS_PAGE_SIZE = 200
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
-# Content-Security-Policy restricting everything to same-origin. Video.js
-# is bundled into the Vue build's own JS/CSS (see frontend/src/components/
+# Content-Security-Policy restricting everything to same-origin. The Video.js
+# player (and hls.js, for Live View) is bundled into the Vue build's own JS/CSS (see frontend/src/components/
 # library/ClipModal.vue) rather than loaded from a CDN, so no third-party
 # script/style/font origin needs to be allow-listed here. 'unsafe-inline' on
 # script-src covers the
@@ -135,9 +135,9 @@ _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 _CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline'; "
-    # Live View's HLS playback depends on this. Video.js's VHS engine
-    # transmuxes each MPEG-TS segment in a Web Worker it creates from a
-    # blob: URL; with no worker-src, the browser falls back to script-src,
+    # Live View's HLS playback depends on this. hls.js, the engine behind
+    # Video.js 10's <hlsjs-video>, transmuxes each MPEG-TS segment in a Web
+    # Worker it creates from a blob: URL; with no worker-src, the browser falls back to script-src,
     # which has no blob:, and blocks the worker outright. The symptom is
     # not an error — the player attaches its MSE source (allowed by
     # media-src below), fetches one segment, transmuxes nothing, and sits

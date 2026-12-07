@@ -473,7 +473,7 @@ async function checkSeededDataRoundTripsThroughIngress(page, issuesList) {
  * app's media goes through a different path in Home Assistant's proxy:
  * `web.FileResponse` answers with sendfile(), advertises `Accept-Ranges`,
  * and serves 206 Partial Content for a `Range` header — which is exactly
- * what Video.js issues to seek within a clip. If ingress dropped the
+ * what the player issues to seek within a clip. If ingress dropped the
  * Range header, or answered 200 with the whole file, seeking would break
  * for every user while the clip still appeared to play, and nothing else
  * in this repo would see it: frontend/e2e/ talks to the standalone server
