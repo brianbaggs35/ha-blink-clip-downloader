@@ -5,6 +5,7 @@
 ### Bug fixes
 
 - BCD-67: this release is version 6.2.4. Nothing else changes in this entry; the fixes and updates that follow it are listed below as they land.
+- BCD-70: fixed a test that failed only between midnight and 2 am. `test_assistant.py` created clips up to two hours old and then asked the assistant about "today", so a run in that window looked at clips from yesterday and found nothing; it has failed once on a CI run for that reason. The test's idea of "now" is now never earlier than 03:00 local time. Nothing in the add-on changes.
 
 ### Dependency Updates
 
