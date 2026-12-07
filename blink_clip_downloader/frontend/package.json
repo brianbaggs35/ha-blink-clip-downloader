@@ -20,17 +20,18 @@
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
     "@primeuix/themes": "^3.1.1",
+    "@videojs/hlsjs-video": "^10.8.0",
+    "@videojs/html": "^10.8.0",
+    "hls.js": "^1.7.4",
     "pinia": "^4.1.0",
     "primeicons": "^8.1.0",
     "primevue": "^5.0.6",
-    "video.js": "^8.24.2",
     "vue": "^3.5.47"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
-    "@types/video.js": "^7.3.58",
     "@vitejs/plugin-vue": "^6.1.1",
     "@vitest/coverage-v8": "^5.1.2",
     "@vue/eslint-config-typescript": "^14.9.0",

@@ -10,9 +10,10 @@ let pendingStop: Promise<unknown> | null = null
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import videojs from 'video.js'
-import type Player from 'video.js/dist/types/player'
-import 'video.js/dist/video-js.css'
+import '@videojs/html/live-video/player'
+import '@videojs/html/live-video/skin'
+import '@videojs/html/media/hlsjs-video'
+import type { HlsJsVideoElement } from '@videojs/html/media/hlsjs-video'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import SelectButton from 'primevue/selectbutton'
@@ -59,18 +60,15 @@ const starting = ref(false)
 const sessionFailureCount = ref(0)
 const playbackError = ref<string | null>(null)
 
-const videoEl = ref<HTMLVideoElement | null>(null)
-let player: Player | null = null
+// The <hlsjs-video> element: a native media element (play, pause, error,
+// the usual events) that plays the playlist through hls.js.
+const videoEl = ref<HlsJsVideoElement | null>(null)
+let player: HlsJsVideoElement | null = null
 // Tracks which session_id the player's source was last set for — NOT the
 // same as "session_id changed since last status", since the common case is
 // the *same* session transitioning starting -> live with no id change at
 // all. Sourcing only on an id change would miss that transition entirely.
 let sourcedSessionId: string | null = null
-// Invalidates a ready() callback queued for a previous camera/session. Video.js
-// can invoke that callback after Stop or a camera switch, and sourcing that
-// stale URL would make the player reconnect to a stream the user no longer
-// selected.
-let sourceGeneration = 0
 // Set once onUnmounted has run — checked after every await in an
 // in-flight async handler so its continuation can't act on a dead
 // component instance (see selectCamera/onMounted below).
@@ -93,73 +91,56 @@ let statusTimer: ReturnType<typeof setTimeout> | undefined
 let heartbeatTimer: ReturnType<typeof setInterval> | undefined
 let cameraLoadSeq = 0
 
-function ensurePlayer(): Player {
+// hls.js is asked for explicitly everywhere but Safari. Chromium ships its own
+// built-in HLS player now, so `canPlayType('application/vnd.apple.mpegurl')`
+// answers "maybe" there, and an engine that trusts it hands the stream straight
+// to that native player. It cannot play live_view.py's live MPEG-TS playlist and
+// fails the whole source with MEDIA_ERR_SRC_NOT_SUPPORTED, over a stream that
+// was working perfectly (confirmed by the real, playable `liveview` clip the
+// same session leaves in the library). Safari's own HLS support is genuinely
+// the better path there, and the only one that works at all on iOS, where
+// Media Source Extensions (and so hls.js) are unavailable.
+function isSafari(): boolean {
+  return /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent)
+}
+
+function onPlayerError() {
+  if (unmounted || starting.value || !status.value.active) return
+  if (sessionFailureCount.value < 1) {
+    toast.show('Live view playback error', true)
+  }
+  sessionFailureCount.value++
+  const detail = player?.error?.message?.trim()
+  playbackError.value = detail
+    ? `Live view playback failed: ${detail}`
+    : 'Live view playback failed. The stream could not be decoded by this browser.'
+  // A live HLS source can fail for reasons that clear themselves a
+  // segment or two later — a segment rotated out from under a slow
+  // request, a playlist read in the instant ffmpeg was rewriting it.
+  // A source the player has errored on is not retried, and nothing else
+  // re-sources this player while the session id stays the same, so a
+  // two-second blip would otherwise leave a dead player for the rest of
+  // the session. Forgetting what was sourced lets the next status poll
+  // load the same session again; bounded, so a genuinely unplayable
+  // stream still settles on showing the error instead of looping.
+  if (sessionFailureCount.value <= MAX_PLAYBACK_RETRIES && status.value.state === 'live') {
+    sourcedSessionId = null
+  }
+}
+
+// Whatever went wrong has resolved itself — don't leave a stale error
+// banner sitting above a picture that is now playing.
+function onPlaying() {
+  playbackError.value = null
+}
+
+function ensurePlayer(): HlsJsVideoElement {
   if (player) return player
-  player = videojs(videoEl.value!, {
-    fluid: true,
-    responsive: true,
-    controls: true,
-    autoplay: true,
-    // Muted autoplay is reliably allowed across browsers; an unmute control
-    // stays available in the control bar.
-    muted: true,
-    // Video.js's live-edge UI — appropriate since the HLS manifest never
-    // gets an ENDLIST tag (see live_view.py's ffmpeg -hls_flags).
-    liveui: true,
-    html5: {
-      // Must NOT be hard-coded to false. Chromium ships its own built-in
-      // HLS player now, so `canPlayType('application/vnd.apple.mpegurl')`
-      // answers "maybe" there — and `overrideNative: false` means "let the
-      // browser's native player have anything it claims it can play", which
-      // handed this stream straight past Video.js's own VHS engine to that
-      // native player. It cannot play live_view.py's live MPEG-TS playlist
-      // and fails the whole source with MEDIA_ERR_SRC_NOT_SUPPORTED —
-      // surfacing as "The media could not be loaded, either because the
-      // server or network failed or because the format is not supported"
-      // over a stream that was working perfectly (confirmed by the real,
-      // playable `liveview` clip the same session leaves in the library).
-      // Video.js's own default policy is the correct one: use VHS
-      // everywhere except Safari, whose native HLS support is genuinely
-      // the better path (and is the only one that works at all on iOS,
-      // where MSE — and therefore VHS — is unavailable).
-      vhs: { overrideNative: !videojs.browser.IS_ANY_SAFARI },
-      // Required alongside overrideNative: VHS manages its own audio/video
-      // tracks, and leaving the native ones on conflicts with it.
-      nativeAudioTracks: false,
-      nativeVideoTracks: false,
-    },
-    controlBar: { pictureInPictureToggle: true },
-  })
-  player.on('error', () => {
-    if (unmounted || starting.value || !status.value.active) return
-    if (sessionFailureCount.value < 1) {
-      toast.show('Live view playback error', true)
-    }
-    sessionFailureCount.value++
-    const mediaError = player?.error()
-    const detail = mediaError?.message?.trim()
-    playbackError.value = detail
-      ? `Live view playback failed: ${detail}`
-      : 'Live view playback failed. The stream could not be decoded by this browser.'
-    // A live HLS source can fail for reasons that clear themselves a
-    // segment or two later — a segment rotated out from under a slow
-    // request, a playlist read in the instant ffmpeg was rewriting it.
-    // Video.js never retries a source it has errored on, and nothing else
-    // re-sources this player while the session id stays the same, so a
-    // two-second blip would otherwise leave a dead player for the rest of
-    // the session. Forgetting what was sourced lets the next status poll
-    // load the same session again; bounded, so a genuinely unplayable
-    // stream still settles on showing the error instead of looping.
-    if (sessionFailureCount.value <= MAX_PLAYBACK_RETRIES && status.value.state === 'live') {
-      sourcedSessionId = null
-    }
-  })
-  // Whatever went wrong has resolved itself — don't leave a stale error
-  // banner sitting above a picture that is now playing.
-  player.on('playing', () => {
-    playbackError.value = null
-  })
-  return player
+  const el = videoEl.value!
+  el.addEventListener('error', onPlayerError)
+  el.addEventListener('playing', onPlaying)
+  player = el
+  return el
 }
 
 function stopTimers() {
@@ -244,39 +225,18 @@ function applyStatus(s: LiveViewStatus) {
       sessionFailureCount.value = 0
     }
     sourcedSessionId = s.session_id
-    const sessionId = s.session_id
-    const generation = sourceGeneration
     const p = ensurePlayer()
-    // The HLS tech is not guaranteed to be mounted when videojs() returns.
-    // Wait for ready(), then verify that this source is still current before
-    // setting it, so a fast switch or Stop cannot load a stale URL.
-    p.ready(() => {
-      if (
-        unmounted ||
-        generation !== sourceGeneration ||
-        status.value.session_id !== sessionId ||
-        !status.value.active ||
-        status.value.state !== 'live'
-      ) {
-        // Nothing was sourced, so nothing may be recorded as sourced —
-        // leaving the claim standing would lock this session out of ever
-        // being loaded, since every later poll reports the same id and
-        // would take it for already-playing. Only release the claim if it
-        // is still ours; a newer session has every right to hold it.
-        if (sourcedSessionId === sessionId) sourcedSessionId = null
-        return
-      }
-      // src() alone does not dismiss a previous error (Video.js only clears
-      // one when reset() or its own multi-source fallback runs), so a retry
-      // after a playback failure would load behind the error modal.
-      p.error(null)
-      p.src([{ src: liveViewPlaylistUrl(sessionId), type: 'application/x-mpegURL' }])
-      p.play()?.catch(() => {})
-    })
+    // Assigning a source also clears a previous error, so a retry after a
+    // playback failure does not load behind the error.
+    p.source = {
+      src: liveViewPlaylistUrl(s.session_id),
+      type: 'application/vnd.apple.mpegurl',
+      preferPlayback: isSafari() ? 'native' : 'mse',
+    }
+    p.play()?.catch(() => {})
   }
 
   if (!s.active) {
-    sourceGeneration++
     sourcedSessionId = null
     playbackError.value = null
     stopTimers()
@@ -311,7 +271,6 @@ async function loadCameras() {
 async function selectCamera(camera: string | null) {
   if (!camera) return
   const generation = ++selectGeneration
-  sourceGeneration++
   sessionFailureCount.value = 0
   playbackError.value = null
   // The backend tears down whatever session was previously active as soon
@@ -348,7 +307,6 @@ async function selectCamera(camera: string | null) {
 
 async function stop() {
   selectGeneration++ // invalidate any in-flight selectCamera() call
-  sourceGeneration++
   // If that in-flight call is what set `starting`, its own finally block
   // will see itself superseded and (correctly) leave `starting` alone —
   // so this is the only place left that will ever clear it.
@@ -396,12 +354,13 @@ watch(() => refresh.tick, loadCameras)
 
 onUnmounted(() => {
   unmounted = true
-  sourceGeneration++
   stopTimers()
   if (status.value.session_id) {
     pendingStop = stopLiveView(status.value.session_id).catch(() => {})
   }
-  player?.dispose()
+  player?.removeEventListener('error', onPlayerError)
+  player?.removeEventListener('playing', onPlaying)
+  player?.pause()
 })
 </script>
 
@@ -439,22 +398,23 @@ onUnmounted(() => {
 
     <div class="player-area">
       <!--
-        Video.js takes over the <video> tag on init, same reasoning as
-        ClipModal.vue — never toggle this element with v-if/v-else, only the
-        wrapper's class, or a re-render would tear it out from under the
-        player instance. Hidden whenever `starting` is true or state isn't
-        actually "live" yet — not just "active", and not just the absence
-        of `starting`. `status` stays stale (still whatever the *previous*
-        camera was reporting) for the whole in-flight duration of a
+        The player element is created once and never toggled with
+        v-if/v-else, only the wrapper's class: tearing it out on a re-render
+        would end the stream it is playing. Hidden whenever `starting` is true
+        or state isn't actually "live" yet — not just "active", and not just
+        the absence of `starting`. `status` stays stale (still whatever the
+        *previous* camera was reporting) for the whole in-flight duration of a
         selectCamera() call, so keying visibility only off `status` left an
         empty video box — or the old camera's still-playing stream, when
         switching cameras — visible side by side with the "Starting live
         view…" placeholder below.
       -->
-      <div class="video-js-wrap" :class="{ 'video-hidden': starting || !(status.active && status.state === 'live') }">
-        <video ref="videoEl" class="video-js vjs-big-play-centered" playsinline>
-          <p class="vjs-no-js">JavaScript is required to watch live view.</p>
-        </video>
+      <div class="player-wrap" :class="{ 'video-hidden': starting || !(status.active && status.state === 'live') }">
+        <live-video-player>
+          <live-video-skin>
+            <hlsjs-video ref="videoEl" muted autoplay playsinline></hlsjs-video>
+          </live-video-skin>
+        </live-video-player>
       </div>
       <div v-if="starting || status.state === 'starting'" class="player-placeholder">
         <LoadingIndicator label="Starting live view…" />
