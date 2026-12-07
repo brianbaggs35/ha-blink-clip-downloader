@@ -5,6 +5,7 @@ import { appendFileSync } from 'node:fs'
 import { chromium } from '@playwright/test'
 
 import { completeOnboarding } from '../../../e2e/lib/ha_onboarding.mjs'
+import { openSidebarPanel } from '../../../e2e/lib/ha_sidebar.mjs'
 
 const [baseUrl, addonSlug, panelTitle] = process.argv.slice(2)
 
@@ -52,11 +53,7 @@ try {
     timeout: 15000,
   })
 
-  await page.getByText(panelTitle, { exact: true }).click()
-
-  await page.waitForURL((url) => url.pathname.includes(addonSlug), {
-    timeout: 15000,
-  })
+  await openSidebarPanel(page, addonSlug, panelTitle)
 
   const iframe = page.locator('iframe').first()
 
