@@ -19,7 +19,13 @@ from blink_downloader.assistant import (
 )
 from blink_downloader.database import ClipDatabase
 
-NOW = datetime.now(UTC)
+# Seeded clips are up to 2 hours old and a question may say "today", so "now" is
+# never earlier than 03:00 local time: between midnight and 02:00 those clips
+# would belong to yesterday and the test would fail only at that hour.
+NOW = max(
+    datetime.now(UTC),
+    datetime.now().astimezone().replace(hour=3, minute=0, second=0, microsecond=0),
+)
 
 # A face enrollment's stored crop and embedding, made distinctive so a leak of
 # either into anything sent to a provider is easy to see.
