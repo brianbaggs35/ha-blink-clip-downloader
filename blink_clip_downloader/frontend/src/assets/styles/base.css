@@ -1890,7 +1890,11 @@ body.nav-collapsed {
   box-shadow: var(--shadow-lg);
   align-items: center;
   gap: 0.6rem;
-  max-width: min(480px, calc(100vw - 2rem));
+  /* A fixed box with `left` set is only offered the space to the right of that
+     edge, so without max-content a banner centred over a narrow content area
+     was squeezed into half of it. The cap keeps it inside the content area. */
+  width: max-content;
+  max-width: min(480px, calc(100vw - var(--nav-w) - 2rem));
 }
 .auth-error-banner.show {
   display: flex;
@@ -1940,6 +1944,13 @@ body.nav-collapsed {
      viewports revert to a horizontal top bar. */
   body {
     flex-direction: column;
+  }
+  /* There is no sidebar at this width, so the banner is centred over the whole
+     window (its desktop `left` still counted the 264px sidebar, which pushed it
+     off the right edge with its Dismiss button out of reach). */
+  .auth-error-banner {
+    left: 50%;
+    max-width: calc(100vw - 2rem);
   }
   /* Unwrapped nav overflowed narrow viewports, clipping trailing buttons via body's overflow:hidden */
   .app-nav {
