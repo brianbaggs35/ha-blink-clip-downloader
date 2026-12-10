@@ -32,6 +32,10 @@ test = [
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "aioresponses>=0.7.9",
+    # tests/test_downloader.py builds camera maps with requests' CaseInsensitiveDict,
+    # the type blinkpy 0.25.x used. It was only ever installed because blinkpy
+    # depended on it, which 0.26.0 no longer does.
+    "requests>=2.34.2",
 ]
 # Optional computer-vision enhancement pipeline (see the vision package and the
 # ai_enhanced_detection_enabled/ai_face_recognition_enabled config options —

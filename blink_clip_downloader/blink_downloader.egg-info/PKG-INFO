@@ -21,6 +21,7 @@ Requires-Dist: pytest>=9.2.0; extra == "test"
 Requires-Dist: pytest-asyncio>=1.5.0; extra == "test"
 Requires-Dist: pytest-cov>=7.1.0; extra == "test"
 Requires-Dist: aioresponses>=0.7.9; extra == "test"
+Requires-Dist: requests>=2.34.2; extra == "test"
 Provides-Extra: vision
 Requires-Dist: ultralytics<9,>=8.4.228; extra == "vision"
 Requires-Dist: opencv-python-headless<6,>=5.1.0.95; extra == "vision"
