@@ -785,6 +785,12 @@ test('on a phone the close button does not sit on top of the player controls', a
   // be reached by touch. The modal is opened first and the window narrowed
   // after, so the Library's own phone layout stays out of what this checks.
   await servePlayableClips(page)
+  // This is about the modal's layout, not about Blink: the Home Assistant job's
+  // stand-in Blink reports bad credentials, and the banner that raises is fixed
+  // to the top of the window above the modal, where it covers the very button
+  // this test closes the modal with (its own bug, separate from this one).
+  await page.route('**/api/auth/status', (route) => route.fulfill({ json: { state: 'connected' } }))
+  await page.reload()
   await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
   const modal = openModal(page)
   await expect
