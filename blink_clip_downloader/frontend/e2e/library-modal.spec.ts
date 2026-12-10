@@ -778,3 +778,37 @@ test('the keys the modal owns mean the same thing while the player has focus', a
   await page.keyboard.press('ArrowDown')
   await expect(modal.locator('.modal-title')).not.toHaveText(title ?? '')
 })
+
+test('on a phone the close button does not sit on top of the player controls', async ({ page }) => {
+  // The player's compact layout puts Fullscreen in the picture's top-right
+  // corner, where the close button used to be drawn, so Fullscreen could not
+  // be reached by touch.
+  await page.setViewportSize({ width: 375, height: 700 })
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  await expect
+    .poll(() => modal.locator('video').evaluate((el: HTMLVideoElement) => el.readyState))
+    .toBeGreaterThanOrEqual(3)
+  await modal.locator('video-skin').hover()
+
+  const fullscreen = modal.getByRole('button', { name: /fullscreen/i })
+  await expect(fullscreen).toBeVisible()
+  const close = await modal.locator('.modal-close').boundingBox()
+  const control = await fullscreen.boundingBox()
+  const skin = await modal.locator('video-skin').boundingBox()
+  expect(close && control && skin).toBeTruthy()
+  // The close button sits above the picture, not over it...
+  expect(close!.y + close!.height).toBeLessThanOrEqual(skin!.y)
+  // ...and so cannot cover Fullscreen.
+  const overlaps =
+    close!.x < control!.x + control!.width &&
+    control!.x < close!.x + close!.width &&
+    close!.y < control!.y + control!.height &&
+    control!.y < close!.y + close!.height
+  expect(overlaps).toBe(false)
+
+  // It still closes the modal.
+  await modal.locator('.modal-close').click()
+  await expect(page.locator('.modal-bg.open')).toHaveCount(0)
+})
