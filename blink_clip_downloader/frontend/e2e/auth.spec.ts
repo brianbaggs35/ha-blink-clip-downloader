@@ -46,3 +46,36 @@ test('shows and dismisses an authentication error banner @standalone', async ({ 
   await banner.getByRole('button', { name: 'Dismiss' }).click()
   await expect(page.locator('.auth-error-banner.show')).toHaveCount(0)
 })
+
+test('the authentication error banner fits inside a phone-width window and can be dismissed @standalone', async ({
+  page,
+}) => {
+  await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '999999' } })
+  await page.setViewportSize({ width: 375, height: 700 })
+  await page.goto('/')
+
+  const banner = page.locator('.auth-error-banner.show')
+  await expect(banner).toContainText('Blink authentication failed (simulated E2E error).')
+  // The whole banner is on screen, not pushed past the right edge...
+  const box = (await banner.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(375)
+  // ...so its Dismiss button can be reached.
+  await banner.getByRole('button', { name: 'Dismiss' }).click({ timeout: 5000 })
+  await expect(page.locator('.auth-error-banner.show')).toHaveCount(0)
+})
+
+test('the authentication error banner stays centred over the content area on a wide window @standalone', async ({
+  page,
+}) => {
+  await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '999999' } })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+
+  const banner = page.locator('.auth-error-banner.show')
+  await expect(banner).toContainText('Blink authentication failed (simulated E2E error).')
+  const box = (await banner.boundingBox())!
+  // The content area is the window minus the 264px sidebar.
+  expect(box.x + box.width / 2).toBeCloseTo(264 + (1280 - 264) / 2, 0)
+  expect(box.width).toBeLessThanOrEqual(480)
+})
