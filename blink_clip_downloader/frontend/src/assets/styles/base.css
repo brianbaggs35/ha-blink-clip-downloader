@@ -1043,6 +1043,17 @@ body.nav-collapsed {
   background: rgba(0, 0, 0, 0.8);
   transform: scale(1.06);
 }
+/* On a phone the packaged player skin switches to a compact layout (when it is
+   narrower than about 520px) that puts Fullscreen in the picture's top-right
+   corner, which is where the close button is drawn. Its controls are in shadow
+   DOM and cannot be moved, so the close button leaves the picture instead and
+   takes a row of its own above it. */
+@media (max-width: 560px) {
+  .modal-close {
+    position: static;
+    margin: 0.5rem 0.5rem 0.5rem auto;
+  }
+}
 
 /* Player area – match dark theme */
 .video-wrap {
