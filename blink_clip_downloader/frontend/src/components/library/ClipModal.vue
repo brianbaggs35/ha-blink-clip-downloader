@@ -46,6 +46,7 @@ const confirm = useConfirm()
 const videoEl = ref<HTMLVideoElement | null>(null)
 // What goes fullscreen, so the skin's controls come with the picture.
 const skinEl = ref<HTMLElement | null>(null)
+const modalEl = ref<HTMLElement | null>(null)
 let player: HTMLVideoElement | null = null
 
 const clip = ref<ClipDetail | null>(null)
@@ -348,12 +349,43 @@ function onEscapeKey(e: KeyboardEvent) {
   onEscape(target, target.tagName === 'INPUT')
 }
 
+// What a person activates with Space. A control in this list that has focus
+// does its own thing on Space, and the modal's play/pause must not run as well:
+// it toggled playback *and* the button, which for the player's own Play/Pause
+// button cancelled out, so Space on it could not resume a paused clip.
+const SPACE_ACTIVATES = [
+  'button',
+  'a[href]',
+  'select',
+  'summary',
+  '[role="button"]',
+  '[role="menuitem"]',
+  '[role="menuitemradio"]',
+  '[role="menuitemcheckbox"]',
+  '[role="switch"]',
+  '[role="checkbox"]',
+  '[role="tab"]',
+  '[role="option"]',
+].join(',')
+
+/** True when the focused element is a control that Space activates. Looked up
+ *  through the composed path because the skin's controls are in shadow DOM,
+ *  where `event.target` is retargeted to the skin itself. */
+function spaceActivatesFocusedControl(e: KeyboardEvent): boolean {
+  // Only controls in the modal: focus stays on the card that opened it, behind
+  // the modal, and Space there is still the modal's play/pause.
+  if (!modalEl.value!.contains(e.target as Node)) return false
+  const origin = e.composedPath()[0]
+  return origin instanceof Element && origin.closest(SPACE_ACTIVATES) !== null
+}
+
 /** The playback and navigation keys, on the way down (capturing; see OWN_KEYS). */
 function onKeydown(e: KeyboardEvent) {
   const target = e.target as HTMLElement
   if (target.tagName === 'INPUT') return
   if (overlayOnTop()) return
   if (!props.clipId || !player) return
+  if (e.key === ' ' && spaceActivatesFocusedControl(e)) return
   // The skin binds some of the same keys to its own actions while the player has
   // focus (Up and Down are volume there, L seeks). They keep their meaning here,
   // and the skin never sees them.
@@ -425,7 +457,7 @@ onUnmounted(() => {
        Escape would reach here first and close the modal unconditionally,
        losing all three. -->
   <div class="modal-bg" :class="{ open: !!clipId }" @click.self="emit('close')" @keydown.escape.self="emit('close')">
-    <div class="modal" :class="{ theater }">
+    <div ref="modalEl" class="modal" :class="{ theater }">
       <button type="button" class="modal-close" title="Close (Esc)" aria-label="Close" @click="emit('close')">
         <AppIcon name="close" />
       </button>

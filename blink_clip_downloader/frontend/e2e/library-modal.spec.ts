@@ -822,3 +822,19 @@ test('on a phone the close button does not sit on top of the player controls', a
   await modal.locator('.modal-close').click({ timeout: 10_000 })
   await expect(page.locator('.modal-bg.open')).toHaveCount(0)
 })
+
+test("Space on the player's own Play/Pause button pauses and then resumes", async ({ page }) => {
+  // The modal also treats Space as play/pause, so Space on the focused button used
+  // to do both and cancel itself out: the second press could not resume.
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime > 0.3)).toBe(true)
+
+  await modal.getByRole('button', { name: 'Pause' }).first().focus()
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true)
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
+})
