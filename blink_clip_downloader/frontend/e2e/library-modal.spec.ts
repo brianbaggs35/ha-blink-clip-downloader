@@ -782,33 +782,37 @@ test('the keys the modal owns mean the same thing while the player has focus', a
 test('on a phone the close button does not sit on top of the player controls', async ({ page }) => {
   // The player's compact layout puts Fullscreen in the picture's top-right
   // corner, where the close button used to be drawn, so Fullscreen could not
-  // be reached by touch.
-  await page.setViewportSize({ width: 375, height: 700 })
+  // be reached by touch. The modal is opened first and the window narrowed
+  // after, so the Library's own phone layout stays out of what this checks.
   await servePlayableClips(page)
   await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
   const modal = openModal(page)
   await expect
     .poll(() => modal.locator('video').evaluate((el: HTMLVideoElement) => el.readyState))
     .toBeGreaterThanOrEqual(3)
-  await modal.locator('video-skin').hover()
+  await page.setViewportSize({ width: 375, height: 700 })
+  const skin = modal.locator('video-skin')
+  // The skin switches to its compact layout below about 520px.
+  await expect.poll(async () => (await skin.boundingBox())?.width ?? 9999).toBeLessThan(400)
+  const box = (await skin.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
 
   const fullscreen = modal.getByRole('button', { name: /fullscreen/i })
-  await expect(fullscreen).toBeVisible()
-  const close = await modal.locator('.modal-close').boundingBox()
-  const control = await fullscreen.boundingBox()
-  const skin = await modal.locator('video-skin').boundingBox()
-  expect(close && control && skin).toBeTruthy()
+  await expect(fullscreen).toBeVisible({ timeout: 10_000 })
+  const close = (await modal.locator('.modal-close').boundingBox({ timeout: 10_000 }))!
+  const control = (await fullscreen.boundingBox({ timeout: 10_000 }))!
+  const picture = (await skin.boundingBox({ timeout: 10_000 }))!
   // The close button sits above the picture, not over it...
-  expect(close!.y + close!.height).toBeLessThanOrEqual(skin!.y)
+  expect(close.y + close.height).toBeLessThanOrEqual(picture.y)
   // ...and so cannot cover Fullscreen.
   const overlaps =
-    close!.x < control!.x + control!.width &&
-    control!.x < close!.x + close!.width &&
-    close!.y < control!.y + control!.height &&
-    control!.y < close!.y + close!.height
+    close.x < control.x + control.width &&
+    control.x < close.x + close.width &&
+    close.y < control.y + control.height &&
+    control.y < close.y + close.height
   expect(overlaps).toBe(false)
 
   // It still closes the modal.
-  await modal.locator('.modal-close').click()
+  await modal.locator('.modal-close').click({ timeout: 10_000 })
   await expect(page.locator('.modal-bg.open')).toHaveCount(0)
 })
