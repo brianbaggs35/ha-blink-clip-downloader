@@ -929,8 +929,13 @@ body.nav-collapsed {
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(6, 6, 10, 0.82);
-  backdrop-filter: blur(3px);
+  /* No backdrop-filter here, on purpose. The clip modal's playing <video> is a
+     descendant of this element, and the browser redoes a backdrop blur over the
+     whole viewport for every video frame: measured with software rendering, 720p
+     playback used about 2.3x the CPU and dropped around one frame in ten with the
+     blur and none without it. At this opacity 3px of blur on what shows through
+     was barely visible, so the tint is a little deeper instead. */
+  background: rgba(6, 6, 10, 0.88);
   z-index: 100;
   align-items: flex-start;
   justify-content: center;
