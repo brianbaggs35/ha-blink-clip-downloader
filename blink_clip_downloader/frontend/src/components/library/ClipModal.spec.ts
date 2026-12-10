@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 /** The tag names shown as chips, without the remove affordance that sits
@@ -134,6 +134,10 @@ function mockFetch() {
     }),
   )
 }
+
+// Every mounted modal listens on the document, so one a test forgot to unmount
+// would answer a key pressed in a later test too.
+enableAutoUnmount(afterEach)
 
 describe('ClipModal', () => {
   beforeEach(() => {
@@ -997,6 +1001,105 @@ describe('ClipModal', () => {
     fakePlayer.paused.mockReturnValue(false)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
     expect(fakePlayer.pause).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('keyboard: Space on a focused button leaves play/pause to the button', async () => {
+    // Both ran before: the button's own action and the modal's toggle, which for
+    // the player's Play/Pause button cancelled out.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const button = wrapper.find('.modal-actions button').element
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    button.dispatchEvent(event)
+    expect(fakePlayer.pause).not.toHaveBeenCalled()
+    // Not swallowed either, so the browser still activates the button.
+    expect(event.defaultPrevented).toBe(false)
+    wrapper.unmount()
+  })
+
+  it("keyboard: Space on a control inside the player's shadow DOM is left to that control", async () => {
+    // The skin's buttons are in shadow DOM, where the event's target is the skin
+    // itself; only the composed path says a button was focused.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const skin = wrapper.find('video-skin').element
+    const root = skin.attachShadow({ mode: 'open' })
+    const button = document.createElement('button')
+    root.appendChild(button)
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, composed: true, cancelable: true })
+    button.dispatchEvent(event)
+    expect(fakePlayer.pause).not.toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keyboard: Space on something that is not a control still toggles play/pause', async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    wrapper.find('.modal-title').element.dispatchEvent(event)
+    expect(fakePlayer.pause).toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keyboard: Space on a control outside the modal (the card that opened it) still toggles play/pause', async () => {
+    // Focus stays on the Library card that was clicked, behind the modal; that is
+    // not a control of the modal, so Space there is still the modal's play/pause.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const card = document.createElement('div')
+    card.setAttribute('role', 'button')
+    document.body.appendChild(card)
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    card.dispatchEvent(event)
+    expect(fakePlayer.pause).toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(true)
+    card.remove()
+    wrapper.unmount()
+  })
+
+  it('keyboard: Escape and Space do nothing while no clip is open', async () => {
+    const wrapper = mount(ClipModal, { props: { clipId: null, aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    fakePlayer.play.mockClear()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(fakePlayer.play).not.toHaveBeenCalled()
+  })
+
+  it('keyboard: Space does nothing before the clip has loaded into the player', async () => {
+    // The player is set up once the clip's details arrive, a moment after it opens.
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    fakePlayer.paused.mockReturnValue(true)
+    fakePlayer.play.mockClear()
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    document.dispatchEvent(event)
+    expect(fakePlayer.play).not.toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(false)
+    await flushPromises()
     wrapper.unmount()
   })
 
