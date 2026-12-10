@@ -834,7 +834,20 @@ test("Space on the player's own Play/Pause button pauses and then resumes", asyn
 
   await modal.getByRole('button', { name: 'Pause' }).first().focus()
   await page.keyboard.press(' ')
-  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true)
+  await expect(video).toHaveJSProperty('paused', true)
   await page.keyboard.press(' ')
-  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
+  await expect(video).toHaveJSProperty('paused', false)
+})
+
+test("the clip modal's backdrop has no blur filter, which costs playback CPU on every frame", async ({ page }) => {
+  // The playing video sits inside the backdrop, and a backdrop-filter ancestor is
+  // re-applied to the whole viewport for each frame the video draws.
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const backdrop = openModal(page)
+  await expect(backdrop).toBeVisible()
+  const filters = await backdrop.evaluate((el: HTMLElement) => {
+    const style = getComputedStyle(el)
+    return [style.backdropFilter, style.getPropertyValue('-webkit-backdrop-filter')]
+  })
+  expect(filters.every((f) => f === '' || f === 'none')).toBe(true)
 })
