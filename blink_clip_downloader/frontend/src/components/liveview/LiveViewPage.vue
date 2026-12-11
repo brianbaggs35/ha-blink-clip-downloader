@@ -106,6 +106,10 @@ function isSafari(): boolean {
 
 function onPlayerError() {
   if (unmounted || starting.value || !status.value.active) return
+  // Only an error from the stream loaded for the session on screen is that
+  // session's failure. Anything else is a stream already dropped (see
+  // unloadSource) reporting late, or a session not yet loaded at all.
+  if (!sourcedSessionId || sourcedSessionId !== status.value.session_id) return
   if (sessionFailureCount.value < 1) {
     toast.show('Live view playback error', true)
   }
@@ -163,6 +167,20 @@ function playOnceLoaded(p: HlsJsVideoElement, sessionId: string) {
     },
     { once: true },
   )
+}
+
+/** Drop the stream of a session that has ended or is being replaced.
+ *
+ * Pausing is not enough: a paused hls.js live source keeps reloading its
+ * playlist, which 404s once the session is gone, and the error it ends with a
+ * few seconds later landed on whichever camera was starting next. Clearing the
+ * source tears down the hls.js engine (and empties a native player). */
+function unloadSource() {
+  sourcedSessionId = null
+  if (player) {
+    player.pause()
+    player.source = null
+  }
 }
 
 function stopTimers() {
@@ -259,14 +277,13 @@ function applyStatus(s: LiveViewStatus) {
   }
 
   if (!s.active) {
-    sourcedSessionId = null
+    unloadSource()
     // The picker allows no empty choice, so clicking the option that is
     // already selected does nothing. Left selected, the camera whose session
     // the server just ended (or refused to start) could not be picked again.
     selectedCamera.value = null
     playbackError.value = null
     stopTimers()
-    player?.pause()
     starting.value = false
   }
 }
@@ -305,6 +322,8 @@ async function selectCamera(camera: string | null) {
   // session can only poll/heartbeat a session that's already gone, or
   // race applyStatus() into flipping `starting` back off mid-switch.
   stopTimers()
+  // ...and the old session's stream with them.
+  unloadSource()
   selectedCamera.value = camera
   starting.value = true
   try {
@@ -344,7 +363,7 @@ async function stop() {
   status.value = { active: false }
   // Unselected so the stopped camera can be started again (see applyStatus).
   selectedCamera.value = null
-  player?.pause()
+  unloadSource()
   try {
     await stopLiveView(id)
   } catch {
