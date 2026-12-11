@@ -128,7 +128,7 @@ describe('StatusPage', () => {
     expect(wrapper.text()).toContain('Connected')
     expect(wrapper.text()).toContain('acct-1')
     expect(wrapper.text()).toContain('42')
-    expect(wrapper.text()).toContain('MB')
+    expect(wrapper.text()).toContain('900 MB')
     expect(wrapper.text()).toContain('front')
     expect(wrapper.text()).toContain('Anthropic (Claude)')
     expect(wrapper.text()).toContain('Online')
@@ -456,6 +456,31 @@ describe('StatusPage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Storage')
     expect(wrapper.text()).not.toContain('Quota')
+    wrapper.unmount()
+  })
+
+  it('shows used storage in GB with two decimals once it passes 1GB, like the Free and Quota rows', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.startsWith('/api/stats'))
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ...STATS, disk: { ...STATS.disk, used_mb: 14552.5, quota_bytes: 0 } }),
+          })
+        if (url.startsWith('/api/cameras')) return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMERAS) })
+        if (url.startsWith('/api/activity')) return Promise.resolve({ ok: true, json: () => Promise.resolve(ACTIVITY) })
+        if (url.startsWith('/api/ai/status'))
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(AI_STATUS) })
+        if (url.startsWith('/api/battery/status')) return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+        return Promise.reject(new Error(`unexpected fetch ${url}`))
+      }),
+    )
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    const used = wrapper.findAll('.status-row').find((row) => row.text().startsWith('Used'))
+    expect(used?.text()).toContain('14.21 GB')
+    expect(used?.text()).not.toContain('MB')
     wrapper.unmount()
   })
 
