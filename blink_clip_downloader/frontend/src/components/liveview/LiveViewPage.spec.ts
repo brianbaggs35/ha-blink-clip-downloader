@@ -735,6 +735,79 @@ describe('LiveViewPage', () => {
     expect(wrapper.text()).toContain('ffmpeg exited unexpectedly')
   })
 
+  describe('the camera picker after a session ends', () => {
+    // The picker has no empty choice, so clicking the option that is already
+    // selected emits nothing: a camera left selected could not be started again.
+    const cameraButton = (wrapper: ReturnType<typeof mount>, name: string) =>
+      wrapper.findAll('.camera-toggle [role="button"], .camera-toggle button').find((b) => b.text() === name)!
+    const startCalls = (fetchMock: ReturnType<typeof routedFetch>) =>
+      fetchMock.mock.calls.filter(([url]) => url === '/api/liveview/start').length
+
+    it('lets the stopped camera be started again', async () => {
+      const routes: Routes = {
+        cameras: ['Front Door', 'Backyard'],
+        startResult: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+      }
+      const fetchMock = routedFetch(routes)
+      vi.stubGlobal('fetch', fetchMock)
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await cameraButton(wrapper, 'Front Door').trigger('click')
+      await flushPromises()
+      expect(startCalls(fetchMock)).toBe(1)
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('Stop'))!
+        .trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(SelectButton).props('modelValue')).toBeNull()
+
+      await cameraButton(wrapper, 'Front Door').trigger('click')
+      await flushPromises()
+      expect(startCalls(fetchMock)).toBe(2)
+    })
+
+    it('lets a camera whose start failed be tried again', async () => {
+      const routes: Routes = { cameras: ['Front Door'], startFail: true }
+      const fetchMock = routedFetch(routes)
+      vi.stubGlobal('fetch', fetchMock)
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await cameraButton(wrapper, 'Front Door').trigger('click')
+      await flushPromises()
+      expect(wrapper.findComponent(SelectButton).props('modelValue')).toBeNull()
+
+      await cameraButton(wrapper, 'Front Door').trigger('click')
+      await flushPromises()
+      expect(startCalls(fetchMock)).toBe(2)
+    })
+
+    it('lets the camera be started again once the server has ended its session', async () => {
+      vi.useFakeTimers()
+      const routes: Routes = {
+        cameras: ['Front Door'],
+        status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+      }
+      const fetchMock = routedFetch(routes)
+      vi.stubGlobal('fetch', fetchMock)
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(wrapper.findComponent(SelectButton).props('modelValue')).toBe('Front Door')
+
+      routes.status = INACTIVE
+      await vi.advanceTimersByTimeAsync(4000)
+      await flushPromises()
+      expect(wrapper.findComponent(SelectButton).props('modelValue')).toBeNull()
+
+      await cameraButton(wrapper, 'Front Door').trigger('click')
+      await flushPromises()
+      expect(startCalls(fetchMock)).toBe(1)
+    })
+  })
+
   it('shows a toast when starting a session fails', async () => {
     const routes: Routes = { cameras: ['Front Door'], status: INACTIVE, startFail: true }
     vi.stubGlobal('fetch', routedFetch(routes))
@@ -1188,7 +1261,15 @@ describe('LiveViewPage', () => {
 
   it('reloads the camera list on a shared refresh tick and clears a stale, inactive selection', async () => {
     const routes: Routes = { cameras: ['Front Door'], status: INACTIVE }
-    vi.stubGlobal('fetch', routedFetch(routes))
+    // The start request stays in flight, so a camera is selected while no
+    // session is active yet (a start that comes back inactive unselects it).
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, opts?: RequestInit) => {
+        if (url === '/api/liveview/start') return new Promise<Response>(() => {})
+        return routedFetch(routes)(url, opts)
+      }),
+    )
     const wrapper = mountPage()
     await flushPromises()
     expect(wrapper.findComponent(SelectButton).props('modelValue')).toBeNull()

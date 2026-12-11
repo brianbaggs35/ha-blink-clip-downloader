@@ -260,6 +260,10 @@ function applyStatus(s: LiveViewStatus) {
 
   if (!s.active) {
     sourcedSessionId = null
+    // The picker allows no empty choice, so clicking the option that is
+    // already selected does nothing. Left selected, the camera whose session
+    // the server just ended (or refused to start) could not be picked again.
+    selectedCamera.value = null
     playbackError.value = null
     stopTimers()
     player?.pause()
@@ -320,6 +324,8 @@ async function selectCamera(camera: string | null) {
     startTimers()
   } catch (err) {
     if (!unmounted && generation === selectGeneration) {
+      // Unselected so the same camera can be tried again (see applyStatus).
+      selectedCamera.value = null
       toast.show(err instanceof Error ? err.message : 'Failed to start live view', true)
     }
   } finally {
@@ -336,6 +342,8 @@ async function stop() {
   const id = status.value.session_id
   stopTimers()
   status.value = { active: false }
+  // Unselected so the stopped camera can be started again (see applyStatus).
+  selectedCamera.value = null
   player?.pause()
   try {
     await stopLiveView(id)
