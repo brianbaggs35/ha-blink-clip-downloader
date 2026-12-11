@@ -48,6 +48,15 @@ test('warns that the OpenCV backend is experimental', async ({ page }) => {
   await expect(notice).toContainText('never sets an unclear face aside')
 })
 
+test('explains that both models must agree when both run', async ({ page }) => {
+  await openBiometrics(page, (body) => ({ ...body, backend: 'both', backend_measured: true }))
+  const notice = page.locator('.status-banner', { hasText: 'both face models' })
+  await expect(notice).toBeVisible()
+  await expect(notice).toContainText('only when the two agree')
+  await expect(notice).toContainText('nobody loses recognition by switching')
+  await expect(page.getByText('experimental')).toHaveCount(0)
+})
+
 test('says when photos were made with the other backend and are not used', async ({ page }) => {
   await openBiometrics(page, (body) => ({
     ...body,

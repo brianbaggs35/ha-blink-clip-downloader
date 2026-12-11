@@ -801,7 +801,7 @@ def _parse_face_recognition_resolution(data: dict) -> str:
 
 #: Every ai_face_recognition_backend value (vision/face_models.py's
 #: FACE_BACKENDS; tests/test_config.py keeps the two, and config.yaml, in step).
-FACE_RECOGNITION_BACKENDS = ("facenet", "opencv")
+FACE_RECOGNITION_BACKENDS = ("facenet", "opencv", "both")
 
 
 def _parse_face_recognition_backend(data: dict) -> str:

@@ -629,6 +629,9 @@ configuration:
       images de caméras, il n'écarte donc jamais un visage peu net. Les deux
       ne sont pas comparables entre eux : il faut réinscrire tout le monde
       après un changement. Lisez la documentation avant de le modifier.
+      « both » exécute les deux ensemble et ne reconnaît un visage que si les
+      deux sont d'accord ; une personne inscrite avec un seul modèle est jugée
+      par celui-ci seul, et aucun visage peu net n'est écarté.
   hf_token:
     name: Jeton Hugging Face
     description: >-

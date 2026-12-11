@@ -2789,6 +2789,32 @@ def test_match_enrollment_uses_the_given_models_bar() -> None:
     assert match[0] == "Amy"
 
 
+def test_is_face_recognition_available_for_both_needs_either_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With one of the two missing the other runs alone, so ``both`` is
+    available whenever either is."""
+    monkeypatch.setattr(
+        "blink_downloader.vision.runtime.torch_cpu_compatible", lambda: False
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "cv2",
+        types.SimpleNamespace(FaceDetectorYN=object, FaceRecognizerSF=object),
+    )
+    assert is_face_recognition_available("both") is True  # SFace alone
+
+    monkeypatch.setattr(
+        "blink_downloader.vision.runtime.torch_cpu_compatible", lambda: True
+    )
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    monkeypatch.setitem(sys.modules, "facenet_pytorch", types.SimpleNamespace())
+    assert is_face_recognition_available("both") is True  # FaceNet alone
+
+    monkeypatch.setitem(sys.modules, "facenet_pytorch", None)
+    assert is_face_recognition_available("both") is False
+
+
 def test_is_face_recognition_available_for_opencv_needs_its_face_classes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -628,7 +628,7 @@ export interface FacesResponse {
   /** The width recognition matches faces at (ai_face_recognition_resolution). */
   frame_width: number
   /** Which models find and compare faces (ai_face_recognition_backend). */
-  backend?: 'facenet' | 'opencv'
+  backend?: 'facenet' | 'opencv' | 'both'
   /** False for a backend whose thresholds were never measured on camera
    *  footage (the opt-in OpenCV one). */
   backend_measured?: boolean

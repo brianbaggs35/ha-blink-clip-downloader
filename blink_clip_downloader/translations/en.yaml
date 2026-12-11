@@ -545,6 +545,9 @@ configuration:
       unclear face aside. The two cannot be compared with each other, so
       everyone must be enrolled again after switching. Read the
       documentation before changing it.
+      "both" runs the two together and counts a face as someone only when both
+      agree; a person enrolled with just one model is judged by that model
+      alone, and no unclear face is ever set aside.
   hf_token:
     name: Hugging Face Token
     description: >-

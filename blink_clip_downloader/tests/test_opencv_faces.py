@@ -285,6 +285,9 @@ async def test_detect_describes_each_face(
     first, second = faces
     assert first.embedding == [0.25, 0.5, 0.75]
     assert first.width == 60
+    # Pixel corners (x1, y1, x2, y2) in the image the face was found in: how
+    # ``both`` tells that two detectors found the same face.
+    assert first.box == (40.0, 20.0, 100.0, 90.0)
     assert first.probability == pytest.approx(0.95, abs=1e-6)
     assert first.thumbnail.startswith(b"\xff\xd8")
     assert not first.cut_off

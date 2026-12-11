@@ -5465,6 +5465,71 @@ async def test_grouping_and_matching_use_the_running_backends_bars(
     assert groups == {"facenet": 2, "opencv": 1}
 
 
+# --- the "both" backend: this tab enrolls with one model ---------------------
+
+
+@pytest.fixture
+async def both_client(
+    db: ClipDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncGenerator[TestClient]:
+    """A server running both face models, with FaceNet able to run."""
+    monkeypatch.setattr(
+        "blink_downloader.vision.runtime.is_face_recognition_available",
+        lambda backend="facenet": True,
+    )
+    server = MediaServer(db=db, port=0, clip_storage_dir=tmp_path, face_backend="both")
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    yield tc
+    await tc.close()
+
+
+async def test_with_both_models_the_tab_enrolls_with_facenet(
+    both_client: TestClient, db: ClipDatabase
+) -> None:
+    await _enroll(both_client, "Brian", [1.0, 0.0])
+    (row,) = await db.list_face_enrollments()
+    assert row["model"] == "facenet-vggface2"
+    body = await (await both_client.get("/api/ai/faces")).json()
+    assert body["backend"] == "both"
+    assert body["backend_measured"] is True
+
+
+async def test_with_both_models_a_photo_from_either_is_in_use(
+    both_client: TestClient, db: ClipDatabase
+) -> None:
+    """Clip analysis reads both models' photos, so neither is "the other backend"."""
+    await db.add_face_enrollment("Brian", [1.0, 0.0], model="facenet-vggface2")
+    await db.add_face_enrollment("Brian", [0.0, 1.0], model="opencv-sface")
+    await db.add_face_enrollment("Old", [0.0, 1.0], model="some-removed-model")
+    faces = (await (await both_client.get("/api/ai/faces")).json())["faces"]
+    assert [f["other_backend"] for f in faces] == [False, False, True]
+
+
+async def test_with_both_models_availability_is_the_enrolling_backends(
+    db: ClipDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without FaceNet the tab enrolls with SFace, and asks about SFace."""
+    monkeypatch.setattr(
+        "blink_downloader.vision.runtime.is_face_recognition_available",
+        lambda backend="facenet": backend == "opencv",
+    )
+    server = MediaServer(db=db, port=0, clip_storage_dir=tmp_path, face_backend="both")
+    assert server._enroll_backend == "opencv"
+    assert server._face_model.name == "opencv-sface"
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        with patch(
+            "blink_downloader.media_server.faces.is_face_recognition_available",
+            return_value=False,
+        ) as available:
+            await tc.get("/api/ai/faces")
+        assert {call.args for call in available.call_args_list} == {("opencv",)}
+    finally:
+        await tc.close()
+
+
 # --- photo detection -------------------------------------------------------
 
 

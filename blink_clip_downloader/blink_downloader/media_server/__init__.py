@@ -52,7 +52,7 @@ from ..backup import RestoreStaging
 from ..database import ClipDatabase
 from ..face_enrollment import FaceCandidateStore
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH
-from ..vision import create_face_embedder
+from ..vision import create_face_embedder, enrollment_backend
 from ..vision.face_models import face_model_for
 from .access import AccessRoutesMixin
 from .access_control import AccessControl
@@ -241,8 +241,12 @@ class MediaServer(
         # a second lazily-loaded model instance here is simpler than piping
         # a reference to the analyzer's private pipeline through for it.
         self._face_backend = face_backend
-        self._face_model = face_model_for(face_backend)
-        self._face_embedder = create_face_embedder(face_backend)
+        # This tab handles one model at a time: under "both" it enrolls and
+        # scans with FaceNet (see vision.enrollment_backend), and a person
+        # enrolled with one model is judged by that model alone.
+        self._enroll_backend = enrollment_backend(face_backend)
+        self._face_model = face_model_for(self._enroll_backend)
+        self._face_embedder = create_face_embedder(self._enroll_backend)
         # Faces a Biometrics scan found, held until the user enrolls some —
         # see face_enrollment.py for why the browser only ever gets ids.
         self._face_candidates = FaceCandidateStore()

@@ -38,6 +38,7 @@ from ..face_enrollment import (
 from ..face_outcomes import summarize_face_outcomes
 from ..ffmpeg_output import extract_jpeg_frames
 from ..vision import is_face_recognition_available
+from ..vision.face_models import models_for
 from ..vision.faces import DetectedFace, match_enrollment
 from ..vision.runtime import STAGE_FACE_RECOGNITION
 from .core import _MediaServerBase
@@ -187,6 +188,9 @@ class FaceRoutesMixin(_MediaServerBase):
         did not, why (``null`` until something has asked for them).
         """
         model = self._face_model
+        # Every model the recognition backend runs (two under "both"): a photo
+        # made with any of them is used by clip analysis.
+        running = {m.name for m in models_for(self._face_backend)}
         enrollments = await self._db.list_face_enrollments()
         # Photos made with another backend's model cannot be compared with
         # this one's, so they are not reviewed against it and are marked.
@@ -195,7 +199,7 @@ class FaceRoutesMixin(_MediaServerBase):
         )
         return web.json_response(
             {
-                "available": is_face_recognition_available(self._face_backend),
+                "available": is_face_recognition_available(self._enroll_backend),
                 "backend": self._face_backend,
                 "backend_measured": model.measured,
                 "recognition_enabled": self._face_recognition_enabled,
@@ -212,7 +216,7 @@ class FaceRoutesMixin(_MediaServerBase):
                         "has_thumbnail": bool(e.get("has_thumbnail")),
                         "frame_width": e.get("frame_width"),
                         "camera": e.get("camera"),
-                        "other_backend": not _made_with(e, model.name),
+                        "other_backend": e.get("model") not in running,
                         "warning": warnings.get(e["id"]),
                     }
                     for e in enrollments
@@ -236,7 +240,7 @@ class FaceRoutesMixin(_MediaServerBase):
 
     async def _detection_ready(self) -> str | None:
         """Why faces cannot be detected right now, or ``None`` if they can."""
-        if not is_face_recognition_available(self._face_backend):
+        if not is_face_recognition_available(self._enroll_backend):
             return _UNAVAILABLE
         if not await self._face_embedder.ensure_ready(retry_now=True):
             health = self._face_embedder.health()

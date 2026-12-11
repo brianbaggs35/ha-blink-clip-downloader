@@ -38,6 +38,7 @@ const mismatchedCount = computed(
   () => data.value?.faces.filter((f) => isResolutionMismatch(f, frameWidth.value)).length ?? 0,
 )
 const unmeasuredBackend = computed(() => data.value?.backend === 'opencv' && data.value.backend_measured === false)
+const bothBackends = computed(() => data.value?.backend === 'both')
 const otherBackendCount = computed(() => data.value?.faces.filter((f) => f.other_backend).length ?? 0)
 const legacyCount = computed(() => people.value.filter((p) => p.onlyLegacy).length)
 
@@ -193,6 +194,13 @@ function scanReportedClip(clipId: string) {
       thresholds have not been measured on camera footage, so it is held to the strictest rules: it never sets an
       unclear face aside, whatever <strong>Ignore Unclear Faces</strong> says. Check the results below before relying on
       it for the suspicious-flag bypass.
+    </Message>
+    <Message v-if="bothBackends" severity="info" size="small" :closable="false" class="status-banner">
+      Clips are recognized with <strong>both</strong> face models (FaceNet and SFace): a face counts as one of your
+      household only when the two agree on who it is, so this is stricter than either alone. This tab finds and enrolls
+      faces with FaceNet. Someone enrolled with FaceNet alone is judged by FaceNet alone, as before, so nobody loses
+      recognition by switching, and no unclear face is ever set aside, whatever <strong>Ignore Unclear Faces</strong>
+      says.
     </Message>
     <Message v-if="otherBackendCount" severity="warn" size="small" :closable="false" class="status-banner">
       {{ otherBackendCount }} photo{{ otherBackendCount === 1 ? ' was' : 's were' }} enrolled with the other

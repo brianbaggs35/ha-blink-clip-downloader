@@ -62,6 +62,7 @@ class _MediaServerBase:
     _face_ignore_unclear: bool
     _face_frame_width: int
     _face_backend: str
+    _enroll_backend: str
     _face_model: FaceModel
     _remote_vision: bool
 

@@ -1099,7 +1099,7 @@ you'll see them report unavailable there.
 | `ai_depth_estimation_model` | `depth-anything/Depth-Anything-V2-Small-hf` | Which Depth Anything V2 checkpoint the depth-estimation stage above runs. "Small" (default) is fastest/lightest and Apache-2.0 licensed; "Base"/"Large" are more accurate but slower/heavier, and are licensed CC-BY-NC-4.0 (**non-commercial use only**) by their publisher, unlike Small's Apache-2.0 — fine for this add-on's typical personal home-security use, but confirm that licensing fits your own situation before choosing either. |
 | `ai_face_recognition_enabled` | `false` | Local-only face recognition (facenet-pytorch by default; an experimental OpenCV backend is selectable, see `ai_face_recognition_backend`) to suppress alerts for enrolled household members — see below. Kept as its own toggle since it's privacy-sensitive rather than just heavier compute. |
 | `ai_face_recognition_ignore_unclear_faces` | `false` | Whether a face too poor to identify still counts as a possible stranger. Off keeps the suspicious-flag bypass exactly as strict as it has always been: every face that matches nobody blocks it, so one blurred frame of a household member can stop a whole clip being marked recognized. On, such a face is set aside instead — only when it is a poor look or a clear likeness of someone recognized in the clip, and a different recognized person nearby can account for each one. See **Unclear faces** under the Biometrics tab below for exactly when, what it measured, and what it costs, and the **Recognition results** panel for how many of your own clips it would change. It needs enough pixels on a face, so raise `ai_face_recognition_resolution` to `high` or `very_high` with it. Face data stays on the device either way, and the hint sent to the AI provider stays nameless. |
-| `ai_face_recognition_backend` | `facenet` | Which models find and compare faces. `facenet` (the default) is facenet-pytorch's MTCNN + InceptionResnetV1, what every enrollment so far was made with and the only backend whose thresholds were measured. `opencv` is an **experimental, opt-in** alternative: YuNet (detection) and SFace (recognition), both run by `opencv-python-headless`, which is actively maintained and needs no PyTorch. The two cannot be compared with each other, so after switching everyone must be enrolled again — see **Switching the face-recognition backend** under the Biometrics tab below before changing it. |
+| `ai_face_recognition_backend` | `facenet` | Which models find and compare faces. `facenet` (the default) is facenet-pytorch's MTCNN + InceptionResnetV1, what every enrollment so far was made with and the only backend whose thresholds were measured. `opencv` is an **experimental, opt-in** alternative: YuNet (detection) and SFace (recognition), both run by `opencv-python-headless`, which is actively maintained and needs no PyTorch. The two cannot be compared with each other, so after switching to `opencv` everyone must be enrolled again. `both` (6.2.4) runs the two **together** on every frame and counts a face as one of your household only when both models agree on who it is; nobody has to be enrolled again to use it. See **Switching the face-recognition backend** under the Biometrics tab below before changing it. |
 | `ai_face_recognition_resolution` | `standard` | How much detail faces are matched with — face recognition's equivalent of the other stages' model size, since it has one recognition network and what there is to trade is pixels per face. `standard` uses the 640px-wide frames analysis already extracts; `high` (960px) and `very_high` (1280px) look again at the same moments in more detail. Measured on a face about 60px wide in a 1080p frame (someone a few metres from the camera), standard recognized it 11 times in 30, high 27 and very high 30, with no wrong-person match at any setting, at roughly 1.2× and 1.7× the face stage's CPU time. The Biometrics tab's clip scans use the same resolution, and a face matches best against photos enrolled at the same one — after changing it, scan a clip of each person again (the tab points out which photos were captured at the old one). |
 | `ai_pose_estimation_enabled` | `false` | Body-keypoint (pose) estimation for whoever is nearest the protected vehicle, on the one frame the depth and contact stages already examine. Adds three facts a bounding box cannot give: an arm extended toward the vehicle (trying a handle, reaching through a window), an arm raised above shoulder height, and a crouched or bent-over posture. Its own small model, downloaded on first use. |
 | `ai_pose_model` | `yolo26n-pose.pt` | Which Ultralytics pose checkpoint the stage above runs. YOLO26-pose is the current generation, matching the object detector's own default; `yolo11n/s/m/l/x-pose.pt` are deprecated in the same way (still work, warned about at start-up, to be removed in a later release). "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; larger sizes are more accurate and much slower. All output the same 17 COCO keypoints. |
@@ -1976,6 +1976,43 @@ What to know before switching:
 - **Only faces are affected.** Object detection, tracking, depth, pose and audio
   are separate stages and unchanged, as are the AI provider and the prompt (which
   still never contains a name).
+
+##### Running both models together (`both`)
+
+`ai_face_recognition_backend: both` (added in 6.2.4) runs FaceNet and SFace on
+every sampled frame, each with its own face finder, and counts a face as one of
+your household **only when the two models agree on who it is**. It exists so the
+add-on need not choose between a measured model that is no longer maintained and
+a maintained one that is not yet measured: neither is trusted alone.
+
+- **Stricter, never looser.** Asking both models to agree can only make the
+  suspicious-flag bypass harder to earn than either alone. A face one model takes
+  for a resident and the other does not, or two models naming different people,
+  counts as a face that matched nobody, which blocks the bypass exactly as a
+  stranger would. A face only one of the two finders saw is still a face, so the
+  count of faces in a clip is never lower than with either model alone.
+- **Nobody is enrolled again.** A person enrolled with one model only (everyone,
+  the day you switch) is judged by that model alone, as before. Only a person who
+  has photos from both models is held to agreement. This tab still finds and
+  enrolls faces with FaceNet (or with SFace on a machine where FaceNet cannot
+  run); enrolling with both models at once is not in this release, so for now
+  `both` changes nothing for someone enrolled with FaceNet alone. The tab's
+  notice says so, and photos made with either model count as in use.
+- **If one model cannot run** (not installed, a download blocked, an error on a
+  frame), the other runs alone for that frame, as if you had chosen it alone,
+  rather than every face counting as unexamined. The Biometrics tab's models
+  notice says which one failed and why.
+- **No unclear-face leniency.** `ai_face_recognition_ignore_unclear_faces` has
+  no effect with `both`, because SFace's likeness bar has not been measured.
+- **Costs more.** Two face finders and two recognition models run on every
+  frame, and both stay in memory. Not timed on small hardware (an Orange Pi,
+  say); try it on yours before leaving it on.
+- **What is not measured.** The rule that two faces are the same face when their
+  boxes overlap by 30% is a judgement call, and no one has yet measured how often
+  `both` clears a clip that holds a stranger, or how much recognition of your own
+  household it gives up, at each `ai_face_recognition_resolution`. Treat it as
+  unproven until you have checked it against your own clips with the Recognition
+  results panel.
 
 ## AI Alerts (Extended Notifications)
 

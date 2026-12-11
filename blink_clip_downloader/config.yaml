@@ -777,7 +777,7 @@ schema:
   ai_face_recognition_enabled: "bool"
   ai_face_recognition_ignore_unclear_faces: "bool"
   ai_face_recognition_resolution: "list(standard|high|very_high)"
-  ai_face_recognition_backend: "list(facenet|opencv)"
+  ai_face_recognition_backend: "list(facenet|opencv|both)"
   ai_pose_estimation_enabled: "bool"
   # yamllint disable rule:line-length
   ai_pose_model: "list(yolo26n-pose.pt|yolo26s-pose.pt|yolo26m-pose.pt|yolo26l-pose.pt|yolo26x-pose.pt|yolo11n-pose.pt|yolo11s-pose.pt|yolo11m-pose.pt|yolo11l-pose.pt|yolo11x-pose.pt)"

@@ -629,6 +629,10 @@ configuration:
       nie ein unklares Gesicht beiseitegelassen. Beide lassen sich nicht
       miteinander vergleichen, nach einem Wechsel müssen alle neu angelernt
       werden. Vor einer Änderung die Dokumentation lesen.
+      „both“ lässt beide zusammen laufen und wertet ein Gesicht nur als
+      bekannte Person, wenn beide übereinstimmen; wer nur mit einem Modell
+      angelernt wurde, wird von diesem allein beurteilt, und kein unklares
+      Gesicht wird beiseitegelassen.
   hf_token:
     name: Hugging Face-Token
     description: >-

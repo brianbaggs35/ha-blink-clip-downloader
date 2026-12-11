@@ -708,7 +708,7 @@ def test_face_recognition_backend_defaults_to_facenet():
 
 
 def test_face_recognition_backend_accepts_every_listed_value():
-    for value in ("facenet", "opencv", " OpenCV "):
+    for value in ("facenet", "opencv", "both", " OpenCV ", "BOTH"):
         cfg = _parse_config(
             {"username": "u", "password": "p", "ai_face_recognition_backend": value}
         )

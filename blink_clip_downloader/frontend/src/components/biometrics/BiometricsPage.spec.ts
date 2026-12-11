@@ -176,6 +176,15 @@ describe('BiometricsPage', () => {
       expect(text).toContain('never sets an unclear face aside')
     })
 
+    it('explains that both models must agree when both run, and does not call that experimental', async () => {
+      stubFetch(() => facesResponse([], { backend: 'both', backend_measured: true }))
+      const text = (await mountPage()).text()
+      expect(text).toContain('with both face models')
+      expect(text).toContain('only when the two agree')
+      expect(text).toContain('judged by FaceNet alone')
+      expect(text).not.toContain('experimental')
+    })
+
     it('says how many photos belong to the other backend, and that they are not used', async () => {
       const faces = [enrollment({ id: 1, other_backend: true }), enrollment({ id: 2 })]
       stubFetch(() => facesResponse(faces, { backend: 'opencv', backend_measured: false }))

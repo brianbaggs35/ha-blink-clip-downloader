@@ -317,6 +317,30 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     no hash is published to check against, so the add-on logs the SHA-256.
     `is_face_recognition_available(backend)` takes the backend (the OpenCV one
     needs no torch); the e2e/standalone patches of it must accept that argument.
+    **`ai_face_recognition_backend: both` (6.2.4, BCD-85, part 1 of BCD-59)**
+    runs both: `vision/dual_faces.py`'s `DualFaceEmbedder` (a `FaceEmbedder`
+    whose `models` tuple is what tells `FaceRecognizer` to take the
+    agreement path) runs each model's own detector, pairs the faces by box IoU
+    (`PAIRING_IOU`, a judgement call; `DetectedFace.box`/`embeddings`/
+    `unexamined` exist for it) and `vision/face_agreement.py`'s `agreed_match`
+    decides who a face is. Rules that must not erode, pinned in
+    `tests/test_face_agreement.py` and `tests/test_face_recognizer_both.py`:
+    **agreement (AND), never "either"** -- either would double the chance a
+    stranger is taken for a resident and this feeds the bypass; models naming
+    different people name nobody; a model that has photos of the person and does
+    not name them withholds the match; **a person with photos from one model only
+    is judged by that model alone** (so switching to `both` loses nobody's
+    recognition -- do not make it strict-until-complete); a model that could not
+    examine a frame (`unexamined`) is left out of the vote for that frame, and
+    only when *neither* could is the frame unexamined; a face only one detector
+    found is still a face; **no unclear-face leniency** (SFace's resemblance bar
+    is unmeasured). The single-model path in `recognize()` is untouched. The
+    Biometrics tab handles one model at a time: `vision.enrollment_backend`
+    gives FaceNet (SFace where FaceNet cannot run) and `MediaServer._enroll_backend`
+    drives the embedder, model and availability check, while `other_backend` is
+    computed against every model `models_for(backend)` runs. Two-row enrollment
+    (`photo_group`) is BCD-86, back-fill BCD-87, measuring BCD-88; none of the
+    thresholds or the 30% pairing bar has been measured on camera footage.
   - `face_outcomes.py` — what face recognition made of a clip, stdlib only
     (the analyzer, which stores it, does not import the optional `vision`
     package): `FaceTally` (faces seen/matched/unclear, how many of the unclear

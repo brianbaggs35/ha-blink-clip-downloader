@@ -62,7 +62,7 @@ from .contact import ContactResult, ContactSegmenter
 from .depth import DepthComparison, DepthEstimator
 from .detection import DetectedObject, ObjectDetector
 from .enhance import FrameEnhancer
-from .face_backends import create_face_embedder
+from .face_backends import create_face_embedder, enrollment_backend
 from .face_models import FACE_BACKENDS, FaceModel
 from .faces import (
     FACE_RESOLUTION_WIDTHS,
@@ -125,6 +125,7 @@ __all__ = [
     "configure_cv_concurrency",
     "cosine_similarity",
     "create_face_embedder",
+    "enrollment_backend",
     "is_face_recognition_available",
     "torch_cpu_compatible",
 ]

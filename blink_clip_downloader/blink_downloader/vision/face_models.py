@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 __all__ = [
+    "BACKEND_BOTH",
     "BACKEND_FACENET",
     "BACKEND_OPENCV",
     "FACENET",
@@ -25,12 +26,16 @@ __all__ = [
     "OPENCV_SFACE",
     "FaceModel",
     "face_model_for",
+    "models_for",
 ]
 
 BACKEND_FACENET = "facenet"
 BACKEND_OPENCV = "opencv"
+#: Both models on every frame, a face counted as someone only when they agree
+#: (``vision/face_agreement.py``).
+BACKEND_BOTH = "both"
 #: Every ``ai_face_recognition_backend`` value, the default first.
-FACE_BACKENDS = (BACKEND_FACENET, BACKEND_OPENCV)
+FACE_BACKENDS = (BACKEND_FACENET, BACKEND_OPENCV, BACKEND_BOTH)
 
 
 #: FaceNet's two figures that ``vision/faces.py`` documents and the rest of the
@@ -110,5 +115,17 @@ _BY_BACKEND = {BACKEND_FACENET: FACENET, BACKEND_OPENCV: OPENCV_SFACE}
 
 
 def face_model_for(backend: str) -> FaceModel:
-    """The model *backend* runs; an unknown name is the default, FaceNet."""
+    """The model *backend* runs; an unknown name is the default, FaceNet.
+
+    ``both`` runs two, and this is the one the single-model parts of the add-on
+    (the Biometrics tab's enrollment picker) read faces in: FaceNet, the one
+    whose figures were measured. See :func:`models_for` for all of them.
+    """
     return _BY_BACKEND.get(backend, FACENET)
+
+
+def models_for(backend: str) -> tuple[FaceModel, ...]:
+    """Every model *backend* runs, FaceNet first: two for ``both``, else one."""
+    if backend == BACKEND_BOTH:
+        return (FACENET, OPENCV_SFACE)
+    return (face_model_for(backend),)

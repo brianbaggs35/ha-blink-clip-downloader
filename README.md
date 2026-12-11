@@ -298,8 +298,11 @@ detection, depth, pose, contact segmentation, audio) that couldn't be loaded.
 Recognition uses facenet-pytorch by default; an experimental, opt-in OpenCV
 backend (`ai_face_recognition_backend: opencv`, YuNet + SFace, no PyTorch)
 is available for installs that would rather not depend on it. The two cannot
-be compared, so people are enrolled again after switching, and OpenCV's
-thresholds are not yet measured on camera footage.
+be compared, so people are enrolled again after switching to it, and OpenCV's
+thresholds are not yet measured on camera footage. `both` runs the two together
+and counts a face as a household member only when both agree, which is stricter
+than either alone; people enrolled with one model are judged by that model, so
+nobody is enrolled again to use it.
 
 Details are in the docs:
 [Vehicles tab](blink_clip_downloader/DOCS.md#vehicles-tab--protected-vehicle-monitoring),

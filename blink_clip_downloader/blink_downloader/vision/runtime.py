@@ -225,7 +225,13 @@ def is_face_recognition_available(backend: str = "facenet") -> bool:
     it -- see :func:`torch_cpu_compatible`, which must gate this too since
     facenet_pytorch depends on torch. ``"opencv"``: this OpenCV build has the
     YuNet/SFace classes; it needs no PyTorch, so the CPU check is not made.
+    ``"both"``: either of those, because with one of them missing the other
+    runs alone (``vision/dual_faces.py``); the health card says which is down.
     """
+    if backend == "both":
+        return is_face_recognition_available(
+            "facenet"
+        ) or is_face_recognition_available("opencv")
     if backend == "opencv":
         try:
             cv2 = __import__("cv2")

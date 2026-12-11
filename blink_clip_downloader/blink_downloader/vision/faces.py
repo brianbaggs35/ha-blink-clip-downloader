@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from ..face_outcomes import FaceTally
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH
 from . import runtime
+from .face_agreement import agreed_match, people_by_model
 from .face_models import (
     FACENET,
     FACENET_MATCH_THRESHOLD,
@@ -169,6 +170,13 @@ class DetectedFace:
     when the caller asks for it (the enrollment picker does; clip analysis
     does not). *cut_off* is whether the frame's border cuts the face, which
     *quality* does not see: a face half out of the frame scored a median 0.91.
+
+    *box* is the face's ``(x1, y1, x2, y2)`` in the pixels of the image it was
+    found in (the one both backends shrink to ``_MAX_DETECTION_SIDE``), which is
+    how ``both`` tells that two detectors found the same face. Those two fields
+    are only set by it: *embeddings* is the embedding each model made of this
+    face, by model name (empty for a single backend, whose one embedding is
+    *embedding*), and *unexamined* the models that could not look at the frame.
     """
 
     embedding: list[float]
@@ -177,6 +185,9 @@ class DetectedFace:
     quality: float
     thumbnail: bytes = b""
     cut_off: bool = False
+    box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    embeddings: dict[str, list[float]] = field(default_factory=dict)
+    unexamined: tuple[str, ...] = ()
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -348,6 +359,7 @@ def _describe_face(
         quality=round(quality, 3),
         thumbnail=_crop_thumbnail(image, (x1, y1, x2, y2)) if thumbnail else b"",
         cut_off=min(x1, y1, image.width - x2, image.height - y2) <= _EDGE_MARGIN,
+        box=(x1, y1, x2, y2),
     )
 
 
@@ -490,6 +502,9 @@ class FaceRecognizer:
         process_clip() and failing the entire clip, and never the reverse.
         """
         try:
+            models = getattr(self._embedder, "models", None)
+            if isinstance(models, tuple) and len(models) > 1:
+                return await self._recognize_agreed(frames, models)
             model: FaceModel = getattr(self._embedder, "model", FACENET)
             # Only the photos this backend's model made: another model's
             # embeddings are a different space, and a person enrolled only
@@ -512,6 +527,68 @@ class FaceRecognizer:
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Face recognition failed: %s", exc)
             return FaceRecognitionResult()
+
+    async def _recognize_agreed(
+        self, frames: list[bytes], models: tuple[FaceModel, ...]
+    ) -> FaceRecognitionResult:
+        """:meth:`recognize` for ``ai_face_recognition_backend: both``.
+
+        Each model reads only its own photos, and a face is someone only where
+        the models agree (``face_agreement.agreed_match``). The set-aside
+        leniency is off: SFace's resemblance bar was never measured, so a face
+        that matched nobody is a stranger unless it is too small to judge.
+        """
+        by_model = {
+            model.name: await self._db.list_face_enrollments(model.name)
+            for model in models
+        }
+        if not any(by_model.values()):
+            return FaceRecognitionResult()
+        held_by = people_by_model(by_model)
+        sightings = [
+            await self._sight_agreed(frame, models, by_model, held_by)
+            for frame in frames
+        ]
+        return _account_for(sightings, False, None)
+
+    async def _sight_agreed(
+        self,
+        frame: bytes,
+        models: tuple[FaceModel, ...],
+        by_model: dict[str, list[dict[str, Any]]],
+        held_by: dict[str, frozenset[str]],
+    ) -> _Sighting | None:
+        """What one frame showed to every model, or ``None`` if it could not be
+        examined by any of them."""
+        faces = await self._embedder.detect(frame)
+        if faces is None:
+            return None
+        sighting = _Sighting()
+        for face in faces:
+            matches: dict[str, tuple[str, bool] | None] = {}
+            for model in models:
+                embedding = face.embeddings.get(model.name)
+                closest = (
+                    None
+                    if embedding is None
+                    else _closest_enrollment(
+                        embedding, by_model[model.name], model.match_threshold
+                    )
+                )
+                matches[model.name] = (
+                    None
+                    if closest is None
+                    else (
+                        str(closest[0]["name"]),
+                        bool(closest[0].get("approved", True)),
+                    )
+                )
+            agreed = agreed_match(matches, held_by, frozenset(face.unexamined))
+            if agreed is None:
+                sighting.unmatched.append(_Unmatched(face, {}))
+            else:
+                sighting.matches.append(agreed)
+        return sighting
 
     async def _sight(
         self,

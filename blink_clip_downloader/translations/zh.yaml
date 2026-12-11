@@ -457,6 +457,7 @@ configuration:
       由哪种模型查找并比对人脸。“facenet”（默认）是迄今所有登记所用的模型。“opencv”改用 OpenCV 运行的
       YuNet 和 SFace，无需 PyTorch，但属于实验性功能：其阈值未在摄像头画面上测得，因此从不放过不清晰的人脸。
       两者之间无法互相比对，切换后需要重新登记所有人。更改前请先阅读文档。
+      “both”会同时运行两者，只有两者都认定时才将人脸视为某人；仅用一种模型登记的人只由该模型判断，且从不放过不清晰的人脸。
   hf_token:
     name: Hugging Face 令牌
     description: "Hugging Face 访问令牌。当一切都在本设备上运行时为可选项，此时它用于\

@@ -617,6 +617,9 @@ configuration:
       por lo que nunca deja de lado un rostro poco claro. No se pueden
       comparar entre sí, así que hay que volver a registrar a todos tras
       cambiarlo. Lee la documentación antes de cambiarlo.
+      "both" ejecuta los dos juntos y solo cuenta un rostro como una persona
+      si ambos coinciden; quien está registrado con un solo modelo se juzga
+      solo con ese modelo, y nunca se deja de lado un rostro poco claro.
   hf_token:
     name: Token de Hugging Face
     description: >-
