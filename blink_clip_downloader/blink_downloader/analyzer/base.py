@@ -56,6 +56,7 @@ from ..security import (
 )
 from ..security.geometry import box_overlap_coefficient
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatNotSupportedError, ChatReply
+from .failure_notes import collect_failure_notes, describe_empty_response
 
 if TYPE_CHECKING:
     from ..database import ClipDatabase
@@ -1369,7 +1370,8 @@ class BaseAnalyzer(abc.ABC):
             asset_motion_shares=asset_motion_shares,
         )
 
-        response = await self._generate_response(frames, prompt)
+        with collect_failure_notes() as failure_notes:
+            response = await self._generate_response(frames, prompt)
         if not response:
             # frames were successfully extracted above, so an empty response
             # here can only mean the provider call itself failed (rate limit,
@@ -1386,8 +1388,7 @@ class BaseAnalyzer(abc.ABC):
             # "failed" (visible in the Queue Status card) with no bogus
             # result persisted, so it's at least surfaced instead of lost.
             raise RuntimeError(
-                f"{self.provider_name} returned an empty response — see the "
-                "warning logged above for the specific cause"
+                describe_empty_response(self.provider_name, failure_notes)
             )
         is_suspicious, confidence, summary = self.parse_response(response)
 

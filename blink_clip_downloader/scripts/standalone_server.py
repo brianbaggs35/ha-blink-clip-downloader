@@ -439,6 +439,12 @@ _PENDING_ARCHIVE_HOURS_AGO = 140  # ~5.8 days
 # library-filters.spec.ts's TOTAL_CLIPS and status.spec.ts's per-camera/
 # total counts, which a same-clip second queue-row doesn't touch at all.
 _FAILED_UPLOAD_CLIP_ID = "e2e-failed-upload"
+# The failed analysis's stored error: the AI tab's Failed Analyses list shows
+# the first line, the details dialog (and its Copy button) the whole of it.
+_FAILED_ANALYSIS_ERROR = (
+    "Simulated failure for e2e testing\n"
+    "Provider reported: model 'e2e-model' not found (HTTP 404)"
+)
 
 # A real, valid (not just placeholder bytes) short video, on _SCRATCH_CAMERA
 # so it doesn't inflate any real camera's count. Unlocks two things that
@@ -714,8 +720,10 @@ async def _seed(db: ClipDatabase, archive_source_dir: Path) -> None:
         _SCRATCH_CAMERA,
         f"/share/blink-clips/{_SCRATCH_CAMERA}/{_FAILED_UPLOAD_CLIP_ID}.mp4",
     )
+    # Two lines, because the failure's details (BCD-72) show the whole text
+    # while the list shows only the first line.
     await db.update_queue_status(
-        _FAILED_UPLOAD_CLIP_ID, "failed", error="Simulated failure for e2e testing"
+        _FAILED_UPLOAD_CLIP_ID, "failed", error=_FAILED_ANALYSIS_ERROR
     )
 
     # See _BIOMETRICS_CLIP_ID's comment above for why this needs a *real*
