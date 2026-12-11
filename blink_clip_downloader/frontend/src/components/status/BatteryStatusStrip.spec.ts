@@ -10,6 +10,8 @@ const READINGS: BatteryStatus[] = [
     battery_level: 3,
     battery_voltage: 165,
     recorded_at: '2026-01-05T08:00:00Z',
+    temperature_c: 21.5,
+    temperature_f: 70.7,
   },
   {
     camera: 'Backyard',
@@ -17,6 +19,8 @@ const READINGS: BatteryStatus[] = [
     battery_level: 0,
     battery_voltage: 105,
     recorded_at: '2026-01-05T09:00:00Z',
+    temperature_c: -5,
+    temperature_f: 23,
   },
   {
     camera: 'Garage',
@@ -24,6 +28,8 @@ const READINGS: BatteryStatus[] = [
     battery_level: 3,
     battery_voltage: null,
     recorded_at: '2026-01-05T09:00:00Z',
+    temperature_c: null,
+    temperature_f: null,
   },
 ]
 
@@ -64,6 +70,33 @@ describe('BatteryStatusStrip', () => {
     const wrapper = mount(BatteryStatusStrip, { props: { readings: READINGS } })
     const garage = wrapper.findAll('.battery-tile').find((t) => t.text().includes('Garage'))!
     expect(garage.text()).not.toContain('·')
+  })
+
+  it('shows the temperature in Celsius with the Fahrenheit reading as its tooltip', () => {
+    const wrapper = mount(BatteryStatusStrip, { props: { readings: READINGS } })
+    const front = wrapper.findAll('.battery-tile').find((t) => t.text().includes('Front Door'))!
+    const temp = front.find('.battery-tile-temp')
+    expect(temp.text()).toBe('21.5°C')
+    expect(temp.attributes('title')).toBe('70.7°F')
+  })
+
+  it('shows a below-freezing temperature', () => {
+    const wrapper = mount(BatteryStatusStrip, { props: { readings: READINGS } })
+    const back = wrapper.findAll('.battery-tile').find((t) => t.text().includes('Backyard'))!
+    expect(back.find('.battery-tile-temp').text()).toBe('-5.0°C')
+  })
+
+  it('omits the temperature when the camera reports none', () => {
+    const wrapper = mount(BatteryStatusStrip, { props: { readings: READINGS } })
+    const garage = wrapper.findAll('.battery-tile').find((t) => t.text().includes('Garage'))!
+    expect(garage.find('.battery-tile-temp').exists()).toBe(false)
+  })
+
+  it('leaves the tooltip off when only the Celsius figure is known', () => {
+    const wrapper = mount(BatteryStatusStrip, {
+      props: { readings: [{ ...READINGS[0], temperature_f: null }] },
+    })
+    expect(wrapper.find('.battery-tile-temp').attributes('title')).toBeUndefined()
   })
 
   it('emits select-camera with the clicked camera name', async () => {

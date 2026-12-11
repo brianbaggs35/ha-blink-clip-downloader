@@ -886,6 +886,51 @@ async def test_battery_status_returns_latest_per_camera(
     assert by_camera["Backyard"]["battery_state"] == "ok"
 
 
+async def test_battery_status_carries_the_live_temperature(
+    db: ClipDatabase,
+) -> None:
+    """Temperature is not stored (history only changes with the battery
+    state), so it comes from the live snapshot, matched to each camera by
+    name without regard to capitals."""
+    await db.add_battery_reading("Front Door", "ok", 3, 165)
+    await db.add_battery_reading("Backyard", "ok", 3, 170)
+    await db.add_battery_reading("Garage", "ok", 3, 170)
+
+    server = MediaServer(
+        db=db,
+        port=0,
+        get_battery_snapshot=lambda: [
+            {"camera": "front door", "temperature_c": 21.5, "temperature_f": 70.7},
+            {"camera": "Backyard", "temperature_c": None, "temperature_f": None},
+        ],
+    )
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        data = await (await tc.get("/api/battery/status")).json()
+    finally:
+        await tc.close()
+
+    by_camera = {row["camera"]: row for row in data}
+    assert by_camera["Front Door"]["temperature_c"] == 21.5
+    assert by_camera["Front Door"]["temperature_f"] == 70.7
+    # Reported as nothing by Blink, and not in the live snapshot at all.
+    for camera in ("Backyard", "Garage"):
+        assert by_camera[camera]["temperature_c"] is None
+        assert by_camera[camera]["temperature_f"] is None
+
+
+async def test_battery_status_temperature_is_null_without_a_live_snapshot(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    await db.add_battery_reading("Front Door", "ok", 3, 165)
+
+    row = (await (await client.get("/api/battery/status")).json())[0]
+
+    assert row["temperature_c"] is None
+    assert row["temperature_f"] is None
+
+
 async def test_battery_status_excludes_cameras_no_longer_on_the_account(
     db: ClipDatabase,
 ) -> None:

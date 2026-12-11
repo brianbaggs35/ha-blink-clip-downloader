@@ -23,6 +23,7 @@ const activity = ref<ActivityRow[]>([])
 const aiStatus = ref<AiStatus | null>(null)
 const batteryStatus = ref<BatteryStatus[]>([])
 const selectedBatteryCamera = ref<string | null>(null)
+const selectedBatteryReading = computed(() => batteryStatus.value.find((r) => r.camera === selectedBatteryCamera.value))
 
 const connection = useConnectionStore()
 const dateFilter = useDateFilterStore()
@@ -286,6 +287,8 @@ watch(() => refresh.tick, load)
   <BatteryHistoryModal
     v-if="selectedBatteryCamera"
     :camera="selectedBatteryCamera"
+    :temperature-c="selectedBatteryReading?.temperature_c"
+    :temperature-f="selectedBatteryReading?.temperature_f"
     @close="selectedBatteryCamera = null"
   />
 </template>

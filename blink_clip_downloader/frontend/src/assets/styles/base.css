@@ -1459,6 +1459,10 @@ body.nav-collapsed {
 .battery-tile.low .battery-tile-state {
   color: var(--danger);
 }
+.battery-tile-temp {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
 .status-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));

@@ -2111,9 +2111,13 @@ from any browser without leaving Home Assistant.
   storage stat shows both free disk space and, when `max_storage_gb` is
   configured, how much of that quota is used — since a large amount of free disk
   space doesn't mean much if the configured quota is small.
-- **Status tab** — a per-camera battery strip at the top (Normal/Low, color-coded;
+- **Status tab** — a per-camera battery strip at the top (Normal/Low, color-coded,
+  with the camera's own temperature underneath in °C — hover it for °F — as of
+  the last refresh; nothing is shown for a camera that reports none, and the
+  temperature is not recorded anywhere, so there is no temperature history;
   click a camera to see its history — when it went low, when it recovered, and how
-  long each low period lasted — see [Low-Battery Alerts](#low-battery-alerts)
+  long each low period lasted, with its temperature right now at the top of that
+  window — see [Low-Battery Alerts](#low-battery-alerts)
   above for the matching alert), Blink connection status (with **Retrying
   downloads** and **Downloads given up (7 days)** rows whenever a clip is
   failing to download — see [How a clip is never skipped](#how-a-clip-is-never-skipped)),

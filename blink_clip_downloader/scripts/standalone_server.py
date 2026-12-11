@@ -518,6 +518,32 @@ def _list_camera_names() -> list[str]:
     return [*_CAMERAS, _SCRATCH_CAMERA]
 
 
+# Status tab unlock for camera temperatures: MediaServer's get_battery_snapshot
+# is the same kind of narrow callable. Front Door and Backyard report a
+# temperature, Garage (which has no battery history either) reports none --
+# in Fahrenheit, as blinkpy does, with the Celsius figure the downloader adds.
+_TEMPERATURES_F: dict[str, float | None] = {
+    _CAMERA_FRONT_DOOR: 70.7,
+    "Backyard": 41.0,
+    "Garage": None,
+}
+
+
+def _battery_snapshot() -> list[dict[str, Any]]:
+    return [
+        {
+            "camera": camera,
+            "temperature_f": temperature_f,
+            "temperature_c": (
+                None
+                if temperature_f is None
+                else round((temperature_f - 32) / 9.0 * 5.0, 1)
+            ),
+        }
+        for camera, temperature_f in _TEMPERATURES_F.items()
+    ]
+
+
 def _fake_snapshot_jpeg() -> bytes:
     buf = BytesIO()
     Image.new("RGB", (4, 3), color=(80, 120, 160)).save(buf, format="JPEG")
@@ -1073,6 +1099,7 @@ async def _main() -> None:
         face_recognition_enabled=True,
         list_camera_names=_list_camera_names,
         get_camera_snapshot=_camera_snapshot,
+        get_battery_snapshot=_battery_snapshot,
         live_view=live_view,
         gdrive_client=gdrive,
         merge_downloaded_clip_ids=tracker.merge_downloaded,

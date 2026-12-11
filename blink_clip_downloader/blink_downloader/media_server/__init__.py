@@ -160,6 +160,7 @@ class MediaServer(
         live_view: LiveViewManager | None = None,
         list_camera_names: Callable[[], list[str]] | None = None,
         get_camera_snapshot: Callable[[str], Awaitable[bytes | None]] | None = None,
+        get_battery_snapshot: Callable[[], list[dict[str, Any]]] | None = None,
         update_auto_analysis_cameras: Callable[[set[str]], None] | None = None,
         get_sync_module_snapshot: Callable[[], list[dict[str, Any]]] | None = None,
         arm_sync_module: Callable[..., Awaitable[bool | None]] | None = None,
@@ -198,6 +199,8 @@ class MediaServer(
         # LiveViewManager, so Security Feed works independently of it.
         self._list_camera_names = list_camera_names
         self._get_camera_snapshot = get_camera_snapshot
+        # The live battery/temperature readings for the Status tab's strip.
+        self._get_battery_snapshot = get_battery_snapshot
         self._update_auto_analysis_cameras = update_auto_analysis_cameras
         # Same narrow-callable DI idiom, for the Sync Module tab.
         self._get_sync_module_snapshot = get_sync_module_snapshot

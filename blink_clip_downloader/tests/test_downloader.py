@@ -3645,6 +3645,9 @@ def test_get_battery_snapshot_returns_reading_per_camera(dl: BlinkDownloader) ->
         "battery_state": "ok",
         "battery_level": 3,
         "battery_voltage": 165,
+        # A MagicMock has no real temperature sensor: not a number, so "not reported".
+        "temperature_f": None,
+        "temperature_c": None,
     }
     assert by_camera["Backyard"]["battery_state"] == "low"
 
@@ -3706,6 +3709,73 @@ def test_get_battery_snapshot_passes_through_none_level_and_voltage(
     reading = dl.get_battery_snapshot()[0]
     assert reading["battery_level"] is None
     assert reading["battery_voltage"] is None
+
+
+def _snapshot_for_temperatures(dl: BlinkDownloader, **attrs: object) -> dict:
+    camera = MagicMock()
+    camera.battery_state = "ok"
+    camera.battery_level = 3
+    camera.battery_voltage = 165
+    for name, value in attrs.items():
+        setattr(camera, name, value)
+    fake_blink = MagicMock()
+    fake_blink.cameras = CaseInsensitiveDict({"Front Door": camera})
+    dl._blink = fake_blink
+    return dl.get_battery_snapshot()[0]
+
+
+def test_get_battery_snapshot_reports_temperature_in_both_units(
+    dl: BlinkDownloader,
+) -> None:
+    reading = _snapshot_for_temperatures(
+        dl, temperature=70, temperature_calibrated=70.7
+    )
+    assert reading["temperature_f"] == 70.7
+    assert reading["temperature_c"] == 21.5
+
+
+def test_get_battery_snapshot_falls_back_to_the_raw_temperature(
+    dl: BlinkDownloader,
+) -> None:
+    reading = _snapshot_for_temperatures(
+        dl, temperature=41, temperature_calibrated=None
+    )
+    assert reading["temperature_f"] == 41.0
+    assert reading["temperature_c"] == 5.0
+
+
+def test_get_battery_snapshot_keeps_a_freezing_temperature(
+    dl: BlinkDownloader,
+) -> None:
+    """32 °F (0 °C) and below are real readings, not "missing"."""
+    reading = _snapshot_for_temperatures(
+        dl, temperature=None, temperature_calibrated=23
+    )
+    assert reading["temperature_f"] == 23.0
+    assert reading["temperature_c"] == -5.0
+    zero = _snapshot_for_temperatures(dl, temperature=0, temperature_calibrated=None)
+    assert zero["temperature_f"] == 0.0
+    assert zero["temperature_c"] == -17.8
+
+
+def test_get_battery_snapshot_temperature_is_none_when_not_reported(
+    dl: BlinkDownloader,
+) -> None:
+    reading = _snapshot_for_temperatures(
+        dl, temperature=None, temperature_calibrated=None
+    )
+    assert reading["temperature_f"] is None
+    assert reading["temperature_c"] is None
+
+
+def test_get_battery_snapshot_ignores_a_temperature_that_is_not_a_number(
+    dl: BlinkDownloader,
+) -> None:
+    reading = _snapshot_for_temperatures(
+        dl, temperature=True, temperature_calibrated="warm"
+    )
+    assert reading["temperature_f"] is None
+    assert reading["temperature_c"] is None
 
 
 # ---------------------------------------------------------------------------

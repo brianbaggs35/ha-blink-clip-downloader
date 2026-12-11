@@ -3,10 +3,15 @@ import { computed, onMounted, ref } from 'vue'
 import Dialog from 'primevue/dialog'
 import { getBatteryHistory } from '../../api/battery'
 import type { BatteryHistoryEntry } from '../../api/types'
-import { fmtTs } from '../../api/constants'
+import { fmtTemperatureC, fmtTemperatureF, fmtTs } from '../../api/constants'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 
-const props = defineProps<{ camera: string }>()
+const props = defineProps<{
+  camera: string
+  /** The camera's temperature right now, from the Status tab's reading. */
+  temperatureC?: number | null
+  temperatureF?: number | null
+}>()
 const emit = defineEmits<{ close: [] }>()
 
 const loading = ref(true)
@@ -35,6 +40,14 @@ function formatDuration(fromIso: string, toIso: string): string {
   if (hours > 0) return `${hours}h`
   return '<1h'
 }
+
+/** "Temperature now: 21.5°C (70.7°F)", or null when the camera reports none. */
+const temperatureText = computed(() => {
+  const c = fmtTemperatureC(props.temperatureC)
+  if (!c) return null
+  const f = fmtTemperatureF(props.temperatureF)
+  return `Temperature now: ${c}${f ? ` (${f})` : ''}`
+})
 
 const rows = computed<HistoryRow[]>(() =>
   history.value.map((entry, i) => {
@@ -78,6 +91,9 @@ onMounted(load)
     :draggable="false"
     @update:visible="emit('close')"
   >
+    <p v-if="temperatureText" data-testid="battery-temperature" style="margin: 0 0 0.7rem; font-size: 0.85rem">
+      {{ temperatureText }}
+    </p>
     <div v-if="loading" style="padding: 1rem"><LoadingIndicator /></div>
     <p v-else-if="!rows.length" style="color: var(--muted); font-size: 0.85rem">
       No battery state changes recorded yet for this camera.

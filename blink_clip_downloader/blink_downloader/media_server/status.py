@@ -85,8 +85,19 @@ class StatusRoutesMixin(_MediaServerBase):
         misread as "every camera is gone" and hide them all. Rows aren't
         deleted, just excluded from this response -- a false-positive
         exclusion self-heals the instant the live list is accurate again.
+
+        ``temperature_c``/``temperature_f`` are not in ``battery_history``
+        (which only gets a row when the battery *state* changes, so a stored
+        temperature would be as old as the last change): they are the live
+        figures from the last refresh, matched to each camera by name, and
+        ``null`` when Blink reports none or the add-on has not connected yet.
         """
         readings = await self._db.get_latest_battery_state()
+        temperatures = self._camera_temperatures()
+        for reading in readings:
+            temperature = temperatures.get(str(reading.get("camera", "")).lower())
+            reading["temperature_c"] = temperature[0] if temperature else None
+            reading["temperature_f"] = temperature[1] if temperature else None
         live_names = self._list_camera_names() if self._list_camera_names else []
         if live_names:
             live_names_lower = {str(n).lower() for n in live_names}
@@ -96,6 +107,18 @@ class StatusRoutesMixin(_MediaServerBase):
                 if str(r.get("camera", "")).lower() in live_names_lower
             ]
         return web.json_response(readings)
+
+    def _camera_temperatures(self) -> dict[str, tuple[float | None, float | None]]:
+        """Live ``(°C, °F)`` per camera, keyed by lower-cased name."""
+        if self._get_battery_snapshot is None:
+            return {}
+        return {
+            str(r.get("camera", "")).lower(): (
+                r.get("temperature_c"),
+                r.get("temperature_f"),
+            )
+            for r in self._get_battery_snapshot()
+        }
 
     async def _handle_battery_history(self, request: web.Request) -> web.Response:
         camera = request.match_info["camera"]
