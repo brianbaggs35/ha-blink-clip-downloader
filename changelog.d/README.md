@@ -1,0 +1,55 @@
+# Changelog fragments
+
+Every pull request adds **its own small file here** instead of a line in
+`blink_clip_downloader/CHANGELOG.md`. Two pull requests then never touch the same
+lines, so merging one no longer makes the next one conflict. **Do not edit
+`CHANGELOG.md` in a pull request.**
+
+## The file
+
+Name it `<TICKET>.<type>.md`, for example `BCD-82.bug.md`:
+
+| Type         | Written under in CHANGELOG.md |
+| ------------ | ----------------------------- |
+| `bug`        | Bug fixes                     |
+| `dependency` | Dependency Updates            |
+| `release`    | Release Workflow              |
+
+A second entry of the same type for one ticket is `BCD-82.bug.2.md`.
+
+The file holds the text of the entry. Leave out the leading `- ` and the ticket
+key; both are added from the file name. Write it as you would have written the
+bullet, in the style of the entries already in `CHANGELOG.md`. It may run to
+several lines or paragraphs, but no line may start with `#`.
+
+```text
+fixed the Library's clip player on phones, where Fullscreen could not be tapped. ...
+```
+
+becomes
+
+```text
+- BCD-75: fixed the Library's clip player on phones, where Fullscreen could not be tapped. ...
+```
+
+## What CI checks
+
+The `Changelog` workflow validates every file in this directory on every pull
+request. A pull request into a `feature-version-*` branch must also add one, with
+three exceptions: it changes only files under `.github/`, it carries the
+`skip-changelog` label, or it is the release assembly (it deletes fragments).
+
+## At release time
+
+From the repository root, once, on the release branch:
+
+```bash
+python3 scripts/ci/changelog_fragments.py build            # version from config.yaml
+python3 scripts/ci/changelog_fragments.py build --version 6.2.5
+```
+
+This writes the fragments into `CHANGELOG.md` under `## <version>` (adding to the
+section if it already exists), in ticket-number order, and deletes the fragment
+files. Commit the result. Run it again and it has nothing to do.
+
+Check the files locally with `python3 scripts/ci/changelog_fragments.py check`.

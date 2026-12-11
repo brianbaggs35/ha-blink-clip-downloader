@@ -1,0 +1,47 @@
+---
+# Keeps CHANGELOG.md free of merge conflicts. A pull request adds its own small
+# file under changelog.d/ (see changelog.d/README.md) instead of a line in the
+# shared CHANGELOG.md, and scripts/ci/changelog_fragments.py assembles the files
+# into CHANGELOG.md once, at release time. This check validates every fragment
+# and, for a pull request into a feature-version-* branch, fails when it adds
+# none (unless it only changes CI files, carries the skip-changelog label, or is
+# the release assembly itself).
+name: Changelog
+
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: changelog-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fragments:
+    name: Changelog fragment
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The pull request's changes are found by diffing against its base branch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate the changelog fragments
+        run: python3 scripts/ci/changelog_fragments.py check
+
+      - name: Require a changelog fragment
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          git diff --name-status --no-renames "origin/${BASE_REF}...HEAD" > "${RUNNER_TEMP}/changes.txt"
+          python3 scripts/ci/changelog_fragments.py require \
+            --base "${BASE_REF}" \
+            --changes "${RUNNER_TEMP}/changes.txt" \
+            --labels-json "${LABELS}"
