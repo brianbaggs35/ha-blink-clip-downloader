@@ -66,6 +66,16 @@ export function fmtSize(bytes: number | null | undefined): string {
   return (bytes / 1024).toFixed(0) + ' KB'
 }
 
+// Used storage as the backend reports it (`used_mb`, whole MB). Under 1 GB it
+// reads fine as MB; past it the MB figure grows to 4-5 digits ("14552 MB"),
+// far harder to scan than "14.21 GB", which also matches the GB the Free and
+// Quota figures beside it are shown in. Two decimals keep the count accurate.
+export function fmtUsedStorage(usedMb: number | null | undefined): string {
+  const mb = usedMb ?? 0
+  if (mb >= 1024) return (mb / 1024).toFixed(2) + ' GB'
+  return mb + ' MB'
+}
+
 export function fmtDur(seconds: number | null | undefined): string {
   if (!seconds) return ''
   const m = Math.floor(seconds / 60)
