@@ -143,6 +143,28 @@ function ensurePlayer(): HlsJsVideoElement {
   return el
 }
 
+/** Start playback once the source just assigned for *sessionId* has loaded.
+ *
+ * Not straight after the assignment: <hlsjs-video> loads a new source a
+ * microtask later, and that load resets the element, so a play() made before it
+ * is dropped. Playback was then left to the autoplay attribute, which waits for
+ * data at the current position, and hls.js can start a live stream at 0 while
+ * its first segment begins later (ffmpeg's stream copy keeps the camera's own
+ * timestamps). hls.js skips that gap only while playing, so a stream with 2 s
+ * keyframes sat paused at 0:00 with 25 s buffered. Checked against the session
+ * still being the one on screen, so it cannot restart a stream the person has
+ * stopped or switched away from in the meantime. */
+function playOnceLoaded(p: HlsJsVideoElement, sessionId: string) {
+  p.addEventListener(
+    'loadedmetadata',
+    () => {
+      if (unmounted || !status.value.active || sourcedSessionId !== sessionId) return
+      p.play()?.catch(() => {})
+    },
+    { once: true },
+  )
+}
+
 function stopTimers() {
   clearTimeout(statusTimer)
   clearInterval(heartbeatTimer)
@@ -233,7 +255,7 @@ function applyStatus(s: LiveViewStatus) {
       type: 'application/vnd.apple.mpegurl',
       preferPlayback: isSafari() ? 'native' : 'mse',
     }
-    p.play()?.catch(() => {})
+    playOnceLoaded(p, s.session_id)
   }
 
   if (!s.active) {
