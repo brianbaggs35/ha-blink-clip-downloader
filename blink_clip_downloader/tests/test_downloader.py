@@ -27,6 +27,7 @@ from blinkpy.camera import BlinkCamera, BlinkCameraMini
 from blinkpy.sync_module import BlinkOwl, BlinkSyncModule
 from requests.structures import CaseInsensitiveDict
 
+from blink_downloader import clip_list
 from blink_downloader.downloader import (
     _LIST_CURSOR_MARGIN,
     AuthenticationError,
@@ -803,14 +804,25 @@ async def test_download_new_clips_skips_already_tracked(dl, tracker, sample_clip
     assert results == []
 
 
+def _fresh(clip: dict) -> dict:
+    """*clip* as listed a moment ago, so a poll's since= does not leave it out."""
+    return {**clip, "created_at": datetime.now(UTC).isoformat()}
+
+
 def _blink_lists(*pages):
-    """A stand-in for ``request_videos`` answering page 0, 1, ... in turn."""
+    """A stand-in for blinkpy's ``request_clips`` answering page 0, 1, ... in turn.
 
-    async def fake(_blink, time=None, page=0):
-        media = pages[page] if page < len(pages) else []
-        return {"media": media}
+    Each page links to the next by ``pagination_key``, as Blink's list does, and
+    the last has none.
+    """
 
-    return patch("blink_downloader.downloader.blink_api.request_videos", fake)
+    async def fake(_blink, time=None, pagination_key=None):
+        index = int(pagination_key or 0)
+        media = [_fresh(c) for c in pages[index]] if index < len(pages) else []
+        more = index + 1 < len(pages)
+        return {"media": media, "pagination_key": str(index + 1) if more else None}
+
+    return patch("blink_downloader.clip_list.blink_api.request_clips", fake)
 
 
 async def test_a_long_empty_clip_list_is_warned_about_once_per_window(dl, caplog):
@@ -847,7 +859,7 @@ async def test_listed_or_failed_clip_lists_are_not_a_quiet_feed(
     with caplog.at_level(logging.WARNING):
         # A list that failed says nothing: no warning and the clock keeps running.
         with patch(
-            "blink_downloader.downloader.blink_api.request_videos",
+            "blink_downloader.clip_list.blink_api.request_clips",
             AsyncMock(side_effect=RuntimeError("boom")),
         ):
             await dl.download_new_clips()
@@ -889,187 +901,56 @@ async def test_clip_list_keeps_a_clip_returned_on_two_pages_once(dl, sample_clip
     page_a = [{**sample_clip, "id": i} for i in range(25)]
     page_b = [{**sample_clip, "id": i} for i in range(24, 30)]
 
-    async def fake(_blink, time=None, page=0):
-        return {"media": {0: page_a, 1: page_b}.get(page, [])}
-
-    with patch("blink_downloader.downloader.blink_api.request_videos", fake):
-        clips, complete = await dl._fetch_clip_list(datetime.now(UTC))
+    with _blink_lists(page_a, page_b):
+        clips, complete = await dl._fetch_clip_list(
+            datetime.now(UTC) - timedelta(hours=1)
+        )
 
     assert complete is True
     assert [c["id"] for c in clips] == list(range(30))
 
 
 # ---------------------------------------------------------------------------
-# Blink's current clip list (v4), BCD-61
+# The clip list is blinkpy's own (request_clips), BCD-83
 # ---------------------------------------------------------------------------
 
 
-def _v4_patch(*results):
-    return patch(
-        "blink_downloader.downloader.clip_list_v4.fetch_clips",
-        AsyncMock(side_effect=list(results)),
-    )
-
-
-async def test_the_v4_list_is_used_first_and_remembered(dl, sample_clip):
+async def test_the_clip_list_is_read_through_blinkpys_request_clips(dl, sample_clip):
     dl._blink = MagicMock()
-    with (
-        _v4_patch(([sample_clip], True), ([sample_clip], True)) as v4,
-        patch(
-            "blink_downloader.downloader.blink_api.request_videos", AsyncMock()
-        ) as legacy,
-    ):
-        clips, complete = await dl._fetch_clip_list(datetime.now(UTC))
-        await dl._fetch_clip_list(datetime.now(UTC))
-
-    assert clips == [sample_clip]
+    since = datetime.now(UTC) - timedelta(hours=1)
+    with _blink_lists([sample_clip]):
+        clips, complete = await dl._fetch_clip_list(since)
+    assert [c["id"] for c in clips] == [sample_clip["id"]]
     assert complete is True
-    legacy.assert_not_awaited()
-    assert dl._list_api_in_use == "v4"
-    assert dl._v4_method == "post"
-    assert dl._v4_confirmed is True
-    # The second poll asks only the way that worked.
-    assert [call.args[2] for call in v4.await_args_list] == ["post", "post"]
 
 
-async def test_a_get_is_tried_when_the_post_is_refused_and_then_kept(dl, sample_clip):
-    dl._blink = MagicMock()
-    with _v4_patch(None, ([sample_clip], True), ([], True)) as v4:
-        await dl._fetch_clip_list(datetime.now(UTC))
-        await dl._fetch_clip_list(datetime.now(UTC))
-
-    assert [call.args[2] for call in v4.await_args_list] == ["post", "get", "get"]
-    assert dl._v4_method == "get"
-
-
-async def test_the_old_list_is_used_when_v4_is_unavailable_and_v4_is_asked_again_later(
+async def test_a_clip_list_that_fails_holds_the_cursor_and_says_so(
     dl, sample_clip, caplog
 ):
     dl._blink = MagicMock()
     with (
-        _v4_patch(None, None, None, ([sample_clip], True)) as v4,
         patch(
-            "blink_downloader.downloader.blink_api.request_videos",
-            AsyncMock(return_value={"media": [sample_clip]}),
+            "blink_downloader.clip_list.blink_api.request_clips",
+            AsyncMock(return_value=None),
         ),
-        caplog.at_level(logging.INFO),
+        caplog.at_level(logging.WARNING),
     ):
-        clips, _ = await dl._fetch_clip_list(datetime.now(UTC))
-        assert clips == [sample_clip]
-        assert dl._list_api_in_use == "v1"
-        assert dl._v4_retry_at is not None
-        assert "not available for this account" in caplog.text
-
-        await dl._fetch_clip_list(datetime.now(UTC))  # inside the hour: not asked
-        assert v4.await_count == 2
-
-        dl._v4_retry_at = datetime.now(UTC) - timedelta(seconds=1)
-        # post fails once more, get answers: back on v4.
-        await dl._fetch_clip_list(datetime.now(UTC))
-        assert dl._list_api_in_use == "v4"
-        assert "Reading Blink's current clip list (v4, get)" in caplog.text
-        assert dl._v4_retry_at is None
-
-
-async def test_an_empty_v4_list_does_not_rule_out_an_account_only_the_old_list_serves(
-    dl, sample_clip
-):
-    dl._blink = MagicMock()
-    with (
-        _v4_patch(([], True), ([sample_clip], True), ([], True)),
-        patch(
-            "blink_downloader.downloader.blink_api.request_videos",
-            AsyncMock(return_value={"media": [sample_clip]}),
-        ),
-    ):
-        clips, _ = await dl._fetch_clip_list(datetime.now(UTC))
-        assert clips == [sample_clip]
-        assert dl._list_api_in_use == "v1"
-        assert dl._v4_confirmed is False
-
-        # v4 returns a clip: confirmed, and from then on its answer stands
-        # even when it is empty.
-        await dl._fetch_clip_list(datetime.now(UTC))
-        assert dl._v4_confirmed is True
-        clips, complete = await dl._fetch_clip_list(datetime.now(UTC))
-    assert clips == []
-    assert complete is True
-    assert dl._list_api_in_use == "v4"
-
-
-async def test_a_v4_list_that_failed_part_way_holds_the_cursor(dl, sample_clip):
-    dl._blink = MagicMock()
-    with _v4_patch(([], False)):
         clips, complete = await dl._fetch_clip_list(datetime.now(UTC))
     assert clips == []
     assert complete is False
-    assert dl._list_api_in_use == "v4"
+    assert "did not answer with a list of clips" in caplog.text
 
 
-async def test_an_expired_sign_in_in_the_v4_list_is_raised(dl):
+async def test_an_expired_sign_in_in_the_clip_list_is_raised(dl):
     dl._blink = MagicMock()
-    boom = AsyncMock(side_effect=UnauthorizedError())
     with (
-        patch("blink_downloader.clip_list_v4.blink_api.http_post", boom),
+        patch(
+            "blink_downloader.clip_list.blink_api.request_clips",
+            AsyncMock(side_effect=UnauthorizedError()),
+        ),
         pytest.raises(UnauthorizedError),
     ):
         await dl._fetch_clip_list(datetime.now(UTC))
-
-
-async def test_the_first_v4_poll_reaches_back_to_the_newest_stored_clip(
-    dl, sample_clip
-):
-    """The old list went empty days before v4 was read, and the cursor kept
-    moving to the present, so the gap's clips would never be asked for."""
-    dl._blink = MagicMock()
-    dl._db = MagicMock()
-    now = datetime.now(UTC)
-    newest = now - timedelta(days=8)
-    dl._db.get_newest_clip_timestamp = AsyncMock(return_value=newest.isoformat())
-    dl._tracker.set_list_cursor(now - timedelta(minutes=10))
-    asked: list[datetime] = []
-
-    async def fake_fetch(since):
-        asked.append(since)
-        return [{**sample_clip, "id": 1}], True
-
-    with (
-        patch.object(dl, "_fetch_clip_list", side_effect=fake_fetch),
-        patch.object(dl, "_download_batch", AsyncMock(return_value=[])),
-    ):
-        dl._list_api_in_use = "v4"
-        await dl.download_new_clips()
-        assert asked[0] == newest + timedelta(seconds=1)
-        assert dl._tracker.list_api == "v4"
-
-        # Once v4 has been read, the cursor is the cursor again.
-        dl._tracker.set_list_cursor(now - timedelta(minutes=5))
-        await dl.download_new_clips()
-    assert asked[1] == now - timedelta(minutes=5)
-
-
-async def test_the_catch_up_is_limited_and_skipped_when_there_is_nothing_to_go_by(dl):
-    now = datetime.now(UTC)
-    cursor = now - timedelta(minutes=10)
-
-    # No database, or nothing stored: unchanged.
-    assert await dl._v4_backfill_since(cursor) == cursor
-    dl._db = MagicMock()
-    dl._db.get_newest_clip_timestamp = AsyncMock(return_value="")
-    assert await dl._v4_backfill_since(cursor) == cursor
-    dl._db.get_newest_clip_timestamp = AsyncMock(return_value="garbage")
-    assert await dl._v4_backfill_since(cursor) == cursor
-
-    # Never further back than 30 days.
-    dl._db.get_newest_clip_timestamp = AsyncMock(
-        return_value=(now - timedelta(days=90)).isoformat()
-    )
-    since = await dl._v4_backfill_since(cursor)
-    assert abs((since - (now - timedelta(days=30))).total_seconds()) < 5
-
-    # A newest clip after the cursor does not move it forward.
-    dl._db.get_newest_clip_timestamp = AsyncMock(return_value=now.isoformat())
-    assert await dl._v4_backfill_since(cursor) == cursor
 
 
 async def test_download_new_clips_respects_max_clips(dl, sample_clip):
@@ -2706,7 +2587,7 @@ async def test_disconnect_does_not_revoke_token_server_side(dl):
     dl._session = AsyncMock()
     dl._session.closed = False
 
-    with patch("blink_downloader.downloader.blink_api.request_logout") as mock_logout:
+    with patch("blinkpy.api.request_logout") as mock_logout:
         await dl.disconnect()
 
     mock_logout.assert_not_called()
@@ -2741,39 +2622,47 @@ async def test_disconnect_skips_closed_session(dl):
 
 
 async def test_fetch_clip_list_paginates(dl, sample_clip):
-    """_fetch_clip_list fetches page 1 when page 0 is full (_PAGE_SIZE=25 items).
+    """_fetch_clip_list asks for the next page while a page names one.
 
     blinkpy returns the parsed JSON dict directly, not an aiohttp response.
     """
-    full_page = [{**sample_clip, "id": i} for i in range(25)]
+    first = [_fresh({**sample_clip, "id": i}) for i in range(25)]
 
     dl._blink = MagicMock()
     dl._blink.account_id = 1
 
     with patch(
-        "blink_downloader.downloader.blink_api.request_videos",
-        side_effect=[{"media": full_page}, {"media": []}],
-    ):
-        result, complete = await dl._fetch_clip_list(datetime.now(UTC))
+        "blink_downloader.clip_list.blink_api.request_clips",
+        side_effect=[
+            {"media": first, "pagination_key": "k1"},
+            {"media": [], "pagination_key": None},
+        ],
+    ) as mock_request:
+        result, complete = await dl._fetch_clip_list(
+            datetime.now(UTC) - timedelta(hours=1)
+        )
 
     assert len(result) == 25
+    assert mock_request.await_count == 2
+    assert mock_request.await_args_list[1].kwargs["pagination_key"] == "k1"
     assert complete
 
 
-async def test_fetch_clip_list_stops_on_partial_page(dl, sample_clip):
-    """A single page with fewer than _PAGE_SIZE items means there is no next
-    page — pagination must stop after that one page instead of requesting
-    page 1 unnecessarily."""
-    partial_page = [{**sample_clip, "id": i} for i in range(10)]
+async def test_fetch_clip_list_stops_when_a_page_names_no_next_page(dl, sample_clip):
+    """A page with no pagination_key is the last one — the list must not
+    request another page unnecessarily."""
+    page = [_fresh({**sample_clip, "id": i}) for i in range(10)]
 
     dl._blink = MagicMock()
     dl._blink.account_id = 1
 
     with patch(
-        "blink_downloader.downloader.blink_api.request_videos",
-        side_effect=[{"media": partial_page}],
+        "blink_downloader.clip_list.blink_api.request_clips",
+        side_effect=[{"media": page, "pagination_key": None}],
     ) as mock_request:
-        result, complete = await dl._fetch_clip_list(datetime.now(UTC))
+        result, complete = await dl._fetch_clip_list(
+            datetime.now(UTC) - timedelta(hours=1)
+        )
 
     assert len(result) == 10
     assert mock_request.await_count == 1
@@ -2781,28 +2670,33 @@ async def test_fetch_clip_list_stops_on_partial_page(dl, sample_clip):
 
 
 async def test_fetch_clip_list_stops_at_max_pages_safety_cap(dl, sample_clip, caplog):
-    """Regression test: a pathological API response that never returns a
-    partial/empty page must not loop forever — pagination stops at a
-    defensive page cap (_MAX_PAGES=400) and logs a warning rather than
-    growing memory and making requests indefinitely."""
-    full_page = [{**sample_clip, "id": i} for i in range(25)]
+    """Regression test: a pathological API response that never ends the list
+    must not loop forever — paging stops at a defensive page cap
+    (clip_list.MAX_PAGES) and logs a warning rather than growing memory and
+    making requests indefinitely."""
+    page = [_fresh({**sample_clip, "id": i}) for i in range(25)]
 
     dl._blink = MagicMock()
     dl._blink.account_id = 1
+    calls = 0
 
-    async def _always_full_page(*_args, **_kwargs):
-        return {"media": full_page}
+    async def _never_ending(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        return {"media": page, "pagination_key": f"k{calls}"}
 
     with (
         patch(
-            "blink_downloader.downloader.blink_api.request_videos",
-            side_effect=_always_full_page,
-        ) as mock_request,
+            "blink_downloader.clip_list.blink_api.request_clips",
+            side_effect=_never_ending,
+        ),
         caplog.at_level("WARNING"),
     ):
-        result, complete = await dl._fetch_clip_list(datetime.now(UTC))
+        result, complete = await dl._fetch_clip_list(
+            datetime.now(UTC) - timedelta(hours=1)
+        )
 
-    assert mock_request.await_count == 400
+    assert calls == clip_list.MAX_PAGES
     # The same page every time: each clip is kept once.
     assert len(result) == 25
     assert "safety cap" in caplog.text
@@ -2811,14 +2705,14 @@ async def test_fetch_clip_list_stops_at_max_pages_safety_cap(dl, sample_clip, ca
 
 
 async def test_fetch_clip_list_handles_unexpected_response_type(dl):
-    """request_videos returning something other than a dict (e.g. blinkpy
+    """request_clips returning something other than a dict (e.g. blinkpy
     changing its return type in a future version) must stop pagination
     cleanly instead of crashing on `.get()`."""
     dl._blink = MagicMock()
     dl._blink.account_id = 1
 
     with patch(
-        "blink_downloader.downloader.blink_api.request_videos",
+        "blink_downloader.clip_list.blink_api.request_clips",
         return_value=None,
     ):
         result, complete = await dl._fetch_clip_list(datetime.now(UTC))
@@ -2836,7 +2730,7 @@ async def test_fetch_clip_list_handles_api_error(dl):
     """
     dl._blink = MagicMock()
     with patch(
-        "blink_downloader.downloader.blink_api.request_videos",
+        "blink_downloader.clip_list.blink_api.request_clips",
         side_effect=Exception("HTTP 500"),
     ):
         result, complete = await dl._fetch_clip_list(datetime.now(UTC))
@@ -2873,16 +2767,13 @@ async def test_fetch_clip_list_reraises_auth_fatal_exceptions(dl, caplog, exc):
     # call runs against.
     with (  # NOSONAR
         patch(
-            "blink_downloader.downloader.blink_api.request_videos",
+            "blink_downloader.clip_list.blink_api.request_clips",
             side_effect=exc,
         ),
         caplog.at_level("WARNING"),
         pytest.raises(type(exc)),
     ):
         await dl._fetch_clip_list(datetime.now(UTC))
-
-    # Still logged for operator visibility, same as any other failed page.
-    assert "request_videos failed (page 0)" in caplog.text
 
 
 async def test_fetch_clip_list_still_swallows_non_auth_fatal_exceptions(dl):
@@ -2891,7 +2782,7 @@ async def test_fetch_clip_list_still_swallows_non_auth_fatal_exceptions(dl):
     swallowed so a single bad page doesn't kill the whole poll cycle."""
     dl._blink = MagicMock()
     with patch(
-        "blink_downloader.downloader.blink_api.request_videos",
+        "blink_downloader.clip_list.blink_api.request_clips",
         side_effect=ConnectionResetError("connection reset"),
     ):
         result, complete = await dl._fetch_clip_list(datetime.now(UTC))

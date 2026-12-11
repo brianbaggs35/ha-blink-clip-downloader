@@ -411,16 +411,14 @@ until clips start arriving again). See [Blink stops listing new clips](#blink-st
 #### Blink stops listing new clips
 
 In late November 2026 Blink's cloud stopped returning new recordings from the clip list that
-the `blinkpy` library reads (`/api/v1/accounts/<id>/media/changed`): the request succeeds
-with an empty list, so nothing looks wrong, but nothing new is downloaded
-([blinkpy issue 1354](https://github.com/fronzbot/blinkpy/issues/1354)). Until `blinkpy`
-reads the newer list itself, the add-on asks Blink's newer clip list
-(`/api/v4/accounts/<id>/media`) first and falls back to the old one if that does not work. The
-first time the newer list works the add-on also looks back 30 days, once, so clips recorded
-while the old list was empty are fetched (already saved clips are skipped). **This is a
-temporary workaround** and is deleted when `blinkpy` is fixed. Clips you already have are never
-touched by it. If Blink lists nothing new for 12 hours, the Status tab and a Home Assistant
-notification say so; check that clips appear in the Blink app, then look for
+older versions of the `blinkpy` library read (`/api/v1/accounts/<id>/media/changed`): the request
+succeeds with an empty list, so nothing looks wrong, but nothing new is downloaded
+([blinkpy issue 1354](https://github.com/fronzbot/blinkpy/issues/1354)). Add-on versions
+6.2.3 and later read the newer clip list (`/api/v4/accounts/<id>/media`) that the Blink app
+uses: 6.2.3 made that request itself, and from 6.2.4 on the add-on uses `blinkpy`'s own
+(`blinkpy` 0.26.0 or newer). There is no fallback to the old list any more. Clips you already
+have are never touched. If Blink lists nothing new for 12 hours, the Status tab and a Home
+Assistant notification say so; check that clips appear in the Blink app, then look for
 `Blink has listed no new clips` in the add-on log.
 
 ### Event-Driven Instant Download

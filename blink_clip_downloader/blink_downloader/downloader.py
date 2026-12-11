@@ -16,7 +16,6 @@ from typing import Any
 
 import aiofiles
 import aiohttp
-from blinkpy import api as blink_api
 from blinkpy.auth import (
     Auth,
     BlinkTwoFARequiredError,
@@ -28,9 +27,7 @@ from blinkpy.blinkpy import Blink
 from blinkpy.camera import BlinkCamera
 from blinkpy.sync_module import BlinkLotus, BlinkOwl
 
-from . import (
-    clip_list_v4,
-)  # BLINKPY-1354: temporary, see clip_list_v4's removal checklist
+from . import clip_list
 from .config import AppConfig
 from .database import ClipDatabase
 from .log_text import loggable
@@ -79,13 +76,6 @@ class _StaleManifestFilter(logging.Filter):
 
 logging.getLogger("blinkpy.sync_module").addFilter(_StaleManifestFilter())
 
-# Blink returns up to 25 clips per page by default.
-_PAGE_SIZE = 25
-# Defensive cap on pagination (~10k clips) — guards against a pathological
-# API response that never returns a partial/empty page, which would
-# otherwise loop forever. Far beyond any realistic single-poll backlog
-# (max_clips_per_poll itself caps at 500).
-_MAX_PAGES = 400
 # How far before the moment a clip list is requested the next request's
 # since= starts. Blink lists a clip only once it has finished recording and
 # uploading, some time after the created_at it carries, and its clock and
@@ -102,12 +92,6 @@ _LIST_CURSOR_MARGIN = timedelta(minutes=10)
 # Sync Module's USB storage) or a camera filter that matches nothing -- none of
 # which logs anything at the default level otherwise.
 _QUIET_WARNING_AFTER = timedelta(hours=12)
-# How long after Blink's v4 clip list proved unusable the old one is used
-# without asking v4 again.
-_V4_RETRY_AFTER = timedelta(hours=1)
-# The furthest back the first v4 poll goes to fetch clips the old list stopped
-# returning (BCD-61).
-_V4_BACKFILL_MAX_AGE = timedelta(days=30)
 # Download stream chunk size (64 KiB).
 _CHUNK_SIZE = 65_536
 # ffprobe subprocess timeout for probe_clip_duration() below.
@@ -255,14 +239,6 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # Whole hours Blink has listed nothing for, once that passes
         # _QUIET_WARNING_AFTER, else None (download_retry_status).
         self._quiet_hours: int | None = None
-        # The clip list of Blink's current API (clip_list_v4): which request
-        # works (None until one has), when to ask again after neither did, and
-        # whether it has ever returned a clip -- until then an empty answer
-        # does not rule out an account that only the old list serves.
-        self._v4_method: str | None = None
-        self._v4_retry_at: datetime | None = None
-        self._v4_confirmed = False
-        self._list_api_in_use = ""
 
     # ------------------------------------------------------------------
     # Public: web-UI 2FA submission
@@ -1231,15 +1207,12 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         since = self._tracker.list_cursor
         if since is None:
             since = datetime.now(UTC) - timedelta(hours=6)
-        since = await self._v4_backfill_since(since)
 
         # Taken before the request rather than after the downloads: a clip
         # Blink starts listing while this poll is still downloading must
         # fall inside the next poll's window, not behind it.
         listed_at = datetime.now(UTC)
         clips, complete = await self._fetch_clip_list(since)
-        if complete and self._list_api_in_use == "v4":
-            self._tracker.set_list_api("v4")
         owed = self._owed_clips(clips)
         if not clips:
             _LOGGER.debug("No new clips from Blink API")
@@ -1415,7 +1388,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         complete: bool,
         held: list[dict[str, Any]],
     ) -> datetime:
-        """Where the next clip list starts: its since= for request_videos.
+        """Where the next clip list starts: its start_time for request_clips.
 
         Normally just before this list was requested (_LIST_CURSOR_MARGIN).
         Never past a clip in *held*, one still owed a download, or the next
@@ -1679,152 +1652,21 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         Returns the filtered clips and whether the list is complete: False
         when a page request failed or came back malformed, so the clips it
         would have held are unknown and the caller must not move its cursor
-        past them.
-
-        Blink's current list (clip_list_v4) is asked first; the older
-        ``media/changed`` list that blinkpy reads is used when that is not
-        available, and also while v4 has never returned a clip, since an
-        empty v4 list does not rule out an account that only the old one
-        serves.
+        past them. The list is blinkpy's own (``request_clips``, see
+        clip_list); an expired sign-in is raised, not swallowed, so app.py's
+        poll loop can reconnect instead of retrying the same broken token
+        forever.
         """
-        v4 = await self._fetch_v4_clips(since)
-        page_sizes: list[int] = []
-        if v4 is not None and (v4[0] or self._v4_confirmed or not v4[1]):
-            clips, complete = v4
-            self._list_api_in_use = "v4"
-        else:
-            clips, complete, page_sizes = await self._fetch_legacy_clips(since)
-            self._list_api_in_use = "v1"
-
+        clips, complete = await clip_list.fetch_clips(
+            self._blink, since, fatal=AUTH_FATAL_EXCEPTIONS
+        )
         listed = self._unique_by_id(clips)
         kept = self._apply_filters(listed)
         _LOGGER.debug(
-            "Blink listed %d clip(s) (%s list, page sizes %s); %d left after filters",
-            len(listed),
-            self._list_api_in_use,
-            page_sizes,
-            len(kept),
+            "Blink listed %d clip(s); %d left after filters", len(listed), len(kept)
         )
         self._note_clip_list(len(listed), len(kept), complete)
         return kept, complete
-
-    async def _fetch_v4_clips(
-        self, since: datetime
-    ) -> tuple[list[dict[str, Any]], bool] | None:
-        """Clips from Blink's current list, or None when it cannot be used.
-
-        TEMPORARY (BCD-61, BLINKPY-1354), see clip_list_v4. The request the Blink app makes
-        is a POST; a GET of the same path is reported to work too, so each is
-        tried until one answers, and the one that did is kept.
-        """
-        now = datetime.now(UTC)
-        if self._v4_retry_at is not None and now < self._v4_retry_at:
-            return None
-        methods = [self._v4_method] if self._v4_method else ["post", "get"]
-        for method in methods:
-            result = await clip_list_v4.fetch_clips(
-                self._blink, since, method, fatal=AUTH_FATAL_EXCEPTIONS
-            )
-            if result is None:
-                continue
-            if self._v4_method != method or self._v4_retry_at is not None:
-                _LOGGER.info("Reading Blink's current clip list (v4, %s)", method)
-            self._v4_method = method
-            self._v4_retry_at = None
-            if result[0]:
-                self._v4_confirmed = True
-            return result
-        self._v4_method = None
-        self._v4_retry_at = now + _V4_RETRY_AFTER
-        _LOGGER.info(
-            "Blink's current clip list (v4) is not available for this account; "
-            "using the older one and asking again in an hour"
-        )
-        return None
-
-    async def _v4_backfill_since(self, since: datetime) -> datetime:
-        """Take *since* back to the newest stored clip until v4 has been read.
-
-        Blink's old list returned nothing new for days before the add-on began
-        reading v4, and the cursor had moved on to the present each poll, so
-        the clips of that gap would never be asked for. The first polls of v4
-        start at the newest clip the library holds instead, at most
-        ``_V4_BACKFILL_MAX_AGE`` back, once. A clip filed under both lists'
-        different ids is stored once: a clip's file name carries its id, so
-        starting one second after the newest stored clip avoids repeating it.
-        """
-        if self._tracker.list_api == "v4" or self._db is None:
-            return since
-        newest = _parse_clip_time(await self._db.get_newest_clip_timestamp())
-        if newest is None:
-            return since
-        start = max(
-            newest + timedelta(seconds=1), datetime.now(UTC) - _V4_BACKFILL_MAX_AGE
-        )
-        return min(since, start)
-
-    async def _fetch_legacy_clips(
-        self, since: datetime
-    ) -> tuple[list[dict[str, Any]], bool, list[int]]:
-        """The clips of blinkpy's ``media/changed`` list, unfiltered.
-
-        Returns them with whether the list is complete and each page's size.
-        blinkpy >= 0.22 returns the parsed JSON dict directly from
-        request_videos() (via auth.query → validate_response with
-        json_resp=True).  Non-200 responses raise exceptions rather than
-        returning an error response object.
-        """
-        clips: list[dict[str, Any]] = []
-        since_epoch = since.timestamp()
-        page = 0
-        complete = True
-        page_sizes: list[int] = []
-
-        while True:
-            try:
-                data = await blink_api.request_videos(
-                    self._blink, time=since_epoch, page=page
-                )
-            except Exception as exc:
-                _LOGGER.warning("request_videos failed (page %d): %s", page, exc)
-                if isinstance(exc, AUTH_FATAL_EXCEPTIONS):
-                    # Not a transient/page-specific problem -- every other
-                    # Blink call this cycle (and every future cycle) will
-                    # fail the same way until a fresh connect(). Propagate
-                    # so app.py's poll loop can reconnect instead of
-                    # silently retrying the same broken refresh forever.
-                    raise
-                complete = False
-                break
-
-            if not isinstance(data, dict):
-                _LOGGER.warning(
-                    "request_videos returned unexpected type %s; stopping pagination",
-                    type(data).__name__,
-                )
-                complete = False
-                break
-
-            media: list[dict] = data.get("media") or []
-            page_sizes.append(len(media))
-            clips.extend(media)
-            # Stop paginating when we get a partial page.
-            if len(media) < _PAGE_SIZE:
-                break
-            page += 1
-            if page >= _MAX_PAGES:
-                # Still counted as complete. This cap exists for an API that
-                # never ends a list, and holding the cursor would only ask
-                # for the same capped list again on every poll, forever.
-                _LOGGER.warning(
-                    "request_videos pagination hit the %d-page safety cap; "
-                    "stopping early with %d clip(s) collected so far",
-                    _MAX_PAGES,
-                    len(clips),
-                )
-                break
-
-        return clips, complete, page_sizes
 
     @staticmethod
     def _unique_by_id(clips: list[dict[str, Any]]) -> list[dict[str, Any]]:
