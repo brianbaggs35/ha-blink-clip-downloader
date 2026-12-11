@@ -29,6 +29,17 @@ export function isBatteryLow(state: string | null | undefined): boolean {
   return state === 'low'
 }
 
+/** A camera's temperature as "21.5°C", or null when it reports none. Blink
+ * sends degrees Celsius and Fahrenheit; Celsius is what the tiles show, the
+ * Fahrenheit reading is in the tooltip and the history window. */
+export function fmtTemperatureC(c: number | null | undefined): string | null {
+  return c == null ? null : `${c.toFixed(1)}°C`
+}
+
+export function fmtTemperatureF(f: number | null | undefined): string | null {
+  return f == null ? null : `${f.toFixed(1)}°F`
+}
+
 export function fmtNum(n: number | null | undefined): string {
   if (n == null || n === 0) return '0'
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M'

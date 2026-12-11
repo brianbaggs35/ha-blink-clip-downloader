@@ -36,6 +36,8 @@ const BATTERY_STATUS = [
     battery_level: 3,
     battery_voltage: 165,
     recorded_at: '2026-01-05T08:00:00Z',
+    temperature_c: 21.5,
+    temperature_f: 70.7,
   },
   {
     camera: 'Backyard',
@@ -43,6 +45,8 @@ const BATTERY_STATUS = [
     battery_level: 0,
     battery_voltage: 105,
     recorded_at: '2026-01-05T09:00:00Z',
+    temperature_c: null,
+    temperature_f: null,
   },
 ]
 const BATTERY_HISTORY = [
@@ -605,6 +609,45 @@ describe('StatusPage', () => {
     expect(body.text()).toContain('Backyard — Battery History')
     expect(body.text()).toContain('Went low')
     expect(body.text()).toContain('Back to normal')
+    wrapper.unmount()
+  })
+
+  it("shows each camera's temperature on its tile, and none for a camera that reports none", async () => {
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    const tiles = wrapper.findAll('.battery-tile')
+    const front = tiles.find((t) => t.text().includes('Front Door'))!
+    const back = tiles.find((t) => t.text().includes('Backyard'))!
+    expect(front.find('.battery-tile-temp').text()).toBe('21.5°C')
+    expect(back.find('.battery-tile-temp').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it("passes the clicked camera's temperature to the battery history modal", async () => {
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    await wrapper
+      .findAll('.battery-tile')
+      .find((t) => t.text().includes('Front Door'))!
+      .trigger('click')
+    await flushPromises()
+
+    expect(new DOMWrapper(document.body).text()).toContain('Temperature now: 21.5°C (70.7°F)')
+    wrapper.unmount()
+    // The dialog teleports into the body and outlives the wrapper.
+    document.body.innerHTML = ''
+  })
+
+  it('leaves the temperature out of the modal for a camera that reports none', async () => {
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    await wrapper
+      .findAll('.battery-tile')
+      .find((t) => t.text().includes('Backyard'))!
+      .trigger('click')
+    await flushPromises()
+
+    expect(new DOMWrapper(document.body).text()).not.toContain('Temperature now')
     wrapper.unmount()
   })
 })

@@ -17,6 +17,13 @@ if TYPE_CHECKING:
 CAMERAS = ("Front Door", "Backyard", "Garage")
 SCRATCH_CAMERA = "Test Scratch"
 SECURITY_FEED_NO_SNAPSHOT_CAMERA = "Garage"
+#: What each fake camera's temperature sensor reports, in °F. Garage has none,
+#: which is what a camera without the sensor looks like on the Status tab.
+E2E_TEMPERATURES_F: dict[str, float | None] = {
+    "Front Door": 70.7,
+    "Backyard": 41.0,
+    "Garage": None,
+}
 E2E_FACES = (
     ([0.5, 0.5, 0.5, 0.5], 0.9, (214, 120, 90)),
     ([0.5, -0.5, 0.5, -0.5], 0.5, (90, 150, 214)),
@@ -193,6 +200,22 @@ class E2EFixtures:
             return None
         return _solid_jpeg((80, 120, 160), size=(4, 3))
 
+    @staticmethod
+    def get_battery_snapshot() -> list[dict[str, Any]]:
+        """Each fake camera's temperature, as the downloader's snapshot has it."""
+        return [
+            {
+                "camera": camera,
+                "temperature_f": temperature_f,
+                "temperature_c": (
+                    None
+                    if temperature_f is None
+                    else round((temperature_f - 32) / 9.0 * 5.0, 1)
+                ),
+            }
+            for camera, temperature_f in E2E_TEMPERATURES_F.items()
+        ]
+
     def _get_live_view_camera(self, name: str) -> Any:
         return self._live_view_cameras.get(name)
 
@@ -205,6 +228,7 @@ class E2EFixtures:
 
 __all__ = [
     "CAMERAS",
+    "E2E_TEMPERATURES_F",
     "SCRATCH_CAMERA",
     "SECURITY_FEED_NO_SNAPSHOT_CAMERA",
     "E2EFaceEmbedder",

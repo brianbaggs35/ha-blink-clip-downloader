@@ -173,6 +173,30 @@ class _QuotaReachedError(Exception):
     """
 
 
+def _camera_temperature_f(camera: Any) -> float | None:
+    """The camera's temperature in °F, or ``None`` when it reports none.
+
+    blinkpy keeps the camera's own sensor reading in ``temperature`` and, for
+    cameras that have the sensor endpoint, a ``temperature_calibrated`` one;
+    both are Fahrenheit (``BlinkCamera.temperature_c`` converts from it). The
+    calibrated figure is preferred, the raw one is the fallback. Anything that
+    is not a plain number (a camera that never reported one, a boolean) is
+    "not reported" rather than a made-up 0.
+    """
+    for attr in ("temperature_calibrated", "temperature"):
+        value = getattr(camera, attr, None)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return round(float(value), 1)
+    return None
+
+
+def _fahrenheit_to_celsius(temperature_f: float | None) -> float | None:
+    """°F to °C to one decimal place, ``None`` staying ``None``."""
+    if temperature_f is None:
+        return None
+    return round((temperature_f - 32) / 9.0 * 5.0, 1)
+
+
 class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     """Handles Blink authentication and streaming clip downloads."""
 
@@ -455,7 +479,10 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         excluded here rather than shown as a fake third state.
         ``battery_level``/``battery_voltage`` of ``0`` is a real reading
         (not "missing"), so both are passed through as-is, ``None``
-        included. Returns [] before the first successful connect().
+        included. ``temperature_f``/``temperature_c`` are the camera's own
+        temperature sensor (see :func:`_camera_temperature_f`), ``None``
+        when it reports none. Returns [] before the first successful
+        connect().
         """
         if self._blink is None:
             return []
@@ -468,12 +495,15 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             state = camera.battery_state
             if not state:
                 continue
+            temperature_f = _camera_temperature_f(camera)
             snapshot.append(
                 {
                     "camera": name,
                     "battery_state": str(state).strip().lower(),
                     "battery_level": camera.battery_level,
                     "battery_voltage": camera.battery_voltage,
+                    "temperature_f": temperature_f,
+                    "temperature_c": _fahrenheit_to_celsius(temperature_f),
                 }
             )
         return snapshot

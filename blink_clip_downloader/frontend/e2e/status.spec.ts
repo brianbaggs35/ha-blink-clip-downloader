@@ -112,6 +112,57 @@ test('shows a battery tile per camera with a recorded reading, distinguishing lo
   await expect(backyard).toHaveClass(/low/)
 })
 
+// Temperatures are not stored: standalone_server.py's _battery_snapshot stands
+// in for the downloader's live snapshot (Front Door 70.7 °F = 21.5 °C,
+// Backyard 41 °F = 5 °C), so this runs the real route, tile and modal.
+test("shows each camera's temperature on its battery tile, with Fahrenheit in the tooltip", async ({ page }) => {
+  const strip = page.locator('#battery-strip')
+
+  const frontTemp = strip.locator('.battery-tile', { hasText: 'Front Door' }).locator('.battery-tile-temp')
+  await expect(frontTemp).toHaveText('21.5°C')
+  await expect(frontTemp).toHaveAttribute('title', '70.7°F')
+
+  await expect(strip.locator('.battery-tile', { hasText: 'Backyard' }).locator('.battery-tile-temp')).toHaveText(
+    '5.0°C',
+  )
+})
+
+test("the battery history window shows the camera's temperature right now", async ({ page }) => {
+  await page.locator('#battery-strip .battery-tile', { hasText: 'Front Door' }).click()
+
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Front Door — Battery History' })
+  await expect(dialog.getByTestId('battery-temperature')).toHaveText('Temperature now: 21.5°C (70.7°F)')
+
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).not.toBeVisible()
+})
+
+test('a camera whose temperature is not reported shows none on its tile or in its history', async ({ page }) => {
+  // The real API answers null for every camera the live snapshot has no
+  // temperature for; blank out Backyard's the way a camera without the sensor reads.
+  await page.route('**/api/battery/status', async (route) => {
+    const response = await route.fetch().catch(() => null)
+    const readings = response ? ((await response.json().catch(() => null)) as Array<{ camera: string }> | null) : null
+    if (!response || !readings) return passThrough(route)
+    await route.fulfill({
+      response,
+      json: readings.map((r) => (r.camera === 'Backyard' ? { ...r, temperature_c: null, temperature_f: null } : r)),
+    })
+  })
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="status"]').click()
+  await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
+
+  const backyard = page.locator('#battery-strip .battery-tile', { hasText: 'Backyard' })
+  await expect(backyard).toBeVisible()
+  await expect(backyard.locator('.battery-tile-temp')).toHaveCount(0)
+
+  await backyard.click()
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Backyard — Battery History' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByTestId('battery-temperature')).toHaveCount(0)
+})
+
 test('the battery strip renders above the rest of the Status tab', async ({ page }) => {
   const strip = page.locator('#battery-strip')
   const grid = page.locator('#status-grid')

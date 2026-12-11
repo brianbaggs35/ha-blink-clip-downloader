@@ -5,6 +5,8 @@ import {
   fmtNum,
   fmtRelative,
   fmtSize,
+  fmtTemperatureC,
+  fmtTemperatureF,
   fmtTs,
   fmtUsedStorage,
   isBatteryLow,
@@ -170,5 +172,26 @@ describe('fmtDur', () => {
 
   it('formats minutes + seconds', () => {
     expect(fmtDur(125)).toBe('2m 5s')
+  })
+})
+
+describe('fmtTemperatureC / fmtTemperatureF', () => {
+  it('formats to one decimal with the unit', () => {
+    expect(fmtTemperatureC(21.5)).toBe('21.5°C')
+    expect(fmtTemperatureC(21)).toBe('21.0°C')
+    expect(fmtTemperatureF(70.7)).toBe('70.7°F')
+  })
+
+  it('keeps zero and below-zero readings, which are real', () => {
+    expect(fmtTemperatureC(0)).toBe('0.0°C')
+    expect(fmtTemperatureC(-5)).toBe('-5.0°C')
+    expect(fmtTemperatureF(0)).toBe('0.0°F')
+  })
+
+  it('is null when nothing was reported', () => {
+    expect(fmtTemperatureC(null)).toBeNull()
+    expect(fmtTemperatureC(undefined)).toBeNull()
+    expect(fmtTemperatureF(null)).toBeNull()
+    expect(fmtTemperatureF(undefined)).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { isBatteryLow as isLow } from '../../api/constants'
+import { fmtTemperatureC, fmtTemperatureF, isBatteryLow as isLow } from '../../api/constants'
 import type { BatteryStatus } from '../../api/types'
 import AppIcon from '../icons/AppIcon.vue'
 
@@ -29,6 +29,12 @@ function voltageLabel(reading: BatteryStatus): string | null {
           {{ isLow(r.battery_state) ? 'Low' : 'Normal' }}
           <template v-if="voltageLabel(r)"> · {{ voltageLabel(r) }}</template>
         </span>
+        <span
+          v-if="fmtTemperatureC(r.temperature_c)"
+          class="battery-tile-temp"
+          :title="fmtTemperatureF(r.temperature_f) ?? undefined"
+          >{{ fmtTemperatureC(r.temperature_c) }}</span
+        >
       </span>
     </button>
   </div>
