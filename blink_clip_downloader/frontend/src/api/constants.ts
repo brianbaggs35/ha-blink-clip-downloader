@@ -70,10 +70,9 @@ export function fmtSize(bytes: number | null | undefined): string {
 // reads fine as MB; past it the MB figure grows to 4-5 digits ("14552 MB"),
 // far harder to scan than "14.21 GB", which also matches the GB the Free and
 // Quota figures beside it are shown in. Two decimals keep the count accurate.
-export function fmtUsedStorage(usedMb: number | null | undefined): string {
-  const mb = usedMb ?? 0
-  if (mb >= 1024) return (mb / 1024).toFixed(2) + ' GB'
-  return mb + ' MB'
+export function fmtUsedStorage(usedMb: number = 0): string {
+  if (usedMb >= 1024) return (usedMb / 1024).toFixed(2) + ' GB'
+  return usedMb + ' MB'
 }
 
 export function fmtDur(seconds: number | null | undefined): string {
