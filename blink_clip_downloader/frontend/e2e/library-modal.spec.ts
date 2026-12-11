@@ -834,9 +834,9 @@ test("Space on the player's own Play/Pause button pauses and then resumes", asyn
 
   await modal.getByRole('button', { name: 'Pause' }).first().focus()
   await page.keyboard.press(' ')
-  await expect(video).toHaveJSProperty('paused', true)
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true)
   await page.keyboard.press(' ')
-  await expect(video).toHaveJSProperty('paused', false)
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
 })
 
 test("the clip modal's backdrop has no blur filter, which costs playback CPU on every frame", async ({ page }) => {
