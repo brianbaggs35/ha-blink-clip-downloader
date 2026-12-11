@@ -114,8 +114,13 @@ test('shows a battery tile per camera with a recorded reading, distinguishing lo
 
 // Temperatures are not stored: standalone_server.py's _battery_snapshot stands
 // in for the downloader's live snapshot (Front Door 70.7 °F = 21.5 °C,
-// Backyard 41 °F = 5 °C), so this runs the real route, tile and modal.
-test("shows each camera's temperature on its battery tile, with Fahrenheit in the tooltip", async ({ page }) => {
+// Backyard 41 °F = 5 °C), so this runs the real route, tile and modal. Tagged
+// @standalone like the other specs that read stand-in data: the HA Supervisor
+// run answers /api/battery/status with no temperature (its readings come from
+// a Blink account that is not there), so it only runs the route-mocked test.
+test("shows each camera's temperature on its battery tile, with Fahrenheit in the tooltip @standalone", async ({
+  page,
+}) => {
   // The API first, so a failure says whether the server or the tile is at fault.
   const response = await page.request.get(appApiUrl('/api/battery/status'))
   const readings = (await response.json()) as Array<{ camera: string; temperature_c: number | null }>
@@ -138,7 +143,7 @@ test("shows each camera's temperature on its battery tile, with Fahrenheit in th
   )
 })
 
-test("the battery history window shows the camera's temperature right now", async ({ page }) => {
+test("the battery history window shows the camera's temperature right now @standalone", async ({ page }) => {
   await page.locator('#battery-strip .battery-tile', { hasText: 'Front Door' }).click()
 
   const dialog = page.getByRole('dialog').filter({ hasText: 'Front Door — Battery History' })
@@ -148,21 +153,45 @@ test("the battery history window shows the camera's temperature right now", asyn
   await expect(dialog).not.toBeVisible()
 })
 
-test('a camera whose temperature is not reported shows none on its tile or in its history', async ({ page }) => {
-  // The real API answers null for every camera the live snapshot has no
-  // temperature for; blank out Backyard's the way a camera without the sensor reads.
+/** Answer /api/battery/status with the real rows, each camera's temperature
+ * set as given (`null`: a camera that reports none), then reopen the Status tab. */
+async function withTemperatures(
+  page: import('@playwright/test').Page,
+  temperatures: Record<string, { c: number; f: number } | null>,
+) {
   await page.route('**/api/battery/status', async (route) => {
     const response = await route.fetch().catch(() => null)
     const readings = response ? ((await response.json().catch(() => null)) as Array<{ camera: string }> | null) : null
     if (!response || !readings) return passThrough(route)
     await route.fulfill({
       response,
-      json: readings.map((r) => (r.camera === 'Backyard' ? { ...r, temperature_c: null, temperature_f: null } : r)),
+      json: readings.map((r) => {
+        const t = temperatures[r.camera]
+        return { ...r, temperature_c: t?.c ?? null, temperature_f: t?.f ?? null }
+      }),
     })
   })
   await page.reload()
   await page.locator('.app-nav-tab[data-tab="status"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
+}
+
+// These two answer the endpoint themselves, so they run against the real page
+// whatever supplies temperatures on the server (the HA Supervisor run included).
+test('a reported temperature shows on its tile and at the top of its history', async ({ page }) => {
+  await withTemperatures(page, { 'Front Door': { c: -5, f: 23 }, Backyard: null })
+
+  const frontDoor = page.locator('#battery-strip .battery-tile', { hasText: 'Front Door' })
+  await expect(frontDoor.locator('.battery-tile-temp')).toHaveText('-5.0°C')
+  await expect(frontDoor.locator('.battery-tile-temp')).toHaveAttribute('title', '23.0°F')
+
+  await frontDoor.click()
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Front Door — Battery History' })
+  await expect(dialog.getByTestId('battery-temperature')).toHaveText('Temperature now: -5.0°C (23.0°F)')
+})
+
+test('a camera whose temperature is not reported shows none on its tile or in its history', async ({ page }) => {
+  await withTemperatures(page, { 'Front Door': { c: 21.5, f: 70.7 }, Backyard: null })
 
   const backyard = page.locator('#battery-strip .battery-tile', { hasText: 'Backyard' })
   await expect(backyard).toBeVisible()
