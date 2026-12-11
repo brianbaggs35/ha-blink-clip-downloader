@@ -512,6 +512,9 @@ Have an idea for a new feature? Please create an issue at
 <https://github.com/brianbaggs35/ha-blink-clip-downloader/issues> and use the
 **Feature Request** label so it can be tracked and prioritised.
 
+Looking for what is possible? [docs/blinkpy-unused-features.md](docs/blinkpy-unused-features.md)
+lists the Blink features the add-on's Blink library offers that are not used yet.
+
 ## Note
 
 I pay for my Claude subscription out of pocket and that helps me develop and fix bugs quicker. If you want to
