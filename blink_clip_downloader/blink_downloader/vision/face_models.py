@@ -124,8 +124,8 @@ def face_model_for(backend: str) -> FaceModel:
     return _BY_BACKEND.get(backend, FACENET)
 
 
-def models_for(backend: str) -> tuple[FaceModel, ...]:
+def models_for(backend: str) -> list[FaceModel]:
     """Every model *backend* runs, FaceNet first: two for ``both``, else one."""
     if backend == BACKEND_BOTH:
-        return (FACENET, OPENCV_SFACE)
-    return (face_model_for(backend),)
+        return [FACENET, OPENCV_SFACE]
+    return [face_model_for(backend)]

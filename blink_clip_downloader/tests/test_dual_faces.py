@@ -64,7 +64,8 @@ def test_the_better_overlap_wins_when_two_faces_are_near() -> None:
     sface = _face([9.0], (70, 0, 170, 100))
     merged = pair_faces([left, right], [sface])
     by_first = {f.embeddings[FN][0]: f.embeddings for f in merged}
-    assert SF in by_first[2.0] and SF not in by_first[1.0]
+    assert SF in by_first[2.0]
+    assert SF not in by_first[1.0]
 
 
 def test_each_face_pairs_at_most_once() -> None:
@@ -155,11 +156,13 @@ def test_health_shows_the_model_that_failed() -> None:
     dual._facenet.health = lambda: _health("ready")  # type: ignore[method-assign]
     dual._sface.health = lambda: _health("failed", "no download")  # type: ignore[method-assign]
     report = dual.health()
-    assert report is not None and report.detail == "no download"
+    assert report is not None
+    assert report.detail == "no download"
 
 
 def test_health_is_ready_when_nothing_failed() -> None:
     dual = DualFaceEmbedder()
     dual._facenet.health = lambda: _health("ready")  # type: ignore[method-assign]
     report = dual.health()
-    assert report is not None and report.state == "ready"
+    assert report is not None
+    assert report.state == "ready"

@@ -79,7 +79,8 @@ async def test_both_models_naming_the_person_recognizes_them(db: ClipDatabase) -
     result = await _recognize(db, [_face(AMY, AMY)])
     assert result.approved_names == ["Amy"]
     assert result.unrecognized_present is False
-    assert result.tally is not None and result.tally.matched == 1
+    assert result.tally is not None
+    assert result.tally.matched == 1
 
 
 async def test_one_model_alone_cannot_recognize_a_person_both_know(
@@ -168,7 +169,8 @@ async def test_a_frame_nobody_could_examine_blocks(db: ClipDatabase) -> None:
     await _enroll_both(db, "Amy", AMY)
     result = await _recognize(db, None)
     assert result.unrecognized_present is True
-    assert result.tally is not None and result.tally.unexamined == 1
+    assert result.tally is not None
+    assert result.tally.unexamined == 1
 
 
 async def test_the_unapproved_person_is_not_an_approved_match(

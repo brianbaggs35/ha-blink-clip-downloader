@@ -79,10 +79,10 @@ def test_both_reads_single_model_things_in_facenet() -> None:
 
 
 def test_models_for_lists_every_model_a_backend_runs() -> None:
-    assert models_for(BACKEND_FACENET) == (FACENET,)
-    assert models_for(BACKEND_OPENCV) == (OPENCV_SFACE,)
-    assert models_for(BACKEND_BOTH) == (FACENET, OPENCV_SFACE)
-    assert models_for("nonsense") == (FACENET,)
+    assert models_for(BACKEND_FACENET) == [FACENET]
+    assert models_for(BACKEND_OPENCV) == [OPENCV_SFACE]
+    assert models_for(BACKEND_BOTH) == [FACENET, OPENCV_SFACE]
+    assert models_for("nonsense") == [FACENET]
 
 
 def test_the_backend_lists_agree() -> None:
