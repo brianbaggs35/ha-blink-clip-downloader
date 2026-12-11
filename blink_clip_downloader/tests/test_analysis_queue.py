@@ -10,7 +10,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from blink_downloader.analysis_queue import AnalysisQueue, compute_anomaly_score
+from blink_downloader.analysis_queue import (
+    AnalysisQueue,
+    compute_anomaly_score,
+    describe_error,
+)
 from blink_downloader.analyzer import AnalysisResult, ClipAnalyzer
 from blink_downloader.database import ClipDatabase
 
@@ -1079,3 +1083,42 @@ async def test_an_anomaly_score_that_cannot_be_computed_is_zero(
         assert await compute_anomaly_score(db, "Porch", timestamp, 5.0) == 0.0
 
     assert "Could not compute anomaly score for camera Porch" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Stored failure text (BCD-72)
+# ---------------------------------------------------------------------------
+
+
+def test_describe_error_names_the_class_and_keeps_the_message() -> None:
+    assert describe_error(RuntimeError("boom")) == "RuntimeError: boom"
+
+
+def test_describe_error_falls_back_to_the_class_for_an_empty_message() -> None:
+    assert describe_error(TimeoutError()) == "TimeoutError"
+
+
+def test_describe_error_keeps_far_more_than_the_old_500_characters() -> None:
+    text = describe_error(RuntimeError("x" * 3000))
+    assert text == "RuntimeError: " + "x" * 3000
+
+
+def test_describe_error_is_still_bounded() -> None:
+    assert len(describe_error(RuntimeError("x" * 20000))) == 4000
+
+
+async def test_a_failed_clip_stores_the_whole_error_for_the_details(
+    db: ClipDatabase,
+) -> None:
+    analyzer = _make_analyzer_mock(transient_error=False)
+    message = "OpenAI returned an empty response. What it reported: " + "y" * 900
+    analyzer.analyze_clip = AsyncMock(side_effect=RuntimeError(message))
+    queue = _make_queue(analyzer, db)
+    queue._running = True
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    await queue._process_pending()
+
+    failed = await db.get_failed_analysis_queue()
+    assert failed[0]["error_message"] == f"RuntimeError: {message}"

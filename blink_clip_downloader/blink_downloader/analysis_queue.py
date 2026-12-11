@@ -21,6 +21,22 @@ _LOGGER = logging.getLogger(__name__)
 # still surfaces rather than retrying forever.
 _MAX_ANALYSIS_RETRIES = 3
 
+# Longest error text stored on a queue row. It used to be 500 characters, which
+# cut a provider's own explanation off mid-sentence; the AI tab's Failed
+# Analyses details now show all of it, so this only guards against a runaway.
+_MAX_ERROR_CHARS = 4000
+
+
+def describe_error(exc: BaseException) -> str:
+    """What to store for a failed analysis: the exception's class and message.
+
+    The class name matters when the message is empty (``TimeoutError()``) and
+    says what kind of failure it was when the message alone does not.
+    """
+    name = type(exc).__name__
+    text = str(exc).strip()
+    return (f"{name}: {text}" if text else name)[:_MAX_ERROR_CHARS]
+
 
 async def compute_anomaly_score(
     db: ClipDatabase, camera: str, clip_timestamp: str, clip_duration: float
@@ -226,7 +242,7 @@ class AnalysisQueue:
                     exc,
                 )
                 await self._db.requeue_for_retry(
-                    clip_id, retry_count, error=str(exc)[:500]
+                    clip_id, retry_count, error=describe_error(exc)
                 )
                 return
             if self._analyzer.transient_error and retry_count < _MAX_ANALYSIS_RETRIES:
@@ -240,11 +256,13 @@ class AnalysisQueue:
                     exc,
                 )
                 await self._db.requeue_for_retry(
-                    clip_id, retry_count, error=str(exc)[:500]
+                    clip_id, retry_count, error=describe_error(exc)
                 )
                 return
             _LOGGER.warning("Failed to analyze clip %s: %s", clip_id, exc)
-            await self._db.update_queue_status(clip_id, "failed", error=str(exc)[:500])
+            await self._db.update_queue_status(
+                clip_id, "failed", error=describe_error(exc)
+            )
             return
 
         # Dispatch is intentionally outside the try/except above: the

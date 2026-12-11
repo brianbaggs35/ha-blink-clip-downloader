@@ -2124,7 +2124,12 @@ from any browser without leaving Home Assistant.
   tier-1 and, when configured, tier-2 escalation model), connection health check,
   Camera Configurations panel (descriptions/custom prompts), AI Usage statistics,
   and a **Test Analysis** button that runs a full analysis on the most recently
-  downloaded clip to confirm the AI backend is working end-to-end.
+  downloaded clip to confirm the AI backend is working end-to-end. The Queue Status
+  card's **Failed** count opens the list of clips whose analysis failed; click a
+  failure's summary line to open the **whole error** with the camera, clip, time and
+  retries, and **Copy error** to put it on the clipboard. For a call the AI provider
+  rejected, the error includes what the provider reported (a wrong key, an unknown
+  model, a refused request), not just "returned an empty response".
 - **Models tab** — reference info on each AI provider's capabilities.
 - **Security Assistant tab** — a chat that answers questions about your cameras, clips,
   events, battery health, arming and face-recognition counts, with several named

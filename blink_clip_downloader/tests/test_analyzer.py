@@ -1025,6 +1025,33 @@ async def test_analyze_clip_raises_when_call_model_returns_empty(
         await analyzer.analyze_clip("/clips/test.mp4", "clip1", "Front Door")
 
 
+async def test_empty_response_error_carries_what_the_provider_logged(
+    analyzer: ClipAnalyzer,
+) -> None:
+    """BCD-72: the stored error used to say only "see the warning logged
+    above". The provider's own warning is now part of it, so the Failed
+    Analyses details show the real cause without a trip to the add-on log."""
+    mock_proc = AsyncMock()
+    mock_proc.communicate = AsyncMock(return_value=(_FAKE_JPEG, b""))
+    mock_proc.returncode = 0
+
+    async def _fails_loudly(*_args: object, **_kwargs: object) -> str:
+        logging.getLogger("blink_downloader.analyzer.ollama_provider").error(
+            "Ollama: model 'nope' not found (HTTP 404)"
+        )
+        return ""
+
+    analyzer._call_model = _fails_loudly  # type: ignore[method-assign]
+
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=mock_proc),
+        pytest.raises(RuntimeError) as excinfo,
+    ):
+        await analyzer.analyze_clip("/clips/test.mp4", "clip1", "Front Door")
+
+    assert "Ollama: model 'nope' not found (HTTP 404)" in str(excinfo.value)
+
+
 # ------------------------------------------------------------------
 # is_vision_model
 # ------------------------------------------------------------------

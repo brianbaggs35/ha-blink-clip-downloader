@@ -124,7 +124,14 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     a facade: every name the old module exposed is re-exported, so
     `from .analyzer import ...` is unchanged for callers — reach into a
     submodule only for an internal the facade deliberately doesn't
-    export. See **AI provider architecture** below.
+    export. `failure_notes.py` (BCD-72, stdlib only) collects the WARNING+ lines the
+    provider modules log while one `analyze_clip` runs (a `ContextVar`-scoped handler on
+    `blink_downloader.analyzer`, so a concurrent chat cannot leak in) and
+    `describe_empty_response` puts them in the `RuntimeError` for an empty provider reply:
+    every provider's `_call_model` logs its real cause and returns `""`, so without this the
+    stored queue error (shown in the AI tab's Failed Analyses details) only said "see the
+    log". A provider that fails by logging below WARNING would not be captured.
+    See **AI provider architecture** below.
   - `assistant.py` (BCD-9) — the Security Assistant's brain, behind the
     Security Assistant tab: `ContextBuilder` writes a **text activity report**
     (system status, library, cameras and sync modules, battery health,
