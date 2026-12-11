@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import Dialog from 'primevue/dialog'
 import { getFailedAnalysisQueue } from '../../api/ai'
 import type { AnalysisFailure } from '../../api/types'
@@ -23,16 +23,14 @@ function summarize(message: string): string {
   return line.length > SUMMARY_CHARS ? `${line.slice(0, SUMMARY_CHARS - 1)}…` : line || 'Unknown error'
 }
 
-const selectedDetails = computed(() => {
-  const item = selected.value
-  if (!item) return []
+function detailsFor(item: AnalysisFailure) {
   return [
     { label: 'Camera', value: item.camera },
     { label: 'Clip', value: item.clip_id },
     { label: 'Failed', value: fmtTs(item.completed_at) },
-    { label: 'Retries', value: String(item.retry_count || 0) },
+    { label: 'Retries', value: String(item.retry_count) },
   ]
-})
+}
 
 async function load() {
   loading.value = true
@@ -84,7 +82,7 @@ onMounted(load)
     v-if="selected"
     :header="`Analysis failed — ${selected.camera}`"
     :error="selected.error_message || 'Unknown error'"
-    :details="selectedDetails"
+    :details="detailsFor(selected)"
     copied-message="Error copied"
     @close="selected = null"
   />
