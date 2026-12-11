@@ -1,4 +1,4 @@
-import { test, expect } from './coverage-fixtures'
+import { appApiUrl, test, expect } from './coverage-fixtures'
 
 // Every card on this tab is backed by the DB/analyzer state the
 // standalone server sets up, no live Blink connection needed — except
@@ -116,6 +116,17 @@ test('shows a battery tile per camera with a recorded reading, distinguishing lo
 // in for the downloader's live snapshot (Front Door 70.7 °F = 21.5 °C,
 // Backyard 41 °F = 5 °C), so this runs the real route, tile and modal.
 test("shows each camera's temperature on its battery tile, with Fahrenheit in the tooltip", async ({ page }) => {
+  // The API first, so a failure says whether the server or the tile is at fault.
+  const response = await page.request.get(appApiUrl('/api/battery/status'))
+  const readings = (await response.json()) as Array<{ camera: string; temperature_c: number | null }>
+  expect(
+    readings.find((r) => r.camera === 'Front Door'),
+    JSON.stringify(readings),
+  ).toMatchObject({
+    temperature_c: 21.5,
+    temperature_f: 70.7,
+  })
+
   const strip = page.locator('#battery-strip')
 
   const frontTemp = strip.locator('.battery-tile', { hasText: 'Front Door' }).locator('.battery-tile-temp')
