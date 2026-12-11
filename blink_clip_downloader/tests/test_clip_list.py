@@ -214,11 +214,10 @@ async def test_a_failure_part_way_keeps_the_clips_so_far_and_is_incomplete(caplo
 
 
 async def test_an_expired_sign_in_is_raised_not_swallowed():
-    with (
-        patch(REQUEST, AsyncMock(side_effect=_Fatal())),
-        pytest.raises(_Fatal),
-    ):
-        await fetch_clips(_blink(), SINCE, fatal=(_Fatal,))
+    blink = _blink()
+    expired = AsyncMock(side_effect=_Fatal())
+    with patch(REQUEST, expired), pytest.raises(_Fatal):
+        await fetch_clips(blink, SINCE, fatal=(_Fatal,))
 
 
 async def test_pages_with_nothing_usable_end_the_list_after_a_few():
