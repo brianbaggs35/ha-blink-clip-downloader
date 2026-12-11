@@ -132,7 +132,9 @@ export interface AnalysisStats {
 // One currently-failed analysis_queue row -- powers the AI tab's Queue
 // Status "Failed" modal (AnalysisFailuresModal.vue). Mirrors
 // GDriveFailedUpload below; clip_path is fetched but, like that type,
-// deliberately not surfaced in the modal itself.
+// deliberately not surfaced in the modal itself. error_message is the full
+// error (up to 4000 characters): the modal shows one line of it in the list
+// and the whole text in an ErrorDetailDialog.
 export interface AnalysisFailure {
   clip_id: string
   camera: string
