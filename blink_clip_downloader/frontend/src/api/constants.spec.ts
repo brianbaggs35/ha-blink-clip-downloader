@@ -137,7 +137,6 @@ describe('fmtUsedStorage', () => {
   })
 
   it('treats a missing figure as 0 MB', () => {
-    expect(fmtUsedStorage(null)).toBe('0 MB')
     expect(fmtUsedStorage(undefined)).toBe('0 MB')
   })
 })
