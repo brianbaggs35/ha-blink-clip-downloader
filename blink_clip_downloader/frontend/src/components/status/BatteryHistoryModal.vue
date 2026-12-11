@@ -46,7 +46,8 @@ const temperatureText = computed(() => {
   const c = fmtTemperatureC(props.temperatureC)
   if (!c) return null
   const f = fmtTemperatureF(props.temperatureF)
-  return `Temperature now: ${c}${f ? ` (${f})` : ''}`
+  const fahrenheit = f ? ` (${f})` : ''
+  return `Temperature now: ${c}${fahrenheit}`
 })
 
 const rows = computed<HistoryRow[]>(() =>
