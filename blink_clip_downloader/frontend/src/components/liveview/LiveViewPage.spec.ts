@@ -41,7 +41,7 @@ afterAll(() => {
 })
 
 /** Fire a media event on the page's player, as the browser would. */
-function fire(name: 'error' | 'playing') {
+function fire(name: 'error' | 'playing' | 'loadedmetadata') {
   mountedWrappers.at(-1)!.find('hlsjs-video').element.dispatchEvent(new Event(name))
 }
 
@@ -430,9 +430,71 @@ describe('LiveViewPage', () => {
     vi.stubGlobal('fetch', routedFetch(routes))
     const wrapper = mountPage()
     await flushPromises()
+    fire('loadedmetadata')
+    await flushPromises()
 
     expect(fakePlayer.play).toHaveBeenCalled()
     expect(wrapper.text()).not.toContain('undefined')
+  })
+
+  it('starts playback once the new source has loaded, not straight after assigning it', async () => {
+    // <hlsjs-video> loads a new source a microtask after it is assigned, and
+    // that load resets the element: a play() made before it was dropped, and a
+    // stream whose first segment does not start at 0 then never started.
+    const routes: Routes = {
+      cameras: ['Front Door'],
+      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+    }
+    vi.stubGlobal('fetch', routedFetch(routes))
+    mountPage()
+    await flushPromises()
+
+    expect(fakePlayer.src).toHaveBeenCalledTimes(1)
+    expect(fakePlayer.play).not.toHaveBeenCalled()
+
+    fire('loadedmetadata')
+    await flushPromises()
+    expect(fakePlayer.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not restart a stopped session when its source finishes loading afterwards', async () => {
+    const routes: Routes = {
+      cameras: ['Front Door'],
+      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+    }
+    vi.stubGlobal('fetch', routedFetch(routes))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    routes.status = INACTIVE
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Stop'))!
+      .trigger('click')
+    await flushPromises()
+
+    fire('loadedmetadata')
+    await flushPromises()
+    expect(fakePlayer.play).not.toHaveBeenCalled()
+  })
+
+  it("does not play a previous camera's stream when it loads after a switch", async () => {
+    const routes: Routes = {
+      cameras: ['Front Door', 'Backyard'],
+      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+    }
+    vi.stubGlobal('fetch', routedFetch(routes))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    routes.startResult = { active: true, session_id: 's2', camera: 'Backyard', state: 'live' }
+    await wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Backyard')
+    await flushPromises()
+
+    // Both sessions' listeners are waiting; one load event is the new source's.
+    fire('loadedmetadata')
+    await flushPromises()
+    expect(fakePlayer.play).toHaveBeenCalledTimes(1)
   })
 
   it('a failed stop-on-unmount request from onUnmounted is swallowed rather than crashing', async () => {
