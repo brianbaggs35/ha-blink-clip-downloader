@@ -1,37 +1,25 @@
-"""Blink's current clip list, ``/api/v4/accounts/{id}/media``.
+"""Blink's clip list, read through blinkpy's ``request_clips``.
 
 Around 2026-11-19 to 2026-11-23 Blink's cloud stopped putting new recordings
-in the list the add-on and blinkpy 0.25.9 read, ``GET .../media/changed``: it
-still answers ``200`` with an empty ``media`` list while the Blink app, which
-reads the v4 list, shows the clips (fronzbot/blinkpy#1354; the fix there,
-#1339, was unreleased when this was written). This is the same request, made
-here so the add-on does not wait for a blinkpy release.
+in the list blinkpy 0.25.9 read, ``GET .../media/changed``: it still answered
+``200`` with an empty ``media`` list while the Blink app, which reads the v4
+list, showed the clips (fronzbot/blinkpy#1354). blinkpy 0.26.0 reads the v4
+list itself (``blinkpy.api.request_clips``: ``POST /api/v4/accounts/{id}/media``
+with ``start_time`` and ``pagination_key``, entries without a video dropped and
+the host taken off ``media``/``thumbnail``), and dropped ``request_videos``'s
+old endpoint, so this module no longer makes the request itself. What it keeps
+is what blinkpy leaves to its caller:
 
-Two things about the request are taken from those reports rather than from a
-call this repository could make: the app's own call is a ``POST`` with a
-``start_time`` query, and a plain ``GET`` of the same path is reported to
-work too, so the caller may try both (``fetch_clips`` takes the method). The
-list is newest first and pages by an opaque ``pagination_key``.
+* paging by the key until the list ends or a whole page is older than *since*
+  (blinkpy's ``Blink.get_videos_metadata`` would page a fixed ten pages every
+  poll, and ``start_time`` is not trusted to filter -- blinkpy's own
+  ``download_videos`` filters on ``created_at`` after the request too);
+* putting each entry in the shape the downloader reads (``source`` from
+  ``event_type``, ``duration`` in seconds from ``clip_length_ms``);
+* telling a list that ended from one that failed part way, so the caller does
+  not move its cursor past clips it never saw.
 
-TEMPORARY (BCD-61): once a blinkpy release reads the v4 list itself
-(fronzbot/blinkpy#1339), switch ``BlinkDownloader._fetch_clip_list`` to blinkpy's
-call and delete this module.
-
-REMOVAL CHECKLIST -- every place carries the marker ``BLINKPY-1354``
-(``grep -rn BLINKPY-1354 .`` from the repo root lists them all):
-  1. Raise ``blinkpy>=`` in ``pyproject.toml`` and ``requirements.txt`` to the fixed release.
-  2. Delete this module and ``tests/test_clip_list_v4.py``.
-  3. ``downloader.py``: drop ``_fetch_v4_clips``, ``_v4_backfill_since``, the ``_v4_*`` /
-     ``_list_api_in_use`` state and constants, and the ``set_list_api`` call; make
-     ``_fetch_clip_list`` use blinkpy's own list only (keep ``_unique_by_id`` and ``_note_clip_list``).
-  4. ``tracker.py``: ``list_api`` / ``set_list_api`` may go (an old ``list_api`` key in
-     ``downloaded_clips.json`` is ignored by the loader).
-  5. Delete the v4 tests in ``tests/test_downloader.py`` and ``tests/test_tracker.py``.
-  6. KEEP the quiet-feed warning, the Status banner, the HA notice, the Library widening and
-     the archived-clip browsing: they guard against any future silent feed.
-  7. CHANGELOG entry, and remove the "Blink stops listing new clips" workaround wording in DOCS.md.
-
-Stdlib and blinkpy's own request helpers only, so it loads and is tested
+Stdlib and blinkpy's own request helper only, so it loads and is tested
 without the rest of the downloader.
 """
 
@@ -40,10 +28,11 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 from blinkpy import api as blink_api
-from blinkpy.helpers.util import get_time
+
+from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -97,27 +86,6 @@ def _created(entry: dict[str, Any]) -> datetime | None:
     return created if created.tzinfo else created.replace(tzinfo=UTC)
 
 
-async def _request_page(
-    blink: Any, since: datetime, pagination_key: str | None, method: str
-) -> dict[str, Any] | None:
-    """One page of the list, or ``None`` when the answer is not a list of media."""
-    query: dict[str, str] = {}
-    if method == "post":
-        query["start_time"] = get_time(since.timestamp())
-    if pagination_key:
-        query["pagination_key"] = pagination_key
-    url = f"{blink.urls.base_url}/api/v4/accounts/{blink.account_id}/media"
-    if query:
-        url = f"{url}?{urlencode(query)}"
-    if method == "post":
-        response = await blink_api.http_post(blink, url)
-    else:
-        response = await blink_api.http_get(blink, url)
-    if not isinstance(response, dict) or not isinstance(response.get("media"), list):
-        return None
-    return response
-
-
 def _usable_clips(
     page: dict[str, Any], since: datetime
 ) -> tuple[list[dict[str, Any]], bool, bool]:
@@ -142,18 +110,33 @@ async def _page_or_none(
     blink: Any,
     since: datetime,
     key: str | None,
-    method: str,
     page_number: int,
     fatal: tuple[type[BaseException], ...],
 ) -> dict[str, Any] | None:
-    """One page, or ``None`` when it failed or was not a list (*fatal* is raised)."""
+    """One page, or ``None`` when it failed or was not a list (*fatal* is raised).
+
+    blinkpy answers ``None`` for a reply that is not a media list; the failure
+    is warned about here because that is what a changed or erroring Blink
+    reply looks like, and a quiet list must not hide it.
+    """
     try:
-        return await _request_page(blink, since, key, method)
+        page = await blink_api.request_clips(
+            blink, time=since.timestamp(), pagination_key=key
+        )
     except fatal:
         raise
     except Exception as exc:  # noqa: BLE001
-        _LOGGER.debug("v4 clip list (%s, page %d) failed: %s", method, page_number, exc)
+        _LOGGER.warning(
+            "Blink's clip list (page %d) failed: %s", page_number, loggable(exc)
+        )
         return None
+    if not isinstance(page, dict) or not isinstance(page.get("media"), list):
+        _LOGGER.warning(
+            "Blink's clip list (page %d) did not answer with a list of clips",
+            page_number,
+        )
+        return None
+    return page
 
 
 def _list_is_over(
@@ -176,24 +159,22 @@ def _list_is_over(
 async def fetch_clips(
     blink: Any,
     since: datetime,
-    method: str,
     fatal: tuple[type[BaseException], ...] = (),
-) -> tuple[list[dict[str, Any]], bool] | None:
-    """Clips created at or after *since*, newest first, or ``None``.
+) -> tuple[list[dict[str, Any]], bool]:
+    """Clips created at or after *since*, newest first, and whether the list is complete.
 
-    ``None`` means this request is not usable (a 404, an error body, a changed
-    format) and the caller should try another method or the old list. A list
-    that began well and then failed comes back as ``(clips so far, False)``,
-    so the caller does not move its cursor past clips it never saw. Exceptions
-    in *fatal* (a sign-in that has expired) are raised, not swallowed.
+    A list that failed (a request that errored, or a reply that was not a list
+    of clips) comes back as ``(clips so far, False)``, so the caller does not
+    move its cursor past clips it never saw. Exceptions in *fatal* (a sign-in
+    that has expired) are raised, not swallowed.
     """
     clips: list[dict[str, Any]] = []
     key: str | None = None
     empty_pages = 0
     for page_number in range(MAX_PAGES):
-        page = await _page_or_none(blink, since, key, method, page_number, fatal)
+        page = await _page_or_none(blink, since, key, page_number, fatal)
         if page is None:
-            return (clips, False) if page_number else None
+            return clips, False
 
         kept, any_usable, all_older = _usable_clips(page, since)
         clips.extend(kept)
@@ -205,7 +186,7 @@ async def fetch_clips(
         key = next_key
 
     _LOGGER.warning(
-        "Blink's v4 clip list hit the %d-page safety cap; stopping early with "
+        "Blink's clip list hit the %d-page safety cap; stopping early with "
         "%d clip(s) collected so far",
         MAX_PAGES,
         len(clips),

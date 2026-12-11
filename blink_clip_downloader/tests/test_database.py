@@ -1056,19 +1056,6 @@ async def test_get_stats_newest_clip_at_is_the_newest_listable_clip(
     assert stats["newest_clip_at"] == "2024-06-01T08:00:00+00:00"
 
 
-async def test_get_newest_clip_timestamp_counts_archived_clips(
-    db: ClipDatabase,
-) -> None:
-    """The downloader reaches back to the newest clip it holds, archived or
-    not, when it starts reading Blink's v4 clip list (BCD-61)."""
-    assert await db.get_newest_clip_timestamp() == ""
-    await db.add_clip(_make_clip("a", timestamp="2024-05-01T08:00:00+00:00"))
-    await db.add_clip(_make_clip("z", timestamp="2024-07-01T08:00:00+00:00"))
-    await db.mark_archived("z", "/archives/2024-07.zip")
-    assert await db.get_newest_clip_timestamp() == "2024-07-01T08:00:00+00:00"
-    assert await ClipDatabase().get_newest_clip_timestamp() == ""
-
-
 async def test_get_stats_counts(db: ClipDatabase) -> None:
     today = datetime.now(UTC).isoformat()
     await db.add_clip(_make_clip("c1", timestamp=today, size_bytes=2_000_000))

@@ -1,4 +1,4 @@
-"""Blink's current clip list (v4), read since the old list went empty (BCD-61)."""
+"""Blink's clip list, read through blinkpy's request_clips (BCD-61, BCD-83)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from blink_downloader import clip_list_v4
-from blink_downloader.clip_list_v4 import fetch_clips, normalise_entry, path_only
+from blink_downloader import clip_list
+from blink_downloader.clip_list import fetch_clips, normalise_entry, path_only
 
 BASE = "https://rest-prod.immedia-semi.com"
 SINCE = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
@@ -107,52 +107,51 @@ def test_normalise_entry_has_an_empty_thumbnail_when_there_is_none():
 # the list
 # ---------------------------------------------------------------------------
 
+REQUEST = "blink_downloader.clip_list.blink_api.request_clips"
 
-async def test_post_asks_with_start_time_and_returns_clips_newest_first():
-    post = AsyncMock(return_value=_page([_entry(3), _entry(2), _entry(1)]))
-    with patch("blink_downloader.clip_list_v4.blink_api.http_post", post):
-        result = await fetch_clips(_blink(), SINCE, "post")
 
-    assert result is not None
-    clips, complete = result
+def _pages(pages: dict):
+    """A ``request_clips`` answering each pagination key with its page."""
+
+    async def fake(_blink, time=None, pagination_key=None):
+        return pages[pagination_key]
+
+    return fake
+
+
+async def test_the_list_is_blinkpys_own_request_and_comes_back_newest_first():
+    """Only the HTTP call is faked: blinkpy's real ``request_clips`` builds the
+    request, drops entries with no video and takes the host off the URLs."""
+    reply = _page([_entry(3), _entry(2), {**_entry(9), "media": None}, _entry(1)])
+    post = AsyncMock(return_value=reply)
+    with patch("blinkpy.api.http_post", post):
+        clips, complete = await fetch_clips(_blink(), SINCE)
+
     assert complete is True
-    assert [c["id"] for c in clips] == [
-        1_000_000_000_003,
-        1_000_000_000_002,
-        1_000_000_000_001,
-    ]
+    assert [c["id"] % 10 for c in clips] == [3, 2, 1]
+    assert clips[0]["media"] == "/api/v4/accounts/376300/media/EVM-3/video/contents"
+    assert post.await_args is not None
     url = post.await_args.args[1]
-    assert url.startswith(
+    assert url == (
         f"{BASE}/api/v4/accounts/376300/media?start_time=2026-11-23T12%3A00%3A00%2B0000"
     )
 
 
-async def test_get_asks_the_plain_path_and_pages_by_key():
+async def test_pages_follow_the_pagination_key():
     pages = {
         None: _page([_entry(3), _entry(2)], key="k1"),
         "k1": _page([_entry(1)], key=None),
     }
-    urls: list[str] = []
+    with patch(REQUEST, _pages(pages)):
+        clips, complete = await fetch_clips(_blink(), SINCE)
 
-    async def fake_get(_blink, url, **_kw):
-        urls.append(url)
-        key = url.split("pagination_key=")[1] if "pagination_key=" in url else None
-        return pages[key]
-
-    with patch("blink_downloader.clip_list_v4.blink_api.http_get", fake_get):
-        result = await fetch_clips(_blink(), SINCE, "get")
-
-    assert result is not None
-    assert [c["id"] % 10 for c in result[0]] == [3, 2, 1]
-    assert urls == [
-        f"{BASE}/api/v4/accounts/376300/media",
-        f"{BASE}/api/v4/accounts/376300/media?pagination_key=k1",
-    ]
+    assert complete is True
+    assert [c["id"] % 10 for c in clips] == [3, 2, 1]
 
 
 async def test_clips_older_than_since_are_left_out_and_a_whole_old_page_ends_the_list():
     old = [_entry(i, created=SINCE - timedelta(hours=i)) for i in range(1, 4)]
-    post = AsyncMock(
+    request = AsyncMock(
         side_effect=[
             _page(
                 [_entry(2), _entry(1, created=SINCE - timedelta(minutes=1))], key="k1"
@@ -161,111 +160,93 @@ async def test_clips_older_than_since_are_left_out_and_a_whole_old_page_ends_the
             _page([_entry(9)], key=None),  # never asked for
         ]
     )
-    with patch("blink_downloader.clip_list_v4.blink_api.http_post", post):
-        result = await fetch_clips(_blink(), SINCE, "post")
+    with patch(REQUEST, request):
+        clips, complete = await fetch_clips(_blink(), SINCE)
 
-    assert result is not None
-    assert [c["id"] % 10 for c in result[0]] == [2]
-    assert post.await_count == 2
+    assert complete is True
+    assert [c["id"] % 10 for c in clips] == [2]
+    assert request.await_count == 2
 
 
 async def test_a_repeated_or_missing_key_ends_the_list():
-    post = AsyncMock(return_value=_page([_entry(1)], key="same"))
-    with patch("blink_downloader.clip_list_v4.blink_api.http_post", post):
-        result = await fetch_clips(_blink(), SINCE, "post")
-    assert result is not None
-    assert result[1] is True
+    request = AsyncMock(return_value=_page([_entry(1)], key="same"))
+    with patch(REQUEST, request):
+        _, complete = await fetch_clips(_blink(), SINCE)
+    assert complete is True
     # key "same" is asked for once, comes back as "same" again, and stops.
-    assert post.await_count == 2
+    assert request.await_count == 2
 
 
-async def test_an_empty_list_is_a_usable_answer():
-    with patch(
-        "blink_downloader.clip_list_v4.blink_api.http_post",
-        AsyncMock(return_value=_page([])),
-    ):
-        assert await fetch_clips(_blink(), SINCE, "post") == ([], True)
+async def test_an_empty_list_is_a_complete_answer():
+    with patch(REQUEST, AsyncMock(return_value=_page([]))):
+        assert await fetch_clips(_blink(), SINCE) == ([], True)
 
 
 @pytest.mark.parametrize(
     "answer",
     [None, [], {"message": "Media not found", "code": 700}, {"media": "nope"}],
 )
-async def test_an_answer_that_is_not_a_media_list_is_not_usable(answer):
-    with patch(
-        "blink_downloader.clip_list_v4.blink_api.http_post",
-        AsyncMock(return_value=answer),
+async def test_an_answer_that_is_not_a_media_list_is_an_incomplete_list(answer, caplog):
+    with (
+        patch(REQUEST, AsyncMock(return_value=answer)),
+        caplog.at_level("WARNING"),
     ):
-        assert await fetch_clips(_blink(), SINCE, "post") is None
+        assert await fetch_clips(_blink(), SINCE) == ([], False)
+    assert "did not answer with a list of clips" in caplog.text
 
 
-async def test_a_failed_first_request_is_not_usable_but_a_later_failure_is_incomplete():
-    # blinkpy raises for a 404.
-    with patch(
-        "blink_downloader.clip_list_v4.blink_api.http_post",
-        AsyncMock(side_effect=ConnectionError("404")),
-    ):
-        assert await fetch_clips(_blink(), SINCE, "post") is None
-
+async def test_a_failure_part_way_keeps_the_clips_so_far_and_is_incomplete(caplog):
     later = AsyncMock(
-        side_effect=[_page([_entry(2)], key="k1"), ConnectionError("boom")]
+        side_effect=[_page([_entry(2)], key="k1"), ConnectionError("boom\nforged")]
     )
-    with patch("blink_downloader.clip_list_v4.blink_api.http_post", later):
-        result = await fetch_clips(_blink(), SINCE, "post")
-    assert result is not None
-    assert [c["id"] % 10 for c in result[0]] == [2]
-    assert result[1] is False
+    with patch(REQUEST, later), caplog.at_level("WARNING"):
+        clips, complete = await fetch_clips(_blink(), SINCE)
+    assert [c["id"] % 10 for c in clips] == [2]
+    assert complete is False
+    # The error text is written out on one line, not able to start a log line.
+    assert "boom\\nforged" in caplog.text
 
     odd = AsyncMock(side_effect=[_page([_entry(2)], key="k1"), "garbage"])
-    with patch("blink_downloader.clip_list_v4.blink_api.http_post", odd):
-        result = await fetch_clips(_blink(), SINCE, "post")
-    assert result is not None
-    assert result[1] is False
+    with patch(REQUEST, odd):
+        clips, complete = await fetch_clips(_blink(), SINCE)
+    assert [c["id"] % 10 for c in clips] == [2]
+    assert complete is False
 
 
 async def test_an_expired_sign_in_is_raised_not_swallowed():
-    blink = _blink()
     with (
-        patch(
-            "blink_downloader.clip_list_v4.blink_api.http_post",
-            AsyncMock(side_effect=_Fatal()),
-        ),
+        patch(REQUEST, AsyncMock(side_effect=_Fatal())),
         pytest.raises(_Fatal),
     ):
-        await fetch_clips(blink, SINCE, "post", fatal=(_Fatal,))
+        await fetch_clips(_blink(), SINCE, fatal=(_Fatal,))
 
 
 async def test_pages_with_nothing_usable_end_the_list_after_a_few():
     counter = iter(range(1000))
 
-    async def fake_post(_blink, _url, **_kw):
-        # Entries with no video, each page pointing at another page.
+    async def fake(_blink, time=None, pagination_key=None):
+        # Entries with no usable video, each page pointing at another page.
         return _page([{**_entry(1), "media": None}], key=f"k{next(counter)}")
 
-    with patch("blink_downloader.clip_list_v4.blink_api.http_post", fake_post):
-        result = await fetch_clips(_blink(), SINCE, "post")
-    assert result == ([], True)
-    assert next(counter) == clip_list_v4._MAX_EMPTY_PAGES
+    with patch(REQUEST, fake):
+        assert await fetch_clips(_blink(), SINCE) == ([], True)
+    assert next(counter) == clip_list._MAX_EMPTY_PAGES
 
 
 async def test_a_list_that_never_ends_stops_at_the_page_cap(caplog):
     counter = iter(range(1000))
 
-    async def fake_post(_blink, _url, **_kw):
+    async def fake(_blink, time=None, pagination_key=None):
         n = next(counter)
         return _page([_entry(n + 1)], key=f"k{n}")
 
-    with (
-        patch("blink_downloader.clip_list_v4.blink_api.http_post", fake_post),
-        caplog.at_level("WARNING"),
-    ):
-        result = await fetch_clips(_blink(), SINCE, "post")
-    assert result is not None
-    assert result[1] is True
-    assert len(result[0]) == clip_list_v4.MAX_PAGES
+    with patch(REQUEST, fake), caplog.at_level("WARNING"):
+        clips, complete = await fetch_clips(_blink(), SINCE)
+    assert complete is True
+    assert len(clips) == clip_list.MAX_PAGES
     assert "safety cap" in caplog.text
 
 
 def test_created_reads_an_offset_less_stamp_as_utc_and_an_unreadable_one_as_none():
-    assert clip_list_v4._created({"created_at": "2026-11-23T12:00:00"}) == SINCE
-    assert clip_list_v4._created({"created_at": "garbage"}) is None
+    assert clip_list._created({"created_at": "2026-11-23T12:00:00"}) == SINCE
+    assert clip_list._created({"created_at": "garbage"}) is None
