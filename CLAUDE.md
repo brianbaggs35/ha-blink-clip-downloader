@@ -783,14 +783,24 @@ scenery/location language scoped to what a given camera can actually see —
 don't let language meant for one camera (e.g. "the driveway") leak into a
 prompt for a camera that can't see that thing.
 
-## Temporary blinkpy workaround (BCD-61, remove when blinkpy is fixed)
+## The clip list (`clip_list.py`, blinkpy >= 0.26.0)
 
-Blink's cloud stopped returning new clips from the clip list blinkpy 0.25.9 reads (issue
-fronzbot/blinkpy#1354). `clip_list_v4.py` plus a few methods on `BlinkDownloader` read the v4
-list instead. When a blinkpy release fixes it: bump the `blinkpy>=` pin and delete the
-workaround. The step-by-step list is in `clip_list_v4.py`'s docstring, and
-`grep -rn BLINKPY-1354 .` finds every site. Keep the quiet-feed warning, Library widening and
-archived-clip browsing; they are not part of the workaround.
+Blink's cloud stopped returning new clips from the `media/changed` list blinkpy 0.25.9 read
+(fronzbot/blinkpy#1354, November 2026). Until 6.2.3 this add-on made the v4 request itself
+(BCD-61); since BCD-83 it reads the list through blinkpy 0.26.0's `blinkpy.api.request_clips`
+(`POST /api/v4/accounts/{id}/media`, `start_time` + `pagination_key`, entries with no video
+dropped, host taken off `media`/`thumbnail`), and `request_videos` is only a compatibility
+wrapper over it. `clip_list.py` keeps what blinkpy leaves to its caller: paging by key until a
+whole page is older than `since` (`start_time` is not trusted to filter, and blinkpy's own
+`Blink.get_videos_metadata` would page a fixed ten pages every poll), `normalise_entry`
+(`source` from `event_type`, `duration` seconds from `clip_length_ms`, which blinkpy does not
+do), and "complete" versus "failed part way" so the cursor never moves past clips that were
+never seen. There is **no fallback to the old v1 list any more** (blinkpy 0.26.0 dropped it),
+and the one-time 30-day catch-up of 6.2.3 is gone with the `list_api` marker (an old
+`list_api` key in `downloaded_clips.json` is ignored). The quiet-feed warning, the Status
+banner, the HA notice, the Library widening and archived-clip browsing stay: they guard
+against any future silent feed. `tests/test_clip_list.py` fakes only `blinkpy.api.http_post`
+for the one test of the real request.
 
 ## Camera config (`camera_configs.json`)
 
