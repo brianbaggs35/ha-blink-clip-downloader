@@ -483,6 +483,20 @@ test('plays the session playlist through hls.js and clears the error banner once
     .poll(() => video.evaluate((el) => (el as HTMLVideoElement).currentTime), { timeout: 15_000 })
     .toBeGreaterThan(0.5)
   await expect(page.locator('#page-liveview .player-wrap')).not.toHaveClass(/video-hidden/)
+  // ...in a picture as wide as the player area (its height is capped at 62vh).
+  // The player used to collapse to 0 x 0 inside that flex box while playing, so
+  // the tab showed only black.
+  const boxes = await page.locator('#page-liveview .player-area').evaluate((area) => {
+    const inner = area.querySelector('hlsjs-video')!.shadowRoot!.querySelector('video')!
+    const size = (el: Element) => {
+      const { width, height } = el.getBoundingClientRect()
+      return { width: Math.round(width), height: Math.round(height) }
+    }
+    return { area: size(area), picture: size(inner) }
+  })
+  expect(boxes.area.width).toBeGreaterThan(0)
+  expect(boxes.picture.width).toBe(boxes.area.width)
+  expect(boxes.picture.height).toBeGreaterThan(0)
   // ...from the playlist and segments the player fetched, with nothing
   // reported as wrong.
   expect(requested).toEqual(expect.arrayContaining(['stream.m3u8', 'init.mp4', 'seg0.m4s']))

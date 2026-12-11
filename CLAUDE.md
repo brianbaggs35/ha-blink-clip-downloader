@@ -874,7 +874,9 @@ removed in 5.0.0.
   there is no `videojs()` player object. Rules worth knowing: `vite.config.ts` lists the
   five tags in `isCustomElement` (exact names, shared with Vitest); the skin's controls are
   in shadow DOM, so only its documented `--media-*` custom properties can be styled (see
-  `.player-wrap` in `base.css`); the skin binds keys while the player has focus (Up/Down
+  `.player-wrap` in `base.css`); `.player-wrap` is `display: contents`, so the player
+  element needs its own `width: 100%` -- in Live View's flex `.player-area` it collapsed to
+  0 x 0 without it while the stream played (BCD-89); the skin binds keys while the player has focus (Up/Down
   volume, `L` seek) that this app uses itself, so `ClipModal` listens in the **capture**
   phase and `stopPropagation()`s the keys in `OWN_KEYS` (`library-modal.spec.ts` fails without
   it); Live View asks hls.js for MSE playback everywhere but Safari (`preferPlayback`),

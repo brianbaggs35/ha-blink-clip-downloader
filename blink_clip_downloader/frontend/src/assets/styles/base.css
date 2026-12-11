@@ -1073,9 +1073,15 @@ body.nav-collapsed {
   --media-border-radius: 0;
   --media-border-color: transparent;
 }
+/* Full width, stated rather than left to block layout: .player-wrap is
+   display: contents, so in Live View's flex .player-area the player is itself
+   the flex item, sized by its content, and its only content (the skin) is a
+   percentage of the player. Left to that, the player, skin and picture were
+   all 0 x 0 while the stream played, and the tab showed only black. */
 .player-wrap video-player,
 .player-wrap live-video-player {
   display: block;
+  width: 100%;
 }
 /* The skin is the player's box: 16:9 until the picture says otherwise (the
    video letterboxes inside it), never taller than the room the modal leaves. */
