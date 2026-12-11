@@ -69,6 +69,7 @@ class _MediaServerBase:
     # import blinkpy or reach through LiveViewManager to get at a camera.
     _list_camera_names: Callable[[], list[str]] | None
     _get_camera_snapshot: Callable[[str], Awaitable[bytes | None]] | None
+    _get_battery_snapshot: Callable[[], list[dict[str, Any]]] | None
     _update_auto_analysis_cameras: Callable[[set[str]], None] | None
     _get_sync_module_snapshot: Callable[[], list[dict[str, Any]]] | None
     _arm_sync_module: Callable[..., Awaitable[bool | None]] | None

@@ -12,8 +12,11 @@ function jsonResponse(body: unknown) {
   } as Response
 }
 
-function mountModal(camera = 'Backyard') {
-  return mount(BatteryHistoryModal, { props: { camera } })
+function mountModal(
+  camera = 'Backyard',
+  temperature: { temperatureC?: number | null; temperatureF?: number | null } = {},
+) {
+  return mount(BatteryHistoryModal, { props: { camera, ...temperature } })
 }
 
 describe('BatteryHistoryModal', () => {
@@ -199,5 +202,44 @@ describe('BatteryHistoryModal', () => {
     await flushPromises()
     await wrapper.findComponent({ name: 'Dialog' }).vm.$emit('update:visible', false)
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  describe('temperature', () => {
+    function stubEmptyHistory() {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => Promise.resolve(jsonResponse([]))),
+      )
+    }
+
+    it('shows the temperature in both units above the history', async () => {
+      stubEmptyHistory()
+      mountModal('Backyard', { temperatureC: 21.5, temperatureF: 70.7 })
+      await flushPromises()
+      const line = new DOMWrapper(document.body).find('[data-testid="battery-temperature"]')
+      expect(line.text()).toBe('Temperature now: 21.5°C (70.7°F)')
+    })
+
+    it('shows only Celsius when no Fahrenheit reading came with it', async () => {
+      stubEmptyHistory()
+      mountModal('Backyard', { temperatureC: 5, temperatureF: null })
+      await flushPromises()
+      const line = new DOMWrapper(document.body).find('[data-testid="battery-temperature"]')
+      expect(line.text()).toBe('Temperature now: 5.0°C')
+    })
+
+    it('says nothing about temperature when the camera reports none', async () => {
+      stubEmptyHistory()
+      mountModal('Backyard', { temperatureC: null, temperatureF: null })
+      await flushPromises()
+      expect(new DOMWrapper(document.body).find('[data-testid="battery-temperature"]').exists()).toBe(false)
+    })
+
+    it('says nothing about temperature when none is passed at all', async () => {
+      stubEmptyHistory()
+      mountModal()
+      await flushPromises()
+      expect(new DOMWrapper(document.body).find('[data-testid="battery-temperature"]').exists()).toBe(false)
+    })
   })
 })

@@ -315,6 +315,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 if self._e2e_fixtures is not None
                 else self._downloader.get_camera_snapshot
             ),
+            get_battery_snapshot=(
+                self._e2e_fixtures.get_battery_snapshot
+                if self._e2e_fixtures is not None
+                else self._downloader.get_battery_snapshot
+            ),
             update_auto_analysis_cameras=self._set_auto_analysis_disabled_cameras,
             get_sync_module_snapshot=get_sync_module_snapshot,
             arm_sync_module=arm_sync_module,
