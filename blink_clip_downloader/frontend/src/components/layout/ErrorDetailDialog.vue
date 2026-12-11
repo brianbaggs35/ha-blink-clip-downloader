@@ -45,7 +45,7 @@ function copyError() {
         <dd>{{ item.value }}</dd>
       </template>
     </dl>
-    <pre class="error-detail-text" tabindex="0" aria-label="Full error">{{ error }}</pre>
+    <pre class="error-detail-text" aria-label="Full error">{{ error }}</pre>
     <template #footer>
       <Button size="small" severity="secondary" outlined @click="copyError">📋 Copy error</Button>
     </template>
