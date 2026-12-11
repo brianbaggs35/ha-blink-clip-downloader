@@ -743,6 +743,8 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
 - `pyproject.toml` — package metadata, dependencies, pytest/coverage/pyright
   config.
 - `CHANGELOG.md` / `DOCS.md` — user-facing changelog and add-on docs.
+  `CHANGELOG.md` is assembled from `../changelog.d/` fragments at release time;
+  don't edit it in a pull request (see **Changelog fragments** below).
 - `blink_downloader.egg-info/` — **generated** by `pip install -e`; do not
   hand-edit, just re-run the install after changing dependencies or version
   (see below).
@@ -1706,9 +1708,10 @@ npm files) that must all be updated together for any user-facing change
 4. `blink_clip_downloader/blink_downloader.egg-info/PKG-INFO` — regenerate by
    re-running `pip install -e ".[test]"` after bumping the other files, don't
    hand-edit
-5. `blink_clip_downloader/CHANGELOG.md` — add a new `## X.Y.Z` section
-   describing the change (follow the existing "Bug fixes" / "Dependencies" /
-   feature-heading style)
+5. `blink_clip_downloader/CHANGELOG.md` — **never edited by a pull request**
+   (since BCD-82; see **Changelog fragments** below). The version-bump change
+   adds a fragment saying so instead of a `## X.Y.Z` section; the release
+   assembly creates the section.
 6. `blink_clip_downloader/frontend/src/components/layout/AppSidebar.vue` —
    the About dialog's `header="About Blink Clips X.Y.Z"`. **Hardcoded**, not
    read from any of the above, and it is the version a user actually sees in
@@ -1728,6 +1731,37 @@ add-on manifest and the Python package.
 **Exception:** changes that only touch CI/workflow files or pinned action
 versions (`.github/workflows/*.yaml`) do not need a version bump or
 CHANGELOG entry — nothing user-facing changed.
+
+### Changelog fragments (BCD-82 — read before adding a changelog entry)
+
+Every pull request used to add its bullet under the same `## X.Y.Z` heading in
+`CHANGELOG.md`, so each merge made the next pull request conflict. (A
+`.gitattributes` merge driver cannot fix that: GitHub's merge button and "update
+branch" ignore them.) Now **a pull request adds one small file under
+`changelog.d/` and does not touch `CHANGELOG.md`**:
+
+- Name: `<TICKET>.<type>.md`, e.g. `changelog.d/BCD-82.bug.md`; `<type>` is
+  `bug` (Bug fixes), `dependency` (Dependency Updates) or `release` (Release
+  Workflow). A second entry of the same type for one ticket is
+  `BCD-82.bug.2.md`. Content: the entry's text only, without the leading `- `
+  and without the ticket key (both come from the file name), written in the
+  style of the existing entries. No line may start with `#`.
+- `scripts/ci/changelog_fragments.py` (standard library only; tested by
+  `tests/test_changelog_fragments.py`) has `check` (validate), `require` (the
+  pull-request gate) and `build [--version X.Y.Z]`. **`build` runs once, at
+  release time, on the release branch**: it writes the fragments into
+  `CHANGELOG.md` under `## <version>` (version from `config.yaml` unless given;
+  it adds to the section if it exists, in ticket order, creating only the
+  subsections it needs) and deletes the fragment files. Commit that as its own
+  change. `changelog.d/README.md` is the contributor-facing version of this.
+- `.github/workflows/changelog.yaml` (`Changelog fragment`) runs `check` on
+  every pull request and `require` on every one: a pull request into a
+  `feature-version-*` branch that adds no fragment fails, unless it changes
+  only files under `.github/` (the exception above), carries the
+  `skip-changelog` label, or deletes fragments (the release assembly). A pull
+  request into `main` (the release PR) is not asked for one.
+- Entries already in `CHANGELOG.md` stay where they are. Fragments for a
+  release whose section already exists are appended to it by `build`.
 
 ### Release ordering (since `config.yaml` gained an `image:` key)
 

@@ -28,6 +28,15 @@ hotspots still to review, so there is no need to open sonarcloud.io to see what
 to fix. (Pull requests from forks cannot use the repository's SonarCloud token,
 so that job is skipped for them.)
 
+Every pull request that changes more than CI files adds a **changelog
+fragment**: one small file under `changelog.d/`, named `<TICKET>.<type>.md`
+(for example `changelog.d/BCD-82.bug.md`), holding the text of the entry. Do not
+edit `blink_clip_downloader/CHANGELOG.md` yourself: the fragments are assembled
+into it at release time, which is what stops every pull request from conflicting
+with the one merged before it. The `Changelog` check fails a pull request into a
+release branch that has none; `changelog.d/README.md` has the details, and a
+pull request that truly needs no entry can carry the `skip-changelog` label.
+
 Two more checks run on every pull request and report under the repository's
 Security > Code scanning tab: **CodeQL** (security and code quality analysis of
 the Python and TypeScript code and of the workflow files) and **Workflow

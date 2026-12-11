@@ -1,0 +1,361 @@
+"""Changelog fragments: one small file per pull request instead of one shared file.
+
+Every pull request used to add its bullet to the same spot in
+``blink_clip_downloader/CHANGELOG.md``, so each merge made the next pull request
+conflict. Now a pull request adds its own file under ``changelog.d/`` and nothing
+else, and this script assembles the files into ``CHANGELOG.md`` once, at release
+time.
+
+A fragment is named ``<KEY>.<type>.md`` (``BCD-82.bug.md``), or
+``<KEY>.<type>.<n>.md`` for a second entry of the same type for one ticket. The
+type is ``bug`` (Bug fixes), ``dependency`` (Dependency Updates) or ``release``
+(Release Workflow). The file holds the text of the entry, without the leading
+``- `` and without the ticket key; the key comes from the file name.
+
+Commands (standard library only, so CI needs no install)::
+
+    changelog_fragments.py check
+    changelog_fragments.py require --base BRANCH --changes FILE [--labels-json JSON]
+    changelog_fragments.py build [--version X.Y.Z]
+
+``check`` validates every fragment. ``require`` is the pull-request gate: it fails
+a pull request into a ``feature-version-*`` branch that adds no fragment, unless it
+only changes CI files, carries the ``skip-changelog`` label, or is the release
+assembly itself (it deletes fragments). ``--changes`` is a file of
+``git diff --name-status`` lines. ``build`` writes the fragments into
+``CHANGELOG.md`` under the version's heading (adding to the section if it already
+exists) and deletes the fragments it used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FRAGMENT_DIR = REPO_ROOT / "changelog.d"
+CHANGELOG = REPO_ROOT / "blink_clip_downloader" / "CHANGELOG.md"
+CONFIG_YAML = REPO_ROOT / "blink_clip_downloader" / "config.yaml"
+
+# Fragment type -> the CHANGELOG subsection it is written under, in the order the
+# subsections appear in a release.
+SECTIONS = {
+    "bug": "Bug fixes",
+    "dependency": "Dependency Updates",
+    "release": "Release Workflow",
+}
+
+# Pull requests into branches with this prefix need a fragment.
+RELEASE_BRANCH_PREFIX = "feature-version-"
+SKIP_LABEL = "skip-changelog"
+
+_NAME = re.compile(
+    r"^(?P<key>[A-Z][A-Z0-9]*-(?P<number>\d+))\.(?P<kind>bug|dependency|release)(?:\.(?P<index>\d+))?\.md$"
+)
+_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+_CONFIG_VERSION = re.compile(r'^version:\s*"?v?(\d+\.\d+\.\d+)"?\s*$', re.MULTILINE)
+_HEADING = re.compile(r"^#{1,3} ")
+# Not a fragment: the directory's own readme.
+_IGNORED = {"README.md"}
+
+
+@dataclass(frozen=True)
+class Fragment:
+    """One changelog entry waiting to be assembled."""
+
+    path: Path
+    key: str
+    number: int
+    kind: str
+    index: int
+    text: str
+
+    @property
+    def sort_key(self) -> tuple[int, str, int, int]:
+        """Order inside a subsection: ticket number, then key, then the entry's index."""
+        return (self.number, self.key, self.index, 0)
+
+    def render(self) -> list[str]:
+        """The entry as CHANGELOG lines: ``- KEY: text``, later lines indented two spaces."""
+        first, *rest = self.text.split("\n")
+        lines = [f"- {self.key}: {first}"]
+        lines.extend(f"  {line}" if line else "" for line in rest)
+        return lines
+
+
+def _problem_with(name: str, text: str, key: str) -> str | None:
+    """Why a fragment's content is unusable, or ``None``."""
+    if not text:
+        return f"{name}: the file is empty"
+    if text.startswith(("- ", "* ")):
+        return f"{name}: write the entry without a leading '- ' (the script adds it)"
+    if text.startswith((f"{key}:", f"{key} ")):
+        return f"{name}: leave the ticket key out of the text (the script adds '{key}:' from the file name)"
+    for line in text.split("\n"):
+        if _HEADING.match(line):
+            return f"{name}: a line starting with '#' would become a heading in CHANGELOG.md"
+    return None
+
+
+def load_fragments(directory: Path) -> tuple[list[Fragment], list[str]]:
+    """Read every fragment under ``directory``; return them in order with any problems found."""
+    fragments: list[Fragment] = []
+    problems: list[str] = []
+    if not directory.is_dir():
+        return fragments, problems
+    seen: set[tuple[str, str, int]] = set()
+    for path in sorted(directory.iterdir()):
+        if path.name in _IGNORED or not path.is_file():
+            continue
+        match = _NAME.match(path.name)
+        if match is None:
+            problems.append(
+                f"{path.name}: the name must be <KEY>.<bug|dependency|release>.md, for example BCD-82.bug.md "
+                "(or BCD-82.bug.2.md for a second entry)"
+            )
+            continue
+        text = path.read_text(encoding="utf-8").strip().replace("\r\n", "\n")
+        index = int(match["index"] or 1)
+        identity = (match["key"], match["kind"], index)
+        problem = _problem_with(path.name, text, match["key"])
+        if problem is None and identity in seen:
+            problem = (
+                f"{path.name}: another fragment already has this ticket, type and index"
+            )
+        if problem is not None:
+            problems.append(problem)
+            continue
+        seen.add(identity)
+        fragments.append(
+            Fragment(
+                path, match["key"], int(match["number"]), match["kind"], index, text
+            )
+        )
+    fragments.sort(key=lambda fragment: fragment.sort_key)
+    return fragments, problems
+
+
+def _split_section(lines: list[str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Split a version section into its heading lines and its ``### `` subsections."""
+    head: list[str] = []
+    subsections: list[tuple[str, list[str]]] = []
+    for line in lines:
+        if line.startswith("### "):
+            subsections.append((line[4:].strip(), []))
+        elif subsections:
+            subsections[-1][1].append(line)
+        else:
+            head.append(line)
+    return head, subsections
+
+
+def _trim(lines: list[str]) -> list[str]:
+    """``lines`` without leading and trailing blank lines."""
+    start, end = 0, len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return lines[start:end]
+
+
+def _canonical_position(title: str, titles: list[str]) -> int:
+    """Where a new subsection belongs among ``titles``: before the first one that follows it."""
+    order = list(SECTIONS.values())
+    rank = order.index(title)
+    for position, existing in enumerate(titles):
+        if existing in order and order.index(existing) > rank:
+            return position
+    return len(titles)
+
+
+def merge_section(section: list[str], fragments: list[Fragment]) -> list[str]:
+    """Add ``fragments`` to a version section (its heading line first) and return the new lines."""
+    head, subsections = _split_section(section)
+    for kind, title in SECTIONS.items():
+        entries = [
+            line
+            for fragment in fragments
+            if fragment.kind == kind
+            for line in fragment.render()
+        ]
+        if not entries:
+            continue
+        titles = [existing for existing, _ in subsections]
+        if title not in titles:
+            subsections.insert(_canonical_position(title, titles), (title, []))
+            titles = [existing for existing, _ in subsections]
+        index = titles.index(title)
+        subsections[index] = (title, _trim(subsections[index][1]) + entries)
+    out = _trim(head) + [""]
+    for title, body in subsections:
+        out += [f"### {title}", ""]
+        trimmed = _trim(body)
+        out += trimmed + [""] if trimmed else []
+    return out
+
+
+def assemble(changelog: str, version: str, fragments: list[Fragment]) -> str:
+    """The text of ``CHANGELOG.md`` with ``fragments`` written under ``## <version>``."""
+    lines = changelog.split("\n")
+    heading = f"## {version}"
+    start = next((i for i, line in enumerate(lines) if line.strip() == heading), None)
+    if start is None:
+        # A new release goes above the newest one, i.e. before the first '## ' heading.
+        first = next(
+            (i for i, line in enumerate(lines) if line.startswith("## ")), len(lines)
+        )
+        section = merge_section([heading], fragments)
+        return "\n".join(lines[:first] + section + lines[first:]).rstrip("\n") + "\n"
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    section = merge_section(lines[start:end], fragments)
+    tail = lines[end:]
+    # Keep one blank line between this section and the next release's heading.
+    return "\n".join(lines[:start] + section + tail).rstrip("\n") + "\n"
+
+
+def current_version(config_text: str) -> str:
+    """The add-on version from ``config.yaml``'s ``version:`` line."""
+    match = _CONFIG_VERSION.search(config_text)
+    if match is None:
+        raise SystemExit("could not find 'version:' in config.yaml; pass --version")
+    return match.group(1)
+
+
+def requirement_problem(
+    changes: list[tuple[str, str]], base: str, labels: list[str]
+) -> str | None:
+    """Why a pull request is missing its fragment, or ``None`` when it needs none or has one.
+
+    ``changes`` are ``(status, path)`` pairs from ``git diff --name-status``.
+    """
+    if not base.startswith(RELEASE_BRANCH_PREFIX):
+        return None
+    if SKIP_LABEL in labels:
+        return None
+    if all(path.startswith(".github/") for _, path in changes):
+        return None
+    fragment_dir = f"{FRAGMENT_DIR.name}/"
+    in_dir = [
+        (status, path) for status, path in changes if path.startswith(fragment_dir)
+    ]
+    if any(status.startswith("D") for status, _ in in_dir):
+        return None  # the release assembly deletes the fragments it wrote into CHANGELOG.md
+    for status, path in in_dir:
+        if status.startswith("A") and _NAME.match(path[len(fragment_dir) :]):
+            return None
+    return (
+        f"This pull request changes more than CI files but adds no changelog fragment. Add "
+        f"{fragment_dir}<TICKET>.<bug|dependency|release>.md (for example {fragment_dir}BCD-82.bug.md) "
+        "holding the entry's text, and do not edit CHANGELOG.md. A pull request that needs no entry "
+        f"can carry the '{SKIP_LABEL}' label."
+    )
+
+
+def _read_changes(path: Path) -> list[tuple[str, str]]:
+    """Parse ``git diff --name-status`` output (status, tab, path) into pairs."""
+    changes: list[tuple[str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        status, _, name = line.partition("\t")
+        if status and name:
+            changes.append((status, name))
+    return changes
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    fragments, problems = load_fragments(Path(args.directory))
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print(f"{len(fragments)} changelog fragment(s) are valid.")
+    return 0
+
+
+def _cmd_require(args: argparse.Namespace) -> int:
+    labels = json.loads(args.labels_json)
+    problem = requirement_problem(_read_changes(Path(args.changes)), args.base, labels)
+    if problem is not None:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    print("The changelog fragment requirement is met or does not apply.")
+    return 0
+
+
+def _cmd_build(args: argparse.Namespace) -> int:
+    version = args.version or current_version(
+        Path(args.config).read_text(encoding="utf-8")
+    )
+    if not _VERSION.match(version):
+        print(f"error: {version!r} is not a version like 6.2.5", file=sys.stderr)
+        return 1
+    fragments, problems = load_fragments(Path(args.directory))
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    if not fragments:
+        print("No fragments to assemble; CHANGELOG.md is unchanged.")
+        return 0
+    changelog = Path(args.changelog)
+    changelog.write_text(
+        assemble(changelog.read_text(encoding="utf-8"), version, fragments),
+        encoding="utf-8",
+    )
+    for fragment in fragments:
+        fragment.path.unlink()
+    print(f"Wrote {len(fragments)} fragment(s) under ## {version} and removed them.")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The command line."""
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0] if __doc__ else None
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    check = sub.add_parser("check", help="validate every fragment")
+    check.add_argument("--directory", default=str(FRAGMENT_DIR))
+    check.set_defaults(run=_cmd_check)
+
+    require = sub.add_parser(
+        "require", help="fail a pull request that needs a fragment and has none"
+    )
+    require.add_argument(
+        "--base", required=True, help="the branch the pull request targets"
+    )
+    require.add_argument(
+        "--changes", required=True, help="file of `git diff --name-status` lines"
+    )
+    require.add_argument(
+        "--labels-json", default="[]", help="JSON list of the pull request's labels"
+    )
+    require.set_defaults(run=_cmd_require)
+
+    build = sub.add_parser(
+        "build", help="write the fragments into CHANGELOG.md and delete them"
+    )
+    build.add_argument("--version", help="X.Y.Z; defaults to config.yaml's version")
+    build.add_argument("--directory", default=str(FRAGMENT_DIR))
+    build.add_argument("--changelog", default=str(CHANGELOG))
+    build.add_argument("--config", default=str(CONFIG_YAML))
+    build.set_defaults(run=_cmd_build)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the command line and return its exit code."""
+    args = build_parser().parse_args(argv)
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
