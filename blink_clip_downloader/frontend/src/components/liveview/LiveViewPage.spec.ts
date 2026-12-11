@@ -735,6 +735,85 @@ describe('LiveViewPage', () => {
     expect(wrapper.text()).toContain('ffmpeg exited unexpectedly')
   })
 
+  describe("a session's stream once the session is over", () => {
+    // A paused hls.js live source keeps reloading its playlist, which 404s
+    // once the session is gone; its final error used to land on the next
+    // camera while that one was still starting.
+    const LIVE: LiveViewStatus = { active: true, session_id: 's1', camera: 'Front Door', state: 'live' }
+
+    it('is unloaded when Stop is pressed', async () => {
+      vi.stubGlobal('fetch', routedFetch({ cameras: ['Front Door'], status: LIVE }))
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(fakePlayer.src).toHaveBeenLastCalledWith(
+        expect.objectContaining({ src: '/api/liveview/hls/s1/stream.m3u8' }),
+      )
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('Stop'))!
+        .trigger('click')
+      await flushPromises()
+      expect(fakePlayer.src).toHaveBeenLastCalledWith(null)
+    })
+
+    it('is unloaded when the server ends the session', async () => {
+      vi.useFakeTimers()
+      const routes: Routes = { cameras: ['Front Door'], status: LIVE }
+      vi.stubGlobal('fetch', routedFetch(routes))
+      mountPage()
+      await flushPromises()
+
+      routes.status = INACTIVE
+      await vi.advanceTimersByTimeAsync(4000)
+      await flushPromises()
+      expect(fakePlayer.src).toHaveBeenLastCalledWith(null)
+    })
+
+    it('is unloaded before the next camera starts', async () => {
+      const routes: Routes = { cameras: ['Front Door', 'Backyard'], status: LIVE }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, opts?: RequestInit) => {
+          if (url === '/api/liveview/start') return new Promise<Response>(() => {})
+          return routedFetch(routes)(url, opts)
+        }),
+      )
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Backyard')
+      await flushPromises()
+      expect(fakePlayer.src).toHaveBeenLastCalledWith(null)
+    })
+
+    it('cannot report its failure as the next camera failing while that one starts', async () => {
+      const routes: Routes = {
+        cameras: ['Front Door', 'Backyard'],
+        status: LIVE,
+        startResult: { active: true, session_id: 's2', camera: 'Backyard', state: 'starting' },
+      }
+      vi.stubGlobal('fetch', routedFetch(routes))
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('Stop'))!
+        .trigger('click')
+      await flushPromises()
+      await wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Backyard')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Starting live view')
+
+      fakePlayerErrorValue = { message: 'This media could not be loaded due to a network or server issue.' }
+      fire('error')
+      await flushPromises()
+      expect(useToastStore().isError).toBe(false)
+      expect(wrapper.text()).not.toContain('Live view playback failed')
+    })
+  })
+
   describe('the camera picker after a session ends', () => {
     // The picker has no empty choice, so clicking the option that is already
     // selected emits nothing: a camera left selected could not be started again.
