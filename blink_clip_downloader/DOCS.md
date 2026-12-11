@@ -338,6 +338,8 @@ above zero.
 | `retention_days` | `30` | Auto-delete clips older than N days (0 = keep forever) |
 | `max_storage_gb` | `10.0` | Stop downloading when the folder exceeds N GB (0 = unlimited) |
 
+The Status tab's Storage card and the Library's storage figure show how much the clips use in MB while it is under 1 GB and in GB, to two decimals (for example `14.21 GB`), from 1 GB up, the same unit as the Free and Quota figures beside it.
+
 ### Filtering
 
 | Option | Default | Description |

@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fmtCost, fmtDur, fmtNum, fmtRelative, fmtSize, fmtTs, isBatteryLow, providerLabel } from './constants'
+import {
+  fmtCost,
+  fmtDur,
+  fmtNum,
+  fmtRelative,
+  fmtSize,
+  fmtTs,
+  fmtUsedStorage,
+  isBatteryLow,
+  providerLabel,
+} from './constants'
 
 describe('providerLabel', () => {
   it('maps known providers to their display label', () => {
@@ -110,6 +120,25 @@ describe('fmtSize', () => {
     expect(fmtSize(2048)).toBe('2 KB')
     expect(fmtSize(5 * 1_048_576)).toBe('5.0 MB')
     expect(fmtSize(2 * 1_073_741_824)).toBe('2.00 GB')
+  })
+})
+
+describe('fmtUsedStorage', () => {
+  it('keeps whole MB under 1 GB, including the boundary just below it', () => {
+    expect(fmtUsedStorage(0)).toBe('0 MB')
+    expect(fmtUsedStorage(900)).toBe('900 MB')
+    expect(fmtUsedStorage(1023)).toBe('1023 MB')
+  })
+
+  it('switches to GB with two decimals from 1 GB up', () => {
+    expect(fmtUsedStorage(1024)).toBe('1.00 GB')
+    expect(fmtUsedStorage(14552.5)).toBe('14.21 GB')
+    expect(fmtUsedStorage(9500)).toBe('9.28 GB')
+  })
+
+  it('treats a missing figure as 0 MB', () => {
+    expect(fmtUsedStorage(null)).toBe('0 MB')
+    expect(fmtUsedStorage(undefined)).toBe('0 MB')
   })
 })
 

@@ -183,7 +183,9 @@ test('shows the Storage card with quota usage and a Frames Analyzed card when bo
   await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
 
   const storageCard = page.locator('.p-card', { hasText: 'Storage' })
-  await expect(storageCard.locator('.status-row', { hasText: 'Used' })).toContainText('9500')
+  await expect(storageCard.locator('.status-row', { hasText: 'Used' })).toContainText('9.28 GB')
+  // Past 1GB the raw MB figure ("9500 MB") is replaced, not shown beside it.
+  await expect(storageCard.locator('.status-row', { hasText: 'Used' })).not.toContainText('MB')
   await expect(storageCard.locator('.status-row', { hasText: 'Quota' })).toContainText('9.31')
   // Usage is 95% of quota -- the "danger" (>90%) threshold, not just any non-null one.
   await expect(storageCard.locator('.val.danger')).toHaveCount(1)
