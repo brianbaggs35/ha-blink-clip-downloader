@@ -169,7 +169,7 @@ describe('AnalysisFailuresModal', () => {
     await flushPromises()
     const summary = new DOMWrapper(document.body).find('.failure-summary').text()
     expect(summary.endsWith('…')).toBe(true)
-    expect(summary.length).toBe(140)
+    expect(summary).toHaveLength(140)
     expect(summary).not.toContain('second line')
     wrapper.unmount()
   })
