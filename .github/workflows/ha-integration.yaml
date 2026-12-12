@@ -110,9 +110,12 @@ jobs:
       contents: read
     # Fork pull requests cannot receive the PrimeVue license, so they cannot
     # build the image Supervisor has to pull.
+    # A branch whose name ends in -no-ci skips this job; being a plain job
+    # (no matrix), a skipped run still counts as passed for the required check.
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      !endsWith(github.head_ref || github.ref_name, '-no-ci') &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0

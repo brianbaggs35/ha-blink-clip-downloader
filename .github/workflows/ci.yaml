@@ -33,6 +33,7 @@ jobs:
   lint:
     name: Lint & Quality Checks (${{ matrix.label }})
     runs-on: ubuntu-latest
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
 
     strategy:
       matrix:
@@ -135,6 +136,7 @@ jobs:
   test:
     name: Tests (${{ matrix.label }})
     runs-on: ubuntu-latest
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
 
     strategy:
       matrix:
@@ -280,8 +282,9 @@ jobs:
     # Fork pull requests cannot receive the PrimeVue license secret. Skip this
     # job there rather than building a deliberately invalid client bundle.
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      !endsWith(github.head_ref || github.ref_name, '-no-ci') &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
 
     # Real interaction tests (frontend/e2e/) against a real standalone
     # MediaServer + seeded Postgres (scripts/standalone_server.py) — not
@@ -509,8 +512,9 @@ jobs:
     # Fork pull requests cannot receive the PrimeVue license secret required
     # by the Dockerfile's frontend-builder stage.
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      !endsWith(github.head_ref || github.ref_name, '-no-ci') &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
 
     strategy:
       fail-fast: false
@@ -1161,3 +1165,49 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker rm -f addon || true
+
+  # ---------------------------------------------------------------------------
+  # Branches whose name ends in "-no-ci" (for example BCD-99-add-agent-docs-no-ci)
+  # skip every job above, so the check never runs for a change that needs none.
+  # A job skipped by `if:` still counts as passed for a required check, EXCEPT a
+  # matrix job: its skipped check is reported under the unexpanded name
+  # ("Tests (${{ matrix.label }})"), so the required "Tests (3.13)" would wait
+  # forever. These jobs run only on such a branch and report the required names
+  # with a passing result. The CodeQL and zizmor scans are not part of this and
+  # still run. Keep each name and matrix in step with the job it stands in for.
+  # ---------------------------------------------------------------------------
+  skip-lint:
+    name: Lint & Quality Checks (${{ matrix.label }})
+    if: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        label: ["3.13", "3.14"]
+    steps:
+      - name: Skipped because the branch name ends in -no-ci
+        run: echo "Branch name ends in -no-ci, so this check is skipped and reported as passed."
+
+  skip-test:
+    name: Tests (${{ matrix.label }})
+    if: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        label: ["3.13", "3.14"]
+    steps:
+      - name: Skipped because the branch name ends in -no-ci
+        run: echo "Branch name ends in -no-ci, so this check is skipped and reported as passed."
+
+  skip-build:
+    name: Build Add-on Image (${{ matrix.arch }})
+    if: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        arch: [amd64, aarch64]
+    steps:
+      - name: Skipped because the branch name ends in -no-ci
+        run: echo "Branch name ends in -no-ci, so this check is skipped and reported as passed."
