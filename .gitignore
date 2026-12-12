@@ -12,6 +12,7 @@ __pycache__
 .mypy_cache/*
 .pytest_cache/*
 .claude/*
+!.claude/agents/
 .secrets
 smoke-test/
 addon-image.tar
