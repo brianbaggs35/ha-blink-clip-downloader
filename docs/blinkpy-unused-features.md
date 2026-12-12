@@ -2,7 +2,7 @@
 
 A list to pick from when planning new features. It compares what the add-on calls in
 [blinkpy](https://github.com/fronzbot/blinkpy) with what blinkpy 0.26.0 offers (the
-newest release when this was written; the add-on's minimum is `>=0.25.9`).
+newest release when this was written, and the add-on's minimum since BCD-83).
 
 ## How this was made, and what it does not prove
 
@@ -25,13 +25,13 @@ newest release when this was written; the add-on's minimum is `>=0.25.9`).
 | Topology | `blink.sync`, `blink.cameras`, `BlinkOwl` / `BlinkLotus` (sync-less Mini and newer doorbell) |
 | Cameras | `battery_state`, `battery_level`, `battery_voltage`, `wifi_strength`, `online`, `arm` / `async_arm`, `camera_id`, `product_type`, `image_from_cache`, `thumbnail`, `get_thumbnail()`, `init_livestream()` |
 | Sync modules | `arm` / `async_arm`, `network_id`, `serial`, `version`, `status`, `online`, `region_id`, `local_storage`, `update_local_storage_manifest()`, the local-storage manifest and `LocalStorageMediaItem.prepare_download()` / `download_video()` |
-| Clips | `api.request_videos()` (and the temporary v4 list in `clip_list_v4.py`, BCD-61), `http_get` / `http_post` |
+| Clips | `api.request_clips()` through `clip_list.py` (BCD-83; the BCD-61 workaround is gone), `http_get` / `http_post` |
 | Live view | `BlinkLiveStream` through `init_livestream()` and its raw-TCP relay (`start(port=0)`, `.url`, `.stop()`) |
 
 ## Not used, in rough order of value
 
-Effort is for the add-on side, assuming the endpoint works. Everything marked **New in 0.26.0**
-needs the `blinkpy>=` pin raised first (see BCD-79 about the 0.26.0 move).
+Effort is for the add-on side, assuming the endpoint works. **New in 0.26.0** marks what the
+add-on can now use because BCD-83 raised the `blinkpy>=` pin to 0.26.0.
 
 ### 1. Sync module USB storage usage (**new in 0.26.0**)
 
@@ -148,9 +148,9 @@ subset. `Blink.download_videos(skip_watched=True)` exists upstream but not here,
 add-on has its own tracker. Reading `watched` could mark clips as already viewed in the Blink
 app. This is a small enrichment, not a feature by itself.
 
-- `blinkpy.api.request_clips(blink, time, pagination_key)` (**new in 0.26.0**) is the
-  supported way to read the v4 list with pagination. It is what BCD-79 would switch to, and
-  what lets `clip_list_v4.py` be deleted.
+- `blinkpy.api.request_clips(blink, time, pagination_key)` (**new in 0.26.0**) is what the
+  add-on now reads the list through (BCD-83), so the extra fields are already in each entry
+  it receives; they are only not used.
 
 ### 10. Smaller or niche calls
 
@@ -169,7 +169,7 @@ app. This is a small enrichment, not a feature by itself.
 
 1. **#1 (USB usage)** and **#3 (temperature, signal, firmware)**: read-only, cheap, and each
    explains a real failure mode (full USB, weak link, cold battery).
-2. **#9** together with **BCD-79** (move to `request_clips`, drop the workaround).
+2. **#9**, now that the add-on reads the list through `request_clips` (BCD-83).
 3. **#4 and #5** as one "camera settings" spike once someone can try them on real hardware.
 4. **#6, #2** only as explicit opt-in features, after a decision on safety.
 5. **#7 and #8** as spikes against a real camera, never as a refactor first.
