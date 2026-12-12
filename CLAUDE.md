@@ -1558,6 +1558,16 @@ instrumentation, and it reuses an existing `npm run build` instead of
 always rebuilding) is faster for a quick local check; CI always runs the
 coverage variant.
 
+**A branch whose name ends in `-no-ci` skips CI and still reports it as passed**
+(for example `BCD-99-add-agent-docs-no-ci`), for a PR that only changes documentation or agent files.
+`ci.yaml`, `ha-integration.yaml`, `codeql.yaml`, `zizmor.yaml` and `claude-code-review.yml` each guard their
+jobs with `endsWith(github.head_ref || github.ref_name, '-no-ci')`. A plain job skipped by `if:` counts as
+passed for a required check, but a **matrix** job's skipped check is reported under its unexpanded name
+(`Tests (${{ matrix.label }})`), so the required `Tests (3.13)` would wait forever. That is why `ci.yaml` and
+`codeql.yaml` carry `skip-*` stand-in jobs with the same names and matrices that run *only* on such a branch;
+a new required matrix job needs its own stand-in, and a changed matrix must be changed in both places. Never
+name a branch this way when it changes code.
+
 A separate workflow, `.github/workflows/ha-integration.yaml`, installs the
 add-on into a *real* Home Assistant Supervisor + Core (the official
 `ghcr.io/home-assistant/devcontainer` image, not just a bare `docker run`

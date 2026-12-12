@@ -23,6 +23,7 @@ concurrency:
 jobs:
   zizmor:
     name: zizmor
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

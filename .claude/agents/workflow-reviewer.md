@@ -21,6 +21,9 @@ You review CI and build changes. Read-only: you report and never edit, push or r
   (line length 120, document start `---`, no trailing blank lines). Both must be clean.
 - A workflow that must run on release branches triggers on `feature-version-*`, not one hard-coded branch.
 - A CI-only change needs no version bump or changelog entry.
+- Every new job that is a PR check carries the `-no-ci` guard (`endsWith(github.head_ref || github.ref_name,
+  '-no-ci')`); a new matrix job also needs a `skip-*` stand-in with the same name and matrix, because a
+  skipped matrix job reports an unexpanded name and a required check would never pass. See `CLAUDE.md`.
 
 ## Build and release
 

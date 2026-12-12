@@ -31,7 +31,9 @@ root, because it holds the architecture and the rules below are on top of it.
    to another ticket (a copied commit from a different PR).
 5. No force-push was needed or implied. If the branch would need one, say so rather than assuming.
 6. The PR body starts with the project attribution lines and the PR is assigned to brianbaggs35.
-7. CI: every check green, and every code-scanning (CodeQL, zizmor, Sonar) comment resolved. A ticket is not
+7. A branch ending in `-no-ci` skips CI and reports it passed. It must change only documentation or agent
+   files; flag it if the diff touches code, workflows, dependencies or the Dockerfile, and re-ask for a normal branch.
+8. CI: every check green, and every code-scanning (CodeQL, zizmor, Sonar) comment resolved. A ticket is not
    done with red or pending checks. List each failing or unresolved item with its link.
 
 ## Content rules to check

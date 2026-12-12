@@ -19,6 +19,8 @@ jobs:
     #   github.event.pull_request.user.login == 'new-developer' ||
     #   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
 
+    # Skipped on a branch whose name ends in -no-ci.
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
