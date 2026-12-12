@@ -17,6 +17,7 @@ import {
   type ClipFilters,
 } from '../../api/clips'
 import { analyzeClipNow, getAiStatus } from '../../api/ai'
+import { fmtUsedStorage } from '../../api/constants'
 import { getGDriveStatus } from '../../api/gdrive'
 import type { ClipListItem, LibraryStats } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
@@ -123,15 +124,9 @@ const diskClass = computed(() => {
   if (pct > 70) return 'warn'
   return ''
 })
-// Below 1GB used, `used_mb` (0 decimals from the backend, see storage.py)
-// reads fine as-is; past 1GB it grows into 4-5+ digit MB values (e.g.
-// "14552.5 MB") that are far harder to scan than "14.55 GB" — matches the
-// GB formatting already used for quota/free space right next to it.
-const usedStorageLabel = computed(() => {
-  const mb = stats.value?.disk?.used_mb ?? 0
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`
-  return `${mb} MB`
-})
+// `fmtUsedStorage` shows GB (2 decimals) once used storage passes 1GB, the
+// same format the Status tab's Storage card uses.
+const usedStorageLabel = computed(() => fmtUsedStorage(stats.value?.disk?.used_mb))
 // Every range starts at a local midnight, the same instant the server's own
 // Today / This week counts start from (database/sql.py's _local_day_bounds),
 // so the number on a stat card is the number of clips the matching filter

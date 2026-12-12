@@ -5,11 +5,32 @@ import { getFailedAnalysisQueue } from '../../api/ai'
 import type { AnalysisFailure } from '../../api/types'
 import { fmtTs } from '../../api/constants'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
+import ErrorDetailDialog from '../layout/ErrorDetailDialog.vue'
 
 const emit = defineEmits<{ close: [] }>()
 
 const loading = ref(true)
 const failures = ref<AnalysisFailure[]>([])
+const selected = ref<AnalysisFailure | null>(null)
+
+/** The longest the list's one-line summary gets; the full text is one click away. */
+const SUMMARY_CHARS = 140
+
+/** The error's first line, shortened, so a long provider message does not bury the rest of the list. */
+function summarize(message: string): string {
+  const first = message.split('\n').find((line) => line.trim()) ?? ''
+  const line = first.trim()
+  return line.length > SUMMARY_CHARS ? `${line.slice(0, SUMMARY_CHARS - 1)}…` : line || 'Unknown error'
+}
+
+function detailsFor(item: AnalysisFailure) {
+  return [
+    { label: 'Camera', value: item.camera },
+    { label: 'Clip', value: item.clip_id },
+    { label: 'Failed', value: fmtTs(item.completed_at) },
+    { label: 'Retries', value: String(item.retry_count) },
+  ]
+}
 
 async function load() {
   loading.value = true
@@ -43,11 +64,28 @@ onMounted(load)
           <span class="failure-camera">{{ item.camera }}</span>
           <span class="failure-time">{{ fmtTs(item.completed_at) }}</span>
         </div>
-        <p class="failure-message">{{ item.error_message || 'Unknown error' }}</p>
+        <button
+          type="button"
+          class="failure-message"
+          :aria-label="`Show the full error for ${item.camera}`"
+          @click="selected = item"
+        >
+          <span class="failure-summary">{{ summarize(item.error_message) }}</span>
+          <span class="failure-more">Show full error</span>
+        </button>
         <span v-if="item.retry_count" class="failure-retries">Retried {{ item.retry_count }}×</span>
       </div>
     </div>
   </Dialog>
+
+  <ErrorDetailDialog
+    v-if="selected"
+    :header="`Analysis failed — ${selected.camera}`"
+    :error="selected.error_message || 'Unknown error'"
+    :details="detailsFor(selected)"
+    copied-message="Error copied"
+    @close="selected = null"
+  />
 </template>
 
 <style scoped>
@@ -85,11 +123,37 @@ onMounted(load)
 }
 
 .failure-message {
+  display: block;
+  width: 100%;
   margin: 0.35rem 0 0;
+  padding: 0.3rem 0.4rem;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font: inherit;
   font-size: 0.82rem;
   color: var(--danger);
-  white-space: pre-wrap;
+  text-align: left;
+  cursor: pointer;
+}
+
+.failure-message:hover,
+.failure-message:focus-visible {
+  border-color: var(--border);
+  background: var(--card);
+}
+
+.failure-summary {
+  display: block;
   overflow-wrap: anywhere;
+}
+
+.failure-more {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .failure-retries {

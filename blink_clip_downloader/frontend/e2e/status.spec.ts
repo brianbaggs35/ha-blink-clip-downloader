@@ -1,4 +1,4 @@
-import { test, expect } from './coverage-fixtures'
+import { appApiUrl, test, expect } from './coverage-fixtures'
 
 // Every card on this tab is backed by the DB/analyzer state the
 // standalone server sets up, no live Blink connection needed — except
@@ -112,6 +112,97 @@ test('shows a battery tile per camera with a recorded reading, distinguishing lo
   await expect(backyard).toHaveClass(/low/)
 })
 
+// Temperatures are not stored: standalone_server.py's _battery_snapshot stands
+// in for the downloader's live snapshot (Front Door 70.7 °F = 21.5 °C,
+// Backyard 41 °F = 5 °C), so this runs the real route, tile and modal. Tagged
+// @standalone like the other specs that read stand-in data: the HA Supervisor
+// run answers /api/battery/status with no temperature (its readings come from
+// a Blink account that is not there), so it only runs the route-mocked test.
+test("shows each camera's temperature on its battery tile, with Fahrenheit in the tooltip @standalone", async ({
+  page,
+}) => {
+  // The API first, so a failure says whether the server or the tile is at fault.
+  const response = await page.request.get(appApiUrl('/api/battery/status'))
+  const readings = (await response.json()) as Array<{ camera: string; temperature_c: number | null }>
+  expect(
+    readings.find((r) => r.camera === 'Front Door'),
+    JSON.stringify(readings),
+  ).toMatchObject({
+    temperature_c: 21.5,
+    temperature_f: 70.7,
+  })
+
+  const strip = page.locator('#battery-strip')
+
+  const frontTemp = strip.locator('.battery-tile', { hasText: 'Front Door' }).locator('.battery-tile-temp')
+  await expect(frontTemp).toHaveText('21.5°C')
+  await expect(frontTemp).toHaveAttribute('title', '70.7°F')
+
+  await expect(strip.locator('.battery-tile', { hasText: 'Backyard' }).locator('.battery-tile-temp')).toHaveText(
+    '5.0°C',
+  )
+})
+
+test("the battery history window shows the camera's temperature right now @standalone", async ({ page }) => {
+  await page.locator('#battery-strip .battery-tile', { hasText: 'Front Door' }).click()
+
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Front Door — Battery History' })
+  await expect(dialog.getByTestId('battery-temperature')).toHaveText('Temperature now: 21.5°C (70.7°F)')
+
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).not.toBeVisible()
+})
+
+/** Answer /api/battery/status with the real rows, each camera's temperature
+ * set as given (`null`: a camera that reports none), then reopen the Status tab. */
+async function withTemperatures(
+  page: import('@playwright/test').Page,
+  temperatures: Record<string, { c: number; f: number } | null>,
+) {
+  await page.route('**/api/battery/status', async (route) => {
+    const response = await route.fetch().catch(() => null)
+    const readings = response ? ((await response.json().catch(() => null)) as Array<{ camera: string }> | null) : null
+    if (!response || !readings) return passThrough(route)
+    await route.fulfill({
+      response,
+      json: readings.map((r) => {
+        const t = temperatures[r.camera]
+        return { ...r, temperature_c: t?.c ?? null, temperature_f: t?.f ?? null }
+      }),
+    })
+  })
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="status"]').click()
+  await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
+}
+
+// These two answer the endpoint themselves, so they run against the real page
+// whatever supplies temperatures on the server (the HA Supervisor run included).
+test('a reported temperature shows on its tile and at the top of its history', async ({ page }) => {
+  await withTemperatures(page, { 'Front Door': { c: -5, f: 23 }, Backyard: null })
+
+  const frontDoor = page.locator('#battery-strip .battery-tile', { hasText: 'Front Door' })
+  await expect(frontDoor.locator('.battery-tile-temp')).toHaveText('-5.0°C')
+  await expect(frontDoor.locator('.battery-tile-temp')).toHaveAttribute('title', '23.0°F')
+
+  await frontDoor.click()
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Front Door — Battery History' })
+  await expect(dialog.getByTestId('battery-temperature')).toHaveText('Temperature now: -5.0°C (23.0°F)')
+})
+
+test('a camera whose temperature is not reported shows none on its tile or in its history', async ({ page }) => {
+  await withTemperatures(page, { 'Front Door': { c: 21.5, f: 70.7 }, Backyard: null })
+
+  const backyard = page.locator('#battery-strip .battery-tile', { hasText: 'Backyard' })
+  await expect(backyard).toBeVisible()
+  await expect(backyard.locator('.battery-tile-temp')).toHaveCount(0)
+
+  await backyard.click()
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Backyard — Battery History' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByTestId('battery-temperature')).toHaveCount(0)
+})
+
 test('the battery strip renders above the rest of the Status tab', async ({ page }) => {
   const strip = page.locator('#battery-strip')
   const grid = page.locator('#status-grid')
@@ -183,7 +274,9 @@ test('shows the Storage card with quota usage and a Frames Analyzed card when bo
   await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
 
   const storageCard = page.locator('.p-card', { hasText: 'Storage' })
-  await expect(storageCard.locator('.status-row', { hasText: 'Used' })).toContainText('9500')
+  await expect(storageCard.locator('.status-row', { hasText: 'Used' })).toContainText('9.28 GB')
+  // Past 1GB the raw MB figure ("9500 MB") is replaced, not shown beside it.
+  await expect(storageCard.locator('.status-row', { hasText: 'Used' })).not.toContainText('MB')
   await expect(storageCard.locator('.status-row', { hasText: 'Quota' })).toContainText('9.31')
   // Usage is 95% of quota -- the "danger" (>90%) threshold, not just any non-null one.
   await expect(storageCard.locator('.val.danger')).toHaveCount(1)

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 /** The tag names shown as chips, without the remove affordance that sits
@@ -9,25 +9,73 @@ function tagNames(wrapper: VueWrapper): string[] {
   return wrapper.findAll('.tag-item').map((el: DOMWrapper<Element>) => el.text().replace('×', '').trim())
 }
 
+// Video.js 10's player is a set of custom elements around a plain <video>, and
+// the modal drives that <video> through the standard media API. jsdom has no
+// media engine, so the parts of HTMLMediaElement the modal uses are backed by
+// these mocks (every <video> shares them): the plain mocks answer a read, the
+// `set*`/`seekTo` ones record a write.
 const fakePlayer = {
-  src: vi.fn(),
   load: vi.fn(),
   play: vi.fn().mockResolvedValue(undefined),
   pause: vi.fn(),
-  dispose: vi.fn(),
-  on: vi.fn(),
-  one: vi.fn(),
-  fluid: vi.fn(),
-  loop: vi.fn(),
-  muted: vi.fn().mockReturnValue(false),
   paused: vi.fn().mockReturnValue(true),
   currentTime: vi.fn().mockReturnValue(0),
+  seekTo: vi.fn(),
   duration: vi.fn().mockReturnValue(100),
+  muted: vi.fn().mockReturnValue(false),
+  setMuted: vi.fn(),
+  setLoop: vi.fn(),
   requestFullscreen: vi.fn().mockResolvedValue(undefined),
+  exitFullscreen: vi.fn().mockResolvedValue(undefined),
 }
 
-vi.mock('video.js', () => ({ default: vi.fn(() => fakePlayer) }))
-vi.mock('video.js/dist/video-js.css', () => ({}))
+// The real elements register themselves with `customElements`; the specs only
+// need the tags to exist, which Vue's own isCustomElement setting already allows.
+vi.mock('@videojs/html/video/player', () => ({}))
+vi.mock('@videojs/html/video/skin', () => ({}))
+
+const MEDIA_DESCRIPTORS = Object.getOwnPropertyDescriptors(HTMLMediaElement.prototype)
+const ELEMENT_DESCRIPTORS = Object.getOwnPropertyDescriptors(HTMLElement.prototype)
+let fullscreenElement: Element | null = null
+
+beforeAll(() => {
+  Object.defineProperties(HTMLMediaElement.prototype, {
+    load: { configurable: true, value: () => fakePlayer.load() },
+    play: { configurable: true, value: () => fakePlayer.play() },
+    pause: { configurable: true, value: () => fakePlayer.pause() },
+    paused: { configurable: true, get: () => fakePlayer.paused() },
+    duration: { configurable: true, get: () => fakePlayer.duration() },
+    currentTime: {
+      configurable: true,
+      get: () => fakePlayer.currentTime(),
+      set: (v: number) => fakePlayer.seekTo(v),
+    },
+    muted: { configurable: true, get: () => fakePlayer.muted(), set: (v: boolean) => fakePlayer.setMuted(v) },
+    loop: { configurable: true, get: () => false, set: (v: boolean) => fakePlayer.setLoop(v) },
+  })
+  Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+    configurable: true,
+    value: () => fakePlayer.requestFullscreen(),
+  })
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fullscreenElement })
+  Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: () => fakePlayer.exitFullscreen() })
+})
+
+afterAll(() => {
+  for (const name of ['load', 'play', 'pause', 'paused', 'duration', 'currentTime', 'muted', 'loop'] as const) {
+    Object.defineProperty(HTMLMediaElement.prototype, name, MEDIA_DESCRIPTORS[name])
+  }
+  if (ELEMENT_DESCRIPTORS.requestFullscreen) {
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', ELEMENT_DESCRIPTORS.requestFullscreen)
+  } else {
+    delete (HTMLElement.prototype as { requestFullscreen?: unknown }).requestFullscreen
+  }
+})
+
+/** The <video> the modal mounted, to fire the media events a real one would. */
+function video(wrapper: VueWrapper): HTMLVideoElement {
+  return wrapper.find('video').element as HTMLVideoElement
+}
 
 import ClipModal from './ClipModal.vue'
 import { useConfirmStore } from '../../stores/confirm'
@@ -87,6 +135,10 @@ function mockFetch() {
   )
 }
 
+// Every mounted modal listens on the document, so one a test forgot to unmount
+// would answer a key pressed in a later test too.
+enableAutoUnmount(afterEach)
+
 describe('ClipModal', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -105,17 +157,19 @@ describe('ClipModal', () => {
       'fetch',
       vi.fn(() => Promise.resolve(jsonResponse(CLIP))),
     )
-    mount(ClipModal, {
+    const wrapper = mount(ClipModal, {
       props: { clipId: 'c1', startAt: 6, aiEnabled: false, promptDebugEnabled: false },
     })
     await flushPromises()
-    const seek = fakePlayer.one.mock.calls.find(([event]) => event === 'loadedmetadata')
-    expect(seek).toBeTruthy()
     // Seeking before the source reports a duration is silently ignored, so
     // it has to wait for metadata rather than run inline.
-    expect(fakePlayer.currentTime).not.toHaveBeenCalledWith(6)
-    ;(seek![1] as () => void)()
-    expect(fakePlayer.currentTime).toHaveBeenCalledWith(6)
+    expect(fakePlayer.seekTo).not.toHaveBeenCalledWith(6)
+    video(wrapper).dispatchEvent(new Event('loadedmetadata'))
+    expect(fakePlayer.seekTo).toHaveBeenCalledWith(6)
+    // Once per clip: a viewer who scrubs elsewhere is not yanked back.
+    fakePlayer.seekTo.mockClear()
+    video(wrapper).dispatchEvent(new Event('loadedmetadata'))
+    expect(fakePlayer.seekTo).not.toHaveBeenCalled()
   })
 
   it('drops a queued seek once the modal has moved to another clip', async () => {
@@ -127,14 +181,13 @@ describe('ClipModal', () => {
       props: { clipId: 'c1', startAt: 6, aiEnabled: false, promptDebugEnabled: false },
     })
     await flushPromises()
-    const seek = fakePlayer.one.mock.calls.find(([event]) => event === 'loadedmetadata')!
     // Stepping to the next clip before the first one's metadata arrives:
     // seeking now would jump the new clip to the old one's event time.
-    await wrapper.setProps({ clipId: 'c2' })
+    await wrapper.setProps({ clipId: 'c2', startAt: null })
     await flushPromises()
-    fakePlayer.currentTime.mockClear()
-    ;(seek[1] as () => void)()
-    expect(fakePlayer.currentTime).not.toHaveBeenCalledWith(6)
+    fakePlayer.seekTo.mockClear()
+    video(wrapper).dispatchEvent(new Event('loadedmetadata'))
+    expect(fakePlayer.seekTo).not.toHaveBeenCalledWith(6)
   })
 
   it('does not queue a seek when no start second is given', async () => {
@@ -142,9 +195,10 @@ describe('ClipModal', () => {
       'fetch',
       vi.fn(() => Promise.resolve(jsonResponse(CLIP))),
     )
-    mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
-    expect(fakePlayer.one.mock.calls.filter(([e]) => e === 'loadedmetadata')).toHaveLength(0)
+    video(wrapper).dispatchEvent(new Event('loadedmetadata'))
+    expect(fakePlayer.seekTo).not.toHaveBeenCalled()
   })
 
   it('closes on Escape at the backdrop, so dismissal is not mouse-only', async () => {
@@ -256,11 +310,12 @@ describe('ClipModal', () => {
     expect(wrapper.find('.modal-bg').classes()).toContain('open')
     expect(wrapper.text()).toContain('front')
     expect(wrapper.text()).toContain('delivery')
-    expect(fakePlayer.src).toHaveBeenCalledWith([{ src: '/api/clips/c1/stream', type: 'video/mp4' }])
+    expect(video(wrapper).getAttribute('src')).toBe('/api/clips/c1/stream')
+    expect(fakePlayer.load).toHaveBeenCalled()
     expect(fakePlayer.play).toHaveBeenCalled()
   })
 
-  it('falls back to the thumbnail when video.js reports a playback error, and clears it on the next clip', async () => {
+  it('falls back to the thumbnail when the player reports a playback error, and clears it on the next clip', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
@@ -272,13 +327,12 @@ describe('ClipModal', () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
     expect(wrapper.find('.video-fallback').exists()).toBe(false)
-    expect(wrapper.find('.video-js-wrap').classes()).not.toContain('video-hidden')
+    expect(wrapper.find('.player-wrap').classes()).not.toContain('video-hidden')
 
-    const errorHandler = fakePlayer.on.mock.calls.find(([event]) => event === 'error')![1] as () => void
-    errorHandler()
+    video(wrapper).dispatchEvent(new Event('error'))
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.find('.video-js-wrap').classes()).toContain('video-hidden')
+    expect(wrapper.find('.player-wrap').classes()).toContain('video-hidden')
     const fallback = wrapper.find('.video-fallback')
     expect(fallback.exists()).toBe(true)
     expect(fallback.find('.video-fallback-thumb').attributes('src')).toBe('/api/clips/c1/thumb')
@@ -289,7 +343,7 @@ describe('ClipModal', () => {
     await wrapper.setProps({ clipId: 'c2' })
     await flushPromises()
     expect(wrapper.find('.video-fallback').exists()).toBe(false)
-    expect(wrapper.find('.video-js-wrap').classes()).not.toContain('video-hidden')
+    expect(wrapper.find('.player-wrap').classes()).not.toContain('video-hidden')
   })
 
   it('stands in for the clip while it loads rather than opening as a black void', async () => {
@@ -317,8 +371,7 @@ describe('ClipModal', () => {
     await flushPromises()
     // Still standing in: the fake player reports nothing decoded yet.
     expect(wrapper.find('.video-poster').exists()).toBe(true)
-    const loaded = fakePlayer.on.mock.calls.find(([event]) => event === 'loadeddata')![1] as () => void
-    loaded()
+    video(wrapper).dispatchEvent(new Event('loadeddata'))
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.video-poster').exists()).toBe(false)
     expect(wrapper.find('.video-wrap').classes()).not.toContain('video-wrap-loading')
@@ -327,8 +380,7 @@ describe('ClipModal', () => {
   it('retires the placeholder on playback too, for a browser that blocked autoplay', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
-    const playing = fakePlayer.on.mock.calls.find(([event]) => event === 'playing')![1] as () => void
-    playing()
+    video(wrapper).dispatchEvent(new Event('playing'))
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.video-poster').exists()).toBe(false)
   })
@@ -642,7 +694,6 @@ describe('ClipModal', () => {
     const theaterBtn = wrapper.findAll('button').find((b) => b.text().includes('Theater'))!
     await theaterBtn.trigger('click')
     expect(wrapper.find('.modal').classes()).toContain('theater')
-    expect(fakePlayer.fluid).toHaveBeenCalledWith(false)
   })
 
   it('toggles loop playback via the Loop checkbox', async () => {
@@ -650,7 +701,23 @@ describe('ClipModal', () => {
     await flushPromises()
     const loopCheckbox = wrapper.findAll('.modal-options input[type="checkbox"]')[1]
     await loopCheckbox.setValue(true)
-    expect(fakePlayer.loop).toHaveBeenCalledWith(true)
+    expect(fakePlayer.setLoop).toHaveBeenCalledWith(true)
+  })
+
+  it('loops a clip from the start when Loop was ticked before the player existed', async () => {
+    // The checkbox is on screen while the clip is still being fetched.
+    let resolveClip!: (r: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (resolveClip = resolve))),
+    )
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    await wrapper.findAll('.modal-options input[type="checkbox"]')[1].setValue(true)
+    expect(fakePlayer.setLoop).not.toHaveBeenCalled()
+
+    resolveClip(jsonResponse(CLIP))
+    await flushPromises()
+    expect(fakePlayer.setLoop).toHaveBeenCalledWith(true)
   })
 
   it('copies the file path to the clipboard', async () => {
@@ -709,10 +776,10 @@ describe('ClipModal', () => {
     await flushPromises()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))
     await flushPromises()
-    expect(fakePlayer.loop).toHaveBeenCalledWith(true)
+    expect(fakePlayer.setLoop).toHaveBeenCalledWith(true)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', bubbles: true }))
     await flushPromises()
-    expect(fakePlayer.loop).toHaveBeenCalledWith(false)
+    expect(fakePlayer.setLoop).toHaveBeenCalledWith(false)
     wrapper.unmount()
   })
 
@@ -733,6 +800,29 @@ describe('ClipModal', () => {
     fakePlayer.play.mockClear()
     document.dispatchEvent(event)
     expect(fakePlayer.play).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it("keyboard: a focused field's own Escape handler runs before the modal blurs it", async () => {
+    // The modal listens for Escape on the way back up. Doing it on the way down
+    // (with the playback keys) blurred the field first, so a handler that meant
+    // to cancel an edit found it already committed by the blur.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+    let focusedWhenFieldHandled: boolean | undefined
+    input.addEventListener('keydown', () => (focusedWhenFieldHandled = document.activeElement === input))
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(focusedWhenFieldHandled).toBe(true)
+    expect(document.activeElement).not.toBe(input)
+    input.remove()
     wrapper.unmount()
   })
 
@@ -804,21 +894,23 @@ describe('ClipModal', () => {
     await flushPromises()
     fakePlayer.currentTime.mockReturnValue(20)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-    expect(fakePlayer.currentTime).toHaveBeenCalledWith(10)
+    expect(fakePlayer.seekTo).toHaveBeenCalledWith(10)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    expect(fakePlayer.currentTime).toHaveBeenCalledWith(30)
+    expect(fakePlayer.seekTo).toHaveBeenCalledWith(30)
+    fakePlayer.currentTime.mockReturnValue(0)
     wrapper.unmount()
   })
 
-  it('keyboard: ArrowLeft/ArrowRight fall back to 0 when currentTime/duration are unavailable', async () => {
+  it('keyboard: ArrowLeft stops at the start and ArrowRight at an unknown duration', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
-    fakePlayer.currentTime.mockReturnValue(undefined)
+    fakePlayer.currentTime.mockReturnValue(4)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-    expect(fakePlayer.currentTime).toHaveBeenCalledWith(0)
-    fakePlayer.duration.mockReturnValue(undefined)
+    expect(fakePlayer.seekTo).toHaveBeenLastCalledWith(0)
+    // A media element's duration is NaN until its metadata has loaded.
+    fakePlayer.duration.mockReturnValue(NaN)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    expect(fakePlayer.currentTime).toHaveBeenCalledWith(0)
+    expect(fakePlayer.seekTo).toHaveBeenLastCalledWith(0)
     fakePlayer.currentTime.mockReturnValue(0)
     fakePlayer.duration.mockReturnValue(100)
     wrapper.unmount()
@@ -831,7 +923,7 @@ describe('ClipModal', () => {
     expect(fakePlayer.requestFullscreen).toHaveBeenCalled()
     fakePlayer.muted.mockReturnValue(false)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }))
-    expect(fakePlayer.muted).toHaveBeenLastCalledWith(true)
+    expect(fakePlayer.setMuted).toHaveBeenLastCalledWith(true)
     wrapper.unmount()
   })
 
@@ -850,7 +942,40 @@ describe('ClipModal', () => {
 
     fakePlayer.muted.mockReturnValue(true)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'M', bubbles: true }))
-    expect(fakePlayer.muted).toHaveBeenLastCalledWith(false)
+    expect(fakePlayer.setMuted).toHaveBeenLastCalledWith(false)
+    wrapper.unmount()
+  })
+
+  it('keyboard: F leaves fullscreen when the player is already in it', async () => {
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    fullscreenElement = video(wrapper)
+    fakePlayer.requestFullscreen.mockClear()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))
+    expect(fakePlayer.exitFullscreen).toHaveBeenCalled()
+    expect(fakePlayer.requestFullscreen).not.toHaveBeenCalled()
+    fullscreenElement = null
+    wrapper.unmount()
+  })
+
+  it("keyboard: the player's own key bindings never see the keys this modal handles", async () => {
+    // Video.js 10's skin binds Up/Down to volume and L to a 10 s seek while the
+    // player has focus; here they mean previous/next clip and loop. A key the
+    // modal does not handle (K, play/pause) is still the skin's to use.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const skinKeys: string[] = []
+    wrapper.find('video-skin').element.addEventListener('keydown', (e) => skinKeys.push((e as KeyboardEvent).key))
+
+    for (const key of ['ArrowDown', 'l', 'k']) {
+      video(wrapper).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    }
+
+    expect(wrapper.emitted('nav')).toEqual([[1]])
+    expect(skinKeys).toEqual(['k'])
     wrapper.unmount()
   })
 
@@ -879,6 +1004,105 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  it('keyboard: Space on a focused button leaves play/pause to the button', async () => {
+    // Both ran before: the button's own action and the modal's toggle, which for
+    // the player's Play/Pause button cancelled out.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const button = wrapper.find('.modal-actions button').element
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    button.dispatchEvent(event)
+    expect(fakePlayer.pause).not.toHaveBeenCalled()
+    // Not swallowed either, so the browser still activates the button.
+    expect(event.defaultPrevented).toBe(false)
+    wrapper.unmount()
+  })
+
+  it("keyboard: Space on a control inside the player's shadow DOM is left to that control", async () => {
+    // The skin's buttons are in shadow DOM, where the event's target is the skin
+    // itself; only the composed path says a button was focused.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const skin = wrapper.find('video-skin').element
+    const root = skin.attachShadow({ mode: 'open' })
+    const button = document.createElement('button')
+    root.appendChild(button)
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, composed: true, cancelable: true })
+    button.dispatchEvent(event)
+    expect(fakePlayer.pause).not.toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keyboard: Space on something that is not a control still toggles play/pause', async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    wrapper.find('.modal-title').element.dispatchEvent(event)
+    expect(fakePlayer.pause).toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keyboard: Space on a control outside the modal (the card that opened it) still toggles play/pause', async () => {
+    // Focus stays on the Library card that was clicked, behind the modal; that is
+    // not a control of the modal, so Space there is still the modal's play/pause.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.paused.mockReturnValue(false)
+    fakePlayer.pause.mockClear()
+    const card = document.createElement('div')
+    card.setAttribute('role', 'button')
+    document.body.appendChild(card)
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    card.dispatchEvent(event)
+    expect(fakePlayer.pause).toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(true)
+    card.remove()
+    wrapper.unmount()
+  })
+
+  it('keyboard: Escape and Space do nothing while no clip is open', async () => {
+    const wrapper = mount(ClipModal, { props: { clipId: null, aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    fakePlayer.play.mockClear()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(fakePlayer.play).not.toHaveBeenCalled()
+  })
+
+  it('keyboard: Space does nothing before the clip has loaded into the player', async () => {
+    // The player is set up once the clip's details arrive, a moment after it opens.
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    fakePlayer.paused.mockReturnValue(true)
+    fakePlayer.play.mockClear()
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    document.dispatchEvent(event)
+    expect(fakePlayer.play).not.toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(false)
+    await flushPromises()
+    wrapper.unmount()
+  })
+
   it('keyboard: Escape does nothing while the confirm dialog is open on top', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
@@ -892,8 +1116,7 @@ describe('ClipModal', () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
     await wrapper.find('input[type="checkbox"]').setValue(true)
-    const endedHandler = fakePlayer.on.mock.calls.find((c) => c[0] === 'ended')![1] as () => void
-    endedHandler()
+    video(wrapper).dispatchEvent(new Event('ended'))
     expect(wrapper.emitted('nav')).toEqual([[1]])
     wrapper.unmount()
   })
@@ -901,8 +1124,7 @@ describe('ClipModal', () => {
   it('does not auto-play the next clip when the video ends and autoplay is left unchecked', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
-    const endedHandler = fakePlayer.on.mock.calls.find((c) => c[0] === 'ended')![1] as () => void
-    endedHandler()
+    video(wrapper).dispatchEvent(new Event('ended'))
     expect(wrapper.emitted('nav')).toBeUndefined()
     wrapper.unmount()
   })
@@ -956,7 +1178,8 @@ describe('ClipModal', () => {
     await flushPromises()
     await wrapper.setProps({ clipId: null })
     expect(fakePlayer.pause).toHaveBeenCalled()
-    expect(fakePlayer.src).toHaveBeenCalledWith('')
+    expect(video(wrapper).hasAttribute('src')).toBe(false)
+    expect(fakePlayer.load).toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -971,15 +1194,19 @@ describe('ClipModal', () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await wrapper.setProps({ clipId: null })
     expect(fakePlayer.pause).not.toHaveBeenCalled()
-    expect(fakePlayer.src).not.toHaveBeenCalled()
+    expect(fakePlayer.load).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
   it('cleans up the player and listener on unmount', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
+    const media = video(wrapper)
     wrapper.unmount()
-    expect(fakePlayer.dispose).toHaveBeenCalled()
+    expect(fakePlayer.pause).toHaveBeenCalled()
+    // Its events no longer reach the unmounted modal.
+    media.dispatchEvent(new Event('ended'))
+    expect(wrapper.emitted('nav')).toBeUndefined()
   })
 
   it('shows an error toast when the clip request itself rejects (network failure)', async () => {
@@ -1040,7 +1267,7 @@ describe('ClipModal', () => {
     await wrapper.setProps({ clipId: 'c2' })
     await flushPromises()
     expect(wrapper.text()).toContain('backyard')
-    expect(fakePlayer.src).toHaveBeenLastCalledWith([{ src: '/api/clips/c2/stream', type: 'video/mp4' }])
+    expect(video(wrapper).getAttribute('src')).toBe('/api/clips/c2/stream')
 
     // Now let the stale c1 response arrive.
     resolveC1(jsonResponse(CLIP))
@@ -1048,7 +1275,7 @@ describe('ClipModal', () => {
 
     expect(wrapper.text()).toContain('backyard')
     expect(wrapper.text()).not.toContain('front')
-    expect(fakePlayer.src).toHaveBeenLastCalledWith([{ src: '/api/clips/c2/stream', type: 'video/mp4' }])
+    expect(video(wrapper).getAttribute('src')).toBe('/api/clips/c2/stream')
     wrapper.unmount()
   })
 
@@ -1082,7 +1309,7 @@ describe('ClipModal', () => {
       .trigger('click')
     await flushPromises()
 
-    const onTimeUpdate = fakePlayer.on.mock.calls.find((c) => c[0] === 'timeupdate')![1]
+    const onTimeUpdate = () => video(wrapper).dispatchEvent(new Event('timeupdate'))
     const overlay = () => wrapper.findComponent({ name: 'ClipDetectionOverlay' })
 
     fakePlayer.currentTime.mockReturnValue(42)
@@ -1090,9 +1317,7 @@ describe('ClipModal', () => {
     await flushPromises()
     expect(overlay().props('currentTime')).toBe(42)
 
-    // video.js reports no current time until metadata has loaded; that must
-    // park the overlay at the start rather than blank it.
-    fakePlayer.currentTime.mockReturnValue(undefined)
+    fakePlayer.currentTime.mockReturnValue(0)
     onTimeUpdate()
     await flushPromises()
     expect(overlay().props('currentTime')).toBe(0)

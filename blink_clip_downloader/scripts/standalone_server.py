@@ -439,6 +439,12 @@ _PENDING_ARCHIVE_HOURS_AGO = 140  # ~5.8 days
 # library-filters.spec.ts's TOTAL_CLIPS and status.spec.ts's per-camera/
 # total counts, which a same-clip second queue-row doesn't touch at all.
 _FAILED_UPLOAD_CLIP_ID = "e2e-failed-upload"
+# The failed analysis's stored error: the AI tab's Failed Analyses list shows
+# the first line, the details dialog (and its Copy button) the whole of it.
+_FAILED_ANALYSIS_ERROR = (
+    "Simulated failure for e2e testing\n"
+    "Provider reported: model 'e2e-model' not found (HTTP 404)"
+)
 
 # A real, valid (not just placeholder bytes) short video, on _SCRATCH_CAMERA
 # so it doesn't inflate any real camera's count. Unlocks two things that
@@ -510,6 +516,32 @@ def _list_camera_names() -> list[str]:
     # clips' per-camera split (see its own definition) and the Live View
     # fake camera picker -- neither needs Test Scratch.
     return [*_CAMERAS, _SCRATCH_CAMERA]
+
+
+# Status tab unlock for camera temperatures: MediaServer's get_battery_snapshot
+# is the same kind of narrow callable. Front Door and Backyard report a
+# temperature, Garage (which has no battery history either) reports none --
+# in Fahrenheit, as blinkpy does, with the Celsius figure the downloader adds.
+_TEMPERATURES_F: dict[str, float | None] = {
+    _CAMERA_FRONT_DOOR: 70.7,
+    "Backyard": 41.0,
+    "Garage": None,
+}
+
+
+def _battery_snapshot() -> list[dict[str, Any]]:
+    return [
+        {
+            "camera": camera,
+            "temperature_f": temperature_f,
+            "temperature_c": (
+                None
+                if temperature_f is None
+                else round((temperature_f - 32) / 9.0 * 5.0, 1)
+            ),
+        }
+        for camera, temperature_f in _TEMPERATURES_F.items()
+    ]
 
 
 def _fake_snapshot_jpeg() -> bytes:
@@ -714,8 +746,10 @@ async def _seed(db: ClipDatabase, archive_source_dir: Path) -> None:
         _SCRATCH_CAMERA,
         f"/share/blink-clips/{_SCRATCH_CAMERA}/{_FAILED_UPLOAD_CLIP_ID}.mp4",
     )
+    # Two lines, because the failure's details (BCD-72) show the whole text
+    # while the list shows only the first line.
     await db.update_queue_status(
-        _FAILED_UPLOAD_CLIP_ID, "failed", error="Simulated failure for e2e testing"
+        _FAILED_UPLOAD_CLIP_ID, "failed", error=_FAILED_ANALYSIS_ERROR
     )
 
     # See _BIOMETRICS_CLIP_ID's comment above for why this needs a *real*
@@ -1065,6 +1099,7 @@ async def _main() -> None:
         face_recognition_enabled=True,
         list_camera_names=_list_camera_names,
         get_camera_snapshot=_camera_snapshot,
+        get_battery_snapshot=_battery_snapshot,
         live_view=live_view,
         gdrive_client=gdrive,
         merge_downloaded_clip_ids=tracker.merge_downloaded,

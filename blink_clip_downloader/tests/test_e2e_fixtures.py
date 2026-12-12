@@ -111,3 +111,14 @@ def test_fixture_enables_face_recognition_for_its_media_server(monkeypatch) -> N
 
     assert faces_routes.is_face_recognition_available()
     assert server._face_embedder is fixtures.face_embedder
+
+
+def test_fixture_battery_snapshot_reports_a_temperature_for_two_cameras() -> None:
+    by_camera = {r["camera"]: r for r in E2EFixtures.get_battery_snapshot()}
+
+    assert by_camera["Front Door"]["temperature_f"] == 70.7
+    assert by_camera["Front Door"]["temperature_c"] == 21.5
+    assert by_camera["Backyard"]["temperature_c"] == 5.0
+    # A camera without the sensor reports nothing in either unit.
+    assert by_camera["Garage"]["temperature_f"] is None
+    assert by_camera["Garage"]["temperature_c"] is None

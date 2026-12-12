@@ -9,6 +9,7 @@ import os
 import signal
 import ssl
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -315,6 +316,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 if self._e2e_fixtures is not None
                 else self._downloader.get_camera_snapshot
             ),
+            get_battery_snapshot=self._battery_snapshot_source(),
             update_auto_analysis_cameras=self._set_auto_analysis_disabled_cameras,
             get_sync_module_snapshot=get_sync_module_snapshot,
             arm_sync_module=arm_sync_module,
@@ -712,6 +714,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 ", ".join(missing),
             )
         return not missing
+
+    def _battery_snapshot_source(self) -> Callable[[], list[dict[str, Any]]]:
+        """Where the Status tab's live temperatures come from (the CI fixtures or Blink)."""
+        if self._e2e_fixtures is not None:
+            return self._e2e_fixtures.get_battery_snapshot
+        return self._downloader.get_battery_snapshot
 
     @staticmethod
     def _warn_deprecated_yolo(config: AppConfig) -> None:

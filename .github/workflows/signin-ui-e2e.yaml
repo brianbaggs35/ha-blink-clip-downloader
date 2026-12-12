@@ -13,10 +13,18 @@ name: UI E2E behind sign-in
 # that quietly stopped carrying the session cookie would only ever show up
 # here. Kept apart from ci.yaml so it cannot hold up or fail the existing
 # jobs. Not a coverage run: ci.yaml's job owns that.
+#
+# It runs for every release branch (feature-version-*), on a push to one and on
+# a pull request into one, so a fix pull request is checked before it merges.
+# It was once tied to the one branch that was current at the time, and so never
+# ran again for the releases after it.
 on:
+  pull_request:
+    branches:
+      - "feature-version-*"
   push:
     branches:
-      - feature-version-6-0-8
+      - "feature-version-*"
   workflow_dispatch:
 
 concurrency:
@@ -27,7 +35,7 @@ permissions:
   contents: read
 
 env:
-  PYTHON_VERSION: "3.13.18"
+  PYTHON_VERSION: "3.14.10"
 
 jobs:
   frontend-e2e-signed-in:

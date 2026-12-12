@@ -29,6 +29,17 @@ export function isBatteryLow(state: string | null | undefined): boolean {
   return state === 'low'
 }
 
+/** A camera's temperature as "21.5°C", or null when it reports none. Blink
+ * sends degrees Celsius and Fahrenheit; Celsius is what the tiles show, the
+ * Fahrenheit reading is in the tooltip and the history window. */
+export function fmtTemperatureC(c: number | null | undefined): string | null {
+  return c == null ? null : `${c.toFixed(1)}°C`
+}
+
+export function fmtTemperatureF(f: number | null | undefined): string | null {
+  return f == null ? null : `${f.toFixed(1)}°F`
+}
+
 export function fmtNum(n: number | null | undefined): string {
   if (n == null || n === 0) return '0'
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M'
@@ -64,6 +75,15 @@ export function fmtSize(bytes: number | null | undefined): string {
   if (bytes >= 1_073_741_824) return (bytes / 1_073_741_824).toFixed(2) + ' GB'
   if (bytes >= 1_048_576) return (bytes / 1_048_576).toFixed(1) + ' MB'
   return (bytes / 1024).toFixed(0) + ' KB'
+}
+
+// Used storage as the backend reports it (`used_mb`, whole MB). Under 1 GB it
+// reads fine as MB; past it the MB figure grows to 4-5 digits ("14552 MB"),
+// far harder to scan than "14.21 GB", which also matches the GB the Free and
+// Quota figures beside it are shown in. Two decimals keep the count accurate.
+export function fmtUsedStorage(usedMb: number = 0): string {
+  if (usedMb >= 1024) return (usedMb / 1024).toFixed(2) + ' GB'
+  return usedMb + ' MB'
 }
 
 export function fmtDur(seconds: number | null | undefined): string {

@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { test, expect } from './coverage-fixtures'
 
@@ -68,7 +72,8 @@ test('starring a clip from the modal updates the grid immediately and survives a
 
   await card.click()
   const modal = openModal(page)
-  const starBtn = modal.getByRole('button', { name: /Star/ })
+  // Anchored: the player's own "Start casting" button also contains "Star".
+  const starBtn = modal.getByRole('button', { name: /^[☆★] Star/ })
   await expect(starBtn).toHaveText('☆ Star')
   await starBtn.click()
   await expect(starBtn).toHaveText('★ Starred')
@@ -683,4 +688,166 @@ test('the Boxes toggle renders nothing for a clip the detector never ran on', as
   await expect(modal.getByRole('button', { name: '⬚ Boxes on' })).toBeVisible()
   await expect(modal.locator('[data-testid="detection-overlay"]')).toHaveCount(0)
   await expect(page.locator('.toast')).toHaveCount(0)
+})
+
+// The seeded clips are placeholder bytes, and the Chromium Playwright ships
+// cannot decode H.264 anyway, so a clip that really plays is a short VP9 file
+// made by ffmpeg and served for every clip's stream. VP9 in MP4 plays in any
+// Chromium, which is what lets these two tests drive the real player.
+function servePlayableClips(page: Page) {
+  const file = join(mkdtempSync(join(tmpdir(), 'clip-')), 'clip.mp4')
+  execFileSync('ffmpeg', [
+    ...['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=12:size=320x180:rate=15'],
+    ...['-c:v', 'libvpx-vp9', '-b:v', '150k', file],
+  ])
+  const body = readFileSync(file)
+  return page.route('**/api/clips/*/stream*', async (route) => {
+    const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers()['range'] ?? '')
+    const start = range ? Number(range[1]) : 0
+    const end = range?.[2] ? Number(range[2]) : body.length - 1
+    await route.fulfill({
+      status: range ? 206 : 200,
+      headers: {
+        'content-type': 'video/mp4',
+        'accept-ranges': 'bytes',
+        ...(range ? { 'content-range': `bytes ${start}-${end}/${body.length}` } : {}),
+      },
+      body: body.subarray(start, end + 1),
+    })
+  })
+}
+
+test('plays a clip in the player, and the keys and controls drive it', async ({ page }) => {
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  const playing = () => video.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime > 0.3)
+  await expect.poll(playing, { timeout: 15_000 }).toBe(true)
+  // The first picture retires the stand-in thumbnail.
+  await expect(modal.locator('.video-poster')).toHaveCount(0)
+
+  // Space pauses and resumes.
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true)
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
+
+  // Right arrow jumps ten seconds, left goes back (and never below zero).
+  const before = await video.evaluate((el: HTMLVideoElement) => el.currentTime)
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThan(before + 5)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(5)
+
+  // M mutes, L loops.
+  await page.keyboard.press('m')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.muted)).toBe(true)
+  await page.keyboard.press('l')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.loop)).toBe(true)
+  await expect(modal.locator('.modal-options input[type="checkbox"]').nth(1)).toBeChecked()
+
+  // The player's own controls are there: its settings menu offers the speed.
+  await modal.getByRole('button', { name: /settings/i }).click()
+  await expect(modal.getByRole('menuitem', { name: /Speed/ })).toBeVisible()
+})
+
+test('the keys the modal owns mean the same thing while the player has focus', async ({ page }) => {
+  // With focus on the picture the player's own bindings are live too: M would
+  // mute twice (so not at all), and L would seek ten seconds instead of looping,
+  // if the modal did not keep those keys to itself.
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(3)
+
+  // Clicking the picture gives the player focus.
+  await modal.locator('video-skin').click({ position: { x: 200, y: 120 } })
+  await page.keyboard.press('m')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.muted)).toBe(true)
+
+  const before = await video.evaluate((el: HTMLVideoElement) => el.currentTime)
+  await page.keyboard.press('l')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.loop)).toBe(true)
+  expect(await video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(before + 5)
+
+  // Down is the next clip here; to the player it is volume.
+  const title = await modal.locator('.modal-title').textContent()
+  await page.keyboard.press('ArrowDown')
+  await expect(modal.locator('.modal-title')).not.toHaveText(title ?? '')
+})
+
+test('on a phone the close button does not sit on top of the player controls', async ({ page }) => {
+  // The player's compact layout puts Fullscreen in the picture's top-right
+  // corner, where the close button used to be drawn, so Fullscreen could not
+  // be reached by touch. The modal is opened first and the window narrowed
+  // after, so the Library's own phone layout stays out of what this checks.
+  await servePlayableClips(page)
+  // This is about the modal's layout, not about Blink: the Home Assistant job's
+  // stand-in Blink reports bad credentials, and the banner that raises is fixed
+  // to the top of the window above the modal, where it covers the very button
+  // this test closes the modal with (its own bug, separate from this one).
+  await page.route('**/api/auth/status', (route) => route.fulfill({ json: { state: 'connected' } }))
+  await page.reload()
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  await expect
+    .poll(() => modal.locator('video').evaluate((el: HTMLVideoElement) => el.readyState))
+    .toBeGreaterThanOrEqual(3)
+  await page.setViewportSize({ width: 375, height: 700 })
+  const skin = modal.locator('video-skin')
+  // The skin switches to its compact layout below about 520px.
+  await expect.poll(async () => (await skin.boundingBox())?.width ?? 9999).toBeLessThan(400)
+  const box = (await skin.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+
+  const fullscreen = modal.getByRole('button', { name: /fullscreen/i })
+  await expect(fullscreen).toBeVisible({ timeout: 10_000 })
+  const close = (await modal.locator('.modal-close').boundingBox({ timeout: 10_000 }))!
+  const control = (await fullscreen.boundingBox({ timeout: 10_000 }))!
+  const picture = (await skin.boundingBox({ timeout: 10_000 }))!
+  // The close button sits above the picture, not over it...
+  expect(close.y + close.height).toBeLessThanOrEqual(picture.y)
+  // ...and so cannot cover Fullscreen.
+  const overlaps =
+    close.x < control.x + control.width &&
+    control.x < close.x + close.width &&
+    close.y < control.y + control.height &&
+    control.y < close.y + close.height
+  expect(overlaps).toBe(false)
+
+  // It still closes the modal.
+  await modal.locator('.modal-close').click({ timeout: 10_000 })
+  await expect(page.locator('.modal-bg.open')).toHaveCount(0)
+})
+
+test("Space on the player's own Play/Pause button pauses and then resumes", async ({ page }) => {
+  // The modal also treats Space as play/pause, so Space on the focused button used
+  // to do both and cancel itself out: the second press could not resume.
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime > 0.3)).toBe(true)
+
+  await modal.getByRole('button', { name: 'Pause' }).first().focus()
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true)
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
+})
+
+test("the clip modal's backdrop has no blur filter, which costs playback CPU on every frame", async ({ page }) => {
+  // The playing video sits inside the backdrop, and a backdrop-filter ancestor is
+  // re-applied to the whole viewport for each frame the video draws.
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const backdrop = openModal(page)
+  await expect(backdrop).toBeVisible()
+  const filters = await backdrop.evaluate((el: HTMLElement) => {
+    const style = getComputedStyle(el)
+    return [style.backdropFilter, style.getPropertyValue('-webkit-backdrop-filter')]
+  })
+  expect(filters.every((f) => f === '' || f === 'none')).toBe(true)
 })

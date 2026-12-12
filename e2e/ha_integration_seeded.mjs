@@ -19,6 +19,7 @@
 // Usage: node ha_integration_seeded.mjs <ha-base-url> <addon-slug> <panel-title>
 
 import { chromium } from "playwright";
+import { openSidebarPanel } from "./lib/ha_sidebar.mjs";
 
 const [baseUrl, addonSlug, panelTitle] = process.argv.slice(2);
 if (!baseUrl || !addonSlug || !panelTitle) {
@@ -62,8 +63,7 @@ try {
   await page.getByRole("button", { name: /log in/i }).click();
   await page.waitForURL(/\/home\//, { timeout: 20000 });
 
-  await page.getByText(panelTitle, { exact: true }).click();
-  await page.waitForURL((url) => url.pathname.includes(addonSlug), { timeout: 15000 });
+  await openSidebarPanel(page, addonSlug, panelTitle);
 
   const frame = await waitForIngressFrame(page);
   if (!frame) throw new Error("no ingress iframe appeared");
@@ -473,7 +473,7 @@ async function checkSeededDataRoundTripsThroughIngress(page, issuesList) {
  * app's media goes through a different path in Home Assistant's proxy:
  * `web.FileResponse` answers with sendfile(), advertises `Accept-Ranges`,
  * and serves 206 Partial Content for a `Range` header — which is exactly
- * what Video.js issues to seek within a clip. If ingress dropped the
+ * what the player issues to seek within a clip. If ingress dropped the
  * Range header, or answered 200 with the whole file, seeking would break
  * for every user while the clip still appeared to play, and nothing else
  * in this repo would see it: frontend/e2e/ talks to the standalone server

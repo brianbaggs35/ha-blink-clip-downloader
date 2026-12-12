@@ -367,7 +367,7 @@ jobs:
       # Rows alone leave every media endpoint at 404, so the only responses
       # this job had ever proved ingress can carry were JSON and HTML.
       # Binary and streamed responses take a different path through the
-      # proxy, and HTTP Range — which Video.js needs to seek — is the part
+      # proxy, and HTTP Range — which the player needs to seek — is the part
       # most likely to be silently dropped. ffmpeg is already in the image.
       - name: Give some seeded clips real playable media
         run: scripts/ci/ha_integration_setup.sh seed-media
@@ -473,6 +473,13 @@ jobs:
       - name: Install frontend Playwright browser
         working-directory: blink_clip_downloader/frontend
         run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      # library-modal.spec.ts and live-view.spec.ts make a real VP9 clip and a
+      # real HLS playlist with ffmpeg on the machine that runs Playwright (this
+      # runner, not the add-on's image, which has its own), as ci.yaml's
+      # frontend-e2e job does.
+      - name: Install ffmpeg for the Playwright specs
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Resolve signed-in Home Assistant ingress for Playwright
         working-directory: blink_clip_downloader/frontend

@@ -39,3 +39,10 @@ if (!window.ResizeObserver) {
     }
   }
 }
+
+// jsdom has no media engine: play(), pause() and load() only log "not
+// implemented". The player components drive a real <video>, so give it inert
+// versions; a spec that cares what was called spies on these.
+HTMLMediaElement.prototype.load = () => {}
+HTMLMediaElement.prototype.pause = () => {}
+HTMLMediaElement.prototype.play = () => Promise.resolve()

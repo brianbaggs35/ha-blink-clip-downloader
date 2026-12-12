@@ -19,7 +19,7 @@ transaction merge — is :mod:`blink_downloader.database.backup`. The web API is
 
 from __future__ import annotations
 
-from .archive import BackupArchive, BackupError, BackupManifest
+from .archive import PROBLEM_TEXT, BackupArchive, BackupError, BackupManifest, Problem
 from .export import create_backup, preview_backup
 from .restore import (
     RestoreHooks,
@@ -40,9 +40,11 @@ from .staging import (
 __all__ = [
     "CHUNK_BYTES",
     "MAX_CHUNK_BYTES",
+    "PROBLEM_TEXT",
     "BackupArchive",
     "BackupError",
     "BackupManifest",
+    "Problem",
     "RestoreHooks",
     "RestoreResult",
     "RestoreStaging",

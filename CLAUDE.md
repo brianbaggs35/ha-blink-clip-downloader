@@ -11,7 +11,7 @@ Add-ons → Repositories*). It currently contains a single add-on:
   (via [blinkpy](https://github.com/fronzbot/blinkpy)) and downloads camera
   clips to local storage, with retention/quota management, HA notifications,
   a bundled-PostgreSQL clip library, eight selectable AI providers (two of
-  them, Hugging Face and Replicate, added in 6.1.2), a Vue 3 + PrimeVue web UI (Video.js
+  them, Hugging Face and Replicate, added in 6.1.2), a Vue 3 + PrimeVue web UI (Video.js 10
   player) including a one-camera-at-a-time Live View tab (blinkpy's
   live-view session, bridged through ffmpeg into HLS — see `live_view.py`),
   a Security Assistant tab (a multi-chat Q&A over the system's own records, text only,
@@ -31,7 +31,14 @@ other HA install types but that's not the primary support target
 (see `CONTRIBUTING.md`). The add-on's base image is Debian (`*-base-debian:trixie`,
 glibc) as of 4.1.0, not Alpine — PyTorch (a dependency of the optional
 computer-vision pipeline, see below) has no wheels for musl/Alpine on any
-architecture.
+architecture. Since 6.2.4 (BCD-66) the add-on runs on **Python 3.14.10**, copied
+from the official `python:3.14.10-slim-trixie` image's `/usr/local` into the
+Dockerfile's final stage — trixie itself only has 3.13, so an `apt-get install
+python3` silently ran everything on 3.13. The Debian libraries that interpreter
+links against are installed by name (the RUN right after the copy fails the build
+if any is missing). CI's `Tests`/`Lint` matrix still has a 3.13.18 leg because
+`requires-python` stays `>=3.13`; the 3.14 leg, the `.python-version` file, the
+smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
 
 ## Directory layout (`blink_clip_downloader/`)
 
@@ -117,7 +124,14 @@ architecture.
     a facade: every name the old module exposed is re-exported, so
     `from .analyzer import ...` is unchanged for callers — reach into a
     submodule only for an internal the facade deliberately doesn't
-    export. See **AI provider architecture** below.
+    export. `failure_notes.py` (BCD-72, stdlib only) collects the WARNING+ lines the
+    provider modules log while one `analyze_clip` runs (a `ContextVar`-scoped handler on
+    `blink_downloader.analyzer`, so a concurrent chat cannot leak in) and
+    `describe_empty_response` puts them in the `RuntimeError` for an empty provider reply:
+    every provider's `_call_model` logs its real cause and returns `""`, so without this the
+    stored queue error (shown in the AI tab's Failed Analyses details) only said "see the
+    log". A provider that fails by logging below WARNING would not be captured.
+    See **AI provider architecture** below.
   - `assistant.py` (BCD-9) — the Security Assistant's brain, behind the
     Security Assistant tab: `ContextBuilder` writes a **text activity report**
     (system status, library, cameras and sync modules, battery health,
@@ -736,6 +750,8 @@ architecture.
 - `pyproject.toml` — package metadata, dependencies, pytest/coverage/pyright
   config.
 - `CHANGELOG.md` / `DOCS.md` — user-facing changelog and add-on docs.
+  `CHANGELOG.md` is assembled from `../changelog.d/` fragments at release time;
+  don't edit it in a pull request (see **Changelog fragments** below).
 - `blink_downloader.egg-info/` — **generated** by `pip install -e`; do not
   hand-edit, just re-run the install after changing dependencies or version
   (see below).
@@ -776,14 +792,24 @@ scenery/location language scoped to what a given camera can actually see —
 don't let language meant for one camera (e.g. "the driveway") leak into a
 prompt for a camera that can't see that thing.
 
-## Temporary blinkpy workaround (BCD-61, remove when blinkpy is fixed)
+## The clip list (`clip_list.py`, blinkpy >= 0.26.0)
 
-Blink's cloud stopped returning new clips from the clip list blinkpy 0.25.9 reads (issue
-fronzbot/blinkpy#1354). `clip_list_v4.py` plus a few methods on `BlinkDownloader` read the v4
-list instead. When a blinkpy release fixes it: bump the `blinkpy>=` pin and delete the
-workaround. The step-by-step list is in `clip_list_v4.py`'s docstring, and
-`grep -rn BLINKPY-1354 .` finds every site. Keep the quiet-feed warning, Library widening and
-archived-clip browsing; they are not part of the workaround.
+Blink's cloud stopped returning new clips from the `media/changed` list blinkpy 0.25.9 read
+(fronzbot/blinkpy#1354, November 2026). Until 6.2.3 this add-on made the v4 request itself
+(BCD-61); since BCD-83 it reads the list through blinkpy 0.26.0's `blinkpy.api.request_clips`
+(`POST /api/v4/accounts/{id}/media`, `start_time` + `pagination_key`, entries with no video
+dropped, host taken off `media`/`thumbnail`), and `request_videos` is only a compatibility
+wrapper over it. `clip_list.py` keeps what blinkpy leaves to its caller: paging by key until a
+whole page is older than `since` (`start_time` is not trusted to filter, and blinkpy's own
+`Blink.get_videos_metadata` would page a fixed ten pages every poll), `normalise_entry`
+(`source` from `event_type`, `duration` seconds from `clip_length_ms`, which blinkpy does not
+do), and "complete" versus "failed part way" so the cursor never moves past clips that were
+never seen. There is **no fallback to the old v1 list any more** (blinkpy 0.26.0 dropped it),
+and the one-time 30-day catch-up of 6.2.3 is gone with the `list_api` marker (an old
+`list_api` key in `downloaded_clips.json` is ignored). The quiet-feed warning, the Status
+banner, the HA notice, the Library widening and archived-clip browsing stay: they guard
+against any future silent feed. `tests/test_clip_list.py` fakes only `blinkpy.api.http_post`
+for the one test of the real request.
 
 ## Camera config (`camera_configs.json`)
 
@@ -838,7 +864,27 @@ removed in 5.0.0.
   suite alone (no `npm run build` first) means `static/` won't exist;
   `_handle_index` reports that clearly (500 + "run `npm run build`") rather
   than serving nothing. Video.js is bundled into the Vue build's own JS
-  (`components/library/ClipModal.vue`), not loaded from a CDN.
+  (`components/library/ClipModal.vue`, `components/liveview/LiveViewPage.vue`), not loaded
+  from a CDN. It is **Video.js 10 (6.2.4, BCD-60), a rewrite, not a newer 8**: the `video.js`
+  npm package no longer holds a player (its 10.x only throws for v8 patterns), the player
+  is `@videojs/html`'s custom elements (`<video-player><video-skin><video>` for the
+  Library, `<live-video-player><live-video-skin><hlsjs-video>` for Live View, which needs
+  `@videojs/hlsjs-video` + `hls.js` for the MPEG-TS playlist). The media element is a native
+  media element, so the components drive it directly (`play()`, `currentTime`, events) --
+  there is no `videojs()` player object. Rules worth knowing: `vite.config.ts` lists the
+  five tags in `isCustomElement` (exact names, shared with Vitest); the skin's controls are
+  in shadow DOM, so only its documented `--media-*` custom properties can be styled (see
+  `.player-wrap` in `base.css`); `.player-wrap` is `display: contents`, so the player
+  element needs its own `width: 100%` -- in Live View's flex `.player-area` it collapsed to
+  0 x 0 without it while the stream played (BCD-89); the skin binds keys while the player has focus (Up/Down
+  volume, `L` seek) that this app uses itself, so `ClipModal` listens in the **capture**
+  phase and `stopPropagation()`s the keys in `OWN_KEYS` (`library-modal.spec.ts` fails without
+  it); Live View asks hls.js for MSE playback everywhere but Safari (`preferPlayback`),
+  because Chromium's built-in HLS cannot play the live MPEG-TS playlist; specs mock
+  the elements' imports and back the few `HTMLMediaElement` members the components touch
+  with mocks (jsdom has no media engine -- `test-setup.ts` stubs `play`/`pause`/`load`); the
+  e2e specs play real VP9 media made by ffmpeg because the Chromium Playwright ships cannot
+  decode H.264.
 - **Page-per-tab convention**: each nav tab is a `<TabName>Page.vue` in its
   own `components/<area>/` directory (e.g. `components/vehicles/VehiclesPage.vue`,
   `components/biometrics/BiometricsPage.vue`), composed of the page itself
@@ -1192,6 +1238,18 @@ Rules that are each a real hazard, with where they are pinned:
   bounds member count, declared size and record size, and checks every part's
   size, SHA-256 and line count. A backup from a newer format or with unknown
   tables is refused with "update the add-on", never half-read.
+- **What a person is told about a bad file is a fixed sentence, never the
+  exception's text (BCD-65).** `BackupError(problem, detail)` takes a member of
+  `backup.archive.Problem` (the sentence, written once) and the particulars the
+  file supplied (a member name, a version) as `detail`, which only `str(exc)` and
+  so the log carries. `media_server/backup.py`'s `_failure` answers with
+  `PROBLEM_TEXT.get(exc.problem, ...)`, a lookup in a constant dict, and
+  `restore._reason` does the same for the restore report. This is also what
+  clears CodeQL's *information exposure through an exception* alert on the 422:
+  a lookup keyed by the problem has no data-flow path from the exception, where
+  `str(exc)` or `exc.problem.value` do. Adding a refusal means adding a `Problem`;
+  `test_every_problem_has_its_own_sentence_to_show` and the route test that checks
+  a hostile name never reaches the page keep it that way.
 - **Not reachable with the access token.** `access_control.TOKEN_ROUTES` must
   never list a `/api/backup/` route (a backup holds face data and settings);
   `tests/test_media_server_access.py` asserts it.
@@ -1421,12 +1479,12 @@ ruff format --check .
 ruff check .
 ```
 
-CI installs `ruff==0.17.5` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
+CI installs `ruff==0.17.6` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
 it used to install unpinned and would periodically drift from whatever
 version was installed locally, causing CI-only lint failures on rules like
 import sorting that changed behavior between ruff releases with no config
 change on our side). Match that version locally
-(`pip install "ruff==0.17.5"`) rather than whatever `pip install ruff` pulls
+(`pip install "ruff==0.17.6"`) rather than whatever `pip install ruff` pulls
 latest — if you do need to bump it (e.g. to pick up a new rule on purpose),
 bump both this pin and the CI workflow's in the same change, not just one.
 
@@ -1581,7 +1639,7 @@ remaining interaction specs run through ingress. Three checks are worth
 knowing about specifically, because each
 guards something no other suite can see:
 `checkMediaThroughIngress` (in the post-seed pass) asserts a **206 with a
-correct `Content-Range`** for a `Range` request — Video.js needs that to
+correct `Content-Range`** for a `Range` request — the player needs that to
 seek, and ingress silently dropping it would break scrubbing for everyone
 while the clip still appeared to play; it needs the real files
 `ha_integration_setup.sh seed-media` generates with the image's own ffmpeg,
@@ -1659,9 +1717,10 @@ npm files) that must all be updated together for any user-facing change
 4. `blink_clip_downloader/blink_downloader.egg-info/PKG-INFO` — regenerate by
    re-running `pip install -e ".[test]"` after bumping the other files, don't
    hand-edit
-5. `blink_clip_downloader/CHANGELOG.md` — add a new `## X.Y.Z` section
-   describing the change (follow the existing "Bug fixes" / "Dependencies" /
-   feature-heading style)
+5. `blink_clip_downloader/CHANGELOG.md` — **never edited by a pull request**
+   (since BCD-82; see **Changelog fragments** below). The version-bump change
+   adds a fragment saying so instead of a `## X.Y.Z` section; the release
+   assembly creates the section.
 6. `blink_clip_downloader/frontend/src/components/layout/AppSidebar.vue` —
    the About dialog's `header="About Blink Clips X.Y.Z"`. **Hardcoded**, not
    read from any of the above, and it is the version a user actually sees in
@@ -1681,6 +1740,37 @@ add-on manifest and the Python package.
 **Exception:** changes that only touch CI/workflow files or pinned action
 versions (`.github/workflows/*.yaml`) do not need a version bump or
 CHANGELOG entry — nothing user-facing changed.
+
+### Changelog fragments (BCD-82 — read before adding a changelog entry)
+
+Every pull request used to add its bullet under the same `## X.Y.Z` heading in
+`CHANGELOG.md`, so each merge made the next pull request conflict. (A
+`.gitattributes` merge driver cannot fix that: GitHub's merge button and "update
+branch" ignore them.) Now **a pull request adds one small file under
+`changelog.d/` and does not touch `CHANGELOG.md`**:
+
+- Name: `<TICKET>.<type>.md`, e.g. `changelog.d/BCD-82.bug.md`; `<type>` is
+  `bug` (Bug fixes), `dependency` (Dependency Updates) or `release` (Release
+  Workflow). A second entry of the same type for one ticket is
+  `BCD-82.bug.2.md`. Content: the entry's text only, without the leading `- `
+  and without the ticket key (both come from the file name), written in the
+  style of the existing entries. No line may start with `#`.
+- `scripts/ci/changelog_fragments.py` (standard library only; tested by
+  `tests/test_changelog_fragments.py`) has `check` (validate), `require` (the
+  pull-request gate) and `build [--version X.Y.Z]`. **`build` runs once, at
+  release time, on the release branch**: it writes the fragments into
+  `CHANGELOG.md` under `## <version>` (version from `config.yaml` unless given;
+  it adds to the section if it exists, in ticket order, creating only the
+  subsections it needs) and deletes the fragment files. Commit that as its own
+  change. `changelog.d/README.md` is the contributor-facing version of this.
+- `.github/workflows/changelog.yaml` (`Changelog fragment`) runs `check` on
+  every pull request and `require` on every one: a pull request into a
+  `feature-version-*` branch that adds no fragment fails, unless it changes
+  only files under `.github/` (the exception above), carries the
+  `skip-changelog` label, or deletes fragments (the release assembly). A pull
+  request into `main` (the release PR) is not asked for one.
+- Entries already in `CHANGELOG.md` stay where they are. Fragments for a
+  release whose section already exists are appended to it by `build`.
 
 ### Release ordering (since `config.yaml` gained an `image:` key)
 

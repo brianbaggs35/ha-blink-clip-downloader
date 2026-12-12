@@ -60,7 +60,7 @@ fixed.
 Periodically polls the Blink API for new clips and saves them to `/share/blink-clips`
 (or a path you configure). Supports per-camera organisation, retention policies, storage
 quotas, Home Assistant notifications, per-camera battery monitoring with low-battery
-alerts, and much more.
+alerts (and each camera's temperature on the Status tab), and much more.
 
 A clip that fails to download is asked for again until it arrives, so a network blip, a
 busy burst of motion or a full `max_clips_per_poll` never silently drops footage. Clips waiting on a retry, and the rare clip that is still failing after six hours
@@ -511,6 +511,9 @@ Open an issue at <https://github.com/brianbaggs35/ha-blink-clip-downloader/issue
 Have an idea for a new feature? Please create an issue at
 <https://github.com/brianbaggs35/ha-blink-clip-downloader/issues> and use the
 **Feature Request** label so it can be tracked and prioritised.
+
+Looking for what is possible? [docs/blinkpy-unused-features.md](docs/blinkpy-unused-features.md)
+lists the Blink features the add-on's Blink library offers that are not used yet.
 
 ## Note
 

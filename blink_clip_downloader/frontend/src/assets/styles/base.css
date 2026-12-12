@@ -929,8 +929,13 @@ body.nav-collapsed {
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(6, 6, 10, 0.82);
-  backdrop-filter: blur(3px);
+  /* No backdrop-filter here, on purpose. The clip modal's playing <video> is a
+     descendant of this element, and the browser redoes a backdrop blur over the
+     whole viewport for every video frame: measured with software rendering, 720p
+     playback used about 2.3x the CPU and dropped around one frame in ten with the
+     blur and none without it. At this opacity 3px of blur on what shows through
+     was barely visible, so the tint is a little deeper instead. */
+  background: rgba(6, 6, 10, 0.88);
   z-index: 100;
   align-items: flex-start;
   justify-content: center;
@@ -1043,26 +1048,54 @@ body.nav-collapsed {
   background: rgba(0, 0, 0, 0.8);
   transform: scale(1.06);
 }
+/* On a phone the packaged player skin switches to a compact layout (when it is
+   narrower than about 520px) that puts Fullscreen in the picture's top-right
+   corner, which is where the close button is drawn. Its controls are in shadow
+   DOM and cannot be moved, so the close button leaves the picture instead and
+   takes a row of its own above it. */
+@media (max-width: 560px) {
+  .modal-close {
+    position: static;
+    margin: 0.5rem 0.5rem 0.5rem auto;
+  }
+}
 
-/* Video.js customisation – match dark theme */
+/* Player area – match dark theme */
 .video-wrap {
   background: #000;
   position: relative;
 }
-.video-js-wrap {
+.player-wrap {
   display: contents;
+  /* The packaged Video.js skin takes its colours from custom properties, which
+     are the only styling it promises to keep stable between releases. */
+  --media-accent-color: var(--accent);
+  --media-border-radius: 0;
+  --media-border-color: transparent;
 }
-/* Video.js writes its own width into a <style> it appends to <head> after this
-   file (".<id>-dimensions", one class), so the rule has to out-rank one class
-   rather than lean on load order. */
-.video-js-wrap .video-js {
+/* Full width, stated rather than left to block layout: .player-wrap is
+   display: contents, so in Live View's flex .player-area the player is itself
+   the flex item, sized by its content, and its only content (the skin) is a
+   percentage of the player. Left to that, the player, skin and picture were
+   all 0 x 0 while the stream played, and the tab showed only black. */
+.player-wrap video-player,
+.player-wrap live-video-player {
+  display: block;
   width: 100%;
+}
+/* The skin is the player's box: 16:9 until the picture says otherwise (the
+   video letterboxes inside it), never taller than the room the modal leaves. */
+.player-wrap video-skin,
+.player-wrap live-video-skin {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
   max-height: 62vh;
 }
-.modal.theater .video-js {
+.modal.theater .player-wrap video-skin {
   max-height: 82vh;
 }
-.video-js-wrap.video-hidden {
+.player-wrap.video-hidden {
   display: none;
 }
 /* Holds the video area at the shape it will settle into while the clip
@@ -1167,35 +1200,6 @@ body.nav-collapsed {
   text-align: center;
   padding: 0 1rem;
 }
-/* Video.js styles its controls as ".video-js .vjs-x" and restyles some of them
-   on ":hover" / ":focus" (up to three classes' worth), and its stylesheet loads
-   with whichever page opens a player first. Every selector below is therefore
-   written under ".video-js-wrap" (each player here sits in one) and out-ranks
-   the Video.js rule it replaces, in every state, whatever the load order. */
-.video-js-wrap .video-js .vjs-big-play-button,
-.video-js-wrap .video-js:hover .vjs-big-play-button,
-.video-js-wrap .video-js .vjs-big-play-button:focus {
-  border-radius: 50%;
-  width: 60px;
-  height: 60px;
-  line-height: 60px;
-  border: 2px solid rgba(255, 255, 255, 0.7);
-  background: rgba(124, 124, 245, 0.35);
-}
-.video-js-wrap .video-js .vjs-control-bar {
-  background: rgba(10, 10, 15, 0.78);
-  backdrop-filter: blur(6px);
-}
-.video-js-wrap .video-js .vjs-play-progress,
-.video-js-wrap .video-js .vjs-volume-level {
-  background: var(--accent);
-}
-.video-js-wrap .video-js .vjs-slider:focus,
-.video-js-wrap .video-js button:focus {
-  outline: none;
-  box-shadow: none;
-}
-
 /* Prev/next navigation arrows over the video */
 .vid-nav {
   position: absolute;
@@ -1454,6 +1458,10 @@ body.nav-collapsed {
 }
 .battery-tile.low .battery-tile-state {
   color: var(--danger);
+}
+.battery-tile-temp {
+  font-size: 0.76rem;
+  color: var(--muted);
 }
 .status-grid {
   display: grid;
@@ -1892,7 +1900,11 @@ body.nav-collapsed {
   box-shadow: var(--shadow-lg);
   align-items: center;
   gap: 0.6rem;
-  max-width: min(480px, calc(100vw - 2rem));
+  /* A fixed box with `left` set is only offered the space to the right of that
+     edge, so without max-content a banner centred over a narrow content area
+     was squeezed into half of it. The cap keeps it inside the content area. */
+  width: max-content;
+  max-width: min(480px, calc(100vw - var(--nav-w) - 2rem));
 }
 .auth-error-banner.show {
   display: flex;
@@ -1942,6 +1954,13 @@ body.nav-collapsed {
      viewports revert to a horizontal top bar. */
   body {
     flex-direction: column;
+  }
+  /* There is no sidebar at this width, so the banner is centred over the whole
+     window (its desktop `left` still counted the 264px sidebar, which pushed it
+     off the right edge with its Dismiss button out of reach). */
+  .auth-error-banner {
+    left: 50%;
+    max-width: calc(100vw - 2rem);
   }
   /* Unwrapped nav overflowed narrow viewports, clipping trailing buttons via body's overflow:hidden */
   .app-nav {

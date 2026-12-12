@@ -71,7 +71,7 @@ test('a disk report with no quota configured shows usage without inventing a lim
   await expect(page.getByRole('heading', { name: /💾 Storage/ })).toBeVisible()
   // Rows are asserted directly: only the Storage card has Used/Quota rows,
   // so no card-level locator is needed to disambiguate them.
-  await expect(page.locator('.status-row', { hasText: 'Used' })).toContainText('1000')
+  await expect(page.locator('.status-row', { hasText: 'Used' })).toContainText('1000 MB')
   // No quota_bytes, so no quota row and no percentage-of-quota bar.
   await expect(page.locator('.status-row', { hasText: 'Quota' })).toHaveCount(0)
   await expect(page.locator('.prog-bar')).toHaveCount(0)

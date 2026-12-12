@@ -132,7 +132,9 @@ export interface AnalysisStats {
 // One currently-failed analysis_queue row -- powers the AI tab's Queue
 // Status "Failed" modal (AnalysisFailuresModal.vue). Mirrors
 // GDriveFailedUpload below; clip_path is fetched but, like that type,
-// deliberately not surfaced in the modal itself.
+// deliberately not surfaced in the modal itself. error_message is the full
+// error (up to 4000 characters): the modal shows one line of it in the list
+// and the whole text in an ErrorDetailDialog.
 export interface AnalysisFailure {
   clip_id: string
   camera: string
@@ -1030,7 +1032,7 @@ export interface ArchiveClipsResponse {
  * battery_voltage is hundredths of a volt (e.g. 165 = 1.65V) — both are
  * nullable since not every camera model reports them, and null is a real
  * "not reported" value, never coerced to 0. */
-export interface BatteryStatus {
+export interface BatteryHistoryEntry {
   camera: string
   battery_state: string
   battery_level: number | null
@@ -1038,7 +1040,16 @@ export interface BatteryStatus {
   recorded_at: string
 }
 
-export type BatteryHistoryEntry = BatteryStatus
+/** The latest battery reading plus the camera's temperature *right now*.
+ * Temperature is never stored (the history only gets a row when the battery
+ * state changes), so it is the live figure from the last refresh: `null`
+ * for a camera without the sensor and before the add-on has connected to
+ * Blink. Celsius and Fahrenheit are both sent so the page does no
+ * converting of its own. */
+export interface BatteryStatus extends BatteryHistoryEntry {
+  temperature_c: number | null
+  temperature_f: number | null
+}
 
 // ---------------------------------------------------------------------------
 // Direct-port access (media_server/access.py)

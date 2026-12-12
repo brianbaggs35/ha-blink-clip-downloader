@@ -36,6 +36,8 @@ const BATTERY_STATUS = [
     battery_level: 3,
     battery_voltage: 165,
     recorded_at: '2026-01-05T08:00:00Z',
+    temperature_c: 21.5,
+    temperature_f: 70.7,
   },
   {
     camera: 'Backyard',
@@ -43,6 +45,8 @@ const BATTERY_STATUS = [
     battery_level: 0,
     battery_voltage: 105,
     recorded_at: '2026-01-05T09:00:00Z',
+    temperature_c: null,
+    temperature_f: null,
   },
 ]
 const BATTERY_HISTORY = [
@@ -128,7 +132,7 @@ describe('StatusPage', () => {
     expect(wrapper.text()).toContain('Connected')
     expect(wrapper.text()).toContain('acct-1')
     expect(wrapper.text()).toContain('42')
-    expect(wrapper.text()).toContain('MB')
+    expect(wrapper.text()).toContain('900 MB')
     expect(wrapper.text()).toContain('front')
     expect(wrapper.text()).toContain('Anthropic (Claude)')
     expect(wrapper.text()).toContain('Online')
@@ -459,6 +463,31 @@ describe('StatusPage', () => {
     wrapper.unmount()
   })
 
+  it('shows used storage in GB with two decimals once it passes 1GB, like the Free and Quota rows', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.startsWith('/api/stats'))
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ...STATS, disk: { ...STATS.disk, used_mb: 14552.5, quota_bytes: 0 } }),
+          })
+        if (url.startsWith('/api/cameras')) return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMERAS) })
+        if (url.startsWith('/api/activity')) return Promise.resolve({ ok: true, json: () => Promise.resolve(ACTIVITY) })
+        if (url.startsWith('/api/ai/status'))
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(AI_STATUS) })
+        if (url.startsWith('/api/battery/status')) return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+        return Promise.reject(new Error(`unexpected fetch ${url}`))
+      }),
+    )
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    const used = wrapper.findAll('.status-row').find((row) => row.text().startsWith('Used'))
+    expect(used?.text()).toContain('14.21 GB')
+    expect(used?.text()).not.toContain('MB')
+    wrapper.unmount()
+  })
+
   it('flags disk usage above 90% as danger on both the value and the progress bar', async () => {
     vi.stubGlobal(
       'fetch',
@@ -580,6 +609,45 @@ describe('StatusPage', () => {
     expect(body.text()).toContain('Backyard — Battery History')
     expect(body.text()).toContain('Went low')
     expect(body.text()).toContain('Back to normal')
+    wrapper.unmount()
+  })
+
+  it("shows each camera's temperature on its tile, and none for a camera that reports none", async () => {
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    const tiles = wrapper.findAll('.battery-tile')
+    const front = tiles.find((t) => t.text().includes('Front Door'))!
+    const back = tiles.find((t) => t.text().includes('Backyard'))!
+    expect(front.find('.battery-tile-temp').text()).toBe('21.5°C')
+    expect(back.find('.battery-tile-temp').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it("passes the clicked camera's temperature to the battery history modal", async () => {
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    await wrapper
+      .findAll('.battery-tile')
+      .find((t) => t.text().includes('Front Door'))!
+      .trigger('click')
+    await flushPromises()
+
+    expect(new DOMWrapper(document.body).text()).toContain('Temperature now: 21.5°C (70.7°F)')
+    wrapper.unmount()
+    // The dialog teleports into the body and outlives the wrapper.
+    document.body.innerHTML = ''
+  })
+
+  it('leaves the temperature out of the modal for a camera that reports none', async () => {
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    await wrapper
+      .findAll('.battery-tile')
+      .find((t) => t.text().includes('Backyard'))!
+      .trigger('click')
+    await flushPromises()
+
+    expect(new DOMWrapper(document.body).text()).not.toContain('Temperature now')
     wrapper.unmount()
   })
 })

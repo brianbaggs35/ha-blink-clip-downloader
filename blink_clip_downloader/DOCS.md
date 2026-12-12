@@ -338,6 +338,8 @@ above zero.
 | `retention_days` | `30` | Auto-delete clips older than N days (0 = keep forever) |
 | `max_storage_gb` | `10.0` | Stop downloading when the folder exceeds N GB (0 = unlimited) |
 
+The Status tab's Storage card and the Library's storage figure show how much the clips use in MB while it is under 1 GB and in GB, to two decimals (for example `14.21 GB`), from 1 GB up, the same unit as the Free and Quota figures beside it.
+
 ### Filtering
 
 | Option | Default | Description |
@@ -411,16 +413,14 @@ until clips start arriving again). See [Blink stops listing new clips](#blink-st
 #### Blink stops listing new clips
 
 In late November 2026 Blink's cloud stopped returning new recordings from the clip list that
-the `blinkpy` library reads (`/api/v1/accounts/<id>/media/changed`): the request succeeds
-with an empty list, so nothing looks wrong, but nothing new is downloaded
-([blinkpy issue 1354](https://github.com/fronzbot/blinkpy/issues/1354)). Until `blinkpy`
-reads the newer list itself, the add-on asks Blink's newer clip list
-(`/api/v4/accounts/<id>/media`) first and falls back to the old one if that does not work. The
-first time the newer list works the add-on also looks back 30 days, once, so clips recorded
-while the old list was empty are fetched (already saved clips are skipped). **This is a
-temporary workaround** and is deleted when `blinkpy` is fixed. Clips you already have are never
-touched by it. If Blink lists nothing new for 12 hours, the Status tab and a Home Assistant
-notification say so; check that clips appear in the Blink app, then look for
+older versions of the `blinkpy` library read (`/api/v1/accounts/<id>/media/changed`): the request
+succeeds with an empty list, so nothing looks wrong, but nothing new is downloaded
+([blinkpy issue 1354](https://github.com/fronzbot/blinkpy/issues/1354)). Add-on versions
+6.2.3 and later read the newer clip list (`/api/v4/accounts/<id>/media`) that the Blink app
+uses: 6.2.3 made that request itself, and from 6.2.4 on the add-on uses `blinkpy`'s own
+(`blinkpy` 0.26.0 or newer). There is no fallback to the old list any more. Clips you already
+have are never touched. If Blink lists nothing new for 12 hours, the Status tab and a Home
+Assistant notification say so; check that clips appear in the Blink app, then look for
 `Blink has listed no new clips` in the add-on log.
 
 ### Event-Driven Instant Download
@@ -2111,9 +2111,13 @@ from any browser without leaving Home Assistant.
   storage stat shows both free disk space and, when `max_storage_gb` is
   configured, how much of that quota is used — since a large amount of free disk
   space doesn't mean much if the configured quota is small.
-- **Status tab** — a per-camera battery strip at the top (Normal/Low, color-coded;
+- **Status tab** — a per-camera battery strip at the top (Normal/Low, color-coded,
+  with the camera's own temperature underneath in °C — hover it for °F — as of
+  the last refresh; nothing is shown for a camera that reports none, and the
+  temperature is not recorded anywhere, so there is no temperature history;
   click a camera to see its history — when it went low, when it recovered, and how
-  long each low period lasted — see [Low-Battery Alerts](#low-battery-alerts)
+  long each low period lasted, with its temperature right now at the top of that
+  window — see [Low-Battery Alerts](#low-battery-alerts)
   above for the matching alert), Blink connection status (with **Retrying
   downloads** and **Downloads given up (7 days)** rows whenever a clip is
   failing to download — see [How a clip is never skipped](#how-a-clip-is-never-skipped)),
@@ -2124,7 +2128,12 @@ from any browser without leaving Home Assistant.
   tier-1 and, when configured, tier-2 escalation model), connection health check,
   Camera Configurations panel (descriptions/custom prompts), AI Usage statistics,
   and a **Test Analysis** button that runs a full analysis on the most recently
-  downloaded clip to confirm the AI backend is working end-to-end.
+  downloaded clip to confirm the AI backend is working end-to-end. The Queue Status
+  card's **Failed** count opens the list of clips whose analysis failed; click a
+  failure's summary line to open the **whole error** with the camera, clip, time and
+  retries, and **Copy error** to put it on the clipboard. For a call the AI provider
+  rejected, the error includes what the provider reported (a wrong key, an unknown
+  model, a refused request), not just "returned an empty response".
 - **Models tab** — reference info on each AI provider's capabilities.
 - **Security Assistant tab** — a chat that answers questions about your cameras, clips,
   events, battery health, arming and face-recognition counts, with several named
@@ -2157,8 +2166,11 @@ from any browser without leaving Home Assistant.
   thresholds and cameras, plus a **Notification Channels** panel to test-send
   an email/Discord message/mobile push before enabling that channel for real
   — see [Home Assistant Integration](#home-assistant-integration) below.
-- **Video.js player** — in-browser streaming with play/pause, seek, fullscreen, PiP,
-  loop, autoplay-next, theater mode, and playback-rate selection.
+- **Video.js 10 player** — in-browser streaming with play/pause, seek, volume,
+  fullscreen, PiP, loop, autoplay-next, theater mode, and playback speed
+  (the ⚙ menu on the player), plus the keyboard shortcuts below. While the player has
+  focus, its own extra shortcuts also work: `K` play/pause, `J` seek back 10 s,
+  `0`–`9` jump to that tenth of the clip, and `<` `>` change the speed.
 - **Per-clip AI Analysis panel** — each clip modal includes a collapsible 🤖 **AI
   Analysis** section showing the suspicion badge, confidence score, AI summary, and
   model/timestamp. An **Analyze Now** button triggers analysis on demand; a
@@ -2189,6 +2201,10 @@ from any browser without leaving Home Assistant.
   toggle in the nav bar lets you override. Preference is saved across page loads.
 
 ### Keyboard shortcuts
+
+The same keys work whether or not the picture has focus. Where the player
+has its own meaning for a key (`↑ ↓` volume, `L` seek forward), the
+shortcuts below win.
 
 | Key | Action |
 |-----|--------|
@@ -2755,7 +2771,11 @@ privacy banner.
    work on the direct port and fail in the sidebar), then checked end to end: every
    part against its checksum and record count, and that the ZIP holds nothing its
    manifest does not list. A file that is not a backup, was edited, or is from a
-   newer version of the add-on is refused with the reason.
+   newer version of the add-on is refused with the reason. The reason is always one
+   of a fixed set of sentences the add-on wrote ("That is not a usable backup: it is
+   password-protected.", "The backup is damaged ... Download it again, or use a
+   different copy."); anything the file itself said, such as the name of a part it
+   holds that this version does not know, is written to the add-on log, not shown.
 2. **Look at the summary.** For each kind of record: how many are in the backup,
    how many would be added, and how many are already here. It names the settings
    that would be written, the clips that would come back without a video, and

@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  PYTHON_VERSION: "3.13.18"
+  PYTHON_VERSION: "3.14.10"
   # Built and loaded locally within this same workflow run only (never
   # pushed to a registry) — a fixed lowercase name avoids "repository name
   # must be lowercase" failures when github.repository_owner has uppercase
@@ -37,11 +37,11 @@ jobs:
     strategy:
       matrix:
         # Keep the check label stable if the exact Python patch version changes.
-        python-version: ["3.13.18", "3.14"]
+        python-version: ["3.13.18", "3.14.10"]
         include:
           - python-version: "3.13.18"
             label: "3.13"
-          - python-version: "3.14"
+          - python-version: "3.14.10"
             label: "3.14"
 
     env:
@@ -65,7 +65,7 @@ jobs:
           python -m pip install --only-binary :all: pip==26.3
           # CI deliberately tests the latest versions allowed by pyproject ranges.
           pip install --only-binary :all: -e "blink_clip_downloader[test]" # NOSONAR
-          pip install --only-binary :all: pyright==1.1.414 yamllint==1.38.0 "ruff==0.17.5" "bandit[toml]==1.9.4"
+          pip install --only-binary :all: pyright==1.1.414 yamllint==1.38.0 "ruff==0.17.6" "bandit[toml]==1.9.4"
 
       - name: Run Home Assistant add-on linter
         uses: frenck/action-addon-linter@d51677290aef26cdfc835271dd3c7343ce502809  # v2.21.2
@@ -139,11 +139,11 @@ jobs:
     strategy:
       matrix:
         # Keep the check label stable if the exact Python patch version changes.
-        python-version: ["3.13.18", "3.14"]
+        python-version: ["3.13.18", "3.14.10"]
         include:
           - python-version: "3.13.18"
             label: "3.13"
-          - python-version: "3.14"
+          - python-version: "3.14.10"
             label: "3.14"
 
     env:

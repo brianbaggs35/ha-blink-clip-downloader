@@ -97,6 +97,59 @@ test('the Failed queue count opens a modal listing why each clip failed to analy
   await expect(dialog).not.toBeVisible()
 })
 
+const FULL_FAILURE = "Simulated failure for e2e testing\nProvider reported: model 'e2e-model' not found (HTTP 404)"
+
+async function openFailedAnalyses(page: import('@playwright/test').Page) {
+  // See the test above for why the queue count is mocked on top of the real response.
+  await page.route('**/api/ai/status', async (route) => {
+    const response = await route.fetch()
+    const status = (await response.json()) as Record<string, unknown>
+    const queue = (status.queue as Record<string, unknown>) ?? {}
+    await route.fulfill({ response, json: { ...status, queue: { ...queue, failed: 1 } } })
+  })
+  await page.goto('/')
+  await page.locator('.app-nav-tab[data-tab="ai"]').click()
+  await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
+  await page.locator('.failed-stat-btn').click()
+  const list = page.getByRole('dialog', { name: 'Failed Analyses' })
+  await expect(list).toBeVisible()
+  return list
+}
+
+test('a failed analysis lists one line and opens the full error in its own dialog', async ({ page }) => {
+  const list = await openFailedAnalyses(page)
+
+  // The list carries only the first line of the stored error...
+  const row = list.locator('button.failure-message')
+  await expect(row).toContainText('Simulated failure for e2e testing')
+  await expect(row).not.toContainText('HTTP 404')
+
+  // ...and clicking it opens everything, with what failed.
+  await row.click()
+  const detail = page.getByRole('dialog', { name: 'Analysis failed — Test Scratch' })
+  await expect(detail).toBeVisible()
+  await expect(detail.locator('pre.error-detail-text')).toHaveText(FULL_FAILURE)
+  await expect(detail).toContainText('e2e-failed-upload')
+  await expect(detail).toContainText('Retries')
+
+  // Closing the details leaves the list open underneath.
+  await detail.getByRole('button', { name: 'Close' }).click()
+  await expect(detail).not.toBeVisible()
+  await expect(list).toBeVisible()
+})
+
+test('the failure details dialog copies the whole error to the clipboard', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const list = await openFailedAnalyses(page)
+  await list.locator('button.failure-message').click()
+  const detail = page.getByRole('dialog', { name: 'Analysis failed — Test Scratch' })
+
+  await detail.getByRole('button', { name: /Copy error/ }).click()
+
+  await expect(page.getByText('Error copied')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(FULL_FAILURE)
+})
+
 test('AI Analysis Configuration dialog toggles automatic analysis per camera and persists it', async ({ page }) => {
   await page.goto('/')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()

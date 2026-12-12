@@ -48,6 +48,7 @@
 
 import { chromium } from "playwright";
 import { completeOnboarding } from "./lib/ha_onboarding.mjs";
+import { openSidebarItemByLabel, openSidebarPanel } from "./lib/ha_sidebar.mjs";
 import { TAB_CHECKS } from "./smoke.mjs";
 
 const [baseUrl, addonSlug, panelTitle, addonName] = process.argv.slice(2);
@@ -196,23 +197,10 @@ try {
   await page.waitForURL(/\/home\//, { timeout: 20000 });
   console.log("Logged in, landed on the real HA dashboard.");
 
-  // Real Material-web list-item markup nests a <span slot="headline"> that
-  // intercepts pointer events over the clickable <a> itself, and that span
-  // is not a plain descendant .getByText() can chain off of reliably
-  // (confirmed empirically: a scoped `panelLink.getByText(...)` times out
-  // even though the same text is found instantly page-wide - some of this
-  // markup crosses shadow-DOM boundaries in a way that breaks the scoped
-  // chain but not an unscoped page-level search). Two other approaches
-  // confirmed NOT to work against a real running instance: a plain
-  // .click() on the <a> times out waiting for the intercepting span to
-  // get out of the way (it never does), and {force: true} on the <a> to
-  // skip that check does not reliably trigger the frontend's real
-  // navigation handler either (silently no-ops on a freshly onboarded
-  // user's very first click). Clicking the visible label text itself,
-  // found page-wide, works correctly every time - it's a normal,
-  // non-forced click on the exact element a real user would click, first
-  // verifying via the href that a real sidebar link exists at all (for a
-  // clear failure message if the ingress panel was never added).
+  // Which element to click, and how, lives in lib/ha_sidebar.mjs (Home Assistant's
+  // sidebar markup has changed under this job before). Here, first verify via
+  // the href that a real sidebar link exists at all, for a clear failure
+  // message if the ingress panel was never added.
   const panelLinkExists = await page
     .locator(`a[href="/${addonSlug}"]`)
     .count();
@@ -223,8 +211,7 @@ try {
     );
   }
   console.log(`Clicking the "${panelTitle}" sidebar panel...`);
-  await page.getByText(panelTitle, { exact: true }).click();
-  await page.waitForURL((url) => url.pathname.includes(addonSlug), { timeout: 15000 });
+  await openSidebarPanel(page, addonSlug, panelTitle);
 
   await assertRealIngress(page, issues);
 
@@ -483,8 +470,7 @@ async function checkAddonSupervisorTabs(page, baseUrl, addonSlug, addonName, iss
   try {
     await page.goto(baseUrl, { waitUntil: "load", timeout: 15000 });
     await page.waitForURL(/\/home\//, { timeout: 15000 });
-    await page.getByText("Settings", { exact: true }).click();
-    await page.waitForURL(/\/config\/dashboard/, { timeout: 10000 });
+    await openSidebarItemByLabel(page, "Settings", /\/config\/dashboard/);
     await page.getByText("Apps", { exact: true }).click();
     await page.waitForURL(/\/config\/apps/, { timeout: 10000 });
     await page.getByText(addonName, { exact: false }).first().click();
@@ -693,8 +679,8 @@ async function checkIngressApi(page, issuesList) {
  * neither of which shows up as a broken-looking page:
  *
  *  - The Content-Security-Policy. A missing `worker-src 'self' blob:`
- *    once broke Live View completely: Video.js's VHS engine transmuxes
- *    HLS segments in a Worker created from a blob: URL, the browser fell
+ *    once broke Live View completely: the player's HLS engine (hls.js)
+ *    transmuxes HLS segments in a Worker created from a blob: URL, the browser fell
  *    back to script-src, blocked the worker, and the player sat on a
  *    black frame with no error anywhere but the console. Library clips
  *    kept working, because a plain MP4 needs no worker — so the app

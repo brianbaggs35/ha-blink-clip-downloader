@@ -2294,6 +2294,9 @@ def test_media_server_wired_to_downloader_camera_accessors(app):
     # accesses even for the same underlying function+instance - compare by
     # equality (which bound methods do support) instead.
     assert app._media_server._get_camera_snapshot == app._downloader.get_camera_snapshot
+    assert (
+        app._media_server._get_battery_snapshot == app._downloader.get_battery_snapshot
+    )
 
 
 def test_ci_e2e_mode_replaces_only_external_media_server_collaborators(
@@ -2318,6 +2321,7 @@ def test_ci_e2e_mode_replaces_only_external_media_server_collaborators(
     assert app._media_server._auth_state_getter == fixtures.auth.status
     assert app._media_server._list_camera_names == fixtures.list_camera_names
     assert app._media_server._get_camera_snapshot == fixtures.get_camera_snapshot
+    assert app._media_server._get_battery_snapshot == fixtures.get_battery_snapshot
     assert app._media_server._get_sync_module_snapshot == fixtures.sync_module.snapshot
     assert app._media_server._arm_sync_module == fixtures.sync_module.arm_module
     assert app._media_server._arm_camera == fixtures.sync_module.arm_camera

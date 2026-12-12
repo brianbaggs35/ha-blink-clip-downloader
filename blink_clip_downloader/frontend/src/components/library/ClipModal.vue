@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import videojs from 'video.js'
-import type Player from 'video.js/dist/types/player'
-import 'video.js/dist/video-js.css'
+import '@videojs/html/video/player'
+import '@videojs/html/video/skin'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import { clipStreamUrl, clipThumbUrl, getClip, setClipTags, starClip } from '../../api/clips'
@@ -41,8 +40,14 @@ const promptOverlay = usePromptOverlayStore()
 const refresh = useRefreshStore()
 const confirm = useConfirm()
 
+// The <video> inside Video.js 10's player and skin. It is a plain media
+// element, so playback is driven through the standard media API; the skin
+// supplies the controls around it.
 const videoEl = ref<HTMLVideoElement | null>(null)
-let player: Player | null = null
+// What goes fullscreen, so the skin's controls come with the picture.
+const skinEl = ref<HTMLElement | null>(null)
+const modalEl = ref<HTMLElement | null>(null)
+let player: HTMLVideoElement | null = null
 
 const clip = ref<ClipDetail | null>(null)
 const starred = ref(false)
@@ -69,10 +74,9 @@ const loopClip = ref(false)
 // A handful of real Blink clips (source: "snapshot" in particular) download
 // as technically-valid but near-static MP4s (e.g. 5 frames across several
 // seconds) that some browsers' video decoders refuse to play even though
-// the file itself is fine — ffprobe accepts them without complaint. Video.js
-// surfaces that as a raw, unstyled "media could not be loaded" error inside
-// the player chrome; fall back to the clip's own thumbnail instead of
-// leaking that browser-level message.
+// the file itself is fine — ffprobe accepts them without complaint. The player
+// would show a browser-level "media could not be loaded" error inside its own
+// chrome; fall back to the clip's own thumbnail instead of leaking that.
 const videoError = ref(false)
 // True from the moment a clip is asked for until its own first frame is
 // decoded. Until then the modal has nothing real to show — the previous
@@ -97,56 +101,39 @@ const metaRows = computed(() => {
   ]
 })
 
-function ensurePlayer(): Player {
+// Drives the optional detection overlay. Tracked here rather than inside the
+// overlay so the overlay stays a pure presentational component with nothing to
+// mock in its own tests.
+function onTimeUpdate() {
+  currentTime.value = player!.currentTime
+}
+function onEnded() {
+  if (autoplayNext.value) emit('nav', 1)
+}
+function onVideoError() {
+  videoError.value = true
+}
+// Whichever of these lands first retires the poster placeholder below.
+// 'playing' alone would strand it forever when the browser refuses to
+// autoplay, which leaves the clip sitting on its big play button —
+// ready, just not started.
+function onFirstPicture() {
+  videoReady.value = true
+}
+
+const PLAYER_EVENTS: [string, () => void][] = [
+  ['timeupdate', onTimeUpdate],
+  ['ended', onEnded],
+  ['error', onVideoError],
+  ['loadeddata', onFirstPicture],
+  ['playing', onFirstPicture],
+]
+
+function ensurePlayer(): HTMLVideoElement {
   if (player) return player
-  player = videojs(videoEl.value!, {
-    fluid: true,
-    responsive: true,
-    controls: true,
-    preload: 'auto',
-    playbackRates: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2],
-    enableSmoothSeeking: true,
-    html5: {
-      vhs: { overrideNative: false },
-      nativeVideoTracks: true,
-      nativeAudioTracks: true,
-      nativeTextTracks: true,
-    },
-    controlBar: {
-      skipButtons: { forward: 10, backward: 10 },
-      pictureInPictureToggle: true,
-    },
-    userActions: { hotkeys: false },
-  })
-  // Drives the optional detection overlay. Tracked on the player rather
-  // than inside the overlay so the overlay stays a pure presentational
-  // component with nothing to mock in its own tests.
-  // Bound to the local instance, not the module-level `player`, so the
-  // handler needs no null check for something that cannot be null inside
-  // the call that just created it.
-  const instance = player
-  instance.on('timeupdate', () => {
-    // video.js types currentTime() as possibly undefined (it is, before
-    // metadata loads), and an undefined here would blank the overlay
-    // rather than leave it where it was.
-    currentTime.value = instance.currentTime() ?? 0
-  })
-  player.on('ended', () => {
-    if (autoplayNext.value) emit('nav', 1)
-  })
-  player.on('error', () => {
-    videoError.value = true
-  })
-  // Whichever of these lands first retires the poster placeholder below.
-  // 'playing' alone would strand it forever when the browser refuses to
-  // autoplay, which leaves the clip sitting on its big play button —
-  // ready, just not started.
-  player.on('loadeddata', () => {
-    videoReady.value = true
-  })
-  player.on('playing', () => {
-    videoReady.value = true
-  })
+  player = videoEl.value!
+  player.loop = loopClip.value
+  for (const [name, handler] of PLAYER_EVENTS) player.addEventListener(name, handler)
   return player
 }
 
@@ -175,16 +162,20 @@ async function load(id: string) {
     currentTags.value = [...(c.tags || [])]
     starred.value = c.starred
     const p = ensurePlayer()
-    p.src([{ src: clipStreamUrl(id), type: 'video/mp4' }])
+    p.src = clipStreamUrl(id)
     // Seeking before the source reports a duration is silently ignored, so
     // it waits for metadata — `once`, so a viewer who scrubs elsewhere and
     // lets the clip loop is not yanked back to the same second every time.
     const at = props.startAt
     if (at != null && at > 0) {
-      p.one('loadedmetadata', () => {
-        if (seq !== requestSeq) return
-        p.currentTime(at)
-      })
+      p.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (seq !== requestSeq) return
+          p.currentTime = at
+        },
+        { once: true },
+      )
     }
     p.load()
     p.play()?.catch(() => {})
@@ -200,7 +191,8 @@ watch(
       void load(id)
     } else if (player) {
       player.pause()
-      player.src('')
+      player.removeAttribute('src')
+      player.load()
     }
   },
 )
@@ -251,7 +243,6 @@ async function copyPath() {
 
 function toggleTheater() {
   theater.value = !theater.value
-  player?.fluid(!theater.value)
 }
 
 /** Persist the tag list, restoring *previous* if the request fails.
@@ -312,7 +303,9 @@ async function removeTag(tag: string) {
   await saveTags(previous)
 }
 
-watch(loopClip, (val) => player?.loop(val))
+watch(loopClip, (val) => {
+  if (player) player.loop = val
+})
 
 /** True while something is stacked on top of the clip modal.
  *
@@ -338,37 +331,86 @@ function onEscape(target: HTMLElement, isTextInput: boolean) {
   if (props.clipId) emit('close')
 }
 
+const OWN_KEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'f', 'F', 'm', 'M', 'l', 'L'])
+
+/** Fullscreen for the whole skin, so the controls come with the picture. */
+function toggleFullscreen() {
+  const action = document.fullscreenElement ? document.exitFullscreen() : skinEl.value!.requestFullscreen()
+  action.catch(() => toast.show('Fullscreen not available', true))
+}
+
+/** Escape, on the way back up (bubbling): whatever has focus gets to handle it
+ *  first. Capturing it with the playback keys below blurred a focused field
+ *  before its own Escape handler ran, which committed an edit the handler
+ *  was about to cancel (the Security Assistant's chat rename). */
+function onEscapeKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  const target = e.target as HTMLElement
+  onEscape(target, target.tagName === 'INPUT')
+}
+
+// What a person activates with Space. A control in this list that has focus
+// does its own thing on Space, and the modal's play/pause must not run as well:
+// it toggled playback *and* the button, which for the player's own Play/Pause
+// button cancelled out, so Space on it could not resume a paused clip.
+const SPACE_ACTIVATES = [
+  'button',
+  'a[href]',
+  'select',
+  'summary',
+  '[role="button"]',
+  '[role="menuitem"]',
+  '[role="menuitemradio"]',
+  '[role="menuitemcheckbox"]',
+  '[role="switch"]',
+  '[role="checkbox"]',
+  '[role="tab"]',
+  '[role="option"]',
+].join(',')
+
+/** True when the focused element is a control that Space activates. Looked up
+ *  through the composed path because the skin's controls are in shadow DOM,
+ *  where `event.target` is retargeted to the skin itself. */
+function spaceActivatesFocusedControl(e: KeyboardEvent): boolean {
+  // Only controls in the modal: focus stays on the card that opened it, behind
+  // the modal, and Space there is still the modal's play/pause.
+  if (!modalEl.value!.contains(e.target as Node)) return false
+  const origin = e.composedPath()[0]
+  return origin instanceof Element && origin.closest(SPACE_ACTIVATES) !== null
+}
+
+/** The playback and navigation keys, on the way down (capturing; see OWN_KEYS). */
 function onKeydown(e: KeyboardEvent) {
   const target = e.target as HTMLElement
-  const isTextInput = target.tagName === 'INPUT'
-  if (e.key === 'Escape') {
-    onEscape(target, isTextInput)
-    return
-  }
-  if (isTextInput) return
+  if (target.tagName === 'INPUT') return
   if (overlayOnTop()) return
   if (!props.clipId || !player) return
+  if (e.key === ' ' && spaceActivatesFocusedControl(e)) return
+  // The skin binds some of the same keys to its own actions while the player has
+  // focus (Up and Down are volume there, L seeks). They keep their meaning here,
+  // and the skin never sees them.
+  if (OWN_KEYS.has(e.key)) e.stopPropagation()
   switch (e.key) {
     case ' ':
       e.preventDefault()
-      if (player.paused()) player.play()?.catch(() => {})
+      if (player.paused) player.play()?.catch(() => {})
       else player.pause()
       break
     case 'ArrowLeft':
       e.preventDefault()
-      player.currentTime(Math.max(0, (player.currentTime() ?? 0) - 10))
+      player.currentTime = Math.max(0, player.currentTime - 10)
       break
     case 'ArrowRight':
       e.preventDefault()
-      player.currentTime(Math.min(player.duration() || 0, (player.currentTime() ?? 0) + 10))
+      player.currentTime = Math.min(player.duration || 0, player.currentTime + 10)
       break
     case 'f':
     case 'F':
-      player.requestFullscreen().catch(() => toast.show('Fullscreen not available', true))
+      toggleFullscreen()
       break
     case 'm':
     case 'M':
-      player.muted(!player.muted())
+      player.muted = !player.muted
       break
     case 'ArrowUp':
       e.preventDefault()
@@ -387,7 +429,9 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  document.addEventListener('keydown', onKeydown)
+  // Capturing, so this runs before the player's own key bindings (see OWN_KEYS).
+  document.addEventListener('keydown', onKeydown, true)
+  document.addEventListener('keydown', onEscapeKey)
   // Normally clipId starts null and load() is driven entirely by the watch
   // above, but if this component is ever mounted with clipId already set,
   // the watch (which only reacts to changes) would miss it — videoEl isn't
@@ -395,8 +439,12 @@ onMounted(() => {
   if (props.clipId) void load(props.clipId)
 })
 onUnmounted(() => {
-  document.removeEventListener('keydown', onKeydown)
-  player?.dispose()
+  document.removeEventListener('keydown', onKeydown, true)
+  document.removeEventListener('keydown', onEscapeKey)
+  if (player) {
+    for (const [name, handler] of PLAYER_EVENTS) player.removeEventListener(name, handler)
+    player.pause()
+  }
 })
 </script>
 
@@ -409,24 +457,19 @@ onUnmounted(() => {
        Escape would reach here first and close the modal unconditionally,
        losing all three. -->
   <div class="modal-bg" :class="{ open: !!clipId }" @click.self="emit('close')" @keydown.escape.self="emit('close')">
-    <div class="modal" :class="{ theater }">
+    <div ref="modalEl" class="modal" :class="{ theater }">
       <button type="button" class="modal-close" title="Close (Esc)" aria-label="Close" @click="emit('close')">
         <AppIcon name="close" />
       </button>
       <div class="video-wrap" :class="{ 'video-wrap-loading': !videoReady && !videoError }">
-        <!--
-          Video.js takes over the <video> tag on init and wraps it in its
-          own outer chrome div (controls, big-play button, and — the reason
-          this wrapper exists — its own error overlay), which ends up as a
-          *sibling* structure Vue's own :class binding on the original
-          <video> tag can't reach. Hiding this dedicated wrapper div (which
-          Video.js only ever adds *into*, never replaces) reliably hides
-          all of that instead.
-        -->
-        <div class="video-js-wrap" :class="{ 'video-hidden': videoError }">
-          <video ref="videoEl" class="video-js vjs-big-play-centered" preload="auto" playsinline>
-            <p class="vjs-no-js">JavaScript is required to play videos.</p>
-          </video>
+        <!-- Hidden, not removed, when the clip cannot play: the player element
+             and the clip's loading state live on past a failed clip. -->
+        <div class="player-wrap" :class="{ 'video-hidden': videoError }">
+          <video-player>
+            <video-skin ref="skinEl">
+              <video ref="videoEl" preload="auto" playsinline></video>
+            </video-skin>
+          </video-player>
         </div>
         <!-- Stands in for the picture until the first frame is decoded.
              The clip's own thumbnail is almost always already in the

@@ -6,7 +6,7 @@ import Skeleton from 'primevue/skeleton'
 import { getActivity, getCameras, getStats } from '../../api/clips'
 import { getAiStatus } from '../../api/ai'
 import { getBatteryStatus } from '../../api/battery'
-import { fmtTs, providerLabel } from '../../api/constants'
+import { fmtTs, fmtUsedStorage, providerLabel } from '../../api/constants'
 import type { ActivityRow, AiStatus, BatteryStatus, CameraStat, LibraryStats } from '../../api/types'
 import ActivityChart from './ActivityChart.vue'
 import BatteryHistoryModal from './BatteryHistoryModal.vue'
@@ -23,6 +23,7 @@ const activity = ref<ActivityRow[]>([])
 const aiStatus = ref<AiStatus | null>(null)
 const batteryStatus = ref<BatteryStatus[]>([])
 const selectedBatteryCamera = ref<string | null>(null)
+const selectedBatteryReading = computed(() => batteryStatus.value.find((r) => r.camera === selectedBatteryCamera.value))
 
 const connection = useConnectionStore()
 const dateFilter = useDateFilterStore()
@@ -195,7 +196,7 @@ watch(() => refresh.tick, load)
           <template #content>
             <div class="status-row">
               <span class="lbl">Used</span>
-              <span class="val" :class="diskClass">{{ stats.disk.used_mb }} MB</span>
+              <span class="val" :class="diskClass">{{ fmtUsedStorage(stats.disk.used_mb) }}</span>
             </div>
             <div class="status-row">
               <span class="lbl">Free (disk)</span>
@@ -286,6 +287,8 @@ watch(() => refresh.tick, load)
   <BatteryHistoryModal
     v-if="selectedBatteryCamera"
     :camera="selectedBatteryCamera"
+    :temperature-c="selectedBatteryReading?.temperature_c"
+    :temperature-f="selectedBatteryReading?.temperature_f"
     @close="selectedBatteryCamera = null"
   />
 </template>

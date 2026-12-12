@@ -492,12 +492,6 @@ class ClipLibraryMixin(_DatabaseBase):
         )
         return [_row_to_dict(r) for r in rows]
 
-    async def get_newest_clip_timestamp(self) -> str:
-        """The timestamp of the newest clip held, archived or not, else ``""``."""
-        if self._pool is None:
-            return ""
-        return await self._pool.fetchval("SELECT MAX(timestamp) FROM clips") or ""
-
     async def get_archived_clip_records(self) -> list[dict[str, Any]]:
         """Return ``{id, archive_path, camera, file_path}`` for every clip
         marked archived.
