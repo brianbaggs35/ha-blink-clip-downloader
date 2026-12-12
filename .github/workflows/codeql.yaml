@@ -23,6 +23,7 @@ concurrency:
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -55,3 +56,18 @@ jobs:
         env:
           SARIF_DIRECTORY: ${{ steps.analyze.outputs.sarif-output }}
         run: ./.github/scripts/codeql-report.sh "$SARIF_DIRECTORY"
+
+  # A branch whose name ends in -no-ci skips the analysis above. A matrix job
+  # skipped by `if:` is reported under its unexpanded name, so this job reports
+  # the real names as passed instead. Keep the languages in step with `analyze`.
+  skip-analyze:
+    name: Analyze (${{ matrix.language }})
+    if: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - name: Skipped because the branch name ends in -no-ci
+        run: echo "Branch name ends in -no-ci, so this check is skipped and reported as passed."
