@@ -858,6 +858,21 @@ jobs:
           docker logs addon
           exit 1
 
+      # The Dockerfile installs the computer-vision packages in a block that is
+      # allowed to fail (the add-on then reports the features unavailable), so a
+      # wheel that installs but cannot be imported under this Python would
+      # otherwise go unnoticed until someone turned Enhanced Detection on.
+      - name: Verify the computer-vision packages import
+        if: ${{ env.NO_CI != 'true' }}
+        run: |
+          docker exec addon python3 -c "
+          import sys
+          import cv2, facenet_pytorch, lap, torch, torchvision, transformers, ultralytics
+          print('Python', sys.version.split()[0])
+          for module in (cv2, facenet_pytorch, lap, torch, torchvision, transformers, ultralytics):
+              print(module.__name__, getattr(module, '__version__', '?'))
+          "
+
       - name: Smoke test media server endpoints
         if: ${{ env.NO_CI != 'true' }}
         run: |
