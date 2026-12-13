@@ -748,7 +748,11 @@ test('plays a clip in the player, and the keys and controls drive it', async ({ 
   await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.loop)).toBe(true)
   await expect(modal.locator('.modal-options input[type="checkbox"]').nth(1)).toBeChecked()
 
-  // The player's own controls are there: its settings menu offers the speed.
+  // The player's own controls are there: its settings menu offers the speed. They
+  // hide a few seconds after the last pointer movement (keys do not wake them), so
+  // the pointer goes over the picture first.
+  const box = (await modal.locator('video-skin').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await modal.getByRole('button', { name: /settings/i }).click()
   await expect(modal.getByRole('menuitem', { name: /Speed/ })).toBeVisible()
 })
