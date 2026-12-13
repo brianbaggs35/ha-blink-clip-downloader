@@ -1780,7 +1780,14 @@ branch" ignore them.) Now **a pull request adds one small file under
   `skip-changelog` label, or deletes fragments (the release assembly). A pull
   request into `main` (the release PR) is not asked for one.
 - Entries already in `CHANGELOG.md` stay where they are. Fragments for a
-  release whose section already exists are appended to it by `build`.
+  release whose section already exists are appended to it by `build`, each
+  bullet after a blank line like the ones already there.
+- **An entry lives in one place.** `check` (and so `build`) fails for a
+  fragment whose first line, `- KEY: text`, is already a line of
+  `CHANGELOG.md` (BCD-98: BCD-74 and BCD-84 "moved" their entry to a fragment
+  but left the bullet behind, so the release build would have written both
+  twice). Moving an entry into a fragment means deleting its bullet from
+  `CHANGELOG.md` in the same change.
 
 ### Release ordering (since `config.yaml` gained an `image:` key)
 
