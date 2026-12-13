@@ -843,6 +843,39 @@ test("Space on the player's own Play/Pause button pauses and then resumes", asyn
   await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
 })
 
+test("arrow keys on the player's Volume slider change the volume instead of moving between clips", async ({ page }) => {
+  // The skin's sliders use the arrow keys themselves; the modal's own Up/Down (clip)
+  // and Left/Right (seek 10 s) used to run on top of them, so the volume never moved.
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => !el.paused && el.currentTime > 0.3)).toBe(true)
+
+  // The controls hide while the pointer is away; wake them, then focus the slider.
+  const box = (await modal.locator('video-skin').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  // The Volume slider lives in a popover that opens over the Mute button.
+  await modal.getByRole('button', { name: /mute/i }).hover({ timeout: 10_000 })
+  const volume = modal.getByRole('slider', { name: /volume/i })
+  await expect(volume).toBeVisible({ timeout: 10_000 })
+  await volume.focus()
+  await video.evaluate((el: HTMLVideoElement) => {
+    el.muted = false
+    el.volume = 0.5
+  })
+  const title = await modal.locator('.modal-title').textContent()
+
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.volume)).toBeLessThan(0.5)
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.volume)).toBeGreaterThan(0.5)
+  // Still the same clip, and nothing seeked ten seconds.
+  await expect(modal.locator('.modal-title')).toHaveText(title ?? '')
+  expect(await video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(9)
+})
+
 test("the clip modal's backdrop has no blur filter, which costs playback CPU on every frame", async ({ page }) => {
   // The playing video sits inside the backdrop, and a backdrop-filter ancestor is
   // re-applied to the whole viewport for each frame the video draws.

@@ -379,6 +379,18 @@ function spaceActivatesFocusedControl(e: KeyboardEvent): boolean {
   return origin instanceof Element && origin.closest(SPACE_ACTIVATES) !== null
 }
 
+/** True when an arrow key was pressed on a slider in the modal (the player's
+ *  Volume and Seek sliders). A slider moves its own value with the arrows, so
+ *  they are not the modal's seek and previous/next there: without this the
+ *  Volume slider could not be changed from the keyboard, and Up and Down on it
+ *  swapped the clip out instead. Looked up through the composed path for the
+ *  same reason as spaceActivatesFocusedControl(). */
+function sliderOwnsArrow(e: KeyboardEvent): boolean {
+  if (!e.key.startsWith('Arrow') || !modalEl.value!.contains(e.target as Node)) return false
+  const origin = e.composedPath()[0]
+  return origin instanceof Element && origin.closest('[role="slider"], input[type="range"]') !== null
+}
+
 /** The playback and navigation keys, on the way down (capturing; see OWN_KEYS). */
 function onKeydown(e: KeyboardEvent) {
   const target = e.target as HTMLElement
@@ -386,6 +398,7 @@ function onKeydown(e: KeyboardEvent) {
   if (overlayOnTop()) return
   if (!props.clipId || !player) return
   if (e.key === ' ' && spaceActivatesFocusedControl(e)) return
+  if (sliderOwnsArrow(e)) return
   // The skin binds some of the same keys to its own actions while the player has
   // focus (Up and Down are volume there, L seeks). They keep their meaning here,
   // and the skin never sees them.
