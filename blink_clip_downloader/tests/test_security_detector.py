@@ -181,6 +181,20 @@ def test_multiple_tracked_people_produce_a_multiple_subjects_event() -> None:
     )
 
 
+def test_one_person_boxed_twice_is_not_several_people() -> None:
+    """BCD-95: the upper body boxed under its own track id read as a second
+    person, and the clip was reported as "2 separate people were tracked"."""
+    events = SecurityEventDetector().detect(
+        _ctx(
+            [
+                _track([(100, 50, 160, 250)] * 3, track_id=1, confidence=0.9),
+                _track([(105, 55, 155, 130)] * 3, track_id=2, confidence=0.6),
+            ]
+        )
+    )
+    assert SecurityEventType.MULTIPLE_SUBJECTS not in _types(events)
+
+
 def test_untracked_people_cannot_be_counted_as_several() -> None:
     """Without tracking ids there is no way to know whether two sightings
     are two people or one person twice."""

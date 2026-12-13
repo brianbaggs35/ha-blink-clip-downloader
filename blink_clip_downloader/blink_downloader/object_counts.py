@@ -16,7 +16,10 @@ way.
 The correction is for the chips only. The security layer keeps the
 tracker's own identities (``security/tracks.py``), and a person is never
 merged here: "2 separate people were tracked" is a claim the events make
-from those ids, and the chip beside it must not contradict it.
+from those ids, and the chip beside it must not contradict it. What *is* removed, for a person,
+is the same person boxed twice in one frame (see
+:func:`~.security.tracks.duplicate_person_boxes`): that is one person, whatever
+ids its two boxes carry, and the multiple-people event leaves it out too.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .security.geometry import Box, box_iou
-from .security.tracks import PERSON_LABEL
+from .security.tracks import PERSON_LABEL, duplicate_person_boxes
 
 #: How much two boxes must overlap (intersection over union) for two track
 #: ids to be the same object left where it was. A judgement call, not a
@@ -81,6 +84,34 @@ def _distinct_objects(tracks: list[_Track]) -> int:
     return len(groups)
 
 
+def _without_duplicate_people(rows: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """*rows* (one label's boxes) minus the person boxed a second time.
+
+    A person detector regularly boxes one person twice in a frame — the upper
+    body inside the whole body — and the second box, being a separate
+    detection, can carry a track id of its own. Counted, it is a second
+    person. :func:`~.security.tracks.duplicate_person_boxes` is the rule the
+    face bypass's people count already used, measured on real one-person
+    scenes; sharing it keeps this count and that one from disagreeing.
+    """
+    duplicates = duplicate_person_boxes(
+        [
+            (
+                int(row["frame_index"] or 0),
+                (
+                    float(row["box_x1"]),
+                    float(row["box_y1"]),
+                    float(row["box_x2"]),
+                    float(row["box_y2"]),
+                ),
+                float(row["confidence"] or 0.0),
+            )
+            for row in rows
+        ]
+    )
+    return [row for i, row in enumerate(rows) if i not in duplicates]
+
+
 def summarize_detected_objects(
     rows: Iterable[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -88,29 +119,33 @@ def summarize_detected_objects(
 
     Returns ``{label, count, detections, max_confidence}`` per label, most
     numerous first (ties: more boxes first, then by label). ``count`` is how
-    many distinct ones appeared; ``detections`` is the raw box total.
+    many distinct ones appeared; ``detections`` is the raw box total (every
+    stored box, a person boxed twice included).
     """
-    per_frame: dict[str, dict[int, int]] = {}
-    tracks: dict[str, dict[int, _Track]] = {}
-    best: dict[str, float] = {}
+    by_label: dict[str, list[Mapping[str, Any]]] = {}
     for row in rows:
-        label = row["label"]
-        frame = int(row["frame_index"] or 0)
-        frames = per_frame.setdefault(label, {})
-        frames[frame] = frames.get(frame, 0) + 1
-        best[label] = max(best.get(label, 0.0), float(row["confidence"] or 0.0))
-        if row["track_id"] is not None:
-            track = tracks.setdefault(label, {}).setdefault(row["track_id"], _Track())
-            track.boxes[frame] = (
-                float(row["box_x1"]),
-                float(row["box_y1"]),
-                float(row["box_x2"]),
-                float(row["box_y2"]),
-            )
+        by_label.setdefault(row["label"], []).append(row)
 
     summary = []
-    for label, frames in per_frame.items():
-        label_tracks = list(tracks.get(label, {}).values())
+    for label, label_rows in by_label.items():
+        counted = (
+            _without_duplicate_people(label_rows)
+            if label == PERSON_LABEL
+            else label_rows
+        )
+        frames: dict[int, int] = {}
+        tracks: dict[Any, _Track] = {}
+        for row in counted:
+            frame = int(row["frame_index"] or 0)
+            frames[frame] = frames.get(frame, 0) + 1
+            if row["track_id"] is not None:
+                tracks.setdefault(row["track_id"], _Track()).boxes[frame] = (
+                    float(row["box_x1"]),
+                    float(row["box_y1"]),
+                    float(row["box_x2"]),
+                    float(row["box_y2"]),
+                )
+        label_tracks = list(tracks.values())
         tracked = (
             len(label_tracks)
             if label == PERSON_LABEL
@@ -122,8 +157,10 @@ def summarize_detected_objects(
                 # The per-frame peak is the floor: it covers rows stored
                 # with no track id at all, where counting ids gives zero.
                 "count": max(max(frames.values()), tracked),
-                "detections": sum(frames.values()),
-                "max_confidence": best[label],
+                "detections": len(label_rows),
+                "max_confidence": max(
+                    float(r["confidence"] or 0.0) for r in label_rows
+                ),
             }
         )
     summary.sort(key=lambda r: (-r["count"], -r["detections"], r["label"]))
