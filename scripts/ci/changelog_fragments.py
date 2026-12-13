@@ -18,7 +18,8 @@ Commands (standard library only, so CI needs no install)::
     changelog_fragments.py require --base BRANCH --changes FILE [--labels-json JSON]
     changelog_fragments.py build [--version X.Y.Z]
 
-``check`` validates every fragment. ``require`` is the pull-request gate: it fails
+``check`` validates every fragment, and fails for one whose entry is already in
+``CHANGELOG.md`` (it would be written a second time at release). ``require`` is the pull-request gate: it fails
 a pull request into a ``feature-version-*`` branch that adds no fragment, unless it
 only changes CI files, carries the ``skip-changelog`` label, or is the release
 assembly itself (it deletes fragments). ``--changes`` is a file of
@@ -139,6 +140,22 @@ def load_fragments(directory: Path) -> tuple[list[Fragment], list[str]]:
     return fragments, problems
 
 
+def already_written(changelog: str, fragments: list[Fragment]) -> list[str]:
+    """Problems for fragments whose entry is already a bullet in ``changelog``.
+
+    Building such a fragment would write the entry a second time, which is what
+    happens when a pull request moves its entry to a fragment but leaves the
+    original bullet behind. Only the first line is compared (``- KEY: text``).
+    """
+    lines = {line.rstrip() for line in changelog.split("\n")}
+    return [
+        f"{fragment.path.name}: CHANGELOG.md already has this entry ({fragment.render()[0][:60]!r}...); "
+        "remove the bullet from CHANGELOG.md or delete this fragment"
+        for fragment in fragments
+        if fragment.render()[0].rstrip() in lines
+    ]
+
+
 def _split_section(lines: list[str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
     """Split a version section into its heading lines and its ``### `` subsections."""
     head: list[str] = []
@@ -177,12 +194,11 @@ def merge_section(section: list[str], fragments: list[Fragment]) -> list[str]:
     """Add ``fragments`` to a version section (its heading line first) and return the new lines."""
     head, subsections = _split_section(section)
     for kind, title in SECTIONS.items():
-        entries = [
-            line
-            for fragment in fragments
-            if fragment.kind == kind
-            for line in fragment.render()
-        ]
+        # Bullets are separated by a blank line, as in every section already written.
+        entries: list[str] = []
+        for fragment in fragments:
+            if fragment.kind == kind:
+                entries += ([""] if entries else []) + fragment.render()
         if not entries:
             continue
         titles = [existing for existing, _ in subsections]
@@ -190,7 +206,8 @@ def merge_section(section: list[str], fragments: list[Fragment]) -> list[str]:
             subsections.insert(_canonical_position(title, titles), (title, []))
             titles = [existing for existing, _ in subsections]
         index = titles.index(title)
-        subsections[index] = (title, _trim(subsections[index][1]) + entries)
+        existing = _trim(subsections[index][1])
+        subsections[index] = (title, existing + ([""] if existing else []) + entries)
     out = _trim(head) + [""]
     for title, body in subsections:
         out += [f"### {title}", ""]
@@ -269,8 +286,16 @@ def _read_changes(path: Path) -> list[tuple[str, str]]:
     return changes
 
 
+def _duplicate_problems(fragments: list[Fragment], changelog: Path) -> list[str]:
+    """Fragments already written into ``changelog`` (none when there is no such file)."""
+    if not changelog.is_file():
+        return []
+    return already_written(changelog.read_text(encoding="utf-8"), fragments)
+
+
 def _cmd_check(args: argparse.Namespace) -> int:
     fragments, problems = load_fragments(Path(args.directory))
+    problems += _duplicate_problems(fragments, Path(args.changelog))
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
@@ -297,6 +322,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         print(f"error: {version!r} is not a version like 6.2.5", file=sys.stderr)
         return 1
     fragments, problems = load_fragments(Path(args.directory))
+    problems += _duplicate_problems(fragments, Path(args.changelog))
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
@@ -324,6 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check", help="validate every fragment")
     check.add_argument("--directory", default=str(FRAGMENT_DIR))
+    check.add_argument("--changelog", default=str(CHANGELOG))
     check.set_defaults(run=_cmd_check)
 
     require = sub.add_parser(
