@@ -69,6 +69,11 @@ const showTagSuggestions = computed(() => tagInputFocused.value && tagSuggestion
 const theater = ref(false)
 const showOverlay = ref(false)
 const currentTime = ref(0)
+// The picture's own size, known once the player has read the clip's metadata.
+// The detection boxes are fractions of that frame and are drawn on a box of the
+// same shape (the player letterboxes the picture inside its own area).
+const videoWidth = ref(0)
+const videoHeight = ref(0)
 const autoplayNext = ref(false)
 const loopClip = ref(false)
 // A handful of real Blink clips (source: "snapshot" in particular) download
@@ -107,6 +112,10 @@ const metaRows = computed(() => {
 function onTimeUpdate() {
   currentTime.value = player!.currentTime
 }
+function onMetadata() {
+  videoWidth.value = player!.videoWidth
+  videoHeight.value = player!.videoHeight
+}
 function onEnded() {
   if (autoplayNext.value) emit('nav', 1)
 }
@@ -123,6 +132,7 @@ function onFirstPicture() {
 
 const PLAYER_EVENTS: [string, () => void][] = [
   ['timeupdate', onTimeUpdate],
+  ['loadedmetadata', onMetadata],
   ['ended', onEnded],
   ['error', onVideoError],
   ['loadeddata', onFirstPicture],
@@ -148,6 +158,8 @@ async function load(id: string) {
   const seq = ++requestSeq
   videoError.value = false
   videoReady.value = false
+  videoWidth.value = 0
+  videoHeight.value = 0
   // A clip's title, metadata, star and tags belong to that clip alone.
   // Leaving the previous one's on screen while this one loads showed the
   // wrong values outright — and, for the star, would have toggled *from*
@@ -491,6 +503,15 @@ onUnmounted(() => {
           <video-player>
             <video-skin ref="skinEl">
               <video ref="videoEl" preload="auto" playsinline></video>
+              <!-- Inside the skin, not beside it: the skin is what goes fullscreen,
+                   so the boxes come with the picture. -->
+              <ClipDetectionOverlay
+                v-if="showOverlay && clipId && !videoError"
+                :clip-id="clipId"
+                :current-time="currentTime"
+                :video-width="videoWidth"
+                :video-height="videoHeight"
+              />
             </video-skin>
           </video-player>
         </div>
@@ -512,11 +533,6 @@ onUnmounted(() => {
             >
           </div>
         </div>
-        <ClipDetectionOverlay
-          v-if="showOverlay && clipId && !videoError"
-          :clip-id="clipId"
-          :current-time="currentTime"
-        />
         <div class="vid-nav">
           <button type="button" class="vid-nav-btn" title="Previous (↑)" @click="emit('nav', -1)">‹</button>
           <button type="button" class="vid-nav-btn" title="Next (↓)" @click="emit('nav', 1)">›</button>
