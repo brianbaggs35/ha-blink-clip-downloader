@@ -368,22 +368,59 @@ test('prev/next nav buttons and arrow keys move between clips in the same sort o
 test('the download link and video-unavailable fallback point at the real clip stream @standalone', async ({ page }) => {
   // None of the seeded distribution clips have a real file on disk (only a
   // dedicated archiving-test clip does — see standalone_server.py), so
-  // Video.js reliably hits its error path here, exercising the fallback UI
+  // the player reliably hits its error path here, exercising the fallback UI
   // instead of just the happy path — a real, not-uncommon-in-production
   // case per ClipModal.vue's own videoError comment, not an artificial
-  // test-only scenario. Not asserting toBeVisible() on .video-fallback
-  // itself: its layout height comes from its thumbnail <img>'s own natural
-  // size, and that thumbnail 404s for the same "no real file on disk"
-  // reason, collapsing it to zero height here — a fixture-data limitation
-  // (same one VehicleZonePicker's e2e coverage is blocked by), not a bug.
+  // test-only scenario. The thumbnail 404s for the same reason, which is also
+  // what happens in production when a clip's file is gone: the fallback must
+  // still hold its own area, with the message and the link in it, rather than
+  // collapse to nothing (BCD-107).
   await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
   const modal = openModal(page)
   await expect(modal.locator('.video-fallback')).toContainText("isn't available")
+  await expect(modal.locator('.video-fallback')).toBeVisible()
+  await expect(modal.locator('.video-fallback-msg')).toBeVisible()
 
   // Exact match: the fallback panel's own "Download instead" link also
   // matches a loose /Download/ pattern.
   const downloadLink = modal.getByRole('link', { name: '⬇ Download', exact: true })
   await expect(downloadLink).toHaveAttribute('href', '/api/clips/e2e-clip-000/stream')
+  const instead = modal.getByRole('link', { name: '⬇ Download instead' })
+  await expect(instead).toBeVisible()
+  await expect(instead).toHaveAttribute('href', '/api/clips/e2e-clip-000/stream')
+})
+
+test('the unavailable-video message is not clipped, on a desktop window or a phone, with no thumbnail', async ({
+  page,
+}) => {
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 360, height: 700 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+    const modal = openModal(page)
+    const fallback = modal.locator('.video-fallback')
+    await expect(fallback).toBeVisible()
+    // The modal scales in over a fraction of a second, which would skew the measurements.
+    await modal.locator('.modal').evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+    const area = (await fallback.boundingBox())!
+    // The area is the player's: 16:9, capped at 62% of the window's height, not a zero-height strip.
+    expect(Math.abs(area.height - Math.min((area.width * 9) / 16, viewport.height * 0.62))).toBeLessThan(2)
+    // The message and the link are inside it, whole.
+    for (const part of [
+      modal.locator('.video-fallback-msg p'),
+      modal.getByRole('link', { name: '⬇ Download instead' }),
+    ]) {
+      const box = (await part.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(area.x - 1)
+      expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width + 1)
+      expect(box.y).toBeGreaterThanOrEqual(area.y - 1)
+      expect(box.y + box.height).toBeLessThanOrEqual(area.y + area.height + 1)
+    }
+    await page.keyboard.press('Escape')
+    await expect(modal).toHaveCount(0)
+  }
 })
 
 test('copying the file path shows a confirmation toast', async ({ page, context }) => {

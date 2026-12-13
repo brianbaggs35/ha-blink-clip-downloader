@@ -346,6 +346,34 @@ describe('ClipModal', () => {
     expect(wrapper.find('.player-wrap').classes()).not.toContain('video-hidden')
   })
 
+  it('shows the message on black, with no broken-image icon, when the thumbnail will not load either', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/clips/c1') return Promise.resolve(jsonResponse(CLIP))
+        if (url === '/api/clips/c2') return Promise.resolve(jsonResponse({ ...CLIP, id: 'c2' }))
+        return Promise.reject(new Error(`unexpected fetch ${url}`))
+      }),
+    )
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    video(wrapper).dispatchEvent(new Event('error'))
+    await wrapper.vm.$nextTick()
+    await wrapper.find('.video-fallback-thumb').trigger('error')
+    expect(wrapper.find('.video-fallback-thumb').exists()).toBe(false)
+    // Still says what happened and still offers the file.
+    expect(wrapper.find('.video-fallback').text()).toContain("Video preview isn't available")
+    expect(wrapper.find('.video-fallback a[download]').exists()).toBe(true)
+
+    // The next clip gets its own thumbnail again.
+    video(wrapper).dispatchEvent(new Event('error'))
+    await wrapper.setProps({ clipId: 'c2' })
+    await flushPromises()
+    video(wrapper).dispatchEvent(new Event('error'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.video-fallback-thumb').attributes('src')).toBe('/api/clips/c2/thumb')
+  })
+
   it('stands in for the clip while it loads rather than opening as a black void', async () => {
     // What the modal showed before its request landed was an unsized black
     // strip, no title and no metadata — then everything below reflowed the
