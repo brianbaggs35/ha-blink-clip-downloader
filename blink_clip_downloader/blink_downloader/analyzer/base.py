@@ -33,6 +33,7 @@ import aiohttp
 from .. import frame_motion, prompt_segments
 from ..face_outcomes import FaceEvidence, classify_face_outcome, face_evidence
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH, extract_jpeg_frames
+from ..log_text import loggable
 from ..model_catalog import lookup_model_pricing
 from ..protected_assets import assets_by_camera
 
@@ -53,6 +54,7 @@ from ..security import (
     flag_can_be_cleared,
     routine_door_visit,
     summarize_assessment,
+    visits_learned,
 )
 from ..security.geometry import box_overlap_coefficient
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatNotSupportedError, ChatReply
@@ -1414,6 +1416,9 @@ class BaseAnalyzer(abc.ABC):
 
         verdict = self._adjust_verdict(
             _Verdict(is_suspicious, confidence, summary),
+            routine_visits_learned=await self._routine_visits_learned(
+                camera, is_suspicious, security
+            ),
             bypass_condition_met=bypass_condition_met,
             personalization_names=personalization_names,
             risk_forces_alert=risk_forces_alert,
@@ -1495,6 +1500,7 @@ class BaseAnalyzer(abc.ABC):
         clip_id: str,
         camera: str,
         model_confidence: float | None,
+        routine_visits_learned: bool = False,
     ) -> _Verdict:
         """Apply the local, post-model adjustments to the model's verdict.
 
@@ -1511,6 +1517,7 @@ class BaseAnalyzer(abc.ABC):
         *model_confidence* is the confidence the model itself gave
         (:meth:`_model_confidence`), unlike *verdict*'s, which
         :meth:`parse_response` makes up when the model gave none.
+        *routine_visits_learned* is :meth:`_routine_visits_learned`'s answer.
         """
         is_suspicious = verdict.is_suspicious
         confidence = verdict.confidence
@@ -1555,7 +1562,12 @@ class BaseAnalyzer(abc.ABC):
         routine_visit_applied = False
         if is_suspicious and not risk_forces_alert:
             routine_visit_applied = self._routine_visit_clears(
-                security, vision_hints, model_confidence, clip_id, camera
+                security,
+                vision_hints,
+                model_confidence,
+                clip_id,
+                camera,
+                learned=routine_visits_learned,
             )
             is_suspicious = not routine_visit_applied
 
@@ -1592,6 +1604,8 @@ class BaseAnalyzer(abc.ABC):
         confidence: float | None,
         clip_id: str,
         camera: str,
+        *,
+        learned: bool = False,
     ) -> bool:
         """Whether this flagged clip is only one person's brief trip through
         a marked door and so may be cleared (``ai_routine_door_use_enabled``).
@@ -1607,7 +1621,10 @@ class BaseAnalyzer(abc.ABC):
         cleared``), though a household member matched in the clip lets it have
         been surer; a face that is merely hard to read, which is what someone
         at a lock with their back half turned produces, counts for nothing
-        either way.
+        either way. *learned* is the camera having been taught by its owner
+        that its door visits are ordinary (:meth:`_routine_visits_learned`),
+        which widens the confidence the model may have had the same way a
+        matched household member does.
 
         *confidence* is the model's own (:meth:`_model_confidence`), ``None``
         when it gave none. A model that reports no confidence -- some small
@@ -1637,7 +1654,9 @@ class BaseAnalyzer(abc.ABC):
             face_evidence(getattr(vision_hints, "face_recognition", None))
             is FaceEvidence.CONFIRMS
         )
-        if not flag_can_be_cleared(confidence, identity_confirmed=confirmed):
+        if not flag_can_be_cleared(
+            confidence, identity_confirmed=confirmed, learned=learned
+        ):
             _LOGGER.info(
                 "Routine door use not applied to clip=%r camera=%r: the model "
                 "was too sure (confidence %.2f) for a flag to be cleared",
@@ -1653,6 +1672,42 @@ class BaseAnalyzer(abc.ABC):
             visit.detail,
         )
         return True
+
+    async def _routine_visits_learned(
+        self,
+        camera: str,
+        is_suspicious: bool,
+        security: SecurityOutcome | None,
+    ) -> bool:
+        """Whether the owner has taught *camera* that its door visits are
+        ordinary, from the "not a threat" verdicts they gave on earlier clips
+        (``security.visits_learned``).
+
+        Asked only when it can matter -- the option is on and a flagged clip
+        has a visit in it -- so a clip that nothing was going to clear never
+        touches the database. A lookup that fails answers no: learning is
+        only ever a reason to clear *more*, and must not stop a clip being
+        analyzed.
+        """
+        if (
+            not self._routine_door_use
+            or not is_suspicious
+            or self._db is None
+            or security is None
+            or routine_door_visit(security.events, security.evidence) is None
+        ):
+            return False
+        try:
+            not_a_threat, real = await self._db.get_door_visit_feedback(camera)
+        except Exception:
+            _LOGGER.warning(
+                "Could not read the door-visit feedback for camera=%r; its door "
+                "visits are not treated as learned",
+                loggable(camera),
+                exc_info=True,
+            )
+            return False
+        return visits_learned(not_a_threat, real)
 
     @staticmethod
     def _primary_event_type(security: SecurityOutcome | None) -> str:

@@ -1380,7 +1380,12 @@ satisfy than the bypass, not easier. Rules that must not be loosened casually:
 it runs **after** the face bypass (a clip identity cleared is recorded as that,
 `routine_visit_applied` stays false) and never when `risk_forces_alert`; the
 model's confidence must be under `ROUTINE_VISIT_MAX_CONFIDENCE` (0.70, or 0.85
-with an approved match) -- the prompt reserves 0.8+ for the plainest findings --
+with an approved match, or with the camera having *learned* its visits from the
+owner's verdicts: `routine.visits_learned`, 3+ visit-only clips marked Not a
+threat and no door-visit clip confirmed suspicious, read by
+`ClipDatabase.get_door_visit_feedback` and only queried when it could matter --
+BCD-96, the 3 and the 0.85 are judgement calls, and learning widens nothing but
+that cap) -- the prompt reserves 0.8+ for the plainest findings --
 and must be one the model *reported* (`BaseAnalyzer._model_confidence`): the
 figure `parse_response` makes up for a model that gives none (0.5, or 0.3 per
 keyword) cleared "a person forces the door open" until that was caught;

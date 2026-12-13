@@ -18,6 +18,8 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from ..security.events import SecurityEventType
+from ..security.routine import is_visit_only
 from .core import _DatabaseBase
 from .sql import (
     _affected,
@@ -180,6 +182,54 @@ class AdaptiveLearningMixin(_DatabaseBase):
             params = (limit,)
         rows = await self._pool.fetch(_qm(query), *params)
         return [dict(r) for r in rows]
+
+    async def get_door_visit_feedback(self, camera: str) -> tuple[int, int]:
+        """What the owner has said about *camera*'s clips that were door visits.
+
+        ``(not_a_threat, real)``. *not_a_threat* is how many clips that were
+        nothing but one visit to a door (:func:`is_visit_only`) the AI flagged
+        and the owner marked "not a threat". *real* is how many door-visit
+        clips of any shape the owner said **were** suspicious -- a flag they
+        confirmed, or a clip the AI cleared that they marked as one it should
+        have flagged. Read by ``security.routine.visits_learned``: the camera
+        has learned its routine only with enough of the first and none of the
+        second. Counted from the stored events of each clip's latest analysis,
+        so a clip analyzed before the option was on has none and counts for
+        nothing. Both zero when there is no database.
+        """
+        if self._pool is None:
+            return 0, 0
+        camera = self.current_camera_name(camera)
+        rows = await self._pool.fetch(
+            _qm(
+                """
+                SELECT f.clip_id, f.correct, f.original_suspicious, e.event_type
+                FROM analysis_feedback f
+                JOIN security_events e ON e.clip_id = f.clip_id
+                WHERE f.camera=? AND f.clip_id IN (
+                    SELECT clip_id FROM security_events WHERE event_type=?
+                )
+                """
+            ),
+            camera,
+            str(SecurityEventType.DOOR_USED),
+        )
+        clips: dict[str, tuple[bool, bool, set[str]]] = {}
+        for row in rows:
+            _, _, types = clips.setdefault(
+                row["clip_id"],
+                (bool(row["correct"]), bool(row["original_suspicious"]), set()),
+            )
+            types.add(row["event_type"])
+        not_a_threat = real = 0
+        for correct, was_flagged, types in clips.values():
+            if correct == was_flagged:
+                # The owner agreed with a flag, or said a cleared clip should
+                # have been flagged: either way, it was a real one.
+                real += 1
+            elif was_flagged and is_visit_only(types):
+                not_a_threat += 1
+        return not_a_threat, real
 
     async def get_untrained_feedback(self, limit: int = 10) -> list[dict[str, Any]]:
         """Return feedback rows not yet folded into a Moondream fine-tune.

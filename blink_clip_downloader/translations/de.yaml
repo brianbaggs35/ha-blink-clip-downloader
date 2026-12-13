@@ -731,6 +731,10 @@ configuration:
       die Person war. Benötigt „Erweiterte Erkennung & Tracking“,
       „Strukturierte Sicherheitsanalyse“ und „Bilder für die
       Verhaltensanalyse“ über 0.
+      Es lernt auch von Ihnen: Sobald drei Türbesuch-Clips einer Kamera als
+      keine Bedrohung markiert wurden (und keiner als echt bestätigt), wird
+      auch eine etwas sicherere Markierung bei einem Clip gelöscht, der nur
+      aus einem solchen Besuch besteht.
   mobile_app_target:
     name: Ziel-Entität der Mobil-App
     description: >-

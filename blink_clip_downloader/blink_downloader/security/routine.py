@@ -18,8 +18,10 @@ satisfy than the face bypass, not easier:
   good enough to trust the tracking it rests on;
 * it may only lower a flag the model raised **unsure of itself**
   (:func:`flag_can_be_cleared`): a confident finding of tampering stands, and
-  how unsure counts depends on what the face evidence says -- a household
-  member matched in the clip widens it;
+  how unsure counts depends on what the evidence says -- a household member
+  matched in the clip widens it, and so does the owner having said, clip by
+  clip, that this camera's door visits are not threats
+  (:func:`visits_learned`);
 * a visit is only weighed at all (:func:`door_use_allowed`) at an hour this
   camera's own history says it sees activity in, unless a household member
   was positively matched, and never beside a clear look at a face that matches
@@ -34,6 +36,8 @@ Nothing here changes a verdict by itself. The analyzer applies it, behind
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterable
 
 from .events import SecurityEvent, SecurityEventType, Severity, severity_rank
 from .evidence import EvidenceQuality
@@ -54,6 +58,20 @@ ROUTINE_VISIT_MAX_CONFIDENCE = 0.7
 #: face the model was told is known does not make a sure finding of forcing a
 #: lock any less of one. Judgement, like the cap above.
 ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED = 0.85
+
+#: The same cap, when the owner has taught this camera that its door visits
+#: are ordinary: :data:`LEARNED_MIN_NOT_A_THREAT` clips that were nothing but a
+#: visit, each marked "not a threat", and not one door-visit clip marked as
+#: really suspicious (:func:`visits_learned`). It is the confirmed-identity
+#: cap and no higher, for the same reason: what has been learned is that this
+#: *kind* of clip is ordinary here, which does not make a surer finding of
+#: forcing the lock any less of one. Judgement, like the caps above.
+ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED = 0.85
+
+#: How many visit-only clips on one camera the owner must have marked "not a
+#: threat" before the camera counts as having learned its routine. One tap
+#: can be a slip; three on the same camera is a pattern. Judgement.
+LEARNED_MIN_NOT_A_THREAT = 3
 
 #: Anomaly score (0.0-1.0, ``ClipDatabase.get_anomaly_score``) at or above
 #: which this camera's own history calls the clip unusual. The score adds the
@@ -81,6 +99,21 @@ _EXPLAINED_BY_A_VISIT: frozenset[SecurityEventType] = frozenset(
         SecurityEventType.ASSET_DISTURBED,
     }
 )
+
+
+def is_visit_only(event_types: Iterable[str]) -> bool:
+    """Whether a clip's stored event types are nothing but one door visit's.
+
+    The stored-row counterpart of the shape :func:`routine_door_visit`
+    demands of a live clip, for the learning that counts the owner's verdicts
+    on past clips (:func:`visits_learned`): a ``door_used`` event, and
+    nothing at all that a visit does not explain. A clip with no ``door_used``
+    event, or with anything else in it, is not one a verdict can be learned
+    from.
+    """
+    types = set(event_types)
+    explained = {str(t) for t in _EXPLAINED_BY_A_VISIT}
+    return str(SecurityEventType.DOOR_USED) in types and types <= explained
 
 
 def routine_door_visit(
@@ -127,17 +160,36 @@ def door_use_allowed(anomaly_score: float, *, identity_confirmed: bool) -> bool:
     return identity_confirmed or anomaly_score < ROUTINE_VISIT_MAX_ANOMALY
 
 
-def flag_can_be_cleared(confidence: float, *, identity_confirmed: bool) -> bool:
+def visits_learned(not_a_threat: int, real: int) -> bool:
+    """Whether the owner's own verdicts have taught this camera its door visits.
+
+    *not_a_threat* counts clips that were nothing but a visit to a door and
+    that the owner marked as not a threat; *real* counts door-visit clips of
+    any shape the owner said **were** suspicious (a flag they confirmed, or a
+    clip the AI cleared that they marked as one it should have flagged). A
+    single real one switches the learning off for the camera, because it
+    shows a visit-shaped clip is not always ordinary there; it stays off until
+    that feedback is withdrawn.
+    """
+    return real == 0 and not_a_threat >= LEARNED_MIN_NOT_A_THREAT
+
+
+def flag_can_be_cleared(
+    confidence: float, *, identity_confirmed: bool, learned: bool = False
+) -> bool:
     """Whether a flag the model raised at *confidence* may be lowered because
     the clip is a routine visit to a door.
 
-    With a household member matched in the clip the model may have been
-    surer, though never as sure as the prompt asks it to be of the plainest
-    cases; without one it must have been plainly unsure.
+    With a household member matched in the clip, or the camera having learned
+    its visits from the owner (:func:`visits_learned`), the model may have
+    been surer, though never as sure as the prompt asks it to be of the
+    plainest cases; with neither it must have been plainly unsure.
     """
     cap = (
         ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED
         if identity_confirmed
+        else ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED
+        if learned
         else ROUTINE_VISIT_MAX_CONFIDENCE
     )
     return confidence < cap
