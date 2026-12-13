@@ -884,7 +884,11 @@ removed in 5.0.0.
   the elements' imports and back the few `HTMLMediaElement` members the components touch
   with mocks (jsdom has no media engine -- `test-setup.ts` stubs `play`/`pause`/`load`); the
   e2e specs play real VP9 media made by ffmpeg because the Chromium Playwright ships cannot
-  decode H.264.
+  decode H.264. `e2e/media-fixtures.ts` makes that media (an MP4 clip, a growing fMP4 HLS
+  stream) and answers `Range` requests; `video-player.spec.ts` (Library player) and
+  `live-view-hls.spec.ts` (Live View through real hls.js) use it. The skin hides its controls
+  until the pointer moves over the picture (keys do not wake them), so a spec that clicks one
+  moves the mouse onto the player first; the Volume slider sits in a popover over the Mute button.
 - **Page-per-tab convention**: each nav tab is a `<TabName>Page.vue` in its
   own `components/<area>/` directory (e.g. `components/vehicles/VehiclesPage.vue`,
   `components/biometrics/BiometricsPage.vue`), composed of the page itself
