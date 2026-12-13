@@ -2271,7 +2271,7 @@ async def test_detected_objects_summary_falls_back_to_the_peak_without_tracking(
                 DetectedObject(
                     label="person",
                     confidence=0.6,
-                    box=(float(i), 0.0, float(i) + 4.0, 5.0),
+                    box=(i * 10.0, 0.0, i * 10.0 + 4.0, 5.0),
                     track_id=None,
                     frame_index=1,
                 )
