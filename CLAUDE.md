@@ -1617,14 +1617,27 @@ always rebuilding) is faster for a quick local check; CI always runs the
 coverage variant.
 
 **A branch whose name ends in `-no-ci` skips CI and still reports it as passed**
-(for example `BCD-99-add-agent-docs-no-ci`), for a PR that only changes documentation or agent files.
-`ci.yaml`, `ha-integration.yaml`, `codeql.yaml`, `zizmor.yaml` and `claude-code-review.yml` each guard their
-jobs with `endsWith(github.head_ref || github.ref_name, '-no-ci')`. A plain job skipped by `if:` counts as
-passed for a required check, but a **matrix** job's skipped check is reported under its unexpanded name
-(`Tests (${{ matrix.label }})`), so the required `Tests (3.13)` would wait forever. That is why `ci.yaml` and
-`codeql.yaml` carry `skip-*` stand-in jobs with the same names and matrices that run *only* on such a branch;
-a new required matrix job needs its own stand-in, and a changed matrix must be changed in both places. Never
-name a branch this way when it changes code.
+(for example `BCD-99-add-agent-docs-no-ci`), for a PR that only changes documentation or agent files. Two
+mechanisms, chosen by whether the job has a matrix. A job **without** a matrix (`frontend-e2e`, `sonarqube`,
+both `signin-smoke-test` jobs, `ha-integration-test`, the sign-in UI e2e, `zizmor`, the Changelog check, the
+Claude review) carries `if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}` at job level, and a
+skipped job counts as passed for a required check. A job **with** a matrix (`lint`, `test`, `build`,
+`smoke-test` in `ci.yaml`, `analyze` in `codeql.yaml`) must **not** be skipped at job level: GitHub reports
+that under the unexpanded name (`Tests (${{ matrix.label }})`), which never satisfies the required
+`Tests (3.13)` and shows up as a skipped placeholder on every normal PR too. (BCD-94's `skip-*` stand-in jobs
+did exactly that; BCD-97 removed them.) Instead the workflow sets `NO_CI` in its top-level `env:` and **every
+step** of those jobs carries `if: ${{ env.NO_CI != 'true' }}` (ANDed into an existing `if:`, e.g.
+`failure() && env.NO_CI != 'true'`; `env` is not available in a job-level `if:`), so the job runs, passes in
+seconds and has its real name. A step you add to one of those jobs needs the guard, and a job that `needs` one
+of them must carry the job-level guard (otherwise it runs against artifacts that were never built). The ruleset
+on `main` requires `Tests`/`Lint & Quality Checks` (3.13 and 3.14), `Build Add-on Image` (amd64, aarch64),
+`Frontend E2E Tests (Playwright)` and `HA Supervisor Integration Test`; the other checks are not required.
+Never name a branch this way when it changes code.
+
+`claude.yml` (the `@claude` comment trigger) runs from the **default branch's** copy of the file, because
+`issue_comment`, `issues` and `pull_request_review*` events always use `main`'s workflows. It does nothing until
+it has reached `main` (with a release PR); `claude-code-review.yml` runs on `pull_request`, from the PR's own
+merge ref, so it works on any branch that carries it.
 
 A separate workflow, `.github/workflows/ha-integration.yaml`, installs the
 add-on into a *real* Home Assistant Supervisor + Core (the official
