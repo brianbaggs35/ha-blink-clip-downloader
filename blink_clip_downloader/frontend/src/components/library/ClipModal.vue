@@ -89,6 +89,9 @@ const videoError = ref(false)
 // title or metadata at all, then reflowed everything downwards once the
 // request landed. Both placeholders below are driven by this.
 const videoReady = ref(false)
+// The clip's thumbnail would not load: the fallback then shows its message on
+// black instead of a broken-image icon.
+const thumbFailed = ref(false)
 
 /** Label/value pairs for the metadata grid, with `null` values until the
  *  clip's details arrive. The grid renders its six rows either way, so the
@@ -160,6 +163,7 @@ async function load(id: string) {
   videoReady.value = false
   videoWidth.value = 0
   videoHeight.value = 0
+  thumbFailed.value = false
   // A clip's title, metadata, star and tags belong to that clip alone.
   // Leaving the previous one's on screen while this one loads showed the
   // wrong values outright — and, for the star, would have toggled *from*
@@ -550,7 +554,13 @@ onUnmounted(() => {
           <LoadingIndicator class="video-poster-msg" label="Loading clip…" />
         </div>
         <div v-if="videoError && clipId" class="video-fallback">
-          <img :src="clipThumbUrl(clipId)" alt="" class="video-fallback-thumb" />
+          <img
+            v-if="!thumbFailed"
+            :src="clipThumbUrl(clipId)"
+            alt=""
+            class="video-fallback-thumb"
+            @error="thumbFailed = true"
+          />
           <div class="video-fallback-msg">
             <p>Video preview isn't available for this clip.</p>
             <Button as="a" :href="clipStreamUrl(clipId)" :download="downloadName()" size="small" outlined

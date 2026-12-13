@@ -1169,13 +1169,21 @@ body.nav-collapsed {
   }
 }
 
+/* Held at the shape the player has (16:9, the same cap as .video-wrap-loading),
+   not left to the thumbnail's own height: a clip that cannot play often has no
+   thumbnail either (its file is gone), and the message and the Download link are
+   absolutely positioned, so with no picture to give it a height the whole
+   fallback collapsed to nothing and showed a blank area. */
 .video-fallback {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
   max-height: 62vh;
   overflow: hidden;
+  background: #000;
 }
 .modal.theater .video-fallback {
   max-height: 82vh;
@@ -1183,6 +1191,7 @@ body.nav-collapsed {
 .video-fallback-thumb {
   display: block;
   width: 100%;
+  height: 100%;
   max-height: 62vh;
   object-fit: contain;
   filter: brightness(0.45);
