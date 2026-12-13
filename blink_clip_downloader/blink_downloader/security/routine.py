@@ -185,11 +185,9 @@ def flag_can_be_cleared(
     been surer, though never as sure as the prompt asks it to be of the
     plainest cases; with neither it must have been plainly unsure.
     """
-    cap = (
-        ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED
-        if identity_confirmed
-        else ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED
-        if learned
-        else ROUTINE_VISIT_MAX_CONFIDENCE
-    )
+    cap = ROUTINE_VISIT_MAX_CONFIDENCE
+    if learned:
+        cap = ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED
+    if identity_confirmed:
+        cap = ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED
     return confidence < cap
