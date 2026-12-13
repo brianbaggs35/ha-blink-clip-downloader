@@ -718,6 +718,10 @@ configuration:
       reconocimiento facial, no sabe quién era la persona. Requiere activar la detección
       y el seguimiento avanzados, el análisis de seguridad estructurado y que
       los fotogramas de análisis de comportamiento sean más de 0.
+      También aprende de usted: cuando tres clips de visita a la puerta de
+      una cámara se han marcado como no es una amenaza (y ninguno se ha
+      confirmado), también se despeja un aviso algo más seguro en un clip
+      que es solo una visita así.
   mobile_app_target:
     name: Entidad de destino de la app móvil
     description: >-

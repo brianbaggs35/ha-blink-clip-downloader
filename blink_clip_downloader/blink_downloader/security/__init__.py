@@ -56,9 +56,12 @@ from .routine import (
     ROUTINE_VISIT_MAX_ANOMALY,
     ROUTINE_VISIT_MAX_CONFIDENCE,
     ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED,
+    ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED,
     door_use_allowed,
     flag_can_be_cleared,
+    is_visit_only,
     routine_door_visit,
+    visits_learned,
 )
 from .scoring import (
     RiskAssessment,
@@ -101,6 +104,7 @@ __all__ = [
     "ROUTINE_VISIT_MAX_ANOMALY",
     "ROUTINE_VISIT_MAX_CONFIDENCE",
     "ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED",
+    "ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED",
     "SUBJECT_LABELS",
     "VEHICLE_LABELS",
     "AssetLocation",
@@ -141,6 +145,7 @@ __all__ = [
     "door_use_allowed",
     "flag_can_be_cleared",
     "identify_protected_vehicle",
+    "is_visit_only",
     "max_severity",
     "nearest_vehicle_for_subjects",
     "person_tracks",
@@ -152,4 +157,5 @@ __all__ = [
     "severity_rank",
     "subject_tracks",
     "summarize_assessment",
+    "visits_learned",
 ]

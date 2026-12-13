@@ -19,11 +19,15 @@ import pytest
 
 from blink_downloader.analyzer import AnalysisResult, ClipAnalyzer
 from blink_downloader.analyzer.base import SecurityLayerSettings
+from blink_downloader.database import ClipDatabase
 from blink_downloader.face_outcomes import FaceTally
 from blink_downloader.security import (
     ROUTINE_VISIT_MAX_CONFIDENCE,
     Box,
+    SecurityEvent,
+    SecurityEventType,
     SecurityOutcome,
+    Severity,
     Zone,
     build_marked_asset,
     build_tracks,
@@ -519,3 +523,219 @@ def test_an_analysis_result_is_not_a_routine_visit_by_default() -> None:
     )
     assert result.routine_visit_applied is False
     assert result.to_dict()["routine_visit_applied"] is False
+
+
+# ----------------------------------------------------------------------
+# What the owner has taught the camera (BCD-96)
+# ----------------------------------------------------------------------
+
+
+async def _teach(
+    db: ClipDatabase, *, not_a_threat: int = 3, real: int = 0, camera: str = "Porch"
+) -> None:
+    """Leave *db* holding the owner's verdicts on earlier door-visit clips."""
+
+    async def clip(clip_id: str, *, flagged: bool, correct: bool) -> None:
+        await db.add_clip(
+            {
+                "id": clip_id,
+                "camera": camera,
+                "path": f"/share/{clip_id}.mp4",
+                "timestamp": "2026-12-01T08:00:00+00:00",
+                "size_bytes": 1,
+                "duration": 5,
+                "source": "pir",
+                "network_id": 1,
+            }
+        )
+        await db.save_security_events(
+            clip_id,
+            camera,
+            [
+                SecurityEvent(
+                    event_type=SecurityEventType.DOOR_USED,
+                    severity=Severity.ROUTINE,
+                    confidence=0.8,
+                    detail="a visit",
+                    subject_label="person",
+                    track_id=1,
+                    asset_name="Front door",
+                )
+            ],
+        )
+        await db.add_feedback(
+            clip_id=clip_id,
+            camera=camera,
+            analysis_result_id=None,
+            original_suspicious=flagged,
+            original_confidence=0.6,
+            correct=correct,
+            corrected_suspicious=flagged if correct else not flagged,
+        )
+
+    for i in range(not_a_threat):
+        await clip(f"n{i}", flagged=True, correct=False)
+    for i in range(real):
+        await clip(f"r{i}", flagged=True, correct=True)
+
+
+async def _learning_analyzer(
+    db: ClipDatabase, *, routine_door_use: bool = True
+) -> ClipAnalyzer:
+    analyzer = _analyzer(routine_door_use=routine_door_use)
+    analyzer.attach_database(db)
+    return analyzer
+
+
+async def test_a_camera_taught_by_its_owner_clears_a_surer_flag(
+    db: ClipDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Three visits marked "not a threat": a model at 0.8, which would have
+    stayed flagged, is now accepted as unsure enough on a clip that is nothing
+    but a visit."""
+    await _teach(db)
+    analyzer = await _learning_analyzer(db)
+    with caplog.at_level(logging.INFO, logger="blink_downloader.analyzer"):
+        result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=analyzer)
+
+    assert result.is_suspicious is False
+    assert result.routine_visit_applied is True
+    assert result.confidence == pytest.approx(0.8)
+    assert "Routine door use cleared suspicious flag for clip='c1'" in caplog.text
+
+
+async def test_the_same_clip_stays_flagged_on_a_camera_taught_nothing(
+    db: ClipDatabase,
+) -> None:
+    analyzer = await _learning_analyzer(db)
+    result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=analyzer)
+    assert result.is_suspicious is True
+    assert result.routine_visit_applied is False
+
+
+async def test_two_taps_are_not_yet_a_pattern(db: ClipDatabase) -> None:
+    await _teach(db, not_a_threat=2)
+    analyzer = await _learning_analyzer(db)
+    result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=analyzer)
+    assert result.is_suspicious is True
+
+
+async def test_one_real_alarm_switches_the_learning_off(db: ClipDatabase) -> None:
+    await _teach(db, not_a_threat=10, real=1)
+    analyzer = await _learning_analyzer(db)
+    result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=analyzer)
+    assert result.is_suspicious is True
+
+
+async def test_another_cameras_taps_teach_this_one_nothing(db: ClipDatabase) -> None:
+    await _teach(db, camera="Garage")
+    analyzer = await _learning_analyzer(db)
+    result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=analyzer)
+    assert result.is_suspicious is True
+
+
+async def test_a_taught_camera_still_keeps_a_very_confident_finding(
+    db: ClipDatabase,
+) -> None:
+    await _teach(db)
+    analyzer = await _learning_analyzer(db)
+    result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.9), analyzer=analyzer)
+    assert result.is_suspicious is True
+    assert result.routine_visit_applied is False
+
+
+async def test_a_taught_camera_still_flags_lingering_at_the_door(
+    db: ClipDatabase,
+) -> None:
+    await _teach(db)
+    analyzer = await _learning_analyzer(db)
+    result, _ = await _analyze(
+        _hints(_LINGERING, frame_count=12), _flagged(0.6), analyzer=analyzer
+    )
+    assert result.is_suspicious is True
+
+
+async def test_a_taught_camera_still_flags_a_second_person(db: ClipDatabase) -> None:
+    await _teach(db)
+    analyzer = await _learning_analyzer(db)
+    behind = [("person", 0.9, _person(500.0), 2, i) for i in range(5)]
+    result, _ = await _analyze(
+        _hints(_GOING_IN, extra=behind), _flagged(0.8), analyzer=analyzer
+    )
+    assert result.is_suspicious is True
+
+
+async def test_a_taught_camera_still_flags_an_hour_it_never_sees(
+    db: ClipDatabase,
+) -> None:
+    await _teach(db)
+    analyzer = await _learning_analyzer(db)
+    result, _ = await _analyze(
+        _hints(_GOING_IN), _flagged(0.6), analyzer=analyzer, anomaly_score=0.9
+    )
+    assert result.is_suspicious is True
+
+
+async def test_a_taught_camera_still_flags_a_clear_stranger(db: ClipDatabase) -> None:
+    await _teach(db)
+    analyzer = await _learning_analyzer(db)
+    stranger = FaceRecognitionResult(
+        unrecognized_present=True, tally=FaceTally(seen=1, matched=0, unclear=0)
+    )
+    result, _ = await _analyze(
+        _hints(_GOING_IN, face=stranger), _flagged(0.6), analyzer=analyzer
+    )
+    assert result.is_suspicious is True
+
+
+async def test_a_taught_camera_cannot_clear_a_flag_the_risk_score_forces(
+    db: ClipDatabase,
+) -> None:
+    await _teach(db)
+    analyzer = _analyzer(risk_alert_threshold=1)
+    analyzer.attach_database(db)
+    result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=analyzer)
+    assert result.is_suspicious is True
+    assert result.routine_visit_applied is False
+
+
+async def test_the_database_is_only_asked_when_the_answer_could_matter(
+    db: ClipDatabase,
+) -> None:
+    """Option off, a clip the model did not flag, and a clip that was not just
+    a visit never touch the feedback."""
+    await _teach(db)
+    asked = AsyncMock(return_value=(3, 0))
+    with patch.object(db, "get_door_visit_feedback", asked):
+        off = await _learning_analyzer(db, routine_door_use=False)
+        await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=off)
+        on = await _learning_analyzer(db)
+        await _analyze(
+            _hints(_GOING_IN),
+            json.dumps({"suspicious": False, "confidence": 0.9, "description": "ok"}),
+            analyzer=on,
+        )
+        await _analyze(_hints(_LINGERING, frame_count=12), _flagged(0.8), analyzer=on)
+    asked.assert_not_awaited()
+
+
+async def test_a_failed_lookup_leaves_the_flag_and_does_not_stop_the_analysis(
+    db: ClipDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    analyzer = await _learning_analyzer(db)
+    broken = AsyncMock(side_effect=RuntimeError("database is down"))
+    with (
+        patch.object(db, "get_door_visit_feedback", broken),
+        caplog.at_level(logging.WARNING, logger="blink_downloader.analyzer"),
+    ):
+        result, _ = await _analyze(_hints(_GOING_IN), _flagged(0.8), analyzer=analyzer)
+    assert result.is_suspicious is True
+    assert "Could not read the door-visit feedback for camera='Porch'" in caplog.text
+
+
+async def test_without_a_database_nothing_is_learned() -> None:
+    analyzer = _analyzer()
+    assert (
+        await analyzer._routine_visits_learned("Porch", True, SecurityOutcome())
+        is False
+    )
