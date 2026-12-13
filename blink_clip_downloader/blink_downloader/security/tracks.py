@@ -33,11 +33,20 @@ from .geometry import (
     box_foot_point,
     box_gap,
     box_iou,
+    box_overlap_coefficient,
     ground_gap,
 )
 
 #: COCO label of the class everything else is calibrated around.
 PERSON_LABEL = "person"
+
+#: Share of a person's box that may lie inside a more confident person box in
+#: the same frame before it is taken to be the *same person boxed twice* (the
+#: upper body inside the whole body, say) rather than a second person. Measured
+#: with the real detector on 100 real one-person scenes (see
+#: ``BaseAnalyzer``'s people-in-one-frame count): this is the commonest way a
+#: lone person was counted as two.
+PERSON_NESTED_OVERLAP = 0.7
 
 #: Classes eligible as the "subject" of a security event — not just people.
 #: A dog jumping on a parked car (scratches) or a cat pawing at one is
@@ -547,6 +556,68 @@ def _associate_untracked(detections: list[Detection]) -> list[tuple[int, Detecti
         assigned.append((track_id, detection))
 
     return assigned
+
+
+def duplicate_person_boxes(
+    sightings: Sequence[tuple[int, Box, float]],
+) -> set[int]:
+    """Indices of person boxes that are the same person boxed a second time.
+
+    *sightings* are ``(frame_index, box, confidence)`` for person boxes, in
+    any order. Within one frame, boxes are taken most confident first, and a
+    box is a duplicate when at least :data:`PERSON_NESTED_OVERLAP` of it lies
+    inside one already kept. Only boxes that were *kept* are compared with, so
+    a box nested in a duplicate is judged against the real person instead.
+    Two people standing apart, or one behind the other with most of the rear
+    one showing, are not nested and both stay.
+
+    One definition of "the same person twice" for everything that counts
+    people — the clip modal's chips, the multiple-people event and the face
+    bypass's people count — so they cannot disagree about a lone person.
+    """
+    by_frame: dict[int, list[int]] = {}
+    for index, (frame_index, _box, _confidence) in enumerate(sightings):
+        by_frame.setdefault(frame_index, []).append(index)
+    duplicates: set[int] = set()
+    for indices in by_frame.values():
+        kept: list[int] = []
+        for index in sorted(indices, key=lambda i: (-sightings[i][2], i)):
+            box = sightings[index][1]
+            if any(
+                box_overlap_coefficient(box, sightings[k][1]) >= PERSON_NESTED_OVERLAP
+                for k in kept
+            ):
+                duplicates.add(index)
+            else:
+                kept.append(index)
+    return duplicates
+
+
+def separate_people(tracks: Sequence[ObjectTrack]) -> list[ObjectTrack]:
+    """The tracked person tracks that are not just someone else's second box.
+
+    A track counts as its own person unless *every* sighting of it is the
+    same person boxed twice (:func:`duplicate_person_boxes`) — one that
+    stands apart in even a single frame is, as before, a separate person.
+    Untracked tracks (inferred, ``tracked=False``) can be the box that covers
+    another but are never counted themselves, since that is the evidence the
+    "N separate people" claim has always required.
+    """
+    people = person_tracks(list(tracks))
+    sightings = [
+        (point.frame_index, point.box, point.confidence)
+        for track in people
+        for point in track.points
+    ]
+    duplicates = duplicate_person_boxes(sightings)
+    separate: list[ObjectTrack] = []
+    first = 0
+    for track in people:
+        indices = range(first, first + len(track.points))
+        first += len(track.points)
+        if track.tracked and any(i not in duplicates for i in indices):
+            separate.append(track)
+    return separate
 
 
 def subject_tracks(tracks: list[ObjectTrack]) -> list[ObjectTrack]:

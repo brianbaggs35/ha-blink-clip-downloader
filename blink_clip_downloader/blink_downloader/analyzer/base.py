@@ -54,7 +54,7 @@ from ..security import (
     routine_door_visit,
     summarize_assessment,
 )
-from ..security.geometry import box_overlap_coefficient
+from ..security.tracks import duplicate_person_boxes
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatNotSupportedError, ChatReply
 from .failure_notes import collect_failure_notes, describe_empty_response
 
@@ -192,10 +192,9 @@ def _audio_labels_json(vision_hints: VisionHints | None) -> str:
 
 #: A person box counts toward "people seen at once" only this confident...
 _PERSON_COUNT_MIN_CONFIDENCE = 0.5
-#: ...and only when less than this share of it lies inside a more confident
-#: person box, which is the same person boxed twice (the upper body inside
-#: the whole body, say), not a second one.
-_PERSON_NESTED_OVERLAP = 0.7
+#: (Which of those is the same person boxed twice is decided by
+#: ``security.tracks.duplicate_person_boxes``, shared with the clip modal's
+#: people count and the multiple-people event.)
 
 
 #: Events meaning object tracking measured a subject at an asset itself —
@@ -243,21 +242,19 @@ def _people_in_one_frame(vision_hints: VisionHints) -> int:
     track ids: tracking across frames sampled seconds apart can split one
     person into two ids.
     """
-    per_frame: dict[int, list[DetectedObject]] = {}
-    for d in vision_hints.detections or ():
-        if d.label == "person" and d.confidence >= _PERSON_COUNT_MIN_CONFIDENCE:
-            per_frame.setdefault(d.frame_index, []).append(d)
-    peak = 0
-    for boxes in per_frame.values():
-        counted: list[DetectedObject] = []
-        for d in sorted(boxes, key=lambda d: -d.confidence):
-            if all(
-                box_overlap_coefficient(d.box, c.box) < _PERSON_NESTED_OVERLAP
-                for c in counted
-            ):
-                counted.append(d)
-        peak = max(peak, len(counted))
-    return peak
+    confident = [
+        d
+        for d in vision_hints.detections or ()
+        if d.label == "person" and d.confidence >= _PERSON_COUNT_MIN_CONFIDENCE
+    ]
+    duplicates = duplicate_person_boxes(
+        [(d.frame_index, d.box, d.confidence) for d in confident]
+    )
+    per_frame: dict[int, int] = {}
+    for index, d in enumerate(confident):
+        if index not in duplicates:
+            per_frame[d.frame_index] = per_frame.get(d.frame_index, 0) + 1
+    return max(per_frame.values(), default=0)
 
 
 def _unaccounted_people(vision_hints: VisionHints, faces: FaceRecognitionResult) -> int:

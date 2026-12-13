@@ -12,12 +12,15 @@ from blink_downloader.security.tracks import (
     ANIMAL_LABELS,
     CARRYABLE_LABELS,
     PERSON_LABEL,
+    PERSON_NESTED_OVERLAP,
     SUBJECT_LABELS,
     VEHICLE_LABELS,
     ObjectTrack,
     TrackPoint,
     build_tracks,
+    duplicate_person_boxes,
     person_tracks,
+    separate_people,
     subject_tracks,
 )
 
@@ -581,3 +584,78 @@ def test_zone_membership_box_overlap_still_counts_for_rectangles() -> None:
     leaning_in = _track([(10.0, 20.0, 200.0, 280.0)] * 2)
     assert zone.contains(105.0 / FRAME[0], 280.0 / FRAME[1]) is False
     assert leaning_in.zone_membership(zone) == [True, True]
+
+
+# ----------------------------------------------------------------------
+# the same person boxed twice
+# ----------------------------------------------------------------------
+
+_WHOLE: Box = (100.0, 50.0, 160.0, 250.0)
+_UPPER: Box = (105.0, 55.0, 155.0, 130.0)
+
+
+def test_a_box_inside_a_more_confident_one_is_a_duplicate() -> None:
+    assert duplicate_person_boxes([(0, _WHOLE, 0.9), (0, _UPPER, 0.6)]) == {1}
+
+
+def test_which_box_is_kept_follows_confidence_not_order_or_size() -> None:
+    assert duplicate_person_boxes([(0, _WHOLE, 0.5), (0, _UPPER, 0.9)]) == {0}
+    assert duplicate_person_boxes([(0, _UPPER, 0.9), (0, _WHOLE, 0.5)]) == {1}
+
+
+def test_equally_confident_nested_boxes_keep_the_first() -> None:
+    assert duplicate_person_boxes([(0, _WHOLE, 0.8), (0, _UPPER, 0.8)]) == {1}
+
+
+def test_boxes_in_different_frames_never_duplicate_each_other() -> None:
+    assert duplicate_person_boxes([(0, _WHOLE, 0.9), (1, _UPPER, 0.6)]) == set()
+
+
+def test_overlap_below_the_bar_is_a_second_person() -> None:
+    beside: Box = (_WHOLE[0] + 40.0, _WHOLE[1], _WHOLE[2] + 40.0, _WHOLE[3])
+    assert duplicate_person_boxes([(0, _WHOLE, 0.9), (0, beside, 0.8)]) == set()
+    # 0.5 of the narrow box is inside: well short of the bar.
+    assert PERSON_NESTED_OVERLAP > 0.5
+
+
+def test_a_box_inside_a_duplicate_is_judged_against_the_kept_person() -> None:
+    """Only kept boxes are compared with, so a chain cannot hide a person."""
+    sliver: Box = (118.0, 60.0, 122.0, 80.0)
+    far: Box = (400.0, 60.0, 460.0, 260.0)
+    result = duplicate_person_boxes(
+        [(0, _WHOLE, 0.9), (0, _UPPER, 0.8), (0, sliver, 0.7), (0, far, 0.6)]
+    )
+    assert result == {1, 2}
+
+
+def test_no_sightings_has_no_duplicates() -> None:
+    assert duplicate_person_boxes([]) == set()
+
+
+def test_a_second_box_on_the_same_person_is_not_a_separate_person() -> None:
+    whole = _track([_WHOLE] * 3, track_id=1, confidence=0.9)
+    upper = _track([_UPPER] * 3, track_id=2, confidence=0.6)
+    assert separate_people([whole, upper]) == [whole]
+
+
+def test_a_track_that_stands_apart_even_once_is_a_separate_person() -> None:
+    whole = _track([_WHOLE] * 3, track_id=1, confidence=0.9)
+    other = _track([_UPPER, _UPPER, (400.0, 50.0, 460.0, 250.0)], track_id=2)
+    assert separate_people([whole, other]) == [whole, other]
+
+
+def test_inferred_tracks_are_never_counted_as_separate_people() -> None:
+    tracked = _track([_WHOLE] * 2, track_id=1)
+    inferred = _track([(400.0, 50.0, 460.0, 250.0)] * 2, track_id=None, tracked=False)
+    assert separate_people([tracked, inferred]) == [tracked]
+
+
+def test_an_inferred_box_can_still_be_what_covers_another() -> None:
+    inferred = _track([_WHOLE] * 2, track_id=None, tracked=False, confidence=0.9)
+    nested = _track([_UPPER] * 2, track_id=2, confidence=0.6)
+    assert separate_people([inferred, nested]) == []
+
+
+def test_animals_and_cars_are_not_people() -> None:
+    dog = _track([_WHOLE] * 2, label="dog", track_id=3)
+    assert separate_people([dog]) == []

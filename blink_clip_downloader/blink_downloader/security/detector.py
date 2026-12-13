@@ -29,6 +29,7 @@ from .tracks import (
     PERSON_LABEL,
     ApproachProfile,
     ObjectTrack,
+    separate_people,
     subject_tracks,
 )
 
@@ -238,7 +239,7 @@ class SecurityEventDetector:
             if loiter is not None and _track_key(loiter) not in already_loitering:
                 events.append(loiter)
 
-        people = [t for t in subjects if t.label == PERSON_LABEL and t.tracked]
+        people = separate_people(subjects)
         if len(people) > 1:
             events.append(
                 SecurityEvent(

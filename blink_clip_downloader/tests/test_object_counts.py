@@ -147,6 +147,89 @@ def test_people_are_never_joined() -> None:
     assert _count(rows, "person") == 2
 
 
+_WHOLE_BODY = (100.0, 50.0, 160.0, 250.0)
+_UPPER_BODY = (105.0, 55.0, 155.0, 130.0)
+
+
+def test_one_person_boxed_twice_is_one_person() -> None:
+    """The report behind BCD-95: a clip with one person showed "2 people".
+
+    The detector boxed the upper body as well as the whole body, and the
+    second box carried a track id of its own, so counting ids said two.
+    """
+    rows = []
+    for frame in range(3):
+        rows.append(_row("person", frame, _WHOLE_BODY, track_id=1, confidence=0.9))
+        rows.append(_row("person", frame, _UPPER_BODY, track_id=2, confidence=0.6))
+    assert _count(rows, "person") == 1
+
+
+def test_the_second_box_without_a_track_id_does_not_raise_the_floor() -> None:
+    rows = [
+        _row("person", 0, _WHOLE_BODY, track_id=1, confidence=0.9),
+        _row("person", 0, _UPPER_BODY, track_id=None, confidence=0.4),
+    ]
+    assert _count(rows, "person") == 1
+
+
+def test_a_duplicate_box_still_counts_towards_the_raw_box_total() -> None:
+    rows = [
+        _row("person", 0, _WHOLE_BODY, track_id=1, confidence=0.9),
+        _row("person", 0, _UPPER_BODY, track_id=2, confidence=0.95),
+    ]
+    (person,) = summarize_detected_objects(rows)
+    assert person["detections"] == 2
+    assert person["max_confidence"] == 0.95
+    assert person["count"] == 1
+
+
+def test_the_more_confident_of_two_nested_boxes_is_the_person() -> None:
+    """Either box can be the one kept: it is the confident one, not the big."""
+    rows = [
+        _row("person", 0, _WHOLE_BODY, track_id=1, confidence=0.5),
+        _row("person", 0, _UPPER_BODY, track_id=2, confidence=0.9),
+        _row("person", 1, _UPPER_BODY, track_id=2, confidence=0.9),
+    ]
+    assert _count(rows, "person") == 1
+
+
+def test_two_people_standing_apart_are_still_two() -> None:
+    rows = [
+        _row("person", 0, _WHOLE_BODY, track_id=1),
+        _row("person", 0, (400.0, 50.0, 460.0, 250.0), track_id=2),
+    ]
+    assert _count(rows, "person") == 2
+
+
+def test_a_person_standing_in_front_of_another_is_still_two() -> None:
+    """Most of the one behind shows, so it is not nested inside the other."""
+    rows = [
+        _row("person", 0, _WHOLE_BODY, track_id=1),
+        _row("person", 0, (140.0, 50.0, 200.0, 250.0), track_id=2),
+    ]
+    assert _count(rows, "person") == 2
+
+
+def test_a_track_that_stands_apart_in_any_frame_is_a_second_person() -> None:
+    """Nested in frame 0 but alone, unnested, in frame 1: a person who
+    appeared. Only a box that is nowhere else is dropped, so this errs towards
+    counting, as the people events always have."""
+    rows = [
+        _row("person", 0, _WHOLE_BODY, track_id=1),
+        _row("person", 0, _UPPER_BODY, track_id=2, confidence=0.5),
+        _row("person", 1, (300.0, 60.0, 360.0, 260.0), track_id=2),
+    ]
+    assert _count(rows, "person") == 2
+
+
+def test_other_labels_are_not_collapsed_by_the_person_rule() -> None:
+    rows = [
+        _row("dog", 0, _WHOLE_BODY, track_id=1, confidence=0.9),
+        _row("dog", 0, _UPPER_BODY, track_id=2, confidence=0.6),
+    ]
+    assert _count(rows, "dog") == 2
+
+
 def test_the_most_seen_in_one_frame_is_the_floor() -> None:
     rows = [_row("car", 0, box, track_id=None) for box in _SPACES[:3]]
     rows.append(_row("car", 1, _SPACES[0], track_id=1))
