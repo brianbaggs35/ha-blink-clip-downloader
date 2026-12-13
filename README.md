@@ -349,7 +349,13 @@ scene before they walked in) and says when the clip was recorded in your own tim
 zone. Tapping it opens that clip in the add-on's panel, through Home Assistant, so it
 works away from home without opening any port. On the phone, **Not a threat**
 dismisses a false alarm and teaches that camera the same way the Library's
-thumbs-down does. Home Assistant's own persistent notifications stay text only.
+thumbs-down does. With `ai_routine_door_use_enabled` on and a door marked on the
+Assets tab, that same tap also teaches the camera your routine: once three clips
+that were nothing but someone going through the door have been marked
+**Not a threat**, a somewhat surer flag on another such clip is cleared too, and
+one door-visit clip you confirm as suspicious switches that off again (see
+[routine door use](blink_clip_downloader/DOCS.md#routine-door-use--coming-and-going-through-a-marked-door)).
+Home Assistant's own persistent notifications stay text only.
 Turn the pictures off with `alert_include_image`. Details are in
 [the docs](blink_clip_downloader/DOCS.md#what-a-suspicious-activity-alert-carries).
 

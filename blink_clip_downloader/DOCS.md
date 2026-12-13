@@ -1331,7 +1331,7 @@ detection off, it simply produces nothing.
 | `ai_security_events_enabled` | `true` | Turns the whole layer on. Produces the security events, the risk score, the evidence-quality score, the **SECURITY EVIDENCE** and **WHICH VEHICLE IS PROTECTED** prompt sections, and the Security Events tab's timeline. |
 | `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
 | `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. `0` disables the override and leaves the model's verdict final. |
-| `ai_routine_door_use_enabled` | `false` | Lets a clip the model flagged *while unsure of itself* be cleared when the whole clip is one person's brief trip through a door marked on the Assets tab. Aimed at a front door whose owner unlocks it with their back to the camera. **Off by default** — unlike the face bypass it does not know who the person was. Needs `ai_enhanced_detection_enabled`, `ai_security_events_enabled` and `ai_temporal_scan_frames` above `0`. See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). |
+| `ai_routine_door_use_enabled` | `false` | Lets a clip the model flagged *while unsure of itself* be cleared when the whole clip is one person's brief trip through a door marked on the Assets tab. Aimed at a front door whose owner unlocks it with their back to the camera. Learns from your *Not a threat* verdicts on that camera's door visits. **Off by default** — unlike the face bypass it does not know who the person was. Needs `ai_enhanced_detection_enabled`, `ai_security_events_enabled` and `ai_temporal_scan_frames` above `0`. See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). |
 
 #### Why the frames it scans are different from the frames the AI sees
 
@@ -1667,6 +1667,26 @@ evidence quality that is not "weak":
 3. **A flag the risk score forces is never cleared**, and nothing it does can
    raise a flag or hide a sound: breaking glass, a gunshot or an alarm in the
    clip's audio, and every event that is not part of a visit, stand in its way.
+
+**What your own verdicts teach it.** The 0.70 above is for a camera the add-on
+knows nothing about. Tell it, clip by clip, that this camera's door visits are
+nothing to worry about and it widens to **0.85** — the same as when a household
+member's face was matched — for that camera: mark a flagged clip that was only
+somebody going through the door as **Not a threat** (the Library's thumbs-down,
+or the *Not a threat* button on a phone alert). Once **three** such clips on
+the camera have been marked, a flag the model raised at under 0.85 on a clip
+that is nothing but a visit is cleared too. Only clips that were *nothing but*
+one visit to a door count — a *Not a threat* on a clip that also had someone
+loitering teaches nothing about door visits — and it only ever applies to a
+clip the rest of this section already allows: it does not touch the hour check,
+a stranger's face, a second person, a visit that is not brief, the risk score or
+sounds. **One real alarm switches it off for the camera:** if you ever confirm a
+flag (thumbs-up) on a door-visit clip, or mark a door-visit clip the AI cleared
+as one it should have flagged, that camera goes back to 0.70 until the feedback
+is withdrawn from the clip. Nothing needs setting: it follows
+`ai_routine_door_use_enabled`. It reads only what the add-on already stores, so
+it knows nothing about clips analyzed before the option was on (they have no
+visit recorded).
 
 **When it stands down entirely.** Two things are decided *before* the model is
 asked, because the visit also reaches the prompt — telling the model a trip

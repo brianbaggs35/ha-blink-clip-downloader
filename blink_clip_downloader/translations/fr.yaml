@@ -731,6 +731,10 @@ configuration:
       reconnaissance faciale, il ne sait pas qui était la personne. Nécessite
       la détection et le suivi avancés, l'analyse de sécurité structurée et des
       images pour l'analyse comportementale en nombre supérieur à 0.
+      Il apprend aussi de vous : une fois trois clips de passage à la porte
+      d'une caméra marqués comme n'étant pas une menace (et aucun confirmé),
+      une alerte un peu plus sûre sur un clip qui n'est qu'un tel passage
+      est elle aussi levée.
   mobile_app_target:
     name: Entité cible de l'application mobile
     description: >-

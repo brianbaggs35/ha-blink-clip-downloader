@@ -648,6 +648,9 @@ configuration:
       not approved each stop it. Off by default, because unlike the face
       bypass it does not know who the person was. Needs Enhanced Detection,
       Structured Security Analysis and Behaviour Scan Frames above 0.
+      It also learns from you: once three door-visit clips on a camera have
+      been marked not a threat (and none confirmed), a somewhat surer flag
+      on a clip that is only such a visit is cleared too.
   mobile_app_target:
     name: Mobile App Target Entity
     description: >-

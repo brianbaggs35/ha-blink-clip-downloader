@@ -16,6 +16,7 @@ from blink_downloader.security import (
     ROUTINE_VISIT_MAX_ANOMALY,
     ROUTINE_VISIT_MAX_CONFIDENCE,
     ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED,
+    ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED,
     ClipMeasurements,
     EvidenceQuality,
     SecurityEvent,
@@ -26,7 +27,9 @@ from blink_downloader.security import (
     build_tracks,
     door_use_allowed,
     flag_can_be_cleared,
+    is_visit_only,
     routine_door_visit,
+    visits_learned,
 )
 from blink_downloader.security.geometry import Box, Zone
 from blink_downloader.security.narrative import build_security_segment
@@ -313,3 +316,56 @@ def test_the_note_is_added_only_for_a_visit_that_explains_the_clip() -> None:
     strong = build_security_segment(outcome.assessment, EvidenceQuality(score=0.8))
     assert strong is not None
     assert _NOTE in strong
+
+
+# ----------------------------------------------------------------------
+# What the owner has taught a camera (BCD-96)
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("not_a_threat", "real", "expected"),
+    [
+        (0, 0, False),
+        (2, 0, False),
+        (3, 0, True),
+        (40, 0, True),
+        (3, 1, False),
+        (40, 1, False),
+        (0, 1, False),
+    ],
+)
+def test_a_camera_learns_only_from_enough_taps_and_no_real_alarm(
+    not_a_threat: int, real: int, expected: bool
+) -> None:
+    assert visits_learned(not_a_threat, real) is expected
+
+
+def test_what_has_been_learned_is_never_surer_than_a_matched_face() -> None:
+    assert ROUTINE_VISIT_MAX_CONFIDENCE < ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED
+    assert (
+        ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED <= ROUTINE_VISIT_MAX_CONFIDENCE_CONFIRMED
+    )
+
+
+def test_learning_widens_the_confidence_a_flag_may_have_been_cleared_at() -> None:
+    just_under = ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED - 0.01
+    assert not flag_can_be_cleared(just_under, identity_confirmed=False)
+    assert flag_can_be_cleared(just_under, identity_confirmed=False, learned=True)
+    assert not flag_can_be_cleared(
+        ROUTINE_VISIT_MAX_CONFIDENCE_LEARNED, identity_confirmed=False, learned=True
+    )
+
+
+def test_learning_never_reaches_the_plainest_findings() -> None:
+    assert not flag_can_be_cleared(0.9, identity_confirmed=False, learned=True)
+    assert not flag_can_be_cleared(1.0, identity_confirmed=True, learned=True)
+
+
+def test_a_stored_clip_is_only_a_visit_when_nothing_else_is_in_it() -> None:
+    assert is_visit_only(["door_used"])
+    assert is_visit_only(["subject_present", "zone_entered", "door_used", "retreat"])
+    assert not is_visit_only([])
+    assert not is_visit_only(["subject_present", "zone_entered"])
+    assert not is_visit_only(["door_used", "loitering"])
+    assert not is_visit_only(["door_used", "an_event_type_from_the_future"])
