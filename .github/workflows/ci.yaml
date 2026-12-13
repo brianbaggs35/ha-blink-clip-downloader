@@ -16,6 +16,13 @@ permissions:
   contents: read
 
 env:
+  # True on a branch whose name ends in -no-ci (for example
+  # BCD-99-add-agent-docs-no-ci). The matrix jobs below (lint, test, build,
+  # smoke-test) still run then, but skip every step, because a matrix job
+  # skipped by a job-level `if:` is reported under its unexpanded name
+  # ("Tests (${{ matrix.label }})") and never satisfies the required check
+  # "Tests (3.13)". The jobs without a matrix skip with a job-level `if:`.
+  NO_CI: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
   PYTHON_VERSION: "3.14.10"
   # Built and loaded locally within this same workflow run only (never
   # pushed to a registry) — a fixed lowercase name avoids "repository name
@@ -33,7 +40,6 @@ jobs:
   lint:
     name: Lint & Quality Checks (${{ matrix.label }})
     runs-on: ubuntu-latest
-    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
 
     strategy:
       matrix:
@@ -50,18 +56,24 @@ jobs:
       VITE_PRIMEVUE_LICENSE_KEY: ${{ secrets.PRIMEVUE_LICENSE_KEY }}
 
     steps:
+      - name: Note that this branch skips CI
+        if: ${{ env.NO_CI == 'true' }}
+        run: echo "The branch name ends in -no-ci, so this check does no work and passes."
       - name: Checkout repository
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
       - name: Install dependencies
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           python -m pip install --only-binary :all: pip==26.3
           # CI deliberately tests the latest versions allowed by pyproject ranges.
@@ -69,31 +81,38 @@ jobs:
           pip install --only-binary :all: pyright==1.1.414 yamllint==1.38.0 "ruff==0.17.6" "bandit[toml]==1.9.4"
 
       - name: Run Home Assistant add-on linter
+        if: ${{ env.NO_CI != 'true' }}
         uses: frenck/action-addon-linter@d51677290aef26cdfc835271dd3c7343ce502809  # v2.21.2
         with:
           path: blink_clip_downloader
           community: false
 
       - name: Run YAML lint
+        if: ${{ env.NO_CI != 'true' }}
         run: yamllint .
 
       - name: Run Ruff
+        if: ${{ env.NO_CI != 'true' }}
         run: ruff check blink_clip_downloader
 
       - name: Check formatting with Ruff
+        if: ${{ env.NO_CI != 'true' }}
         run: ruff format --check blink_clip_downloader
 
       - name: Run Pyright
+        if: ${{ env.NO_CI != 'true' }}
         run: pyright --project pyrightconfig.json
 
       # Bandit's findings don't vary by Python version, so scan once on the
       # 3.13 leg (same pattern as the frontend checks below).
       - name: Run Bandit security scan
+        if: ${{ env.NO_CI != 'true' }}
         run: bandit -c blink_clip_downloader/pyproject.toml -r blink_clip_downloader
 
       # Frontend checks don't depend on the Python matrix leg, so they only
       # need to run once — pinned to the 3.13 leg to avoid running twice.
       - name: Set up Node.js
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: "24"
@@ -101,21 +120,26 @@ jobs:
           cache-dependency-path: blink_clip_downloader/frontend/package-lock.json
 
       - name: Update npm
+        if: ${{ env.NO_CI != 'true' }}
         run: npm install -g npm@12.2.3 --ignore-scripts  # zizmor: ignore[adhoc-packages] pinned to the Dockerfile's npm
 
       - name: Install frontend dependencies
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: blink_clip_downloader/frontend
         run: npm ci --ignore-scripts
 
       - name: Run ESLint
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: blink_clip_downloader/frontend
         run: npm run lint
 
       - name: Check frontend formatting with Prettier
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: blink_clip_downloader/frontend
         run: npm run format:check
 
       - name: Run Vue/TypeScript type checks
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: blink_clip_downloader/frontend
         run: npm run type-check
 
@@ -126,17 +150,18 @@ jobs:
       # temporal-dead-zone reference got shipped. Linting them here costs
       # seconds and catches that class before the expensive jobs start.
       - name: Install root e2e dependencies
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: e2e
         run: npm ci --ignore-scripts
 
       - name: Run ESLint on the root e2e scripts
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: e2e
         run: npm run lint
 
   test:
     name: Tests (${{ matrix.label }})
     runs-on: ubuntu-latest
-    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
 
     strategy:
       matrix:
@@ -174,12 +199,17 @@ jobs:
           --health-retries 5
 
     steps:
+      - name: Note that this branch skips CI
+        if: ${{ env.NO_CI == 'true' }}
+        run: echo "The branch name ends in -no-ci, so this check does no work and passes."
       - name: Checkout repository
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -192,15 +222,18 @@ jobs:
       # Those tests skip themselves when ffmpeg is absent, so without this
       # they would pass here by never running.
       - name: Install ffmpeg
+        if: ${{ env.NO_CI != 'true' }}
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Install project with test dependencies
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           python -m pip install --only-binary :all: pip==26.3
           # CI deliberately tests the latest versions allowed by pyproject ranges.
           pip install --only-binary :all: -e "blink_clip_downloader[test]" # NOSONAR
 
       - name: Run pytest with coverage
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: blink_clip_downloader
         env:
           TEST_DATABASE_DSN: >-
@@ -221,14 +254,14 @@ jobs:
         # causing "Invalid token specified: missing part #2"). `act` sets
         # ACT=true for every job, so skip this step there — the artifact
         # isn't needed for a local `act` run anyway.
-        if: ${{ !env.ACT && matrix.label == '3.13' }}
+        if: ${{ !env.ACT && matrix.label == '3.13' && env.NO_CI != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage-report
           path: coverage.xml
 
       - name: Upload coverage reports to Codecov
-        if: ${{ !env.ACT && matrix.label == '3.13' }}
+        if: ${{ !env.ACT && matrix.label == '3.13' && env.NO_CI != 'true' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -237,6 +270,7 @@ jobs:
           fail_ci_if_error: false
 
       - name: Set up Node.js
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: "24"
@@ -244,18 +278,21 @@ jobs:
           cache-dependency-path: blink_clip_downloader/frontend/package-lock.json
 
       - name: Update npm
+        if: ${{ env.NO_CI != 'true' }}
         run: npm install -g npm@12.2.3 --ignore-scripts  # zizmor: ignore[adhoc-packages] pinned to the Dockerfile's npm
 
       - name: Install frontend dependencies
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: blink_clip_downloader/frontend
         run: npm ci --ignore-scripts
 
       - name: Run Vitest with coverage
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: blink_clip_downloader/frontend
         run: npm run test:coverage
 
       - name: Upload Vitest coverage to Codecov
-        if: ${{ !env.ACT && matrix.label == '3.13' }}
+        if: ${{ !env.ACT && matrix.label == '3.13' && env.NO_CI != 'true' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -264,7 +301,7 @@ jobs:
           fail_ci_if_error: false
 
       - name: Upload frontend coverage artifact
-        if: ${{ !env.ACT && matrix.label == '3.13' }}
+        if: ${{ !env.ACT && matrix.label == '3.13' && env.NO_CI != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: frontend-coverage-report
@@ -397,6 +434,7 @@ jobs:
     # SONAR_TOKEN) - without this guard the scan would fail outright on
     # every external contribution instead of just being skipped.
     if: >-
+      !endsWith(github.head_ref || github.ref_name, '-no-ci') &&
       github.actor != 'nektos/act' &&
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository)
@@ -511,10 +549,13 @@ jobs:
       security-events: write
     # Fork pull requests cannot receive the PrimeVue license secret required
     # by the Dockerfile's frontend-builder stage.
+    #
+    # A branch whose name ends in -no-ci still runs this job, with every step
+    # skipped (see NO_CI above), so the required "Build Add-on Image (<arch>)"
+    # checks exist under their real names and pass.
     if: >-
-      !endsWith(github.head_ref || github.ref_name, '-no-ci') &&
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
 
     strategy:
       fail-fast: false
@@ -528,12 +569,17 @@ jobs:
             platform: linux/arm64
 
     steps:
+      - name: Note that this branch skips CI
+        if: ${{ env.NO_CI == 'true' }}
+        run: echo "The branch name ends in -no-ci, so this check does no work and passes."
       - name: Checkout repository
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Docker Buildx
+        if: ${{ env.NO_CI != 'true' }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       # Feeds the Dockerfile's APT_CACHE_BUST arg (see its own comment
@@ -542,10 +588,12 @@ jobs:
       # effect at whatever packages were current the first time that
       # layer was ever built.
       - name: Compute daily apt cache-bust value
+        if: ${{ env.NO_CI != 'true' }}
         id: apt_cache_bust
         run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Build add-on image
+        if: ${{ env.NO_CI != 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: blink_clip_downloader
@@ -577,6 +625,7 @@ jobs:
           cache-to: ${{ !env.ACT && format('type=gha,mode=max,scope={0}', matrix.arch) || '' }}
 
       - name: Verify built image
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           docker image inspect \
             "${ADDON_IMAGE}:${TAG}" \
@@ -604,7 +653,7 @@ jobs:
       - name: Scan image for vulnerabilities (Trivy, SARIF)
         # act cannot authenticate to the public Trivy DB mirrors in this
         # environment; hosted CI still runs the scan on every architecture.
-        if: ${{ !env.ACT }}
+        if: ${{ !env.ACT && env.NO_CI != 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           version: v0.76.2
@@ -630,7 +679,7 @@ jobs:
         # the other's results for the same commit. Fork PRs never get here —
         # the whole job is skipped for them (see the job's `if:` above), so
         # no token-less upload attempt is possible.
-        if: ${{ !env.ACT }}
+        if: ${{ !env.ACT && env.NO_CI != 'true' }}
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
         with:
           sarif_file: trivy-results-${{ matrix.arch }}.sarif
@@ -640,7 +689,7 @@ jobs:
       # subset worth failing a build over, printed as a readable table rather
       # than SARIF so the log says what broke.
       - name: Scan image for vulnerabilities (Trivy)
-        if: ${{ !env.ACT }}
+        if: ${{ !env.ACT && env.NO_CI != 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           version: v0.76.2
@@ -654,13 +703,14 @@ jobs:
             ghcr.io/aquasecurity/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2
 
       - name: Save built Docker image
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           docker save \
             "${ADDON_IMAGE}:${TAG}" \
             -o addon-image.tar
 
       - name: Upload image artifact
-        if: ${{ !env.ACT }}
+        if: ${{ !env.ACT && env.NO_CI != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: addon-image-${{ matrix.arch }}
@@ -688,12 +738,17 @@ jobs:
             runner: ubuntu-24.04-arm
 
     steps:
+      - name: Note that this branch skips CI
+        if: ${{ env.NO_CI == 'true' }}
+        run: echo "The branch name ends in -no-ci, so this check does no work and passes."
       - name: Checkout repository
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node.js
+        if: ${{ env.NO_CI != 'true' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: "24"
@@ -701,19 +756,22 @@ jobs:
           cache-dependency-path: e2e/package-lock.json
 
       - name: Update npm
+        if: ${{ env.NO_CI != 'true' }}
         run: npm install -g npm@12.2.3 --ignore-scripts  # zizmor: ignore[adhoc-packages] pinned to the Dockerfile's npm
 
       - name: Install e2e dependencies
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: e2e
         run: npm ci --ignore-scripts
 
       - name: Install Playwright browsers
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: e2e
         run: ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Download built image artifact
         # Skipped under `act` — see the `build` job's upload step for why.
-        if: ${{ !env.ACT }}
+        if: ${{ !env.ACT && env.NO_CI != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: addon-image-${{ matrix.arch }}
@@ -721,10 +779,11 @@ jobs:
       - name: Load Docker image
         # Under `act`, the `build` job already loaded this image into the
         # shared host Docker daemon, so there's no tarball to load here.
-        if: ${{ !env.ACT }}
+        if: ${{ !env.ACT && env.NO_CI != 'true' }}
         run: docker load -i addon-image.tar
 
       - name: Create smoke-test data directories
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           mkdir -p smoke-test/data smoke-test/share
           cat > smoke-test/data/options.json <<'EOF'
@@ -758,6 +817,7 @@ jobs:
           EOF
 
       - name: Run container
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           docker run -d --name addon \
             -e TZ=UTC \
@@ -767,9 +827,11 @@ jobs:
             "${ADDON_IMAGE}:${TAG}"
 
       - name: Wait for startup
+        if: ${{ env.NO_CI != 'true' }}
         run: sleep 15
 
       - name: Validate container health
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           if ! docker ps \
             --filter "name=addon" \
@@ -782,6 +844,7 @@ jobs:
           docker logs addon
 
       - name: Verify media server responds
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           for i in $(seq 1 10); do
             if curl -fsS http://localhost:8099/health; then
@@ -796,6 +859,7 @@ jobs:
           exit 1
 
       - name: Smoke test media server endpoints
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           echo "GET / (web UI shell)"
           index_body=$(curl -fsS http://localhost:8099/)
@@ -831,10 +895,12 @@ jobs:
           echo "All media server endpoints responded as expected"
 
       - name: Playwright e2e smoke check
+        if: ${{ env.NO_CI != 'true' }}
         working-directory: e2e
         run: node smoke.mjs http://localhost:8099/
 
       - name: Verify container is still healthy after smoke tests
+        if: ${{ env.NO_CI != 'true' }}
         run: |
           if ! docker ps \
             --filter "name=addon" \
@@ -854,11 +920,11 @@ jobs:
           echo "Container still running with no unhandled exceptions"
 
       - name: Dump container logs on failure
-        if: failure()
+        if: ${{ failure() && env.NO_CI != 'true' }}
         run: docker logs addon || true
 
       - name: Cleanup
-        if: always()
+        if: ${{ always() && env.NO_CI != 'true' }}
         run: docker rm -f addon || true
 
   # Boots the built image with its *shipped* options -- Direct Access Sign-In
@@ -880,6 +946,7 @@ jobs:
     name: Sign-in Smoke Test (amd64)
     runs-on: ubuntu-latest
     needs: build
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
     timeout-minutes: 15
 
     steps:
@@ -1025,6 +1092,7 @@ jobs:
     name: Sign-in Smoke Test (aarch64)
     runs-on: ubuntu-24.04-arm
     needs: build
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
     timeout-minutes: 15
 
     steps:
@@ -1165,49 +1233,3 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker rm -f addon || true
-
-  # ---------------------------------------------------------------------------
-  # Branches whose name ends in "-no-ci" (for example BCD-99-add-agent-docs-no-ci)
-  # skip every job above, so the check never runs for a change that needs none.
-  # A job skipped by `if:` still counts as passed for a required check, EXCEPT a
-  # matrix job: its skipped check is reported under the unexpanded name
-  # ("Tests (${{ matrix.label }})"), so the required "Tests (3.13)" would wait
-  # forever. These jobs run only on such a branch and report the required names
-  # with a passing result. The CodeQL and zizmor scans are not part of this and
-  # still run. Keep each name and matrix in step with the job it stands in for.
-  # ---------------------------------------------------------------------------
-  skip-lint:
-    name: Lint & Quality Checks (${{ matrix.label }})
-    if: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    strategy:
-      matrix:
-        label: ["3.13", "3.14"]
-    steps:
-      - name: Skipped because the branch name ends in -no-ci
-        run: echo "Branch name ends in -no-ci, so this check is skipped and reported as passed."
-
-  skip-test:
-    name: Tests (${{ matrix.label }})
-    if: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    strategy:
-      matrix:
-        label: ["3.13", "3.14"]
-    steps:
-      - name: Skipped because the branch name ends in -no-ci
-        run: echo "Branch name ends in -no-ci, so this check is skipped and reported as passed."
-
-  skip-build:
-    name: Build Add-on Image (${{ matrix.arch }})
-    if: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    strategy:
-      matrix:
-        arch: [amd64, aarch64]
-    steps:
-      - name: Skipped because the branch name ends in -no-ci
-        run: echo "Branch name ends in -no-ci, so this check is skipped and reported as passed."
