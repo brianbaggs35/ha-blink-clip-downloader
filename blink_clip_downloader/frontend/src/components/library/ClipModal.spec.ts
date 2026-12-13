@@ -958,6 +958,34 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  it("keyboard: F presses the skin's own Fullscreen button when it has one", async () => {
+    // The skin tracks fullscreen against its inner container, so asking the
+    // <video-skin> host directly left its button reading "Enter fullscreen".
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const skin = wrapper.find('video-skin').element
+    const root = skin.attachShadow({ mode: 'open' })
+    const button = document.createElement('media-fullscreen-button')
+    const pressed = vi.fn()
+    button.addEventListener('click', pressed)
+    root.appendChild(button)
+    fakePlayer.requestFullscreen.mockClear()
+    fakePlayer.exitFullscreen.mockClear()
+    wrapper.find('.modal-title').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))
+    expect(pressed).toHaveBeenCalledTimes(1)
+    // It also leaves fullscreen the same way, rather than calling exitFullscreen itself.
+    fullscreenElement = skin
+    wrapper.find('.modal-title').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', bubbles: true }))
+    expect(pressed).toHaveBeenCalledTimes(2)
+    expect(fakePlayer.requestFullscreen).not.toHaveBeenCalled()
+    expect(fakePlayer.exitFullscreen).not.toHaveBeenCalled()
+    fullscreenElement = null
+    wrapper.unmount()
+  })
+
   it("keyboard: the player's own key bindings never see the keys this modal handles", async () => {
     // Video.js 10's skin binds Up/Down to volume and L to a 10 s seek while the
     // player has focus; here they mean previous/next clip and loop. A key the
