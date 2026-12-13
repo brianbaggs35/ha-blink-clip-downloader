@@ -2224,7 +2224,8 @@ from any browser without leaving Home Assistant.
 
 The same keys work whether or not the picture has focus. Where the player
 has its own meaning for a key (`↑ ↓` volume, `L` seek forward), the
-shortcuts below win.
+shortcuts below win, except that a focused Volume or Seek slider keeps its
+own arrow keys (the arrows move that slider, not the clip).
 
 | Key | Action |
 |-----|--------|
