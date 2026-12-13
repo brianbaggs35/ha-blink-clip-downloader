@@ -1139,6 +1139,87 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  describe('a dropdown with focus in the modal', () => {
+    // The face report's person picker is a PrimeVue Select: a role="combobox" span that
+    // keeps focus while its (teleported) list is open.
+    async function mountWithDropdown() {
+      const wrapper = mount(ClipModal, {
+        props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+        attachTo: document.body,
+      })
+      await flushPromises()
+      const dropdown = document.createElement('span')
+      dropdown.setAttribute('role', 'combobox')
+      dropdown.setAttribute('aria-expanded', 'false')
+      wrapper.find('.modal-body').element.appendChild(dropdown)
+      return { wrapper, dropdown }
+    }
+
+    it('keeps the arrows, Space and the letters the modal uses', async () => {
+      const { wrapper, dropdown } = await mountWithDropdown()
+      fakePlayer.seekTo.mockClear()
+      fakePlayer.play.mockClear()
+      fakePlayer.pause.mockClear()
+      fakePlayer.requestFullscreen.mockClear()
+      fakePlayer.setLoop.mockClear()
+      for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'f', 'F', 'm', 'M', 'l', 'L']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        dropdown.dispatchEvent(event)
+        expect(event.defaultPrevented, key).toBe(false)
+      }
+      expect(wrapper.emitted('nav')).toBeUndefined()
+      expect(fakePlayer.seekTo).not.toHaveBeenCalled()
+      expect(fakePlayer.play).not.toHaveBeenCalled()
+      expect(fakePlayer.pause).not.toHaveBeenCalled()
+      expect(fakePlayer.requestFullscreen).not.toHaveBeenCalled()
+      expect(fakePlayer.setLoop).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('leaves the key to something inside the dropdown too', async () => {
+      const { wrapper, dropdown } = await mountWithDropdown()
+      const label = document.createElement('span')
+      dropdown.appendChild(label)
+      label.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+      expect(wrapper.emitted('nav')).toBeUndefined()
+      wrapper.unmount()
+    })
+
+    it('closes only the open list on Escape, and the modal on the next one', async () => {
+      const { wrapper, dropdown } = await mountWithDropdown()
+      dropdown.setAttribute('aria-expanded', 'true')
+      dropdown.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(wrapper.emitted('close')).toBeUndefined()
+
+      // The dropdown closed itself; the next Escape is the modal's.
+      dropdown.setAttribute('aria-expanded', 'false')
+      dropdown.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(wrapper.emitted('close')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('does not let a closed dropdown keep Escape for itself', async () => {
+      const { wrapper, dropdown } = await mountWithDropdown()
+      dropdown.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(wrapper.emitted('close')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it("is not the modal's concern when it is outside the modal", async () => {
+      const { wrapper } = await mountWithDropdown()
+      const outside = document.createElement('span')
+      outside.setAttribute('role', 'combobox')
+      outside.setAttribute('aria-expanded', 'true')
+      document.body.appendChild(outside)
+      outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+      expect(wrapper.emitted('nav')).toEqual([[1]])
+      outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(wrapper.emitted('close')).toHaveLength(1)
+      outside.remove()
+      wrapper.unmount()
+    })
+  })
+
   it('keyboard: an arrow key on something that is not a slider still navigates and seeks', async () => {
     const wrapper = mount(ClipModal, {
       props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },

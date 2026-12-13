@@ -355,6 +355,8 @@ function toggleFullscreen() {
  *  was about to cancel (the Security Assistant's chat rename). */
 function onEscapeKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  // That Escape closed an open dropdown, which is all it was for.
+  if (escapeClosesDropdown) return
   const target = e.target as HTMLElement
   onEscape(target, target.tagName === 'INPUT')
 }
@@ -401,14 +403,37 @@ function sliderOwnsArrow(e: KeyboardEvent): boolean {
   return origin instanceof Element && origin.closest('[role="slider"], input[type="range"]') !== null
 }
 
+/** The dropdown (`role="combobox"`, e.g. the face report's person picker) that has
+ *  focus in the modal, if any. Focus stays on it while its list is open, and the
+ *  list is teleported out of the modal, so the focused element is the one to ask. */
+function focusedDropdown(e: KeyboardEvent): Element | null {
+  if (!modalEl.value!.contains(e.target as Node)) return null
+  // Inside the modal, so the target is an element (never the document or a text node).
+  return (e.composedPath()[0] as Element).closest('[role="combobox"]')
+}
+
+/** True when a dropdown has focus: it moves through its options with the arrows,
+ *  finds one by typing its first letters (F, M and L among them) and opens on
+ *  Space, so none of the modal's own keys apply. Without this the arrows swapped
+ *  the clip out from under the report being filed and the dropdown never opened. */
+function dropdownOwnsKey(e: KeyboardEvent): boolean {
+  return OWN_KEYS.has(e.key) && focusedDropdown(e) !== null
+}
+
+/** Set, on the way down, when this Escape is about to close an open dropdown
+ *  rather than being the modal's. By the time Escape reaches the modal on the way
+ *  back up the dropdown has closed itself, so it cannot be asked then. */
+let escapeClosesDropdown = false
+
 /** The playback and navigation keys, on the way down (capturing; see OWN_KEYS). */
 function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') escapeClosesDropdown = focusedDropdown(e)?.getAttribute('aria-expanded') === 'true'
   const target = e.target as HTMLElement
   if (target.tagName === 'INPUT') return
   if (overlayOnTop()) return
   if (!props.clipId || !player) return
   if (e.key === ' ' && spaceActivatesFocusedControl(e)) return
-  if (sliderOwnsArrow(e)) return
+  if (sliderOwnsArrow(e) || dropdownOwnsKey(e)) return
   // The skin binds some of the same keys to its own actions while the player has
   // focus (Up and Down are volume there, L seeks). They keep their meaning here,
   // and the skin never sees them.
