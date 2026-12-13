@@ -74,3 +74,13 @@ for (const name of ['audioTracks', 'videoTracks', 'textTracks'] as const) {
     },
   })
 }
+
+// jsdom 31.3 implements pointer capture and, like a browser, throws
+// NotFoundError for a pointer id that is not active. The specs dispatch
+// synthetic PointerEvents (id 0), which never are, so the zone-drawing
+// components' setPointerCapture() call threw before the rest of their
+// pointer-down handler ran. A real pointer is always active, so inert versions
+// keep the specs about what they set out to test.
+Element.prototype.setPointerCapture = () => {}
+Element.prototype.releasePointerCapture = () => {}
+Element.prototype.hasPointerCapture = () => false
