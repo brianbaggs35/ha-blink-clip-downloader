@@ -46,3 +46,31 @@ if (!window.ResizeObserver) {
 HTMLMediaElement.prototype.load = () => {}
 HTMLMediaElement.prototype.pause = () => {}
 HTMLMediaElement.prototype.play = () => Promise.resolve()
+
+// jsdom's media element carries `audioTracks`, `videoTracks` and `textTracks`
+// as plain arrays, where a browser has event targets. Video.js 10 binds
+// "addtrack"/"removetrack"/"change" listeners on whichever it finds, so every
+// spec that left a real <video> inside a <video-player> (App mounts the
+// Library's clip player, among others) logged "[vjs-store] TypeError:
+// target.addEventListener is not a function" to stderr for each one — noise
+// in CI, with the tests passing regardless. Give each list the three
+// EventTarget methods the first time it is read, so the player attaches as it
+// does in a browser and a real failure is no longer lost among the noise.
+for (const name of ['audioTracks', 'videoTracks', 'textTracks'] as const) {
+  const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name)
+  if (!original?.get) continue
+  Object.defineProperty(HTMLMediaElement.prototype, name, {
+    configurable: true,
+    enumerable: original.enumerable,
+    get() {
+      const list = original.get!.call(this) as unknown
+      if (list && typeof (list as EventTarget).addEventListener !== 'function') {
+        const target = new EventTarget()
+        for (const method of ['addEventListener', 'removeEventListener', 'dispatchEvent'] as const) {
+          Object.defineProperty(list, method, { value: target[method].bind(target) })
+        }
+      }
+      return list
+    },
+  })
+}
