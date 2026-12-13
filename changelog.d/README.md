@@ -52,4 +52,8 @@ This writes the fragments into `CHANGELOG.md` under `## <version>` (adding to th
 section if it already exists), in ticket-number order, and deletes the fragment
 files. Commit the result. Run it again and it has nothing to do.
 
+A fragment whose entry is already a bullet in `CHANGELOG.md` is an error (it would
+be written twice); if you move an entry here, delete its old bullet from
+`CHANGELOG.md` in the same pull request.
+
 Check the files locally with `python3 scripts/ci/changelog_fragments.py check`.

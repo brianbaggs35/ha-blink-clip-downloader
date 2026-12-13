@@ -190,6 +190,22 @@ def _load(directory: Path, **files: str) -> list:
     return fragments
 
 
+def test_entries_are_separated_by_a_blank_line_like_the_ones_already_there(
+    fragments_dir: Path,
+) -> None:
+    fragments = _load(
+        fragments_dir, BCD_5_bug="fix five", BCD_6_bug="fix six", BCD_7_bug="fix seven"
+    )
+    out = cf.assemble(CHANGELOG, "6.2.4", fragments)
+    assert (
+        "- BCD-70: fixed a test.\n\n- BCD-5: fix five\n\n- BCD-6: fix six\n\n- BCD-7: fix seven\n\n### Dependency Updates"
+        in out
+    )
+    # a subsection with nothing in it yet starts straight after its heading
+    out = cf.assemble(CHANGELOG, "6.2.4", _load(fragments_dir, BCD_8_release="ship"))
+    assert "### Release Workflow\n\n- BCD-8: ship\n\n## 6.2.3" in out
+
+
 def test_a_new_release_is_added_above_the_newest(fragments_dir: Path) -> None:
     fragments = _load(
         fragments_dir,
@@ -244,7 +260,7 @@ def test_fragments_join_the_existing_section_for_that_version(
         "- BCD-82: a workflow change"
     )
     assert (
-        "- BCD-67: this release is version 6.2.4.\n\n- BCD-70: fixed a test.\n- BCD-75"
+        "- BCD-67: this release is version 6.2.4.\n\n- BCD-70: fixed a test.\n\n- BCD-75"
         in section
     )
     assert "- BCD-68: updated everything." in section
@@ -438,6 +454,57 @@ def test_check_fails_and_names_every_problem(fragments_dir: Path, capsys) -> Non
 def test_the_repositorys_own_fragments_are_valid() -> None:
     _, problems = cf.load_fragments(cf.FRAGMENT_DIR)
     assert problems == []
+
+
+def test_no_fragment_is_already_written_in_the_real_changelog() -> None:
+    # Building would write it a second time: BCD-74 and BCD-84 once left their bullet behind.
+    fragments, _ = cf.load_fragments(cf.FRAGMENT_DIR)
+    assert (
+        cf.already_written(_REAL_CHANGELOG.read_text(encoding="utf-8"), fragments) == []
+    )
+
+
+def test_an_entry_already_in_the_changelog_is_reported(fragments_dir: Path) -> None:
+    fragments = _load(fragments_dir, BCD_70_bug="fixed a test.", BCD_71_bug="new")
+    problems = cf.already_written(CHANGELOG, fragments)
+    assert len(problems) == 1
+    assert problems[0].startswith("BCD-70.bug.md: CHANGELOG.md already has this entry")
+
+
+def test_check_fails_for_an_entry_already_in_the_changelog(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    _fragment(fragments_dir, "BCD-70.bug.md", "fixed a test.")
+    args = ["check", "--directory", str(fragments_dir), "--changelog", str(changelog)]
+    assert cf.main(args) == 1
+    assert (
+        "BCD-70.bug.md: CHANGELOG.md already has this entry" in capsys.readouterr().err
+    )
+    # without a changelog to compare with there is nothing to report
+    changelog.unlink()
+    assert cf.main(args) == 0
+
+
+def test_build_refuses_an_entry_already_in_the_changelog_and_changes_nothing(
+    fragments_dir: Path, tmp_path: Path
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    fragment = _fragment(fragments_dir, "BCD-70.bug.md", "fixed a test.")
+    args = [
+        "build",
+        "--version",
+        "6.2.4",
+        "--directory",
+        str(fragments_dir),
+        "--changelog",
+        str(changelog),
+    ]
+    assert cf.main(args) == 1
+    assert changelog.read_text(encoding="utf-8") == CHANGELOG
+    assert fragment.exists()
 
 
 # --- require ---------------------------------------------------------------------------------
