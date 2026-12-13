@@ -41,6 +41,8 @@ jobs:
   frontend-e2e-signed-in:
     name: Frontend E2E Tests behind sign-in (Playwright)
     runs-on: ubuntu-latest
+    # Skipped on a branch whose name ends in -no-ci (see ci.yaml).
+    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
     timeout-minutes: 45
     env:
       VITE_PRIMEVUE_LICENSE_KEY: ${{ secrets.PRIMEVUE_LICENSE_KEY }}
