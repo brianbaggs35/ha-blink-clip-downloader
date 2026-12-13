@@ -1416,6 +1416,47 @@ describe('ClipModal', () => {
     expect(overlay().props('currentTime')).toBe(0)
   })
 
+  it('hands the overlay the picture size once the player reads it, and forgets it for the next clip', async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Boxes'))!
+      .trigger('click')
+    await flushPromises()
+    const overlay = () => wrapper.findComponent({ name: 'ClipDetectionOverlay' })
+    expect(overlay().props('videoWidth')).toBe(0)
+
+    const el = video(wrapper)
+    Object.defineProperty(el, 'videoWidth', { configurable: true, value: 1280 })
+    Object.defineProperty(el, 'videoHeight', { configurable: true, value: 720 })
+    el.dispatchEvent(new Event('loadedmetadata'))
+    await flushPromises()
+    expect(overlay().props('videoWidth')).toBe(1280)
+    expect(overlay().props('videoHeight')).toBe(720)
+
+    // The next clip's size is not known until its own metadata arrives.
+    await wrapper.setProps({ clipId: 'c2' })
+    await flushPromises()
+    expect(overlay().props('videoWidth')).toBe(0)
+    expect(overlay().props('videoHeight')).toBe(0)
+  })
+
+  it('draws the overlay inside the player skin, so it goes fullscreen with the picture', async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Boxes'))!
+      .trigger('click')
+    await flushPromises()
+    expect(wrapper.find('video-skin').findComponent({ name: 'ClipDetectionOverlay' }).exists()).toBe(true)
+  })
+
   it('draws the detection overlay only once the boxes are switched on', async () => {
     const wrapper = mount(ClipModal, {
       props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },

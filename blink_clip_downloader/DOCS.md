@@ -1577,7 +1577,9 @@ per frame.
 The clip modal has a **Boxes** toggle that draws the object detector's own
 boxes over the video, timed to where in the clip each was seen. The original
 video is never modified; the overlay is drawn on top and can be switched off
-again. Off by default, and the per-box data is only fetched when it is
+again. The boxes follow the picture itself, not the player around it, so they
+stay on the right spot at any window size, in theater mode and in fullscreen,
+whatever shape the clip is. Off by default, and the per-box data is only fetched when it is
 switched on — a minute of footage can hold hundreds of boxes, and every clip
 opened should not pay for them.
 
