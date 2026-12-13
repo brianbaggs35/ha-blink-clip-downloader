@@ -1,0 +1,1 @@
+The clip player's Volume and Seek sliders ignored the arrow keys (the clip modal took them to switch clips or seek 10 seconds); a focused slider now keeps its own arrow keys, as it did before Video.js 10.

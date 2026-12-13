@@ -1080,6 +1080,71 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  it("keyboard: an arrow key on one of the player's sliders is left to that slider", async () => {
+    // The skin's Volume and Seek sliders are in shadow DOM and use the arrow keys
+    // themselves; the modal's own Up/Down (clip) and Left/Right (seek 10 s) must not
+    // run on top of them.
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    fakePlayer.seekTo.mockClear()
+    const skin = wrapper.find('video-skin').element
+    const root = skin.attachShadow({ mode: 'open' })
+    const slider = document.createElement('div')
+    slider.setAttribute('role', 'slider')
+    root.appendChild(slider)
+    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, composed: true, cancelable: true })
+      slider.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+    expect(wrapper.emitted('nav')).toBeUndefined()
+    expect(fakePlayer.seekTo).not.toHaveBeenCalled()
+    // A range input counts as a slider too.
+    const range = document.createElement('input')
+    range.type = 'range'
+    root.appendChild(range)
+    range.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, composed: true }))
+    expect(fakePlayer.seekTo).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('keyboard: an arrow key on something that is not a slider still navigates and seeks', async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const skin = wrapper.find('video-skin').element
+    const root = skin.attachShadow({ mode: 'open' })
+    const button = document.createElement('button')
+    root.appendChild(button)
+    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, composed: true, cancelable: true })
+    button.dispatchEvent(event)
+    expect(wrapper.emitted('nav')).toEqual([[1]])
+    // A plain element in the light DOM (the composed path starts at a non-slider).
+    wrapper.find('.modal-title').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    expect(wrapper.emitted('nav')).toEqual([[1], [-1]])
+    wrapper.unmount()
+  })
+
+  it("keyboard: an arrow key on a slider outside the modal is still the modal's", async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const slider = document.createElement('div')
+    slider.setAttribute('role', 'slider')
+    document.body.appendChild(slider)
+    slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    expect(wrapper.emitted('nav')).toEqual([[1]])
+    slider.remove()
+    wrapper.unmount()
+  })
+
   it('keyboard: Escape and Space do nothing while no clip is open', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: null, aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
