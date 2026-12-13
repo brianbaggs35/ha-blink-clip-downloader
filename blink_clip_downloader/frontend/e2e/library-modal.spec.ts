@@ -779,6 +779,35 @@ test('the keys the modal owns mean the same thing while the player has focus', a
   await expect(modal.locator('.modal-title')).not.toHaveText(title ?? '')
 })
 
+test("the F key and the player's Fullscreen button agree about being fullscreen", async ({ page }) => {
+  // F asked the <video-skin> host to go fullscreen while the skin tracks its own
+  // inner container, so after F the button still read "Enter fullscreen" and
+  // clicking it did not leave.
+  await servePlayableClips(page)
+  await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
+  const modal = openModal(page)
+  const video = modal.locator('video')
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(3)
+  const isFullscreen = () => page.evaluate(() => document.fullscreenElement !== null)
+
+  await modal.locator('video-skin').click({ position: { x: 200, y: 120 } })
+  await page.keyboard.press('f')
+  await expect.poll(isFullscreen).toBe(true)
+  // The control reflects it, and pressing it leaves.
+  const exit = modal.getByRole('button', { name: 'Exit fullscreen' })
+  await modal.locator('video-skin').hover({ position: { x: 200, y: 120 } })
+  await expect(exit).toBeVisible({ timeout: 10_000 })
+  await exit.click()
+  await expect.poll(isFullscreen).toBe(false)
+  await expect(modal.getByRole('button', { name: 'Enter fullscreen' })).toBeVisible({ timeout: 10_000 })
+
+  // F goes in and out again.
+  await page.keyboard.press('f')
+  await expect.poll(isFullscreen).toBe(true)
+  await page.keyboard.press('f')
+  await expect.poll(isFullscreen).toBe(false)
+})
+
 test('on a phone the close button does not sit on top of the player controls', async ({ page }) => {
   // The player's compact layout puts Fullscreen in the picture's top-right
   // corner, where the close button used to be drawn, so Fullscreen could not
