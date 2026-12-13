@@ -82,6 +82,47 @@ describe('ClipDetectionOverlay', () => {
     expect(wrapper.findAll('rect')).toHaveLength(2)
   })
 
+  it('lays the boxes out on the whole player until the picture size is known', async () => {
+    const wrapper = await mountOverlay([box()])
+    const picture = wrapper.find('.detection-picture')
+    expect(picture.classes()).not.toContain('detection-picture-sized')
+    expect(picture.attributes('style')).toBeUndefined()
+  })
+
+  it('lays the boxes out on a box shaped like the picture once its size is known', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ objects: [box()] }))),
+    )
+    const wrapper = mount(ClipDetectionOverlay, {
+      props: { clipId: 'c1', currentTime: 0, videoWidth: 640, videoHeight: 360 },
+    })
+    await flushPromises()
+    const picture = wrapper.find('.detection-picture')
+    expect(picture.classes()).toContain('detection-picture-sized')
+    expect(picture.attributes('style')).toContain(`--picture-ratio: ${640 / 360}`)
+    // Both layers are inside the picture's box, so they cannot disagree.
+    expect(picture.find('[data-testid="detection-overlay"]').exists()).toBe(true)
+    expect(picture.find('.detection-labels').exists()).toBe(true)
+
+    await wrapper.setProps({ videoWidth: 180, videoHeight: 320 })
+    expect(wrapper.find('.detection-picture').attributes('style')).toContain(`--picture-ratio: ${180 / 320}`)
+  })
+
+  it.each([
+    [0, 0],
+    [640, 0],
+    [0, 360],
+  ])('treats a %ix%i picture as not known yet', async (videoWidth, videoHeight) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ objects: [box()] }))),
+    )
+    const wrapper = mount(ClipDetectionOverlay, { props: { clipId: 'c1', currentTime: 0, videoWidth, videoHeight } })
+    await flushPromises()
+    expect(wrapper.find('.detection-picture').classes()).not.toContain('detection-picture-sized')
+  })
+
   it('renders nothing when the clip has no stored boxes', async () => {
     const wrapper = await mountOverlay([])
     expect(wrapper.find('[data-testid="detection-overlay"]').exists()).toBe(false)
