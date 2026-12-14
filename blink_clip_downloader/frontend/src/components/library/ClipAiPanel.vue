@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Chip from 'primevue/chip'
 import InputText from 'primevue/inputtext'
@@ -96,6 +96,22 @@ async function loadEnrolledNames(): Promise<string[]> {
     return []
   }
 }
+
+/** Just the verdict, for the collapsed header: the glyph beside "AI Analysis" is
+ *  how a clip's verdict is seen without opening the panel, and it can only show
+ *  what has been fetched. Quiet on purpose (no loading text, and a failure leaves
+ *  the header plain; opening the panel loads the whole thing and says what went
+ *  wrong), and never over a load that has already started: that one is newer. */
+async function loadVerdict() {
+  try {
+    const verdict = await getClipAiResult(props.clipId)
+    if (!loading.value && !loaded.value) result.value = verdict
+  } catch {
+    // Expanding the panel loads it again and reports the failure there.
+  }
+}
+
+onMounted(() => void loadVerdict())
 
 function toggle() {
   expanded.value = !expanded.value
@@ -340,6 +356,8 @@ const faceReportNameOptions = computed(() => [
       🤖 <strong style="font-weight: 600">AI Analysis</strong>
       <span
         v-if="result"
+        role="img"
+        :aria-label="result.is_suspicious ? 'Flagged suspicious' : 'Clear'"
         style="font-size: 0.8rem"
         :style="{ color: result.is_suspicious ? 'var(--danger)' : 'var(--success)' }"
       >
