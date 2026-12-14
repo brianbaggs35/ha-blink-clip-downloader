@@ -356,12 +356,12 @@ const faceReportNameOptions = computed(() => [
       🤖 <strong style="font-weight: 600">AI Analysis</strong>
       <span
         v-if="result"
-        role="img"
-        :aria-label="result.is_suspicious ? 'Flagged suspicious' : 'Clear'"
+        data-testid="ai-header-verdict"
         style="font-size: 0.8rem"
         :style="{ color: result.is_suspicious ? 'var(--danger)' : 'var(--success)' }"
       >
-        {{ result.is_suspicious ? ' ⚠' : ' ✓' }}
+        <span aria-hidden="true">{{ result.is_suspicious ? ' ⚠' : ' ✓' }}</span>
+        <span class="sr-only">{{ result.is_suspicious ? 'Flagged suspicious' : 'Clear' }}</span>
       </span>
       <span class="chevron">▶</span>
     </button>

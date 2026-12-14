@@ -87,9 +87,9 @@ describe('ClipAiPanel', () => {
       mockFetch({ '/api/ai/results/c1': RESULT })
       const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
       await flushPromises()
-      const glyph = wrapper.find('.ai-panel-hdr [role="img"]')
-      expect(glyph.text()).toContain('⚠')
-      expect(glyph.attributes('aria-label')).toBe('Flagged suspicious')
+      const glyph = wrapper.find('[data-testid="ai-header-verdict"]')
+      expect(glyph.find('[aria-hidden="true"]').text()).toBe('⚠')
+      expect(glyph.find('.sr-only').text()).toBe('Flagged suspicious')
       expect(wrapper.find('.ai-panel-body').classes()).not.toContain('open')
     })
 
@@ -97,16 +97,16 @@ describe('ClipAiPanel', () => {
       mockFetch({ '/api/ai/results/c1': { ...RESULT, is_suspicious: false } })
       const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
       await flushPromises()
-      const glyph = wrapper.find('.ai-panel-hdr [role="img"]')
-      expect(glyph.text()).toContain('✓')
-      expect(glyph.attributes('aria-label')).toBe('Clear')
+      const glyph = wrapper.find('[data-testid="ai-header-verdict"]')
+      expect(glyph.find('[aria-hidden="true"]').text()).toBe('✓')
+      expect(glyph.find('.sr-only').text()).toBe('Clear')
     })
 
     it('shows nothing for a clip with no analysis', async () => {
       mockFetch({ '/api/ai/results/c1': null })
       const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
       await flushPromises()
-      expect(wrapper.find('.ai-panel-hdr [role="img"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="ai-header-verdict"]').exists()).toBe(false)
     })
 
     it('stays plain when the verdict cannot be fetched, and opening the panel says what went wrong', async () => {
@@ -116,7 +116,7 @@ describe('ClipAiPanel', () => {
       )
       const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
       await flushPromises()
-      expect(wrapper.find('.ai-panel-hdr [role="img"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="ai-header-verdict"]').exists()).toBe(false)
       expect(wrapper.text()).not.toContain('Failed to load analysis')
       await wrapper.find('.ai-panel-hdr').trigger('click')
       await flushPromises()
