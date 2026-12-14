@@ -1525,7 +1525,12 @@ async def test_the_loaded_detector_asks_ultralytics_for_that_tracker(
     _fake_ultralytics_with_trackers(monkeypatch, tmp_path, "tracker_type: bytetrack\n")
     fake_model = MagicMock()
     fake_model.track.return_value = []
-    sys.modules["ultralytics"].YOLO = MagicMock(return_value=fake_model)  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        sys.modules["ultralytics"],
+        "YOLO",
+        MagicMock(return_value=fake_model),
+        raising=False,
+    )
     mock_cv2 = MagicMock()
     mock_cv2.imdecode.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
     monkeypatch.setitem(sys.modules, "cv2", mock_cv2)
