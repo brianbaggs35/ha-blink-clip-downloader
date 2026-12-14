@@ -74,11 +74,85 @@ describe('ClipAiPanel', () => {
     vi.unstubAllGlobals()
   })
 
-  it('starts collapsed and does not fetch until expanded', () => {
+  it('starts collapsed and fetches only the verdict until expanded', async () => {
     mockFetch({ '/api/ai/results/c1': null })
     const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+    await flushPromises()
     expect(wrapper.find('.ai-panel-body').classes()).not.toContain('open')
-    expect(fetch).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch).mock.calls.map((c) => c[0])).toEqual(['/api/ai/results/c1'])
+  })
+
+  describe('the verdict in the collapsed header', () => {
+    it('flags a suspicious clip before the panel is opened', async () => {
+      mockFetch({ '/api/ai/results/c1': RESULT })
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      const glyph = wrapper.find('.ai-panel-hdr [role="img"]')
+      expect(glyph.text()).toContain('⚠')
+      expect(glyph.attributes('aria-label')).toBe('Flagged suspicious')
+      expect(wrapper.find('.ai-panel-body').classes()).not.toContain('open')
+    })
+
+    it('marks a clear clip', async () => {
+      mockFetch({ '/api/ai/results/c1': { ...RESULT, is_suspicious: false } })
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      const glyph = wrapper.find('.ai-panel-hdr [role="img"]')
+      expect(glyph.text()).toContain('✓')
+      expect(glyph.attributes('aria-label')).toBe('Clear')
+    })
+
+    it('shows nothing for a clip with no analysis', async () => {
+      mockFetch({ '/api/ai/results/c1': null })
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      expect(wrapper.find('.ai-panel-hdr [role="img"]').exists()).toBe(false)
+    })
+
+    it('stays plain when the verdict cannot be fetched, and opening the panel says what went wrong', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => Promise.resolve(jsonResponse({ error: 'x' }, false))),
+      )
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      expect(wrapper.find('.ai-panel-hdr [role="img"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('Failed to load analysis')
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Failed to load analysis')
+    })
+
+    it('does not overwrite a fuller load that has already started with a late, older answer', async () => {
+      const results: ((value: Response) => void)[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) => {
+          if (url.startsWith('/api/ai/results/')) return new Promise<Response>((resolve) => results.push(resolve))
+          return Promise.resolve(jsonResponse(url.includes('/feedback/') ? null : { faces: [] }))
+        }),
+      )
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await wrapper.find('.ai-panel-hdr').trigger('click') // starts the full load while the verdict is still out
+      expect(results).toHaveLength(2)
+
+      results[1](jsonResponse({ ...RESULT, is_suspicious: false, summary: 'Newer' }))
+      await flushPromises()
+      results[0](jsonResponse({ ...RESULT, is_suspicious: true, summary: 'Older' }))
+      await flushPromises()
+      expect(wrapper.text()).toContain('Newer')
+      expect(wrapper.text()).not.toContain('Older')
+    })
+
+    it('does not re-fetch the verdict for the same clip when the panel is opened', async () => {
+      mockFetch({ '/api/ai/results/c1': RESULT, '/api/ai/feedback/c1': null, '/api/ai/faces': { faces: [] } })
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      expect(vi.mocked(fetch).mock.calls.filter((c) => c[0] === '/api/ai/results/c1')).toHaveLength(1)
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.ai-verdict').exists()).toBe(true)
+    })
   })
 
   it('does not re-fetch when collapsed and re-expanded', async () => {
