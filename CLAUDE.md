@@ -1641,7 +1641,11 @@ seconds and has its real name. A step you add to one of those jobs needs the gua
 of them must carry the job-level guard (otherwise it runs against artifacts that were never built). The ruleset
 on `main` requires `Tests`/`Lint & Quality Checks` (3.13 and 3.14), `Build Add-on Image` (amd64, aarch64),
 `Frontend E2E Tests (Playwright)` and `HA Supervisor Integration Test`; the other checks are not required.
-Never name a branch this way when it changes code.
+Never name a branch this way when it changes code: since BCD-110 the `No-CI guard` workflow
+(`no-ci-guard.yaml`, `scripts/ci/no_ci_guard.py`, tested by `tests/test_no_ci_guard.py`) fails a `-no-ci` pull
+request that comes from a fork (the branch name is the fork author's to choose) or that changes any file other
+than a Markdown file, something under `.claude/` or something under `docs/`. It is skipped on every other
+branch and is not a required check, so it is Brian's call whether to make it one.
 
 `claude.yml` (the `@claude` comment trigger) runs from the **default branch's** copy of the file, because
 `issue_comment`, `issues` and `pull_request_review*` events always use `main`'s workflows. It does nothing until

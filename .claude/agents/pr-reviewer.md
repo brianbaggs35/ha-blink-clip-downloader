@@ -33,6 +33,7 @@ root, because it holds the architecture and the rules below are on top of it.
 6. The PR body starts with the project attribution lines and the PR is assigned to brianbaggs35.
 7. A branch ending in `-no-ci` skips CI and reports it passed. It must change only documentation or agent
    files; flag it if the diff touches code, workflows, dependencies or the Dockerfile, and re-ask for a normal branch.
+   The `No-CI guard` check (BCD-110) fails such a PR, and any `-no-ci` PR from a fork, on its own; report its result.
 8. CI: every check green, and every code-scanning (CodeQL, zizmor, Sonar) comment resolved. A ticket is not
    done with red or pending checks. List each failing or unresolved item with its link.
 
