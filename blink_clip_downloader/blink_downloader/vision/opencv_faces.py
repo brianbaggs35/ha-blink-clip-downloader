@@ -23,7 +23,6 @@ there if a person put them there for an add-on that cannot reach GitHub.
 from __future__ import annotations
 
 import hashlib
-import io
 import logging
 import os
 import threading
@@ -34,7 +33,7 @@ from typing import Any
 
 from . import runtime
 from .face_models import OPENCV_SFACE, FaceModel
-from .faces import _MAX_DETECTION_SIDE, DetectedFace, FaceEmbedder, _describe_face
+from .faces import DetectedFace, FaceEmbedder, _describe_face, _open_for_detection
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -182,12 +181,8 @@ class OpenCVFaceEmbedder(FaceEmbedder):
     def _detect_sync(self, frame: bytes, thumbnails: bool) -> list[DetectedFace]:
         import cv2  # type: ignore[import-not-found]
         import numpy as np
-        from PIL import Image, ImageOps
 
-        # See FaceEmbedder._detect_sync: a phone photo's EXIF rotation must be
-        # honoured or the embedding resembles nobody.
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(frame))).convert("RGB")
-        image.thumbnail((_MAX_DETECTION_SIDE, _MAX_DETECTION_SIDE))
+        image = _open_for_detection(frame)
         bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
         height, width = bgr.shape[:2]
         with self._detect_lock:
