@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from blink_downloader.vision import faces as faces_module
 from blink_downloader.vision import opencv_faces
 from blink_downloader.vision.face_models import OPENCV_SFACE
 from blink_downloader.vision.opencv_faces import (
@@ -327,5 +328,5 @@ async def test_detect_shrinks_a_large_photo_first(
     cv2 = _fake_cv2(monkeypatch, None)
     await OpenCVFaceEmbedder().detect(_jpeg((4000, 3000)))
     width, height = cv2.detector.setInputSize.call_args.args[0]
-    assert max(width, height) <= opencv_faces._MAX_DETECTION_SIDE
+    assert max(width, height) <= faces_module._MAX_DETECTION_SIDE
     assert width / height == pytest.approx(4 / 3, abs=0.01)

@@ -96,6 +96,7 @@ from blink_downloader.vision.faces import (
     _by_person,
     _each_has_their_own,
     _frontality,
+    _open_for_detection,
     _sharpness,
     _similarities,
     match_enrollment,
@@ -2394,6 +2395,53 @@ async def test_face_embedder_leaves_an_analysis_frame_at_full_size(
     mtcnn = _fake_facenet(monkeypatch)
     await FaceEmbedder().detect(_real_jpeg_bytes((640, 360)))
     assert mtcnn.detect.call_args.args[0].size == (640, 360)
+
+
+def test_a_large_jpeg_is_decoded_at_a_reduced_size() -> None:
+    """``Image.draft`` makes libjpeg decode at 1/2, 1/4 or 1/8 scale, so a phone's
+    108 MP photo never exists in full (measured: 1,261 MB vs 102 MB peak)."""
+    image = _open_for_detection(_real_jpeg_bytes((4000, 3000)))
+    assert max(image.size) <= 1280
+    assert image.mode == "RGB"
+
+
+def test_a_reduced_decode_keeps_the_exif_rotation() -> None:
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    buf = io.BytesIO()
+    Image.new("RGB", (4000, 2000), (128, 128, 128)).save(buf, format="JPEG", exif=exif)
+    width, height = _open_for_detection(buf.getvalue()).size
+    assert height > width
+
+
+def test_a_png_is_opened_whole_when_it_is_a_reasonable_size() -> None:
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 200), (10, 20, 30)).save(buf, format="PNG")
+    assert _open_for_detection(buf.getvalue()).size == (300, 200)
+
+
+def test_a_huge_image_that_cannot_be_reduced_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from blink_downloader.vision import faces as faces_module
+
+    monkeypatch.setattr(faces_module, "_MAX_UNREDUCED_PIXELS", 1000)
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 100)).save(buf, format="PNG")
+    with pytest.raises(ValueError, match="too large to read"):
+        _open_for_detection(buf.getvalue())
+
+
+async def test_face_embedder_reports_a_refused_image_as_not_examined(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from blink_downloader.vision import faces as faces_module
+
+    _fake_facenet(monkeypatch)
+    monkeypatch.setattr(faces_module, "_MAX_UNREDUCED_PIXELS", 1000)
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 100)).save(buf, format="PNG")
+    assert await FaceEmbedder().detect(buf.getvalue()) is None
 
 
 async def test_face_embedder_detect_crops_a_thumbnail_only_when_asked(
