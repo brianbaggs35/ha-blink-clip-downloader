@@ -443,6 +443,17 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     dependency (torch/ultralytics/opencv/transformers/facenet-pytorch) and
     reports itself unavailable rather than raising if missing — none of
     them are required for the add-on's core features to work.
+    `detection.py` tracks with a **subclass of ultralytics' `BYTETracker`**
+    (`_keep_new_tracks`, registered under its own `tracker_type` by
+    `_register_tracker`, BCD-111): stock ByteTrack confirms a new track only
+    on the clip's first frame, and ultralytics 8.4.228's postprocess drops the
+    unconfirmed ones, so on frames seconds apart anyone who had moved was
+    missing from the results (measured: 1 person tracked where plain `predict`
+    found 3). The subclass reports them with id -1, which the detector turns
+    into `track_id=None` -- the same "tracking unavailable" shape the Hugging
+    Face backend uses, which `security/tracks.py` already handles. If a future
+    ultralytics changes what the registration relies on, it logs a warning and
+    falls back to plain `bytetrack.yaml`.
     Two support modules, and the rule that goes with them: `runtime.py`
     holds what is genuinely **process-wide** (the single native-import
     lock, the single CV concurrency semaphore, the torch/CPU availability
