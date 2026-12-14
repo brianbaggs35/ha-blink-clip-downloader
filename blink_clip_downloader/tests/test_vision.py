@@ -2428,8 +2428,9 @@ def test_a_huge_image_that_cannot_be_reduced_is_refused(
     monkeypatch.setattr(faces_module, "_MAX_UNREDUCED_PIXELS", 1000)
     buf = io.BytesIO()
     Image.new("RGB", (100, 100)).save(buf, format="PNG")
+    frame = buf.getvalue()
     with pytest.raises(ValueError, match="too large to read"):
-        _open_for_detection(buf.getvalue())
+        _open_for_detection(frame)
 
 
 async def test_face_embedder_reports_a_refused_image_as_not_examined(
