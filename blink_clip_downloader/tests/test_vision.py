@@ -2830,6 +2830,41 @@ async def test_face_recognizer_matches_unapproved_member(db: ClipDatabase) -> No
     assert result.unrecognized_present is False
 
 
+async def test_a_person_is_approved_only_if_every_photo_of_them_is(
+    db: ClipDatabase,
+) -> None:
+    """Approval is stored per photo; the Biometrics tab and get_person_approval
+    read a person as approved only when all of theirs are. A mix (a backup
+    restored after the approval was switched off) must not clear a flag just
+    because the face sits closest to the one approved photo."""
+    await db.add_face_enrollment("Brian", [1.0, 0.0, 0.0], approved=False)
+    await db.add_face_enrollment("Brian", [0.9, 0.1, 0.0], approved=True)
+    assert await db.get_person_approval("Brian") is False
+    embedder = _detecting({b"frame": [_face([0.9, 0.1, 0.0])]})
+
+    result = await FaceRecognizer(embedder, db).recognize([b"frame"])
+
+    assert result.approved_names == []
+    assert result.other_names == ["Brian"]
+
+
+async def test_a_person_whose_photos_all_agree_keeps_their_approval(
+    db: ClipDatabase,
+) -> None:
+    await db.add_face_enrollment("Brian", [1.0, 0.0, 0.0], approved=True)
+    await db.add_face_enrollment("Brian", [0.9, 0.1, 0.0], approved=True)
+    await db.add_face_enrollment("Nanny", [0.0, 1.0, 0.0], approved=False)
+    await db.add_face_enrollment("Nanny", [0.0, 0.9, 0.1], approved=False)
+    embedder = _detecting(
+        {b"brian": [_face([0.9, 0.1, 0.0])], b"nanny": [_face([0.0, 1.0, 0.0])]}
+    )
+
+    result = await FaceRecognizer(embedder, db).recognize([b"brian", b"nanny"])
+
+    assert result.approved_names == ["Brian"]
+    assert result.other_names == ["Nanny"]
+
+
 async def test_face_recognizer_no_match_below_threshold_is_unrecognized(
     db: ClipDatabase,
 ) -> None:
