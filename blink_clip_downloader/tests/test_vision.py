@@ -71,6 +71,7 @@ from blink_downloader.vision import (
     is_face_recognition_available,
     torch_cpu_compatible,
 )
+from blink_downloader.vision import detection as detection_module
 
 # Internals come from the stage module that owns them, not the package
 # facade: the facade exports the pipeline's public surface, and a test that
@@ -1353,6 +1354,188 @@ async def test_object_detector_detect_resets_tracker_persist_per_call(
     fake_model.track.reset_mock()
     await detector.detect([b"frame0"])
     assert fake_model.track.call_args.kwargs["persist"] is False
+
+
+class _FakeTrack:
+    """The part of ultralytics' STrack the keep-unconfirmed tracker reads."""
+
+    def __init__(self, track_id: int, is_activated: bool, idx: int) -> None:
+        self.is_activated = is_activated
+        self._row = [1.0, 2.0, 3.0, 4.0, float(track_id), 0.9, 0.0, float(idx)]
+
+    @property
+    def result(self) -> list[float]:
+        return list(self._row)
+
+
+class _FakeByteTracker:
+    """Stands in for ``ultralytics.trackers.byte_tracker.BYTETracker``."""
+
+    def __init__(self) -> None:
+        self.tracked_stracks: list[_FakeTrack] = []
+        self.updates: list[tuple[Any, Any, Any, dict[str, Any]]] = []
+
+    def update(self, results: Any, img: Any = None, feats: Any = None, **kwargs: Any):
+        self.updates.append((results, img, feats, kwargs))
+        # What the real one returns: only the activated tracks.
+        return np.asarray(
+            [t.result for t in self.tracked_stracks if t.is_activated],
+            dtype=np.float32,
+        )
+
+
+def test_the_tracker_reports_unconfirmed_tracks_without_an_id() -> None:
+    """ByteTrack holds a box it has not confirmed yet; ultralytics then drops it
+    from the frame, which on sparse frames meant a person who had moved was
+    simply not there. The subclass reports it, with no identity."""
+    tracker = detection_module._keep_new_tracks(_FakeByteTracker)()
+    tracker.tracked_stracks = [
+        _FakeTrack(7, True, 0),
+        _FakeTrack(9, False, 1),
+    ]
+
+    rows = tracker.update("detections", "image", None, extra=1)
+
+    assert rows.shape == (2, 8)
+    assert rows.dtype == np.float32
+    assert rows[:, 4].tolist() == [7.0, float(detection_module._UNCONFIRMED_ID)]
+    assert rows[:, 7].tolist() == [0.0, 1.0]  # the detection index is untouched
+    assert tracker.updates == [("detections", "image", None, {"extra": 1})]
+
+
+def test_the_tracker_reports_nothing_when_it_holds_nothing() -> None:
+    tracker = detection_module._keep_new_tracks(_FakeByteTracker)()
+    assert len(tracker.update("detections")) == 0
+
+
+async def test_an_unconfirmed_box_is_a_detection_without_an_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = _FakeBoxes(
+        cls=[0, 0],
+        conf=[0.9, 0.5],
+        xyxy=[(0.0, 0.0, 9.0, 9.0), (20.0, 20.0, 30.0, 30.0)],
+        ids=[4, detection_module._UNCONFIRMED_ID],
+    )
+    _yolo_frame_env(monkeypatch, boxes, {0: "person"})
+
+    detections = await ObjectDetector().detect([b"frame"])
+
+    assert detections is not None
+    assert [d.track_id for d in detections] == [4, None]
+    assert [d.confidence for d in detections] == [0.9, 0.5]
+
+
+async def test_an_unconfirmed_box_still_has_to_clear_the_confidence_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = _FakeBoxes(
+        cls=[0],
+        conf=[0.12],
+        xyxy=[(0.0, 0.0, 9.0, 9.0)],
+        ids=[detection_module._UNCONFIRMED_ID],
+    )
+    _yolo_frame_env(monkeypatch, boxes, {0: "person"})
+
+    assert await ObjectDetector().detect([b"frame"]) == []
+
+
+def _fake_ultralytics_with_trackers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, config: str
+) -> dict[str, Any]:
+    """Install fake ``ultralytics.trackers`` / ``ultralytics.utils`` modules
+    and return the tracker map the stage registers into."""
+    tracker_map: dict[str, Any] = {"bytetrack": _FakeByteTracker}
+    shipped = tmp_path / "shipped" / "bytetrack.yaml"
+    shipped.parent.mkdir()
+    shipped.write_text(config, encoding="utf-8")
+    modules = {
+        "ultralytics": types.ModuleType("ultralytics"),
+        "ultralytics.trackers": types.ModuleType("ultralytics.trackers"),
+        "ultralytics.trackers.byte_tracker": types.ModuleType("byte_tracker"),
+        "ultralytics.trackers.track": types.ModuleType("track"),
+        "ultralytics.utils": types.ModuleType("ultralytics.utils"),
+        "ultralytics.utils.checks": types.ModuleType("checks"),
+    }
+    modules["ultralytics.trackers.byte_tracker"].BYTETracker = _FakeByteTracker  # type: ignore[attr-defined]
+    modules["ultralytics.trackers.track"].TRACKER_MAP = tracker_map  # type: ignore[attr-defined]
+    modules["ultralytics.utils.checks"].check_yaml = lambda name: str(shipped)  # type: ignore[attr-defined]
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(
+        runtime_module, "_YOLO_MODEL_CACHE_DIR", str(tmp_path / "cache")
+    )
+    return tracker_map
+
+
+def test_the_tracker_is_registered_beside_the_one_ultralytics_ships(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    tracker_map = _fake_ultralytics_with_trackers(
+        monkeypatch,
+        tmp_path,
+        "tracker_type: bytetrack # (str) backend\ntrack_high_thresh: 0.25\n",
+    )
+
+    path = detection_module._register_tracker()
+
+    assert path == str(tmp_path / "cache" / "bytetrack_keep_new.yaml")
+    written = (tmp_path / "cache" / "bytetrack_keep_new.yaml").read_text()
+    assert written.startswith("tracker_type: bytetrack_keep_new # (str) backend")
+    assert "track_high_thresh: 0.25" in written  # everything else as shipped
+    assert tracker_map["bytetrack"] is _FakeByteTracker  # theirs is left alone
+    assert issubclass(tracker_map["bytetrack_keep_new"], _FakeByteTracker)
+    # Registering again (a second load) keeps the first registration.
+    first = tracker_map["bytetrack_keep_new"]
+    detection_module._register_tracker()
+    assert tracker_map["bytetrack_keep_new"] is first
+
+
+def test_an_unexpected_tracker_config_falls_back_to_the_one_ultralytics_ships(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tracker_map = _fake_ultralytics_with_trackers(
+        monkeypatch, tmp_path, "tracker_type: botsort\n"
+    )
+
+    with caplog.at_level("WARNING"):
+        path = detection_module._register_tracker()
+
+    assert path == "bytetrack.yaml"
+    assert "bytetrack_keep_new" not in tracker_map
+    assert "people who move between sampled frames may be missed" in caplog.text
+
+
+def test_a_missing_ultralytics_falls_back_to_the_default_tracker(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setitem(sys.modules, "ultralytics.trackers.byte_tracker", None)
+
+    with caplog.at_level("WARNING"):
+        assert detection_module._register_tracker() == "bytetrack.yaml"
+
+    assert "Could not set up the tracker" in caplog.text
+
+
+async def test_the_loaded_detector_asks_ultralytics_for_that_tracker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    _fake_ultralytics_with_trackers(monkeypatch, tmp_path, "tracker_type: bytetrack\n")
+    fake_model = MagicMock()
+    fake_model.track.return_value = []
+    sys.modules["ultralytics"].YOLO = MagicMock(return_value=fake_model)  # type: ignore[attr-defined]
+    mock_cv2 = MagicMock()
+    mock_cv2.imdecode.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
+    monkeypatch.setitem(sys.modules, "cv2", mock_cv2)
+
+    detector = ObjectDetector("/custom/models/my-yolo.pt")
+    await detector.detect([b"frame"])
+
+    assert fake_model.track.call_args.kwargs["tracker"] == str(
+        tmp_path / "cache" / "bytetrack_keep_new.yaml"
+    )
 
 
 # ------------------------------------------------------------------

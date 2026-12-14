@@ -17,7 +17,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ..security import (
@@ -57,6 +59,11 @@ _LOGGER = logging.getLogger(__name__)
 #: bytetrack.yaml), so a sub-0.25 box with no id is a box ultralytics itself
 #: would not have believed.
 #:
+#: (ultralytics 8.4.228 and later instead empty a frame whose only tracks are
+#: unconfirmed, and drop unconfirmed boxes from a frame that has confirmed ones
+#: -- see :func:`_keep_new_tracks`, which is why this floor is still applied
+#: to boxes that arrive with no id.)
+#:
 #: Those boxes reach us in bulk, because ultralytics skips filtering results
 #: entirely on any frame where the tracker returns no activated track
 #: ("if len(tracks) == 0: continue" in trackers/track.py) — which, on frames
@@ -76,6 +83,107 @@ _LOGGER = logging.getLogger(__name__)
 #: matched to an established track, which is ByteTrack vouching for it, and
 #: is exactly the recall the low threshold exists to buy.
 _MIN_DETECTION_CONFIDENCE = 0.25
+
+
+#: The ``tracker_type`` this stage registers with ultralytics (see
+#: :func:`_keep_new_tracks`) and the config file that selects it.
+_TRACKER_TYPE = "bytetrack_keep_new"
+_TRACKER_CONFIG_NAME = f"{_TRACKER_TYPE}.yaml"
+
+#: What the tracker reports as the id of a box it has not confirmed yet. The
+#: detector turns it into ``track_id=None`` ("tracking unavailable"), which
+#: ``security/tracks.py`` already knows how to handle.
+_UNCONFIRMED_ID = -1
+
+#: ultralytics' own tracker config, used when :func:`_register_tracker` cannot
+#: set up the one above.
+_DEFAULT_TRACKER_CONFIG = "bytetrack.yaml"
+
+
+def _keep_new_tracks(base: type) -> type:
+    """A ``BYTETracker`` that also reports the tracks it has not confirmed yet.
+
+    ByteTrack activates a new track at once only on a clip's first frame; on
+    every later frame a box that does not overlap one from the frame before
+    waits one more frame for confirmation, and ultralytics' own
+    ``on_predict_postprocess_end`` then removes it from the frame's results
+    (and empties the frame when nothing else is tracked). The frames this
+    pipeline samples are seconds apart, so a person or animal who moved
+    between two samples never overlaps themselves: measured with the real
+    model (yolo26n, ultralytics 8.4.228) on a scene shifted 140 px a frame,
+    ``predict`` found 3 people on a frame where ``track`` returned 1, and a
+    subject who first appears after the first frame was missing from that
+    frame entirely. Reading the absence as "nobody there" is the bug.
+
+    This reports every track the tracker holds after an update. An unconfirmed
+    one carries :data:`_UNCONFIRMED_ID` instead of its id: a box that has only
+    been seen once is a detection, not an identity, and giving it an id would
+    make one person walking across the frame several "separate people".
+    Built from the class ultralytics provides rather than imported here
+    because the package is optional and loaded lazily.
+    """
+
+    class KeepNewTracksByteTracker(base):  # type: ignore[valid-type,misc]
+        def update(
+            self, results: Any, img: Any = None, feats: Any = None, **kwargs: Any
+        ):
+            super().update(results, img, feats, **kwargs)
+            import numpy as np
+
+            rows = []
+            for track in self.tracked_stracks:
+                row = list(track.result)
+                if not track.is_activated:
+                    # ``[*box, track_id, score, cls, idx]``, id fourth from the end.
+                    row[-4] = _UNCONFIRMED_ID
+                rows.append(row)
+            return np.asarray(rows, dtype=np.float32)
+
+    return KeepNewTracksByteTracker
+
+
+def _register_tracker() -> str:
+    """Register :func:`_keep_new_tracks` with ultralytics and return the tracker
+    config to pass to ``model.track()``: ultralytics' own ``bytetrack.yaml`` with
+    only its ``tracker_type`` changed, written under the model cache so the
+    thresholds stay whatever the installed version ships. Falls back to plain
+    ``bytetrack.yaml`` (and says why) when ultralytics does not look the way
+    this expects, which is the behaviour before this existed.
+    """
+    try:
+        from ultralytics.trackers.byte_tracker import (  # type: ignore[import-not-found]
+            BYTETracker,
+        )
+        from ultralytics.trackers.track import (  # type: ignore[import-not-found]
+            TRACKER_MAP,
+        )
+        from ultralytics.utils.checks import (  # type: ignore[import-not-found]
+            check_yaml,
+        )
+
+        original = Path(str(check_yaml("bytetrack.yaml"))).read_text(encoding="utf-8")
+        config, replaced = re.subn(
+            r"^tracker_type:\s*bytetrack\b",
+            f"tracker_type: {_TRACKER_TYPE}",
+            original,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        if not replaced:
+            raise ValueError("bytetrack.yaml has no tracker_type: bytetrack line")
+        TRACKER_MAP.setdefault(_TRACKER_TYPE, _keep_new_tracks(BYTETracker))
+        directory = Path(runtime._YOLO_MODEL_CACHE_DIR)
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / _TRACKER_CONFIG_NAME
+        path.write_text(config, encoding="utf-8")
+        return str(path)
+    except Exception as exc:  # noqa: BLE001
+        _LOGGER.warning(
+            "Could not set up the tracker that keeps unconfirmed detections (%s); "
+            "people who move between sampled frames may be missed",
+            exc,
+        )
+        return _DEFAULT_TRACKER_CONFIG
 
 
 _VEHICLE_CLASSES = VEHICLE_LABELS
@@ -123,6 +231,7 @@ class ObjectDetector:
     def __init__(self, model_name: str = "yolo26n.pt") -> None:
         self._model_name = model_name
         self._model: Any = None
+        self._tracker_config = _DEFAULT_TRACKER_CONFIG
         self._lock: asyncio.Lock | None = None
         self._load_guard = runtime.LoadGuard(runtime.STAGE_OBJECT_DETECTION)
 
@@ -173,6 +282,7 @@ class ObjectDetector:
                 model_path = os.path.join(runtime._YOLO_MODEL_CACHE_DIR, model_path)
             _LOGGER.info("Loading YOLO object-detection model '%s'", self._model_name)
             self._model = YOLO(model_path)
+            self._tracker_config = _register_tracker()
             _LOGGER.info("YOLO model '%s' ready", self._model_name)
 
     async def ensure_ready(self) -> bool:
@@ -197,7 +307,7 @@ class ObjectDetector:
         self, img: Any, idx: int, persist: bool
     ) -> list[DetectedObject]:
         results = self._model.track(
-            img, persist=persist, tracker="bytetrack.yaml", verbose=False
+            img, persist=persist, tracker=self._tracker_config, verbose=False
         )
         if not results:
             return []
@@ -213,6 +323,10 @@ class ObjectDetector:
             if label not in _RELEVANT_CLASSES:
                 continue
             track_id = int(ids[i]) if ids is not None else None
+            if track_id is not None and track_id < 0:
+                # A box the tracker holds but has not confirmed (see
+                # _keep_new_tracks): a detection, not an identity.
+                track_id = None
             confidence = float(boxes.conf[i])
             # See _MIN_DETECTION_CONFIDENCE: an un-tracked box under the
             # threshold is one the tracker itself would not have opened a
