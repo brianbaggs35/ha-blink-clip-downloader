@@ -70,6 +70,11 @@ FACE_RESOLUTION_WIDTHS = {
 # face that fills half the frame anyway.
 _MAX_DETECTION_SIDE = max(FACE_RESOLUTION_WIDTHS.values())
 
+# The most pixels a photo that cannot be decoded at a reduced size (anything but
+# a JPEG) may have: 50 megapixels is about 150 MB as RGB before the copies the
+# rotation and conversion make. A JPEG of any size is decoded reduced instead.
+_MAX_UNREDUCED_PIXELS = 50_000_000
+
 # The enrollment picker's crop around a face: the margin added on each side
 # as a fraction of the face box, and the square size it is stored at.
 _THUMBNAIL_MARGIN = 0.25
@@ -275,16 +280,8 @@ class FaceEmbedder:
 
     def _detect_sync(self, frame: bytes, thumbnails: bool) -> list[DetectedFace]:
         import torch  # type: ignore[import-not-found]
-        from PIL import Image, ImageOps
 
-        # exif_transpose: a phone stores most photos sideways with an EXIF
-        # "rotate me" tag. Without honouring it MTCNN either misses the face
-        # or, worse, finds one and produces an embedding with no resemblance
-        # to the person (0.07 similarity to the same photo upright, measured)
-        # — which enrollment then stored as a reference. Frames ffmpeg
-        # extracts from a clip carry no such tag, so analysis is unaffected.
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(frame))).convert("RGB")
-        image.thumbnail((_MAX_DETECTION_SIDE, _MAX_DETECTION_SIDE))
+        image = _open_for_detection(frame)
         # detect() + extract() is exactly what MTCNN's own forward() does
         # with keep_all=True; calling them separately keeps the boxes,
         # probabilities and landmarks forward() throws away.
@@ -322,6 +319,41 @@ class FaceEmbedder:
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning("Face detection failed: %s", exc)
                 return None
+
+
+def _open_for_detection(frame: bytes) -> Any:
+    """Decode *frame* for face detection: upright, RGB and no larger than
+    ``_MAX_DETECTION_SIDE`` on its long side.
+
+    Shared by both backends, so the photo is decoded the same way whichever
+    one runs. Two things are done before the pixels are loaded, because the
+    full-size decode is what costs: a JPEG is decoded already reduced
+    (``Image.draft``) -- a 108 MP phone photo took 1.3 GB and a second to decode
+    in full and 0.1 GB and 0.16 s reduced, on a board that shares its memory
+    with the database -- and any other format over ``_MAX_UNREDUCED_PIXELS`` is
+    refused, since it cannot be decoded smaller. Clip frames are already
+    ``_MAX_DETECTION_SIDE`` wide at most and pass through unchanged.
+
+    ``exif_transpose``: a phone stores most photos sideways with an EXIF "rotate
+    me" tag. Without honouring it MTCNN either misses the face or, worse, finds
+    one and produces an embedding with no resemblance to the person (0.07
+    similarity to the same photo upright, measured) -- which enrollment then
+    stored as a reference. Frames ffmpeg extracts from a clip carry no such tag,
+    so analysis is unaffected.
+    """
+    from PIL import Image, ImageOps
+
+    photo = Image.open(io.BytesIO(frame))
+    if photo.format == "JPEG":
+        photo.draft("RGB", (_MAX_DETECTION_SIDE, _MAX_DETECTION_SIDE))
+    elif photo.width * photo.height > _MAX_UNREDUCED_PIXELS:
+        raise ValueError(
+            f"{photo.width}x{photo.height} {photo.format} is too large to read "
+            f"(over {_MAX_UNREDUCED_PIXELS:,} pixels)"
+        )
+    image = ImageOps.exif_transpose(photo).convert("RGB")
+    image.thumbnail((_MAX_DETECTION_SIDE, _MAX_DETECTION_SIDE))
+    return image
 
 
 def _describe_face(
