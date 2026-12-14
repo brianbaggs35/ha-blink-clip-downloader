@@ -330,62 +330,63 @@ test('typing in the feedback note does not drive the player, and Space on a pane
   expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false)
 })
 
-test('on a phone, the open AI panel, Boxes and a real clip fit the screen with nothing wider than it', async ({
-  browser,
-}) => {
-  const context = await browser.newContext({ viewport: { width: 360, height: 700 }, hasTouch: true, isMobile: true })
-  const page = await context.newPage()
-  await setup(
-    page,
-    result({
-      summary: 'A very long summary of what the model saw, '.repeat(12),
-      detected_objects: [{ label: 'person', count: 3, detections: 9, max_confidence: 0.9 }],
-      severity: 'critical',
-      risk_score: 80,
-      evidence_quality: 0.9,
-      security_events: [
-        {
-          id: 1,
-          clip_id: CLIP,
-          camera: 'Front Door',
-          event_type: 'impact_candidate',
-          severity: 'critical',
-          confidence: 0.8,
-          risk_score: 80,
-          evidence_quality: 0.9,
-          detail: 'Possible impact with the Silver Kia parked at the far end of the driveway next to the garage door',
-          subject_label: 'person',
-          track_id: 1,
-          asset_name: '',
-          asset_type: '',
-          start_offset: 6,
-          end_offset: 7,
-          evidence: {},
-        },
-      ],
-    }),
-  )
-  await page.route('**/api/ai/detections/*', (route) => route.fulfill({ json: { objects: [box('person', 0)] } }))
-  await page.goto('/')
-  await page.locator(`.clip-card[data-id="${CLIP}"]`).tap()
-  const modal = page.locator('.modal-bg.open')
-  await expect
-    .poll(() => modal.locator('video').evaluate((v: HTMLVideoElement) => v.readyState))
-    .toBeGreaterThanOrEqual(2)
-  await modal.getByRole('button', { name: '⬚ Boxes' }).tap()
-  await modal.locator('.ai-panel-hdr').tap()
-  await expect(modal.locator('.ai-verdict')).toBeVisible()
-  await expect(modal.locator('[data-testid="ai-security"]')).toBeVisible()
+// test.use rather than browser.newContext(): a context made by hand does not carry the
+// project's storageState, which the Home Assistant and sign-in runs need to get past the login.
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 360, height: 700 }, hasTouch: true, isMobile: true })
 
-  const overflow = await page.evaluate(() => {
-    const bg = document.querySelector<HTMLElement>('.modal-bg.open')!
-    const wide = [...bg.querySelectorAll<HTMLElement>('.modal-body *')]
-      .filter((el) => el.getBoundingClientRect().right > bg.clientWidth + 1)
-      .map((el) => `${el.tagName}.${el.className}`)
-    return { scroll: bg.scrollWidth, client: bg.clientWidth, document: document.documentElement.scrollWidth, wide }
+  test('the open AI panel, Boxes and a real clip fit the screen with nothing wider than it', async ({ page }) => {
+    await setup(
+      page,
+      result({
+        summary: 'A very long summary of what the model saw, '.repeat(12),
+        detected_objects: [{ label: 'person', count: 3, detections: 9, max_confidence: 0.9 }],
+        severity: 'critical',
+        risk_score: 80,
+        evidence_quality: 0.9,
+        security_events: [
+          {
+            id: 1,
+            clip_id: CLIP,
+            camera: 'Front Door',
+            event_type: 'impact_candidate',
+            severity: 'critical',
+            confidence: 0.8,
+            risk_score: 80,
+            evidence_quality: 0.9,
+            detail: 'Possible impact with the Silver Kia parked at the far end of the driveway next to the garage door',
+            subject_label: 'person',
+            track_id: 1,
+            asset_name: '',
+            asset_type: '',
+            start_offset: 6,
+            end_offset: 7,
+            evidence: {},
+          },
+        ],
+      }),
+    )
+    await page.route('**/api/ai/detections/*', (route) => route.fulfill({ json: { objects: [box('person', 0)] } }))
+    await page.goto('/')
+    await page.locator(`.clip-card[data-id="${CLIP}"]`).tap()
+    const modal = page.locator('.modal-bg.open')
+    await expect
+      .poll(() => modal.locator('video').evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThanOrEqual(2)
+    await modal.getByRole('button', { name: '⬚ Boxes' }).tap()
+    await modal.locator('.ai-panel-hdr').tap()
+    await expect(modal.locator('.ai-verdict')).toBeVisible()
+    await expect(modal.locator('[data-testid="ai-security"]')).toBeVisible()
+
+    const overflow = await page.evaluate(() => {
+      const bg = document.querySelector<HTMLElement>('.modal-bg.open')!
+      const wide = [...bg.querySelectorAll<HTMLElement>('.modal-body *')]
+        .filter((el) => el.getBoundingClientRect().right > bg.clientWidth + 1)
+        .map((el) => `${el.tagName}.${el.className}`)
+      return { scroll: bg.scrollWidth, client: bg.clientWidth, document: document.documentElement.scrollWidth, wide }
+    })
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client)
+    expect(overflow.document).toBeLessThanOrEqual(360)
+    expect(overflow.wide).toEqual([])
   })
-  expect(overflow.scroll).toBeLessThanOrEqual(overflow.client)
-  expect(overflow.document).toBeLessThanOrEqual(360)
-  expect(overflow.wide).toEqual([])
-  await context.close()
 })
