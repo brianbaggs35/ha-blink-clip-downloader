@@ -1,0 +1,48 @@
+---
+# A branch whose name ends in -no-ci makes every other check pass without doing
+# any work (see ci.yaml and CLAUDE.md), which is meant for a pull request that
+# changes only documentation or agent files. This check is what holds it to that:
+# it fails a -no-ci pull request that comes from a fork (the branch name is the
+# fork author's to choose) or that changes anything other than Markdown files,
+# .claude/ and docs/. On every other branch it is skipped. The rule itself is in
+# scripts/ci/no_ci_guard.py.
+name: No-CI guard
+
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: no-ci-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: No-CI guard
+    if: ${{ endsWith(github.head_ref, '-no-ci') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The pull request's changes are found by diffing against its base branch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check what this -no-ci pull request changes
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          git diff --name-only --no-renames "origin/${BASE_REF}...HEAD" > "${RUNNER_TEMP}/changes.txt"
+          python3 scripts/ci/no_ci_guard.py \
+            --head-ref "${HEAD_REF}" \
+            --head-repo "${HEAD_REPO}" \
+            --repo "${REPO}" \
+            --changes "${RUNNER_TEMP}/changes.txt"
