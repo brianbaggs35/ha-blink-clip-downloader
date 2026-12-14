@@ -40,37 +40,37 @@ async function open(page: Page, answer: (route: Route) => Promise<void>) {
 test.describe('the AI Analysis header of the clip modal', () => {
   test('flags a suspicious clip before the panel is opened', async ({ page }) => {
     const modal = await open(page, (route) => route.fulfill({ json: result() }))
-    const glyph = modal.locator('.ai-panel-hdr [role="img"]')
-    await expect(glyph).toHaveAttribute('aria-label', 'Flagged suspicious')
-    await expect(glyph).toContainText('⚠')
+    const glyph = modal.getByTestId('ai-header-verdict')
+    await expect(glyph).toContainText('Flagged suspicious')
+    await expect(glyph.locator('[aria-hidden="true"]')).toHaveText('⚠')
     await expect(modal.locator('.ai-panel-body.open')).toHaveCount(0)
   })
 
   test('marks a clear clip', async ({ page }) => {
     const modal = await open(page, (route) => route.fulfill({ json: result({ is_suspicious: false }) }))
-    const glyph = modal.locator('.ai-panel-hdr [role="img"]')
-    await expect(glyph).toHaveAttribute('aria-label', 'Clear')
-    await expect(glyph).toContainText('✓')
+    const glyph = modal.getByTestId('ai-header-verdict')
+    await expect(glyph).toContainText('Clear')
+    await expect(glyph.locator('[aria-hidden="true"]')).toHaveText('✓')
   })
 
   test('the verdict in the header is the one the opened panel shows', async ({ page }) => {
     const modal = await open(page, (route) => route.fulfill({ json: result() }))
-    await expect(modal.locator('.ai-panel-hdr [role="img"]')).toBeVisible()
+    await expect(modal.getByTestId('ai-header-verdict')).toBeVisible()
     await modal.locator('.ai-panel-hdr').click()
     await expect(modal.locator('.ai-panel-body.open')).toContainText('A person is standing at the driver door')
-    await expect(modal.locator('.ai-panel-hdr [role="img"]')).toHaveAttribute('aria-label', 'Flagged suspicious')
+    await expect(modal.getByTestId('ai-header-verdict')).toContainText('Flagged suspicious')
   })
 
   test('shows no verdict for a clip with no analysis', async ({ page }) => {
     const modal = await open(page, (route) => route.fulfill({ json: null }))
     await modal.locator('.ai-panel-hdr').click()
     await expect(modal.locator('.ai-panel-body.open')).toContainText('Not analyzed yet')
-    await expect(modal.locator('.ai-panel-hdr [role="img"]')).toHaveCount(0)
+    await expect(modal.getByTestId('ai-header-verdict')).toHaveCount(0)
   })
 
   test('stays plain when the verdict cannot be fetched, and the panel says what went wrong', async ({ page }) => {
     const modal = await open(page, (route) => route.fulfill({ status: 500, json: { error: 'boom' } }))
-    await expect(modal.locator('.ai-panel-hdr [role="img"]')).toHaveCount(0)
+    await expect(modal.getByTestId('ai-header-verdict')).toHaveCount(0)
     await modal.locator('.ai-panel-hdr').click()
     await expect(modal.locator('.ai-panel-body.open')).toContainText('Failed to load analysis')
   })
@@ -87,10 +87,10 @@ test.describe('the AI Analysis header of the clip modal', () => {
     await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
     await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
     const modal = page.locator('.modal-bg.open')
-    const glyph = modal.locator('.ai-panel-hdr [role="img"]')
-    await expect(glyph).toHaveAttribute('aria-label', 'Flagged suspicious')
+    const glyph = modal.getByTestId('ai-header-verdict')
+    await expect(glyph).toContainText('Flagged suspicious')
     await modal.locator('.vid-nav-btn[title^="Next"]').click()
-    await expect(glyph).toHaveAttribute('aria-label', 'Clear')
+    await expect(glyph).toContainText('Clear')
     expect(new Set(asked).size).toBeGreaterThan(1)
   })
 })
