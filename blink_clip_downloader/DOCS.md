@@ -1842,6 +1842,10 @@ deleting them) to keep recognizing/labeling someone — e.g. a regular visitor
 — without granting them bypass trust. Enrolled photos and the approved flag
 can be managed per person (rename, approve/un-approve, or remove every photo
 for that person at once) from the Biometrics tab.
+A person counts as approved only when every photo enrolled under their name is,
+which is how the Biometrics tab shows them. (If a restored backup brought back an
+approved photo of someone whose approval you had switched off, they stay unapproved
+until you switch them on again.)
 
 **Unclear faces** (`ai_face_recognition_ignore_unclear_faces`, off by
 default). The bypass counts every face that matches nobody as a possible

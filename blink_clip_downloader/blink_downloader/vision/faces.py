@@ -497,6 +497,7 @@ class FaceRecognizer:
             enrollments = await self._db.list_face_enrollments(model.name)
             if not enrollments:
                 return FaceRecognitionResult()
+            enrollments = _approved_only_if_every_photo_is(enrollments)
             sightings = [
                 await self._sight(frame, enrollments, model.match_threshold)
                 for frame in frames
@@ -537,6 +538,31 @@ class FaceRecognizer:
                 name = str(enrollment["name"])
                 sighting.matches.append((name, bool(enrollment.get("approved", True))))
         return sighting
+
+
+def _approved_only_if_every_photo_is(
+    enrollments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """*enrollments* with each person's approval read the way the Biometrics tab
+    reads it: approved only when **every** photo enrolled under their name is.
+
+    Approval is stored per photo, and a person can end up with a mix (a backup
+    restored onto an install where their approval was since switched off adds
+    approved photos beside the unapproved ones). Taking the flag of whichever
+    photo a face happened to be closest to let that person clear a suspicious
+    flag while the tab, and ``get_person_approval``, showed them as not
+    approved. A person whose photos agree is unchanged.
+    """
+    approved: dict[str, bool] = {}
+    for enrollment in enrollments:
+        name = str(enrollment["name"])
+        approved[name] = approved.get(name, True) and bool(
+            enrollment.get("approved", True)
+        )
+    return [
+        {**enrollment, "approved": approved[str(enrollment["name"])]}
+        for enrollment in enrollments
+    ]
 
 
 def _account_for(
