@@ -704,9 +704,12 @@ configuration:
   ai_cv_concurrency:
     name: Parallelität der Bildverarbeitung
     description: >-
-      Wie viele rechenintensive Bildverarbeitungsstufen gleichzeitig über alle
-      Clips hinweg laufen dürfen. 1 ist für einen Raspberry Pi 5 richtig und
-      die Voreinstellung. Nur auf Hardware mit echten Reserven erhöhen.
+      Wie viele rechenintensive Bildverarbeitungsstufen gleichzeitig laufen
+      dürfen. Clips werden nacheinander analysiert, daher ändert dies nichts an
+      der Clip-Analyse selbst; es bestimmt, ob eine anderswo gestartete Stufe
+      (ein Clip-Scan im Biometrie-Tab) parallel zum gerade analysierten Clip
+      laufen darf. 1 ist für einen Raspberry Pi 5 richtig und die
+      Voreinstellung. Nur auf Hardware mit echten Reserven erhöhen.
   ai_risk_alert_threshold:
     name: Schwellenwert für Risiko-Alarm
     description: >-
