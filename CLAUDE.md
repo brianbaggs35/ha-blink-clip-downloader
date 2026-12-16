@@ -391,6 +391,13 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     a learned per-camera parking position + a learned colour fingerprint),
     and is allowed to answer "none of them", which is what stops a
     neighbour's car being treated as yours.
+    `vehicles.identify_protected_vehicle` joins vehicle tracks that are one parked
+    car under several ids (`merge_same_place`: never sighted in the same frame, nearest
+    sightings overlapping at `tracks.SAME_PLACE_IOU`, the rule `object_counts` uses
+    for the chips) *before* scoring, because a car the tracker renamed otherwise ties
+    with itself and reads as ambiguous, cutting every event's confidence by 0.6 and
+    stopping signature learning. Vehicles only, and only there: never merge people,
+    and never feed it into `build_tracks`, whose ids the event rules read.
     `routine.py` is the policy half of **routine door use** (6.1.1,
     `ai_routine_door_use_enabled`, off by default; see the bypass section
     below for why it is safety-critical): `routine_door_visit` says whether one
