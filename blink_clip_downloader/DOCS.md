@@ -3117,8 +3117,8 @@ Downloaded clips are saved under the `share` folder, accessible via:
 | `/data/vehicle_zone_snapshots/` | One reference frame (JPEG) per camera with a saved car zone — the exact image the zone was drawn on, so the Vehicles tab's preview never silently shows a different, newer frame |
 | `/data/moondream_packages/` | The `moondream` Python package itself, installed here via the AI tab's **Install** button so it persists across restarts |
 | `/data/model_cache/` | Downloaded computer-vision models (YOLO, Depth Anything V2, SAM2, facenet-pytorch; the OpenCV face backend's two models are in its `opencv_faces/` subfolder) — see **Disk Space** above |
-| `/data/google_drive_settings.json` | Google OAuth client ID/secret and backup policy, set via the Storage tab |
-| `/data/google_drive_credentials.json` | Cached Google Drive OAuth token, selected backup folder, and whether Google has rejected the sign-in (do not edit) |
+| `/data/google_drive_settings.json` | Google OAuth client ID/secret and backup policy, set via the Storage tab. Saved readable by the add-on only (mode `0600`) |
+| `/data/google_drive_credentials.json` | Cached Google Drive OAuth token, selected backup folder, and whether Google has rejected the sign-in (do not edit). Saved readable by the add-on only (mode `0600`) |
 | `/data/web_access.json` | The direct-port sign-ins that are in force (kept as hashes, so the file cannot be used to sign in), and the access token Home Assistant's own calls carry (do not edit; delete it to sign every browser out and replace the token) |
 
 > All `/data/` files are stored inside the add-on's private data directory and are
