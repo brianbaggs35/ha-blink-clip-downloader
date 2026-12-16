@@ -1469,6 +1469,39 @@ household member whose per-enrollment "Approved for bypass" is off (e.g. a
 nanny) still gets named in their own routine clips. Do not collapse these
 two into one condition again — that's the bug this distinction fixes.
 
+## Tickets, commits and pull requests (Brian's rules — apply to every agent and skill)
+
+These rules are the same for people, Claude sessions and every agent in `.claude/agents/`. The
+`pr-reviewer` and `ticket-planner` agents check them; `.github/copilot-instructions.md` and
+`CONTRIBUTING.md` repeat them in short.
+
+- **A Jira ticket first.** Every branch, commit and pull request has a ticket in project BCD,
+  created before the work starts. The key prefixes all three: branch `BCD-12-short-name`, commit
+  subject `BCD-12 Short message`, PR title `BCD-12 Short title`. Jira's automation matches on the
+  key, so a branch such as `claude/...` does not link.
+- **A commit message is ONE line**, and it starts with the ticket key. No body, no paragraphs, no
+  bullet lists, no trailers. A second sentence belongs in the pull request description, not in the commit.
+- **Pull requests are independent unless the user says otherwise.** The user, not the agent, states
+  whether work is grouped or stacked, and an agent never restructures, restacks, closes or redoes
+  PRs without asking. Whatever the user says, **every PR is based on and targets the release branch**
+  (`feature-version-X-Y-Z`), never `main` and never another PR's branch, so each one can be merged
+  alone, then reviewed and CI-tested on the release branch. When the user asks for a group of related
+  PRs, the group is still one independent PR per ticket, each created from the latest release branch
+  and each targeting it, and none may need another one merged first to build or pass CI. Only the
+  finished release branch gets a PR to `main`.
+- **History is linear.** No merge commits: rebase the ticket branch onto the release branch before
+  the first push. Never copy a commit from another ticket's PR. Force-push only with the user's explicit yes.
+- **Every user-facing change adds a changelog entry** so users can see what changed: a fragment
+  `changelog.d/<KEY>.<bug|dependency|release>.md` (see **Changelog fragments** below). Never edit
+  `CHANGELOG.md` in a pull request. Only a pull request that changes nothing but `.github/` files, or one
+  labelled `skip-changelog`, is exempt.
+- **An issue found during a review or while working gets a Jira ticket before it is fixed.** Create the
+  ticket first, then fix it on its own branch (`<NEW-KEY>-...`, from the release branch) with its own
+  PR; do not slip the fix into the current PR. If the user asked only for a review, report the finding
+  with its ticket and leave the fix to that ticket's PR.
+- **Done means green.** A ticket is not done until its PR is up, every CI check is green and every
+  CodeQL / github-advanced-security comment is resolved; fix failures until they are.
+
 ## Development workflow
 
 All commands assume you're in `blink_clip_downloader/` unless stated
