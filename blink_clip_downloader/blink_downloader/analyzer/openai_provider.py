@@ -21,7 +21,12 @@ from ..model_catalog import (
     lookup_model_pricing,
     model_entry,
 )
-from .base import _VISION_SYSTEM_PROMPT, BaseAnalyzer, SecurityLayerSettings
+from .base import (
+    _SDK_TIMEOUT_SECONDS,
+    _VISION_SYSTEM_PROMPT,
+    BaseAnalyzer,
+    SecurityLayerSettings,
+)
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatError, ChatReply, describe_failure
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,7 +110,9 @@ class OpenAIAnalyzer(BaseAnalyzer):
         if self._client is None:
             import openai as _openai  # type: ignore[import-not-found]
 
-            self._client = _openai.AsyncOpenAI(api_key=self._api_key)
+            self._client = _openai.AsyncOpenAI(
+                api_key=self._api_key, timeout=_SDK_TIMEOUT_SECONDS
+            )
         return self._client
 
     async def close(self) -> None:
@@ -427,9 +434,28 @@ class OpenAIAnalyzer(BaseAnalyzer):
                 )
 
         choice = response.choices[0] if response.choices else None
-        if choice and choice.message and choice.message.content:
-            return str(choice.message.content)
-        return ""
+        text = (
+            str(choice.message.content)
+            if choice and choice.message and choice.message.content
+            else ""
+        )
+        if (
+            choice is not None
+            and getattr(choice, "finish_reason", None) == "length"
+            and not self._is_well_formed_json_object(text)
+        ):
+            # Not an answer: parsed as one, half a JSON reply falls through to
+            # keyword matching and is recorded with a guessed verdict. Empty,
+            # it becomes a visible failed clip that is retried, as it should.
+            _LOGGER.warning(
+                "OpenAI: %s's answer was cut off at the token limit before it "
+                "finished — a reasoning model can spend the whole allowance "
+                "thinking. This clip will be retried; if it keeps happening, "
+                "choose a model that answers directly",
+                self._model,
+            )
+            return ""
+        return text
 
     def _log_openai_rate_limit(self, exc: Exception) -> None:
         """Tell an empty account balance apart from a real rate limit.

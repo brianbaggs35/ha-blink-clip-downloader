@@ -76,6 +76,7 @@ __all__ = [
     "_API_TIMEOUT",
     "_CONTENT_TYPE_JSON",
     "_HEALTH_TIMEOUT",
+    "_SDK_TIMEOUT_SECONDS",
     "_VISION_SYSTEM_PROMPT",
 ]
 
@@ -83,6 +84,11 @@ _LOGGER = logging.getLogger(__name__)
 
 _API_TIMEOUT = aiohttp.ClientTimeout(total=120)
 _HEALTH_TIMEOUT = aiohttp.ClientTimeout(total=10)
+#: The same two minutes for the providers that go through an SDK. Left alone the
+#: OpenAI and Anthropic SDKs wait ten minutes for a reply, and the analysis queue
+#: works through clips one at a time, so one stalled connection held every clip
+#: behind it (and the Security Assistant, which shares the client) for that long.
+_SDK_TIMEOUT_SECONDS = 120.0
 _CONTENT_TYPE_JSON = "application/json"
 
 # Blink motion clips can run up to 60 seconds. Frame extraction must sample
@@ -3316,9 +3322,14 @@ class BaseAnalyzer(abc.ABC):
         else:
             suspicious = bool(raw_suspicious)
         try:
-            confidence = max(0.0, min(1.0, float(obj.get("confidence", 0.0))))
+            raw_confidence = float(obj.get("confidence", 0.0))
         except (TypeError, ValueError):
-            confidence = 0.0
+            raw_confidence = 0.0
+        # float() also accepts "nan", and max/min with NaN return the other
+        # argument, so a NaN would otherwise come out as full confidence.
+        confidence = (
+            0.0 if math.isnan(raw_confidence) else max(0.0, min(1.0, raw_confidence))
+        )
         description = str(obj.get("description", "") or "")
         return suspicious, confidence, description
 

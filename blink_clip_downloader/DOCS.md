@@ -3188,6 +3188,14 @@ Downloaded clips are saved under the `share` folder, accessible via:
 - If using Ollama, verify `ollama_url` is reachable from the HA host and that the
   model named in `ollama_model` is installed (`ollama pull <model>`).
 
+**Clips fail analysis with "the provider returned an empty response", and the log says an answer was "cut off"**
+- The model ran out of its token allowance before it finished its JSON reply
+  (OpenAI, Anthropic, Ollama and Hugging Face all report this). The clip is
+  marked failed and retried rather than given a verdict guessed from half a
+  reply. A model that thinks before it answers can use the whole allowance;
+  choose one that answers directly. OpenAI and Anthropic requests give up after
+  two minutes, like every other provider.
+
 **AI responses contain technical terms like "bounding box" or "normalized"**
 - Update to v3.0.1 or later. Prior versions did not suppress internal spatial data
   from user-visible descriptions.
