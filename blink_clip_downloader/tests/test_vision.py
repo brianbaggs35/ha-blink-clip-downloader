@@ -2612,7 +2612,8 @@ def test_a_large_multi_picture_jpeg_is_decoded_at_a_reduced_size(
     from blink_downloader.vision import faces as faces_module
 
     data = _mpo_bytes((4000, 3000))
-    assert Image.open(io.BytesIO(data)).format == "MPO"
+    opened = Image.open(io.BytesIO(data))
+    assert opened.format == "MPO"
     monkeypatch.setattr(faces_module, "_MAX_UNREDUCED_PIXELS", 1000)
     image = _open_for_detection(data)
     assert max(image.size) <= 1280
