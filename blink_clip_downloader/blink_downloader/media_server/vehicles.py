@@ -125,6 +125,11 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
         clip = await self._db.get_clip(clip_id)
         if not clip:
             raise web.HTTPNotFound(text=_CLIP_NOT_FOUND)
+        # A zone drawn on another camera's frame would be saved against a
+        # picture of somewhere else entirely (the Assets tab refuses the
+        # same thing), so the clip must be this camera's.
+        if str(clip.get("camera", "")).lower() != camera.lower():
+            raise web.HTTPBadRequest(text="That clip is from a different camera")
         thumb = Path(clip["file_path"]).with_suffix(".jpg")
         if not thumb.exists():
             raise web.HTTPNotFound(text="Thumbnail not available for that clip")
