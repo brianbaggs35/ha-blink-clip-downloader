@@ -3236,7 +3236,9 @@ def test_anthropic_get_client_creates_client() -> None:
     with patch.dict(sys.modules, {"anthropic": mock_mod}):
         client = a._get_client()
     assert client is not None
-    mock_mod.AsyncAnthropic.assert_called_once_with(api_key="sk-ant-test")
+    mock_mod.AsyncAnthropic.assert_called_once_with(
+        api_key="sk-ant-test", timeout=120.0
+    )
 
 
 async def test_anthropic_health_check_permission_denied() -> None:
@@ -5481,7 +5483,9 @@ def test_openai_get_client_creates_client() -> None:
     with patch.dict(sys.modules, {"openai": mock_mod}):
         client = a._get_client()
     assert client is not None
-    mock_mod.AsyncOpenAI.assert_called_once_with(api_key="sk-openai-test")
+    mock_mod.AsyncOpenAI.assert_called_once_with(
+        api_key="sk-openai-test", timeout=120.0
+    )
 
 
 # ------------------------------------------------------------------
