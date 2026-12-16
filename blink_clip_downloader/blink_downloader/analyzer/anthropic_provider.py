@@ -21,7 +21,12 @@ from ..model_catalog import (
     lookup_model_pricing,
     model_entry,
 )
-from .base import _VISION_SYSTEM_PROMPT, BaseAnalyzer, SecurityLayerSettings
+from .base import (
+    _SDK_TIMEOUT_SECONDS,
+    _VISION_SYSTEM_PROMPT,
+    BaseAnalyzer,
+    SecurityLayerSettings,
+)
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatError, ChatReply, describe_failure
 
 _LOGGER = logging.getLogger(__name__)
@@ -91,7 +96,9 @@ class AnthropicAnalyzer(BaseAnalyzer):
         if self._client is None:
             import anthropic as _anthropic
 
-            self._client = _anthropic.AsyncAnthropic(api_key=self._api_key)
+            self._client = _anthropic.AsyncAnthropic(
+                api_key=self._api_key, timeout=_SDK_TIMEOUT_SECONDS
+            )
         return self._client
 
     async def close(self) -> None:
@@ -364,9 +371,23 @@ class AnthropicAnalyzer(BaseAnalyzer):
                     cache_write,
                 )
 
-        return "\n".join(
+        text = "\n".join(
             block.text for block in response.content if hasattr(block, "text")
         )
+        if getattr(
+            response, "stop_reason", None
+        ) == "max_tokens" and not self._is_well_formed_json_object(text):
+            # Not an answer: parsed as one, half a JSON reply falls through to
+            # keyword matching and is recorded with a guessed verdict. Empty,
+            # it becomes a visible failed clip that is retried, as it should.
+            _LOGGER.warning(
+                "Anthropic: %s's answer was cut off at the token limit before "
+                "it finished. This clip will be retried; if it keeps happening, "
+                "choose a model that answers more briefly",
+                self._model,
+            )
+            return ""
+        return text
 
     def _handle_anthropic_not_found(self, exc: Exception) -> None:
         """Tell a wrong model id apart from a 404 the API never sent.
