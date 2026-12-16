@@ -20,14 +20,11 @@ level; ``torch`` is imported when the context is entered.
 from __future__ import annotations
 
 import hashlib
-import logging
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-
-_LOGGER = logging.getLogger(__name__)
 
 # SHA-256 of the files facenet-pytorch 2.6.0 loads, read on 2026-12-16 from the 2.6.0
 # wheel (pnet/rnet/onet) and from the v2.2.9 release asset
