@@ -44,3 +44,6 @@ Read the sections of `CLAUDE.md` named "Face-recognition suspicious-flag bypass"
 
 Verdict first (Safe, Safe after fixes, Unsafe), then each finding as `path:line`, the rule it breaks, and the
 adversarial test that should exist for it. Name tests that already pin the rule. State what you did not verify.
+
+A finding that is not fixed in the PR under review needs its own Jira ticket created before anyone fixes
+it (give a proposed title); it is fixed in a separate independent PR into the release branch.
