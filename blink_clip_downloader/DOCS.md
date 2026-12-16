@@ -1490,6 +1490,13 @@ independent pieces of evidence, any of which may be missing:
 3. **Learned appearance** — a coarse colour fingerprint, which separates a
    silver hatchback from the red pickup beside it.
 
+The frames the add-on samples are seconds apart, so the object tracker sometimes
+gives one parked car two ids (it loses the car for a few frames and finds it again,
+or has not confirmed the car in its first frame). Two vehicles that were never seen
+in the same frame and whose outlines line up at the same spot are counted as one
+car before this weighing, so a single parked car is not mistaken for two cars it
+cannot choose between.
+
 Only *confident* identifications teach the learned signature, because learning
 from a guess is how a signature drifts onto the neighbour's car and stays there.
 That makes the zone the thing to draw first: with no zone and nothing learned, a

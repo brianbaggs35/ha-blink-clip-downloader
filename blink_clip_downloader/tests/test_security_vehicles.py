@@ -18,6 +18,7 @@ from blink_downloader.security.vehicles import (
     _normalize,
     describe_region,
     identify_protected_vehicle,
+    merge_same_place,
     nearest_vehicle_for_subjects,
     relative_side,
 )
@@ -470,3 +471,118 @@ def test_candidates_point_at_the_frame_they_were_seen_most_clearly_in() -> None:
     assert result.protected.sample.box == (310.0, 182.0, 470.0, 284.0)
     # Not persisted: a frame index means nothing once the clip is gone.
     assert "sample" not in result.protected.to_dict()
+
+
+# ----------------------------------------------------------------------
+# One parked vehicle under more than one tracker id
+# ----------------------------------------------------------------------
+
+
+def _sightings(label: str, box: Box, track_id: int | None, frames: range) -> list:
+    return [(label, 0.9, box, track_id, i) for i in frames]
+
+
+def test_a_car_the_tracker_renamed_is_still_one_confident_car() -> None:
+    """The tracker hands a car it lost and found again a new id. Scored as two
+    cars at one spot they tie, and the camera's own car reads as a coin flip."""
+    assert ZONE is not None
+    one = build_tracks(_sightings("car", MY_CAR, 1, range(6)), 2.0, FRAME)
+    renamed = build_tracks(
+        _sightings("car", MY_CAR, 1, range(3))
+        + _sightings("car", MY_CAR, 7, range(3, 6)),
+        2.0,
+        FRAME,
+    )
+    assert len(renamed) == 2
+
+    expected = identify_protected_vehicle(one, FRAME, zone=ZONE)
+    result = identify_protected_vehicle(renamed, FRAME, zone=ZONE)
+
+    assert result.confident is True
+    assert result.confidence == pytest.approx(expected.confidence)
+    assert result.others == []
+
+
+def test_a_first_sighting_without_an_id_joins_the_same_car() -> None:
+    """Detection that arrives with no id (tracking not yet confirmed) and the
+    same car identified in every later frame are one car, not two."""
+    assert ZONE is not None
+    tracks = build_tracks(
+        _sightings("car", MY_CAR, None, range(1))
+        + _sightings("car", MY_CAR, 2, range(1, 6)),
+        2.0,
+        FRAME,
+    )
+
+    result = identify_protected_vehicle(tracks, FRAME, zone=ZONE)
+
+    assert result.confident is True
+    assert result.protected is not None
+    assert result.protected.track_id == 2  # the real id, not the missing one
+    assert result.others == []
+
+
+def test_a_car_that_changes_class_is_still_one_car() -> None:
+    """The detector calls the same vehicle a truck for a few frames."""
+    assert ZONE is not None
+    detections = [("truck", 0.5, MY_CAR, 1, i) for i in range(3)] + [
+        ("car", 0.9, MY_CAR, 4, i) for i in range(3, 6)
+    ]
+    result = identify_protected_vehicle(
+        build_tracks(detections, 2.0, FRAME), FRAME, zone=ZONE
+    )
+
+    assert result.confident is True
+    assert result.protected is not None
+    assert result.protected.label == "car"  # the sighting it was surest of
+    assert result.others == []
+
+
+def test_two_cars_in_one_frame_are_never_merged() -> None:
+    """Side by side, one frame: two cars however much their boxes overlap."""
+    near: Box = (300.0, 180.0, 460.0, 280.0)
+    nearer: Box = (310.0, 180.0, 470.0, 280.0)
+    tracks = _tracks([("car", near, 1), ("car", nearer, 2)])
+
+    assert len(merge_same_place(tracks)) == 2
+
+
+def test_a_car_somewhere_else_is_not_merged_with_the_first() -> None:
+    """A different car in a different place, in other frames, is its own car."""
+    tracks = build_tracks(
+        _sightings("car", MY_CAR, 1, range(3))
+        + _sightings("car", NEIGHBOUR, 2, range(3, 6)),
+        2.0,
+        FRAME,
+    )
+
+    assert len(merge_same_place(tracks)) == 2
+
+
+def test_a_track_that_fits_two_groups_joins_the_better_one() -> None:
+    """Of two parked cars, a returning sighting joins the one it lines up with."""
+    mine = build_tracks(_sightings("car", MY_CAR, 1, range(3)), 2.0, FRAME)
+    theirs = build_tracks(_sightings("car", NEIGHBOUR, 2, range(3)), 2.0, FRAME)
+    back = build_tracks(_sightings("car", MY_CAR, 3, range(4, 6)), 2.0, FRAME)
+
+    merged = merge_same_place(mine + theirs + back)
+
+    assert len(merged) == 2
+    by_id = {t.track_id: t for t in merged}
+    assert len(by_id[1].points) == 5
+    assert len(by_id[2].points) == 3
+
+
+def test_merged_untracked_sightings_stay_untracked() -> None:
+    """Joining pseudo-tracks must not invent an identity for the result."""
+    tracks = build_tracks(
+        _sightings("car", MY_CAR, None, range(2))
+        + _sightings("car", MY_CAR, None, range(4, 6)),
+        2.0,
+        FRAME,
+    )
+    assert len(tracks) == 2  # the gap was too long for one pseudo-track
+
+    (only,) = merge_same_place(tracks)
+    assert only.tracked is False
+    assert only.track_id is None

@@ -29,15 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .security.geometry import Box, box_iou
-from .security.tracks import PERSON_LABEL, duplicate_person_boxes
-
-#: How much two boxes must overlap (intersection over union) for two track
-#: ids to be the same object left where it was. A judgement call, not a
-#: measurement: a parked car detected again is boxed almost identically
-#: (well above this), while a car that takes another's place rarely lines up
-#: this closely. The rule that the two were never seen in the same frame
-#: does the rest.
-SAME_PLACE_IOU = 0.5
+from .security.tracks import PERSON_LABEL, SAME_PLACE_IOU, duplicate_person_boxes
 
 
 @dataclass

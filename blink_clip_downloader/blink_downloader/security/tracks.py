@@ -48,6 +48,16 @@ PERSON_LABEL = "person"
 #: lone person was counted as two.
 PERSON_NESTED_OVERLAP = 0.7
 
+#: How much two boxes must overlap (intersection over union) for two track
+#: ids to be the same object left where it was. A judgement call, not a
+#: measurement: a parked car detected again is boxed almost identically
+#: (well above this), while a car that takes another's place rarely lines up
+#: this closely. The rule that the two were never seen in the same frame
+#: does the rest. Shared by the clip modal's counts (``object_counts``) and
+#: the protected-vehicle identification (``vehicles``) so the two cannot
+#: disagree about how many cars there were.
+SAME_PLACE_IOU = 0.5
+
 #: Classes eligible as the "subject" of a security event — not just people.
 #: A dog jumping on a parked car (scratches) or a cat pawing at one is
 #: exactly the kind of non-person interaction the base analysis prompt
