@@ -263,7 +263,8 @@ class CameraStateMixin(_DatabaseBase):
             _qm(
                 "SELECT thumbnail, sample_count, updated_at, "
                 "consecutive_deviation_count, night_thumbnail, night_sample_count, "
-                "night_consecutive_deviation_count FROM camera_scene_baselines "
+                "night_consecutive_deviation_count, candidate_thumbnail, "
+                "night_candidate_thumbnail FROM camera_scene_baselines "
                 "WHERE LOWER(camera) = LOWER(?) OR LOWER(camera) = LOWER(?) "
                 "ORDER BY sample_count DESC LIMIT 1"
             ),
@@ -286,7 +287,8 @@ class CameraStateMixin(_DatabaseBase):
                 "INSERT INTO camera_scene_baselines "
                 "(camera, thumbnail, sample_count, updated_at, "
                 "consecutive_deviation_count, night_thumbnail, night_sample_count, "
-                "night_consecutive_deviation_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                "night_consecutive_deviation_count, candidate_thumbnail, "
+                "night_candidate_thumbnail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ),
             new_name,
             scene["thumbnail"],
@@ -296,6 +298,8 @@ class CameraStateMixin(_DatabaseBase):
             scene["night_thumbnail"],
             scene["night_sample_count"],
             scene["night_consecutive_deviation_count"],
+            scene["candidate_thumbnail"],
+            scene["night_candidate_thumbnail"],
         )
         return True
 

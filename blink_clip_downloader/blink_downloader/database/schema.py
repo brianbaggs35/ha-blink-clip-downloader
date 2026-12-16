@@ -291,7 +291,9 @@ CREATE TABLE IF NOT EXISTS camera_scene_baselines (
     consecutive_deviation_count INTEGER DEFAULT 0,
     night_thumbnail TEXT DEFAULT '',
     night_sample_count INTEGER DEFAULT 0,
-    night_consecutive_deviation_count INTEGER DEFAULT 0
+    night_consecutive_deviation_count INTEGER DEFAULT 0,
+    candidate_thumbnail TEXT DEFAULT '',
+    night_candidate_thumbnail TEXT DEFAULT ''
 );
 
 -- Human feedback on stored AI verdicts (adaptive learning — "smart brain").
@@ -464,6 +466,10 @@ ALTER TABLE camera_vehicle_signatures ALTER COLUMN histogram_pipeline SET DEFAUL
 ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_thumbnail TEXT DEFAULT '';
 ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_sample_count INTEGER DEFAULT 0;
 ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_consecutive_deviation_count INTEGER DEFAULT 0;
+-- 6.2.5: the new view a camera is being shown while it works out whether it
+-- has moved (see scene_baseline.py); empty when nothing differs.
+ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS candidate_thumbnail TEXT DEFAULT '';
+ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_candidate_thumbnail TEXT DEFAULT '';
 -- 6.1.1: what face recognition counted in each clip, for the Biometrics tab's
 -- Recognition results panel. A row from before this has no outcome (''), which
 -- the panel leaves out rather than counting as "no faces".

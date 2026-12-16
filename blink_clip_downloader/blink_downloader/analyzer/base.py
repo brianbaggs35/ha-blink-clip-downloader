@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
-from .. import frame_motion, prompt_segments
+from .. import frame_motion, prompt_segments, scene_baseline
 from ..camera_names import camera_listed, camera_setting
 from ..face_outcomes import FaceEvidence, classify_face_outcome, face_evidence
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH, extract_jpeg_frames
@@ -1234,8 +1234,15 @@ class BaseAnalyzer(abc.ABC):
         clip_timestamp: str = "",
         clip_duration: float = 0.0,
         recent_corrections: list[dict[str, Any]] | None = None,
+        learn_scene: bool = True,
     ) -> AnalysisResult:
         """Full pipeline: extract frames → select best → call AI → parse response.
+
+        ``learn_scene`` is False when the clip has been analysed before: its
+        opening frame has already been folded into the camera's learned
+        background, and folding the same picture in again would count one
+        clip as several (five analyses of one odd clip look like five clips
+        showing a changed view).
 
         ``clip_duration`` is the clip's real length in seconds (from Blink API
         metadata), when the caller has it available — passing it lets
@@ -1264,6 +1271,7 @@ class BaseAnalyzer(abc.ABC):
                 clip_timestamp=clip_timestamp,
                 clip_duration=clip_duration,
                 recent_corrections=recent_corrections,
+                learn_scene=learn_scene,
             )
         result.camera = camera
         return result
@@ -1277,6 +1285,7 @@ class BaseAnalyzer(abc.ABC):
         clip_timestamp: str = "",
         clip_duration: float = 0.0,
         recent_corrections: list[dict[str, Any]] | None = None,
+        learn_scene: bool = True,
     ) -> AnalysisResult:
         from datetime import datetime
 
@@ -1444,9 +1453,10 @@ class BaseAnalyzer(abc.ABC):
         risk_override_applied = verdict.risk_override_applied
         routine_visit_applied = verdict.routine_visit_applied
 
-        await self._maybe_update_scene_baseline(
-            camera, scene_thumbnail, is_suspicious, confidence, night=scene_night
-        )
+        if learn_scene:
+            await self._maybe_update_scene_baseline(
+                camera, scene_thumbnail, is_suspicious, confidence, night=scene_night
+            )
 
         self._log_analysis_summary(
             clip_id, camera, frames, vision_hints, security, is_suspicious
@@ -2267,7 +2277,39 @@ class BaseAnalyzer(abc.ABC):
             and self._db is not None
             and not confident_suspicious
         ):
-            await self._db.record_scene_baseline(camera, scene_thumbnail, night=night)
+            change = await self._db.record_scene_baseline(
+                camera, scene_thumbnail, night=night
+            )
+            self._log_scene_change(camera, change, night)
+
+    @staticmethod
+    def _log_scene_change(
+        camera: str, change: scene_baseline.SceneChange, night: bool
+    ) -> None:
+        """Say so when a camera's learned background was just replaced.
+
+        Nothing else tells anyone the camera was knocked, or put back
+        slightly differently after its batteries were changed, and a camera
+        that really moved has car zones and marked assets drawn for the old
+        view.
+        """
+        lighting = "night" if night else "daytime"
+        if change == scene_baseline.SceneChange.MOVED:
+            _LOGGER.warning(
+                "The view of camera %s changed a lot and has stayed that way, so "
+                "its learned %s background was replaced. If the camera was moved, "
+                "check that its car zone and marked assets still line up.",
+                loggable(camera),
+                lighting,
+            )
+        elif change == scene_baseline.SceneChange.ADJUSTED:
+            _LOGGER.info(
+                "The view of camera %s changed slightly and has stayed that way "
+                "(re-seated after a battery change, or something added to the "
+                "scene), so its learned %s background was updated.",
+                loggable(camera),
+                lighting,
+            )
 
     # ------------------------------------------------------------------
     # Two-tier escalation (any provider may act as tier 2 for any other)

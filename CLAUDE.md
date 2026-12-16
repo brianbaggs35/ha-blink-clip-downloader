@@ -249,6 +249,31 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     what a clip means, and it imports nothing from `analyzer`. Uses
     `security/geometry.py`'s `point_in_polygon` rather than keeping the
     second, identical copy the analyzer used to carry.
+  - `scene_baseline.py` (BCD-124) — how a camera's learned background (the
+    16x16 grayscale thumbnail of each clip's opening frame, two per camera:
+    daylight and infrared) follows a view that has changed. Stdlib only; the
+    database half is `ClipDatabase.record_scene_baseline`. A clip within
+    `SETTLED_DEVIATION` (0.02) of the background is averaged in; a clip that
+    differs is **never blended** but held as a *candidate* (stored in
+    `candidate_thumbnail`/`night_candidate_thumbnail`, with the clips-agreeing
+    count in the old `consecutive_deviation_count` columns), and `CHANGE_STREAK`
+    (5) clips in a row that agree with each other (within `AGREEMENT_SHARE` of
+    their distance from the background) replace the background with their
+    average at once, returning `SceneChange.ADJUSTED`, or `MOVED` at
+    `DIFFERS_DEVIATION` (0.12, the prompt's alert level) or more, which the
+    analyzer logs (`_log_scene_change`). The first version blended half-way
+    after each five, so a moved camera was still "differing" ten clips later.
+    The numbers rest on a synthetic yard (a 4% sideways shift reads 0.04, 7.5%
+    reads 0.07, a 10% exposure change 0.05, sensor noise 0.003); say they are
+    judgement calls, not measurements. Two traps: anything added to
+    `camera_scene_baselines` must also go in `cameras.py`'s rename copy, and
+    only a clip's **first** analysis may teach the background
+    (`analyze_clip(learn_scene=...)`, set by `media_server/ai.py`'s
+    `_analysis_context`), or Analyze now / Test Analysis on one odd clip
+    counts as five clips showing a changed view. A deliberate non-change: a
+    moved camera's learned vehicle signature is left alone, because it blends
+    toward new sightings by itself and a reset would drop the protected-car
+    path to the zone alone.
   - `log_text.py` — `loggable()`, which writes out the line breaks in text from outside
     (a camera name, clip id, username) before it goes into a log call, so it cannot start a
     forged line. Stdlib only, so any module can use it; wrap the *outside* arguments of a
