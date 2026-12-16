@@ -639,6 +639,139 @@ def test_running_the_file_as_main_exits_with_the_commands_code(
     assert stopped.value.code == 0
 
 
+# --- release ----------------------------------------------------------------------------------
+
+
+def _release(
+    fragments_dir: Path,
+    tmp_path: Path,
+    changelog_text: str | None,
+    *extra: str,
+    config: str = 'version: "v6.2.4"\n',
+) -> int:
+    changelog = tmp_path / "CHANGELOG.md"
+    if changelog_text is not None:
+        changelog.write_text(changelog_text, encoding="utf-8")
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(config, encoding="utf-8")
+    return cf.main(
+        [
+            "release",
+            "--directory",
+            str(fragments_dir),
+            "--changelog",
+            str(changelog),
+            "--config",
+            str(config_file),
+            *extra,
+        ]
+    )
+
+
+def test_a_release_with_its_section_and_no_fragments_passes(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG) == 0
+    assert "ready for 6.2.4" in capsys.readouterr().out
+
+
+def test_a_release_with_fragments_left_over_fails_and_names_them(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    # The 6.2.4 release shipped like this: 20 fragments never reached CHANGELOG.md.
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    _fragment(fragments_dir, "junk.md", "not a fragment, but not assembled either")
+    (fragments_dir / "README.md").write_text("the directory's own readme")
+    assert _release(fragments_dir, tmp_path, CHANGELOG) == 1
+    err = capsys.readouterr().err
+    assert "2 changelog fragment(s)" in err
+    assert "BCD-5.bug.md" in err
+    assert "junk.md" in err
+    assert "README.md" not in err
+    assert "changelog_fragments.py build" in err
+
+
+def test_building_then_releasing_passes(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("# Changelog\n\n## 6.2.3\n\n- BCD-1: old.\n", encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.4"\n', encoding="utf-8")
+    shared = [
+        "--directory",
+        str(fragments_dir),
+        "--changelog",
+        str(changelog),
+        "--config",
+        str(config),
+    ]
+    assert cf.main(["release", *shared]) == 1
+    assert cf.main(["build", *shared]) == 0
+    assert cf.main(["release", *shared]) == 0
+    assert "- BCD-5: fix five" in changelog.read_text(encoding="utf-8")
+
+
+def test_a_release_whose_section_is_missing_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--version", "6.2.5") == 1
+    err = capsys.readouterr().err
+    assert "'## 6.2.5'" in err
+    assert "'## 6.2.4'" in err
+
+
+def test_a_release_whose_section_is_not_the_newest_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--version", "6.2.3") == 1
+    assert "must be the first one" in capsys.readouterr().err
+
+
+def test_a_release_with_no_changelog_at_all_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, None) == 1
+    assert "newest section is not '## 6.2.4'" in capsys.readouterr().err
+
+
+def test_a_release_section_with_no_entries_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    empty = "# Changelog\n\n## 6.2.4\n\n### Bug fixes\n\n## 6.2.3\n\n- BCD-61: older.\n"
+    assert _release(fragments_dir, tmp_path, empty) == 1
+    assert "has no entries" in capsys.readouterr().err
+
+
+def test_a_release_section_that_is_the_last_one_counts_its_entries(
+    fragments_dir: Path, tmp_path: Path
+) -> None:
+    assert _release(fragments_dir, tmp_path, "## 6.2.4\n\n- BCD-67: x.\n") == 0
+
+
+def test_release_takes_the_version_from_config_yaml(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert (
+        _release(fragments_dir, tmp_path, CHANGELOG, config='version: "v6.2.3"\n') == 1
+    )
+    assert "must be the first one" in capsys.readouterr().err
+
+
+def test_release_refuses_a_version_that_is_not_a_version(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--version", "6.2") == 1
+    assert "is not a version" in capsys.readouterr().err
+
+
+def test_release_with_no_fragment_directory_is_only_about_the_changelog(
+    tmp_path: Path,
+) -> None:
+    assert _release(tmp_path / "missing", tmp_path, CHANGELOG) == 0
+
+
 # --- the reason for all of this --------------------------------------------------------------
 
 
