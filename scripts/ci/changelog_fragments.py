@@ -17,6 +17,7 @@ Commands (standard library only, so CI needs no install)::
     changelog_fragments.py check
     changelog_fragments.py require --base BRANCH --changes FILE [--labels-json JSON]
     changelog_fragments.py build [--version X.Y.Z]
+    changelog_fragments.py release [--version X.Y.Z]
 
 ``check`` validates every fragment, and fails for one whose entry is already in
 ``CHANGELOG.md`` (it would be written a second time at release). ``require`` is the pull-request gate: it fails
@@ -25,7 +26,10 @@ only changes CI files, carries the ``skip-changelog`` label, or is the release
 assembly itself (it deletes fragments). ``--changes`` is a file of
 ``git diff --name-status`` lines. ``build`` writes the fragments into
 ``CHANGELOG.md`` under the version's heading (adding to the section if it already
-exists) and deletes the fragments it used.
+exists) and deletes the fragments it used. ``release`` is the gate a release must pass
+(a pull request into ``main``, and the image publish): no fragment may be left over, and
+``CHANGELOG.md``, which is what Home Assistant shows when the add-on is updated, must have
+its newest section for the version being released and something written in it.
 """
 
 from __future__ import annotations
@@ -276,6 +280,39 @@ def requirement_problem(
     )
 
 
+def release_problems(changelog: str, version: str, leftovers: list[str]) -> list[str]:
+    """Why ``changelog`` is not ready for ``version`` to be released, one sentence each.
+
+    Home Assistant shows ``CHANGELOG.md`` when the add-on is updated, so a release whose
+    entries are still sitting in ``changelog.d/`` (``leftovers`` are their file names)
+    shows users nothing. The newest section must be ``version``'s and must hold at least one
+    bullet.
+    """
+    problems: list[str] = []
+    if leftovers:
+        problems.append(
+            f"{len(leftovers)} changelog fragment(s) are still in {FRAGMENT_DIR.name}/ "
+            f"({', '.join(leftovers)}); run `python3 scripts/ci/changelog_fragments.py build` "
+            "on the release branch and commit the result, so they appear in CHANGELOG.md"
+        )
+    lines = changelog.split("\n")
+    headings = [
+        (i, line.strip()) for i, line in enumerate(lines) if line.startswith("## ")
+    ]
+    heading = f"## {version}"
+    if not headings or headings[0][1] != heading:
+        found = f"; the newest is {headings[0][1]!r}" if headings else ""
+        problems.append(
+            f"CHANGELOG.md's newest section is not '{heading}'{found}; the section for the "
+            "version being released must be the first one"
+        )
+        return problems
+    end = headings[1][0] if len(headings) > 1 else len(lines)
+    if not any(line.startswith("- ") for line in lines[headings[0][0] + 1 : end]):
+        problems.append(f"CHANGELOG.md's '{heading}' section has no entries")
+    return problems
+
+
 def _read_changes(path: Path) -> list[tuple[str, str]]:
     """Parse ``git diff --name-status`` output (status, tab, path) into pairs."""
     changes: list[tuple[str, str]] = []
@@ -341,6 +378,36 @@ def _cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_release(args: argparse.Namespace) -> int:
+    version = args.version or current_version(
+        Path(args.config).read_text(encoding="utf-8")
+    )
+    if not _VERSION.match(version):
+        print(f"error: {version!r} is not a version like 6.2.5", file=sys.stderr)
+        return 1
+    directory = Path(args.directory)
+    leftovers = (
+        sorted(
+            path.name
+            for path in directory.iterdir()
+            if path.is_file() and path.name not in _IGNORED
+        )
+        if directory.is_dir()
+        else []
+    )
+    changelog = Path(args.changelog)
+    text = changelog.read_text(encoding="utf-8") if changelog.is_file() else ""
+    problems = release_problems(text, version, leftovers)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print(
+        f"CHANGELOG.md is ready for {version}: it has the section and no fragment is left."
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The command line."""
     parser = argparse.ArgumentParser(
@@ -375,6 +442,16 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--changelog", default=str(CHANGELOG))
     build.add_argument("--config", default=str(CONFIG_YAML))
     build.set_defaults(run=_cmd_build)
+
+    release = sub.add_parser(
+        "release",
+        help="fail unless CHANGELOG.md is ready for the version being released",
+    )
+    release.add_argument("--version", help="X.Y.Z; defaults to config.yaml's version")
+    release.add_argument("--directory", default=str(FRAGMENT_DIR))
+    release.add_argument("--changelog", default=str(CHANGELOG))
+    release.add_argument("--config", default=str(CONFIG_YAML))
+    release.set_defaults(run=_cmd_release)
     return parser
 
 

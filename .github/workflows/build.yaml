@@ -19,8 +19,26 @@ env:
   IMAGE_NAME: blink_clip_downloader
 
 jobs:
+  # Home Assistant shows CHANGELOG.md when the add-on is updated, and pull requests
+  # only add small files under changelog.d/ (see changelog.d/README.md). Stop before
+  # building an image for a release whose entries were never assembled into it.
+  changelog:
+    name: Changelog is assembled
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Require the release's entries in CHANGELOG.md
+        run: python3 scripts/ci/changelog_fragments.py release
+
   build:
     name: Build (${{ matrix.arch }})
+    needs: changelog
     runs-on: ubuntu-latest
     permissions:
       contents: read
