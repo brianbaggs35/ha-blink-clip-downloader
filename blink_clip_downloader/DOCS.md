@@ -888,7 +888,8 @@ per-camera AI prompt tuning):
   clip happens to be newest whenever you revisit it later — so a car, person,
   or anything else that shows up in a *newer* clip never appears to overlap
   a zone that was set before it arrived. Click **Edit zone** to redraw from a
-  fresh frame, or **Clear zone** (with a confirmation prompt) to remove it
+  fresh frame (always one of that camera's own clips — a zone cannot be saved
+  against another camera's picture), or **Clear zone** (with a confirmation prompt) to remove it
   and its reference image entirely. Since a Blink camera doesn't move, the
   zone itself is stable ground truth that doesn't depend on any single
   clip's object detection succeeding: it sharpens accuracy in two ways — a
@@ -1439,7 +1440,8 @@ a worse view of the property than no timeline at all.
 
 Filter by camera, by minimum severity, or by period — a filter that matches
 nothing says so, and offers to clear itself, rather than claiming nothing has
-been analyzed. **Show evidence** expands a row into that clip's full event
+been analyzed. The camera filter ignores capitals, so a clip recorded while
+the camera was spelled "front door" still shows under "Front Door". **Show evidence** expands a row into that clip's full event
 list with the risk score and evidence quality behind it.
 
 Every row carries the clip's own thumbnail, so the timeline can be scanned
