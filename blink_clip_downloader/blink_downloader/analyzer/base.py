@@ -2006,7 +2006,7 @@ class BaseAnalyzer(abc.ABC):
         # only guard that is exactly as wide as the behaviour it enables.
         audio = getattr(vision_hints, "audio_tags", None)
         if not getattr(vision_hints, "tracks", None) and not detect_audio_events(
-            audio.labels if audio else None
+            audio.heard if audio else None
         ):
             return None
         try:
@@ -2074,7 +2074,7 @@ class BaseAnalyzer(abc.ABC):
                     vision_hints
                 ),
                 audio_labels=(
-                    vision_hints.audio_tags.labels if vision_hints.audio_tags else None
+                    vision_hints.audio_tags.heard if vision_hints.audio_tags else None
                 ),
                 marked_assets=getattr(vision_hints, "marked_assets", None) or [],
                 examined_asset_key=getattr(vision_hints, "examined_asset_key", None),

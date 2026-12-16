@@ -41,7 +41,7 @@ import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..security.sounds import matches_any
+from ..security.sounds import matches_any, raises_event
 from . import runtime
 
 _LOGGER = logging.getLogger(__name__)
@@ -205,8 +205,21 @@ class AudioTags:
     which the log says, but not in what any caller should then do.
     """
 
-    #: (label, confidence) pairs, most confident first, already filtered.
+    #: (label, confidence) pairs, most confident first, already filtered and
+    #: capped at :data:`_MAX_LABELS` -- what the prompt and the stored
+    #: analysis carry.
     labels: list[tuple[str, float]] = field(default_factory=list)
+
+    #: Every relevant sound over the floor, uncapped, most confident first.
+    #: What the security layer reads. The cap above exists so the prompt does
+    #: not read as more certain than it is; applied to the events it hid a
+    #: breaking-glass score of 0.6 behind speech, a door and footsteps, three
+    #: sounds every household makes daily. Defaults to *labels*.
+    heard: list[tuple[str, float]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.heard:
+            self.heard = list(self.labels)
 
     @property
     def any_tags(self) -> bool:
@@ -289,6 +302,21 @@ def _loudest_window(samples: Any, sample_rate: int = _SAMPLE_RATE) -> Any:
         if energy > best_energy:
             best_start, best_energy = start, energy
     return samples[best_start : best_start + window]
+
+
+def _cap_labels(scored: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """The :data:`_MAX_LABELS` sounds worth putting in the prompt.
+
+    *scored* is most confident first. A sound that raises a security event
+    is kept ahead of the rest whatever its rank: a household's own speech,
+    footsteps and doors routinely outscore breaking glass, and the cap is
+    there to keep the prompt short, not to choose which sounds matter. The
+    result is back in confidence order.
+    """
+    alarming = [pair for pair in scored if raises_event(*pair)]
+    rest = [pair for pair in scored if pair not in alarming]
+    kept = (alarming + rest)[:_MAX_LABELS]
+    return sorted(kept, key=lambda pair: pair[1], reverse=True)
 
 
 def build_audio_hint(tags: AudioTags | None) -> str | None:
@@ -529,7 +557,7 @@ class AudioTagger:
         # copied in tag(), not the whole track.
         return np.frombuffer(stdout[:usable], dtype=np.float32)
 
-    def _classify_sync(self, samples: Any) -> list[tuple[str, float]]:
+    def _classify_sync(self, samples: Any) -> AudioTags:
         results = self._pipe(
             {"raw": samples, "sampling_rate": _SAMPLE_RATE},
             top_k=_CANDIDATE_LABELS,
@@ -542,7 +570,7 @@ class AudioTagger:
             and is_relevant_label(str(item.get("label", "")))
         ]
         scored.sort(key=lambda pair: pair[1], reverse=True)
-        return scored[:_MAX_LABELS]
+        return AudioTags(labels=_cap_labels(scored), heard=scored)
 
     async def tag(self, clip_path: str) -> AudioTags | None:
         """Classify one clip's audio, or None when there is nothing to say.
@@ -590,10 +618,10 @@ class AudioTagger:
         async with runtime._cv_slot():
             try:
                 loop = asyncio.get_running_loop()
-                labels = await loop.run_in_executor(
+                tags = await loop.run_in_executor(
                     None, self._classify_sync, window.copy()
                 )
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning("Audio classification failed: %s", exc)
                 return None
-        return AudioTags(labels=labels)
+        return tags
