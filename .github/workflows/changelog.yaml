@@ -5,7 +5,9 @@
 # into CHANGELOG.md once, at release time. This check validates every fragment
 # and, for a pull request into a feature-version-* branch, fails when it adds
 # none (unless it only changes CI files, carries the skip-changelog label, or is
-# the release assembly itself).
+# the release assembly itself). A pull request into main (the release pull request) must
+# also have the fragments assembled: Home Assistant shows CHANGELOG.md when the add-on
+# is updated, so entries still sitting in changelog.d/ would never be seen.
 name: Changelog
 
 "on":
@@ -47,3 +49,9 @@ jobs:
             --base "${BASE_REF}" \
             --changes "${RUNNER_TEMP}/changes.txt" \
             --labels-json "${LABELS}"
+
+      # The release pull request: its branch must already have run `build`, so the
+      # release's entries are in CHANGELOG.md under the version in config.yaml.
+      - name: Require the fragments to be assembled for release
+        if: ${{ github.event.pull_request.base.ref == 'main' }}
+        run: python3 scripts/ci/changelog_fragments.py release

@@ -52,6 +52,20 @@ This writes the fragments into `CHANGELOG.md` under `## <version>` (adding to th
 section if it already exists), in ticket-number order, and deletes the fragment
 files. Commit the result. Run it again and it has nothing to do.
 
+**Do this before the release pull request to `main` is merged, and before the release is
+published.** Home Assistant shows `CHANGELOG.md` when the add-on is updated; a fragment
+left in this directory is never shown to anyone. Two checks stop that from happening
+quietly (6.2.4 shipped with 20 fragments unassembled, which is why they exist):
+
+```bash
+python3 scripts/ci/changelog_fragments.py release          # the gate, runnable locally
+```
+
+It fails if any fragment is still here, or if the first `## ` section of `CHANGELOG.md` is
+not the version in `config.yaml` or has no entries. The `Changelog` workflow runs it on
+every pull request into `main`, and `build.yaml` runs it before building the image for a
+published release.
+
 A fragment whose entry is already a bullet in `CHANGELOG.md` is an error (it would
 be written twice); if you move an entry here, delete its old bullet from
 `CHANGELOG.md` in the same pull request.

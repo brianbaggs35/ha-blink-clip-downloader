@@ -36,6 +36,11 @@ into it at release time, which is what stops every pull request from conflicting
 with the one merged before it. The `Changelog` check fails a pull request into a
 release branch that has none; `changelog.d/README.md` has the details, and a
 pull request that truly needs no entry can carry the `skip-changelog` label.
+The release pull request into `main` must have the fragments assembled first
+(`python3 scripts/ci/changelog_fragments.py build`, committed on the release
+branch): the same check fails it while any fragment is left, and `build.yaml`
+refuses to publish an image for a release that has any, because Home Assistant
+shows `CHANGELOG.md` and not `changelog.d/` when users update.
 
 Two more checks run on every pull request and report under the repository's
 Security > Code scanning tab: **CodeQL** (security and code quality analysis of

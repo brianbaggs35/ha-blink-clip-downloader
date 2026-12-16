@@ -1816,6 +1816,18 @@ branch" ignore them.) Now **a pull request adds one small file under
   only files under `.github/` (the exception above), carries the
   `skip-changelog` label, or deletes fragments (the release assembly). A pull
   request into `main` (the release PR) is not asked for one.
+- **Assembling is a release step, and it is checked (BCD-119).** Home Assistant shows
+  `CHANGELOG.md`, never `changelog.d/`, so a fragment that is not built into it is
+  invisible to users — 6.2.4 was published with 20 of them (BCD-74 to BCD-114) still in
+  the directory, and they were written into `## 6.2.4` afterwards by BCD-119. `changelog_fragments.py
+  release [--version X.Y.Z]` is the gate: it fails while any file other than `README.md`
+  is left in `changelog.d/`, and unless the **first** `## ` section of `CHANGELOG.md` is the
+  `config.yaml` version and holds a bullet. `changelog.yaml` runs it on a pull request whose
+  base is `main` (the release pull request, never any other), and `build.yaml`'s first job
+  runs it before an image is built, so a release cut from a branch that skipped `build` stops
+  there. Order for a release: bump `config.yaml`, run `build`, commit it as its own change,
+  then open the release PR. A release branch that bumps its version *after* a fragment has
+  been built writes the entries under the old heading, so build last.
 - Entries already in `CHANGELOG.md` stay where they are. Fragments for a
   release whose section already exists are appended to it by `build`, each
   bullet after a blank line like the ones already there.
