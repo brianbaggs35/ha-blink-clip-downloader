@@ -117,12 +117,16 @@ def test_torch_load_is_put_back_even_when_loading_fails(
     fake_torch: types.SimpleNamespace,
 ) -> None:
     original = fake_torch.load
-    with (
-        pytest.raises(RuntimeError, match="boom"),
-        face_weights.trusted_facenet_weights(),
-    ):
-        assert fake_torch.load is not original
-        raise RuntimeError("boom")
+    seen_inside: list[bool] = []
+
+    def load_models() -> None:
+        with face_weights.trusted_facenet_weights():
+            seen_inside.append(fake_torch.load is not original)
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        load_models()
+    assert seen_inside == [True]
     assert fake_torch.load is original
 
 
