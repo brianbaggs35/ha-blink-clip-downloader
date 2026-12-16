@@ -382,7 +382,8 @@ class DetectionsMixin(_DatabaseBase):
         clips rather than events for the reason the timeline collapses them:
         one visit to the front door is half a dozen events and one clip.
         Camera spellings that differ only in capitals count as one camera
-        (the first in alphabetical order is reported), so an asset's count
+        (the first in byte order is reported, whatever the
+        database's locale), so an asset's count
         is never split across two rows the tab would then collapse.
         Vehicle events are left out — the protected vehicle is not a marked
         asset, and its own activity already has the Security Events tab.
@@ -393,7 +394,7 @@ class DetectionsMixin(_DatabaseBase):
         rows = await self._pool.fetch(
             _qm(
                 f"""
-                SELECT MIN(se.camera) AS camera, se.asset_name,
+                SELECT MIN(se.camera COLLATE "C") AS camera, se.asset_name,
                        COUNT(DISTINCT se.clip_id) AS clips,
                        MAX(c.timestamp) AS last_seen,
                        MAX({_SEVERITY_RANK_SQL}) AS top_rank
