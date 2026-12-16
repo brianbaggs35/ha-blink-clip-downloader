@@ -11877,6 +11877,23 @@ def test_assess_security_runs_on_a_heard_sound_with_nothing_in_frame(
     assert outcome.risk_score >= 75
 
 
+def test_assess_security_hears_a_sound_the_prompt_cap_left_out(
+    analyzer: ClipAnalyzer,
+) -> None:
+    """The prompt carries three sounds; the security layer reads every one."""
+    heard = [
+        ("Speech", 0.9),
+        ("Door", 0.8),
+        ("Walk, footsteps", 0.7),
+        ("Breaking glass", 0.6),
+    ]
+    hints = VisionHints(audio_tags=AudioTags(labels=heard[:3], heard=heard))
+    outcome = analyzer._assess_security("Driveway", hints, "", None, 3, 3)
+
+    assert outcome is not None
+    assert [str(e.event_type) for e in outcome.events] == ["glass_break_heard"]
+
+
 @pytest.mark.parametrize(
     "labels",
     [[], [("Speech", 0.9), ("Dog", 0.8)], [("Power tool", 0.95)], [("Glass", 0.4)]],

@@ -100,6 +100,20 @@ _RULES: tuple[tuple[frozenset[str], SecurityEventType, Severity, str], ...] = (
 )
 
 
+def raises_event(label: str, score: float) -> bool:
+    """True when a sound at *score* is one :func:`detect_audio_events` would
+    raise an event for.
+
+    The one definition of "alarming enough to act on", so a caller deciding
+    which classified sounds must not be dropped (``vision.audio`` ranking
+    what reaches the prompt) cannot drift from the rules the events come
+    from.
+    """
+    return score >= _EVENT_CONFIDENCE and any(
+        matches_any(label, rule[0]) for rule in _RULES
+    )
+
+
 def detect_audio_events(
     labels: list[tuple[str, float]] | None,
 ) -> list[SecurityEvent]:

@@ -32,6 +32,7 @@ import pytest
 
 from blink_downloader.analyzer.base import _audio_labels_json
 from blink_downloader.prompt_segments import vision_hint_segments
+from blink_downloader.security.sounds import detect_audio_events
 from blink_downloader.vision import runtime
 from blink_downloader.vision.audio import (
     _MAX_LABELS,
@@ -39,6 +40,7 @@ from blink_downloader.vision.audio import (
     _SILENCE_RMS,
     AudioTagger,
     AudioTags,
+    _cap_labels,
     _loudest_window,
     _peak_level,
     _rms,
@@ -506,6 +508,65 @@ def test_load_sync_refuses_an_incompatible_cpu(monkeypatch: pytest.MonkeyPatch) 
 def test_a_custom_model_id_overrides_the_default() -> None:
     assert AudioTagger("some/other-model")._model_id == "some/other-model"
     assert AudioTagger()._model_id == AudioTagger.DEFAULT_MODEL_ID
+
+
+def test_heard_defaults_to_the_labels_it_was_built_from() -> None:
+    assert AudioTags(labels=[("Dog", 0.5)]).heard == [("Dog", 0.5)]
+    tags = AudioTags(labels=[("Dog", 0.5)], heard=[("Dog", 0.5), ("Glass", 0.6)])
+    assert tags.heard == [("Dog", 0.5), ("Glass", 0.6)]
+
+
+def test_the_prompt_cap_never_drops_a_sound_that_raises_an_event() -> None:
+    """Speech, footsteps and doors routinely outscore breaking glass; the cap
+    keeps the prompt short and must not decide which sound matters."""
+    scored = [
+        ("Speech", 0.9),
+        ("Door", 0.8),
+        ("Walk, footsteps", 0.7),
+        ("Breaking glass", 0.6),
+        ("Dog", 0.55),
+    ]
+    kept = _cap_labels(scored)
+    assert len(kept) == _MAX_LABELS
+    assert ("Breaking glass", 0.6) in kept
+    assert kept == sorted(kept, key=lambda pair: pair[1], reverse=True)
+
+
+def test_the_prompt_cap_is_plain_ranking_when_nothing_is_alarming() -> None:
+    scored = [("Speech", 0.9), ("Door", 0.8), ("Walk, footsteps", 0.7), ("Dog", 0.6)]
+    assert _cap_labels(scored) == scored[:_MAX_LABELS]
+
+
+async def test_a_sound_ranked_below_the_cap_still_raises_its_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "blink_downloader.vision.runtime.torch_cpu_compatible", lambda: True
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        _fake_transformers(
+            [
+                {"label": "Speech", "score": 0.9},
+                {"label": "Door", "score": 0.8},
+                {"label": "Walk, footsteps", "score": 0.7},
+                {"label": "Breaking glass", "score": 0.6},
+            ]
+        ),
+    )
+    tagger = _tagger_hearing(_audible(), monkeypatch)
+    assert await tagger.ensure_ready() is True
+
+    tags = await tagger.tag("/tone.mp4")
+
+    assert tags is not None
+    assert len(tags.labels) == _MAX_LABELS
+    assert ("Breaking glass", 0.6) in tags.labels
+    assert len(tags.heard) == 4
+    assert [str(e.event_type) for e in detect_audio_events(tags.heard)] == [
+        "glass_break_heard"
+    ]
 
 
 # --------------------------------------------------------------------------

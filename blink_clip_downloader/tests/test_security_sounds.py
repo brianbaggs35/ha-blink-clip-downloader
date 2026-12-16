@@ -22,7 +22,11 @@ from blink_downloader.security import (
     Severity,
     assess_clip,
 )
-from blink_downloader.security.sounds import _EVENT_CONFIDENCE, detect_audio_events
+from blink_downloader.security.sounds import (
+    _EVENT_CONFIDENCE,
+    detect_audio_events,
+    raises_event,
+)
 
 
 def _assess(labels, **kwargs):
@@ -248,3 +252,20 @@ def test_a_clip_with_both_says_both() -> None:
     segment = build_security_segment(assessment, EvidenceQuality(score=0.7))
     assert segment is not None
     assert "measured from bounding boxes and from sound" in segment
+
+
+@pytest.mark.parametrize(
+    ("label", "score", "expected"),
+    [
+        ("Breaking glass", _EVENT_CONFIDENCE, True),
+        ("Gunshot, gunfire", 0.9, True),
+        ("Smoke detector, smoke alarm", 0.7, True),
+        ("Breaking glass", _EVENT_CONFIDENCE - 0.01, False),
+        ("Speech", 0.99, False),
+    ],
+)
+def test_raises_event_agrees_with_detect_audio_events(
+    label: str, score: float, expected: bool
+) -> None:
+    assert raises_event(label, score) is expected
+    assert bool(detect_audio_events([(label, score)])) is expected
