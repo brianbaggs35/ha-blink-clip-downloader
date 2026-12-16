@@ -33,7 +33,9 @@ project (`BCD-12-short-name`, `BCD-12 Short message`), and a commit message is
 one line. A pull request is based on and targets the current release branch
 (`feature-version-X-Y-Z`), never `main` and never another pull request's branch,
 so it can be merged on its own. If you find another problem while working, open
-or ask for a separate ticket and pull request for it.
+or ask for a separate ticket and pull request for it. A branch that changes only
+documentation (Markdown files, `.claude/` or `docs/`) ends in `-no-ci`
+(`BCD-12-short-name-no-ci`) so CI is skipped; use it for nothing else.
 
 Every pull request that changes more than CI files adds a **changelog
 fragment**: one small file under `changelog.d/`, named `<TICKET>.<type>.md`

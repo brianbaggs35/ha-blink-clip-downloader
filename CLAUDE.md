@@ -1509,6 +1509,10 @@ These rules are the same for people, Claude sessions and every agent in `.claude
   PRs, the group is still one independent PR per ticket, each created from the latest release branch
   and each targeting it, and none may need another one merged first to build or pass CI. Only the
   finished release branch gets a PR to `main`.
+- **A branch that changes only documentation ends in `-no-ci`.** If every changed file is a Markdown file
+  or is under `.claude/` or `docs/` (exactly what the `No-CI guard` allows), name the branch
+  `BCD-12-short-name-no-ci` so CI is skipped; the pull request title and commits are unchanged. Never use
+  the suffix for a branch that touches anything else, since the guard fails it.
 - **History is linear.** No merge commits: rebase the ticket branch onto the release branch before
   the first push. Never copy a commit from another ticket's PR. Force-push only with the user's explicit yes.
 - **Every user-facing change adds a changelog entry** so users can see what changed: a fragment
