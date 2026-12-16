@@ -1120,7 +1120,9 @@ PyTorch cannot run on — the **AI** tab's AI Connection card says which stage c
 not load and why, and that it is skipped until fixed. A failure waiting cannot fix
 (a missing package, an incompatible CPU) says so and is not retried until the add-on
 restarts. Any other failure is retried after one minute, then two, four and so on up
-to once an hour, rather than on every clip as before, and the log carries one warning
+to once an hour however long it keeps failing (a stage that failed every hour for six
+weeks used to stop analysing clips altogether), rather than on every clip as before, and
+the log carries one warning
 per distinct reason instead of a traceback per attempt. Every optional
 stage handles it this way — object detection, pose estimation, depth estimation,
 contact segmentation, audio analysis and face recognition (the Biometrics tab shows

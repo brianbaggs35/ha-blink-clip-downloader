@@ -110,6 +110,20 @@ def test_each_further_failure_waits_twice_as_long_up_to_a_ceiling(
     assert max(waits) == runtime._RETRY_MAX_SECONDS
 
 
+def test_a_stage_that_keeps_failing_for_weeks_still_waits_the_ceiling(
+    guard: LoadGuard, clock: _Clock
+) -> None:
+    """A transient failure retried hourly passes 1,024 failures in about six
+    weeks; the wait must stay at the ceiling rather than overflow a float."""
+    for _ in range(2000):
+        guard.failed("OSError: offline")
+        clock.now += runtime._RETRY_MAX_SECONDS
+    guard.failed("OSError: offline")
+    health = guard.health()
+    assert health is not None
+    assert health.retry_in == runtime._RETRY_MAX_SECONDS
+
+
 def test_a_permanent_failure_is_never_retried_and_names_no_wait(
     guard: LoadGuard, clock: _Clock
 ) -> None:
