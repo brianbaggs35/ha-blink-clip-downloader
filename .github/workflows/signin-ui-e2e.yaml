@@ -35,7 +35,7 @@ permissions:
   contents: read
 
 env:
-  PYTHON_VERSION: "3.14.10"
+  PYTHON_VERSION: "3.14.11"
 
 jobs:
   frontend-e2e-signed-in:

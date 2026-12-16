@@ -31,14 +31,14 @@ other HA install types but that's not the primary support target
 (see `CONTRIBUTING.md`). The add-on's base image is Debian (`*-base-debian:trixie`,
 glibc) as of 4.1.0, not Alpine — PyTorch (a dependency of the optional
 computer-vision pipeline, see below) has no wheels for musl/Alpine on any
-architecture. Since 6.2.4 (BCD-66) the add-on runs on **Python 3.14.10**, copied
-from the official `python:3.14.10-slim-trixie` image's `/usr/local` into the
+architecture. Since 6.2.4 (BCD-66) the add-on runs on **Python 3.14.11**, copied
+from the official `python:3.14.11-slim-trixie` image's `/usr/local` into the
 Dockerfile's final stage — trixie itself only has 3.13, so an `apt-get install
 python3` silently ran everything on 3.13. The Debian libraries that interpreter
 links against are installed by name (the RUN right after the copy fails the build
 if any is missing). CI's `Tests`/`Lint` matrix still has a 3.13.18 leg because
 `requires-python` stays `>=3.13`; the 3.14 leg, the `.python-version` file, the
-smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
+smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
 
 ## Directory layout (`blink_clip_downloader/`)
 
@@ -460,7 +460,9 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     into `track_id=None` -- the same "tracking unavailable" shape the Hugging
     Face backend uses, which `security/tracks.py` already handles. If a future
     ultralytics changes what the registration relies on, it logs a warning and
-    falls back to plain `bytetrack.yaml`.
+    falls back to plain `bytetrack.yaml`. Re-read against ultralytics 8.4.240 (BCD-118): `byte_tracker.py` and
+    `bytetrack.yaml`'s `tracker_type` are unchanged, and the new postprocess still passes `update` only
+    `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session).
     Two support modules, and the rule that goes with them: `runtime.py`
     holds what is genuinely **process-wide** (the single native-import
     lock, the single CV concurrency semaphore, the torch/CPU availability
@@ -1539,12 +1541,12 @@ ruff format --check .
 ruff check .
 ```
 
-CI installs `ruff==0.17.6` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
+CI installs `ruff==0.17.7` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
 it used to install unpinned and would periodically drift from whatever
 version was installed locally, causing CI-only lint failures on rules like
 import sorting that changed behavior between ruff releases with no config
 change on our side). Match that version locally
-(`pip install "ruff==0.17.6"`) rather than whatever `pip install ruff` pulls
+(`pip install "ruff==0.17.7"`) rather than whatever `pip install ruff` pulls
 latest — if you do need to bump it (e.g. to pick up a new rule on purpose),
 bump both this pin and the CI workflow's in the same change, not just one.
 
