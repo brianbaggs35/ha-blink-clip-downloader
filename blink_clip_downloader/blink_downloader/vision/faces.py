@@ -33,6 +33,7 @@ from .face_models import (
     FACENET_RESEMBLANCE_SIMILARITY,
     FaceModel,
 )
+from .face_weights import trusted_facenet_weights
 
 if TYPE_CHECKING:
     from ..database import ClipDatabase
@@ -254,8 +255,11 @@ class FaceEmbedder:
             )
 
             _LOGGER.info("Loading local face-recognition models")
-            self._mtcnn = MTCNN(keep_all=True)
-            self._resnet = InceptionResnetV1(pretrained="vggface2").eval()
+            # facenet-pytorch's weights are in torch's legacy format, which torch 2.16's
+            # safe default refuses; see face_weights.py for what is let through.
+            with trusted_facenet_weights():
+                self._mtcnn = MTCNN(keep_all=True)
+                self._resnet = InceptionResnetV1(pretrained="vggface2").eval()
             _LOGGER.info("Face-recognition models ready")
 
     async def ensure_ready(self, *, retry_now: bool = False) -> bool:
