@@ -62,7 +62,10 @@ python3 scripts/ci/changelog_fragments.py release          # the gate, runnable 
 ```
 
 It fails if any fragment is still here, or if the first `## ` section of `CHANGELOG.md` is
-not the version in `config.yaml` or has no entries. The `Changelog` workflow runs it on
+not the version in `config.yaml` or has no entries, and its message gives the exact `build --version`
+command to run. The version always comes from `config.yaml`, so bump the add-on's version first;
+`python3 scripts/ci/changelog_fragments.py versions` fails when any other place that holds the
+version (`pyproject.toml`, `__version__`, the About dialog, the npm files) still says something else. The `Changelog` workflow runs both on
 every pull request into `main`, and `build.yaml` runs it before building the image for a
 published release.
 

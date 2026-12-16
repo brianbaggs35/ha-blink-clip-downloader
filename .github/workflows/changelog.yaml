@@ -51,7 +51,10 @@ jobs:
             --labels-json "${LABELS}"
 
       # The release pull request: its branch must already have run `build`, so the
-      # release's entries are in CHANGELOG.md under the version in config.yaml.
+      # release's entries are in CHANGELOG.md under the version in config.yaml, and every other
+      # place that holds the version must say the same thing.
       - name: Require the fragments to be assembled for release
         if: ${{ github.event.pull_request.base.ref == 'main' }}
-        run: python3 scripts/ci/changelog_fragments.py release
+        run: |
+          python3 scripts/ci/changelog_fragments.py release
+          python3 scripts/ci/changelog_fragments.py versions

@@ -34,7 +34,9 @@ jobs:
           persist-credentials: false
 
       - name: Require the release's entries in CHANGELOG.md
-        run: python3 scripts/ci/changelog_fragments.py release
+        run: |
+          python3 scripts/ci/changelog_fragments.py release
+          python3 scripts/ci/changelog_fragments.py versions
 
   build:
     name: Build (${{ matrix.arch }})

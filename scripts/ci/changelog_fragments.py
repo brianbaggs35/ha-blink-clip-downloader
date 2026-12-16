@@ -18,6 +18,7 @@ Commands (standard library only, so CI needs no install)::
     changelog_fragments.py require --base BRANCH --changes FILE [--labels-json JSON]
     changelog_fragments.py build [--version X.Y.Z]
     changelog_fragments.py release [--version X.Y.Z]
+    changelog_fragments.py versions [--root DIR]
 
 ``check`` validates every fragment, and fails for one whose entry is already in
 ``CHANGELOG.md`` (it would be written a second time at release). ``require`` is the pull-request gate: it fails
@@ -29,7 +30,10 @@ assembly itself (it deletes fragments). ``--changes`` is a file of
 exists) and deletes the fragments it used. ``release`` is the gate a release must pass
 (a pull request into ``main``, and the image publish): no fragment may be left over, and
 ``CHANGELOG.md``, which is what Home Assistant shows when the add-on is updated, must have
-its newest section for the version being released and something written in it.
+its newest section for the version being released and something written in it. ``versions``
+checks that every place the add-on's version is written (``config.yaml``, ``pyproject.toml``,
+the package's ``__version__``, the About dialog and the npm files) says the same thing, so the
+version the changelog is checked against is the one that is being shipped.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FRAGMENT_DIR = REPO_ROOT / "changelog.d"
 CHANGELOG = REPO_ROOT / "blink_clip_downloader" / "CHANGELOG.md"
 CONFIG_YAML = REPO_ROOT / "blink_clip_downloader" / "config.yaml"
+ADDON_DIR = "blink_clip_downloader"
 
 # Fragment type -> the CHANGELOG subsection it is written under, in the order the
 # subsections appear in a release.
@@ -292,8 +297,9 @@ def release_problems(changelog: str, version: str, leftovers: list[str]) -> list
     if leftovers:
         problems.append(
             f"{len(leftovers)} changelog fragment(s) are still in {FRAGMENT_DIR.name}/ "
-            f"({', '.join(leftovers)}); run `python3 scripts/ci/changelog_fragments.py build` "
-            "on the release branch and commit the result, so they appear in CHANGELOG.md"
+            f"({', '.join(leftovers)}); run `python3 scripts/ci/changelog_fragments.py build "
+            f"--version {version}` on the release branch and commit the result, so they appear "
+            f"in CHANGELOG.md under '## {version}'"
         )
     lines = changelog.split("\n")
     headings = [
@@ -311,6 +317,75 @@ def release_problems(changelog: str, version: str, leftovers: list[str]) -> list
     if not any(line.startswith("- ") for line in lines[headings[0][0] + 1 : end]):
         problems.append(f"CHANGELOG.md's '{heading}' section has no entries")
     return problems
+
+
+# Where the add-on's version is written besides config.yaml: (file under the repository root,
+# pattern whose first group is the version). Regular expressions, because one of the files is
+# a Vue component and the other two are read as plain text as well.
+_VERSION_LINES = (
+    (
+        f"{ADDON_DIR}/pyproject.toml",
+        re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE),
+    ),
+    (
+        f"{ADDON_DIR}/blink_downloader/__init__.py",
+        re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE),
+    ),
+    (
+        f"{ADDON_DIR}/frontend/src/components/layout/AppSidebar.vue",
+        re.compile(r'header="About Blink Clips ([^"]+)"'),
+    ),
+)
+# npm files: the package's own version, and for a lock file the root package's as well.
+_NPM_PACKAGES = (f"{ADDON_DIR}/frontend", "e2e")
+
+
+def _npm_versions(root: Path) -> dict[str, str | None]:
+    """The version each npm ``package.json`` and ``package-lock.json`` carries for the add-on itself."""
+    found: dict[str, str | None] = {}
+    for folder in _NPM_PACKAGES:
+        for name in ("package.json", "package-lock.json"):
+            path = root / folder / name
+            label = f"{folder}/{name}"
+            if not path.is_file():
+                found[label] = None
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            found[label] = data.get("version")
+            if name == "package-lock.json":
+                found[f"{label} (root package)"] = (
+                    data.get("packages", {}).get("", {}).get("version")
+                )
+    return found
+
+
+def version_problems(root: Path) -> list[str]:
+    """Every place under ``root`` whose version differs from ``config.yaml``'s, one sentence each.
+
+    ``config.yaml`` is the version the release gate and ``build`` use, so a file that still
+    says the previous release means the version was only half moved: the add-on would publish
+    under one number and report another.
+    """
+    config = root / ADDON_DIR / "config.yaml"
+    if not config.is_file():
+        return [
+            f"{ADDON_DIR}/config.yaml is missing, so there is no version to compare with"
+        ]
+    expected = current_version(config.read_text(encoding="utf-8"))
+    found: dict[str, str | None] = {}
+    for relative, pattern in _VERSION_LINES:
+        path = root / relative
+        match = (
+            pattern.search(path.read_text(encoding="utf-8")) if path.is_file() else None
+        )
+        found[relative] = match.group(1) if match else None
+    found.update(_npm_versions(root))
+    return [
+        f"{place} says {seen or 'no version'}, but {ADDON_DIR}/config.yaml says {expected}; "
+        "move every place that holds the version together (see CLAUDE.md, Versioning)"
+        for place, seen in found.items()
+        if seen != expected
+    ]
 
 
 def _read_changes(path: Path) -> list[tuple[str, str]]:
@@ -408,6 +483,16 @@ def _cmd_release(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_versions(args: argparse.Namespace) -> int:
+    problems = version_problems(Path(args.root))
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print("Every place that holds the add-on's version agrees with config.yaml.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The command line."""
     parser = argparse.ArgumentParser(
@@ -452,6 +537,13 @@ def build_parser() -> argparse.ArgumentParser:
     release.add_argument("--changelog", default=str(CHANGELOG))
     release.add_argument("--config", default=str(CONFIG_YAML))
     release.set_defaults(run=_cmd_release)
+
+    versions = sub.add_parser(
+        "versions",
+        help="fail unless every place that holds the add-on's version agrees with config.yaml",
+    )
+    versions.add_argument("--root", default=str(REPO_ROOT))
+    versions.set_defaults(run=_cmd_versions)
     return parser
 
 

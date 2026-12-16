@@ -1869,7 +1869,11 @@ branch" ignore them.) Now **a pull request adds one small file under
   runs it before an image is built, so a release cut from a branch that skipped `build` stops
   there. Order for a release: bump `config.yaml`, run `build`, commit it as its own change,
   then open the release PR. A release branch that bumps its version *after* a fragment has
-  been built writes the entries under the old heading, so build last.
+  been built writes the entries under the old heading, so build last. (BCD-131)
+  `release`'s message now gives the exact `build --version X.Y.Z` to run, and `versions`
+  (run beside it by both workflows) fails when `pyproject.toml`, `__version__`, the About
+  dialog or any of the four npm files disagrees with `config.yaml`, the one version the
+  gate and `build` read.
 - Entries already in `CHANGELOG.md` stay where they are. Fragments for a
   release whose section already exists are appended to it by `build`, each
   bullet after a blank line like the ones already there.

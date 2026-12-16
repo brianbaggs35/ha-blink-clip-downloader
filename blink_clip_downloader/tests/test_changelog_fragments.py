@@ -688,7 +688,8 @@ def test_a_release_with_fragments_left_over_fails_and_names_them(
     assert "BCD-5.bug.md" in err
     assert "junk.md" in err
     assert "README.md" not in err
-    assert "changelog_fragments.py build" in err
+    assert "changelog_fragments.py build --version 6.2.4" in err
+    assert "under '## 6.2.4'" in err
 
 
 def test_building_then_releasing_passes(
@@ -770,6 +771,88 @@ def test_release_with_no_fragment_directory_is_only_about_the_changelog(
     tmp_path: Path,
 ) -> None:
     assert _release(tmp_path / "missing", tmp_path, CHANGELOG) == 0
+
+
+# --- versions ---------------------------------------------------------------------------------
+
+
+def _add_on_tree(root: Path, version: str = "6.2.5") -> Path:
+    """A repository skeleton with the version written everywhere it is kept."""
+    addon = root / "blink_clip_downloader"
+    files = {
+        "config.yaml": f'name: x\nversion: "v{version}"\n',
+        "pyproject.toml": f'[project]\nname = "x"\nversion = "{version}"\n',
+        "blink_downloader/__init__.py": f'__version__ = "{version}"\n',
+        "frontend/src/components/layout/AppSidebar.vue": (
+            f'<Dialog header="About Blink Clips {version}" />\n'
+        ),
+    }
+    for relative, text in files.items():
+        (addon / relative).parent.mkdir(parents=True, exist_ok=True)
+        (addon / relative).write_text(text, encoding="utf-8")
+    for folder in (addon / "frontend", root / "e2e"):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "package.json").write_text(
+            json.dumps({"name": "x", "version": version}), encoding="utf-8"
+        )
+        (folder / "package-lock.json").write_text(
+            json.dumps(
+                {
+                    "name": "x",
+                    "version": version,
+                    "packages": {"": {"name": "x", "version": version}},
+                }
+            ),
+            encoding="utf-8",
+        )
+    return root
+
+
+def test_versions_agree_when_every_place_says_the_same(tmp_path: Path, capsys) -> None:
+    root = _add_on_tree(tmp_path)
+    assert cf.version_problems(root) == []
+    assert cf.main(["versions", "--root", str(root)]) == 0
+    assert "agrees with config.yaml" in capsys.readouterr().out
+
+
+def test_a_place_still_on_the_previous_version_is_named(tmp_path: Path, capsys) -> None:
+    root = _add_on_tree(tmp_path)
+    sidebar = (
+        root / "blink_clip_downloader/frontend/src/components/layout/AppSidebar.vue"
+    )
+    sidebar.write_text(
+        '<Dialog header="About Blink Clips 6.2.4" />\n', encoding="utf-8"
+    )
+    lock = root / "e2e/package-lock.json"
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    data["packages"][""]["version"] = "6.2.4"
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    assert cf.main(["versions", "--root", str(root)]) == 1
+    err = capsys.readouterr().err
+    assert (
+        "AppSidebar.vue says 6.2.4, but blink_clip_downloader/config.yaml says 6.2.5"
+        in err
+    )
+    assert "e2e/package-lock.json (root package) says 6.2.4" in err
+    assert err.count("error:") == 2
+
+
+def test_a_place_that_has_lost_its_version_is_reported(tmp_path: Path) -> None:
+    root = _add_on_tree(tmp_path)
+    (root / "blink_clip_downloader/pyproject.toml").write_text("[project]\n")
+    (root / "e2e/package.json").unlink()
+    problems = cf.version_problems(root)
+    assert any("pyproject.toml says no version" in p for p in problems)
+    assert any("e2e/package.json says no version" in p for p in problems)
+
+
+def test_versions_need_a_config_yaml(tmp_path: Path, capsys) -> None:
+    assert cf.main(["versions", "--root", str(tmp_path)]) == 1
+    assert "config.yaml is missing" in capsys.readouterr().err
+
+
+def test_this_repository_keeps_its_version_in_step() -> None:
+    assert cf.version_problems(cf.REPO_ROOT) == []
 
 
 # --- the reason for all of this --------------------------------------------------------------
