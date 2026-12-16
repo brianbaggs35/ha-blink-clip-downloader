@@ -1711,10 +1711,16 @@ request that comes from a fork (the branch name is the fork author's to choose) 
 than a Markdown file, something under `.claude/` or something under `docs/`. It is skipped on every other
 branch and is not a required check, so it is Brian's call whether to make it one.
 
-`claude.yml` (the `@claude` comment trigger) runs from the **default branch's** copy of the file, because
-`issue_comment`, `issues` and `pull_request_review*` events always use `main`'s workflows. It does nothing until
-it has reached `main` (with a release PR); `claude-code-review.yml` runs on `pull_request`, from the PR's own
-merge ref, so it works on any branch that carries it.
+`claude.yml` (the `@claude` comment trigger) and `claude-code-review.yml` (BCD-130) both run from the
+**default branch's** copy of the file, because `issue_comment`, `issues` and `pull_request_review*` events always
+use `main`'s workflows, so neither does anything until it has reached `main` (with a release PR). Both use the
+`ANTHROPIC_API_KEY` repository secret (not `CLAUDE_CODE_OAUTH_TOKEN`). **A Claude code review is manual only:**
+`claude-code-review.yml` is triggered by an `issue_comment` on a pull request whose body starts with
+`@claude review` and whose author is an `OWNER`, `MEMBER` or `COLLABORATOR`; it never runs on `pull_request`
+(that trigger made it review every PR on every push). `claude.yml` skips that same comment (a `@claude review`
+on a PR) so the two do not both answer it; any other `@claude ...` comment still goes to `claude.yml`. The review
+job checks out the default branch (the PR's own `CLAUDE.md` is not trusted with the secret), takes only
+`pull-requests: write` beyond read access and posts through `GITHUB_TOKEN`, so it needs no Claude GitHub App.
 
 A separate workflow, `.github/workflows/ha-integration.yaml`, installs the
 add-on into a *real* Home Assistant Supervisor + Core (the official
