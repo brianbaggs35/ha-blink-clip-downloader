@@ -66,14 +66,16 @@ def _feed(thumbnails: list[list[float]]) -> scene_baseline.SceneUpdate:
 def test_the_same_view_is_averaged_in_slowly() -> None:
     update = _update([0.01] * 16)
     assert update.change == SceneChange.NONE
-    assert update.streak == 0 and update.candidate is None
+    assert update.streak == 0
+    assert update.candidate is None
     assert update.thumbnail == pytest.approx([0.0005] * 16)  # alpha floor 0.05
 
 
 def test_a_young_baseline_just_keeps_averaging() -> None:
     update = _update(MOVED_TO, count=5)
     assert update.change == SceneChange.NONE
-    assert update.streak == 0 and update.candidate is None
+    assert update.streak == 0
+    assert update.candidate is None
     assert update.thumbnail == pytest.approx([0.5 / 6] * 16)  # alpha 1 / (5 + 1)
 
 
@@ -104,7 +106,8 @@ def test_a_view_that_stays_different_replaces_the_background_whole() -> None:
     update = _feed([MOVED_TO] * 5)
     assert update.change == SceneChange.MOVED
     assert update.thumbnail == pytest.approx(MOVED_TO)
-    assert update.streak == 0 and update.candidate is None
+    assert update.streak == 0
+    assert update.candidate is None
 
 
 def test_a_small_lasting_difference_is_an_adjustment_not_a_move() -> None:
@@ -121,7 +124,8 @@ def test_the_candidate_is_the_average_of_the_clips_that_agree() -> None:
 
 def test_a_clip_that_matches_the_background_again_ends_the_streak() -> None:
     update = _feed([MOVED_TO] * 3 + [USUAL])
-    assert update.streak == 0 and update.candidate is None
+    assert update.streak == 0
+    assert update.candidate is None
     assert update.change == SceneChange.NONE
 
 
@@ -133,19 +137,22 @@ def test_a_stored_candidate_of_the_wrong_size_is_started_over() -> None:
 
 def test_a_streak_with_no_candidate_is_started_over() -> None:
     update = _update(MOVED_TO, streak=4)
-    assert update.streak == 1 and update.candidate == MOVED_TO
+    assert update.streak == 1
+    assert update.candidate == MOVED_TO
 
 
 def test_a_background_of_another_size_starts_from_the_new_thumbnail() -> None:
     update = _update([0.3] * 4)
-    assert update.count == 0 and update.thumbnail == [0.3] * 4
+    assert update.count == 0
+    assert update.thumbnail == [0.3] * 4
     assert update.change == SceneChange.NONE
 
 
 @pytest.mark.parametrize("stored", ["", "not json", None, "{}", "5"])
 def test_a_damaged_stored_thumbnail_is_replaced(stored: object) -> None:
     update = update_baseline(stored, 30, 2, "", [0.4] * 4)
-    assert update.thumbnail == [0.4] * 4 and update.count == 0
+    assert update.thumbnail == [0.4] * 4
+    assert update.count == 0
 
 
 def test_the_prompts_alert_level_is_the_level_that_means_the_view_differs() -> None:
@@ -212,7 +219,8 @@ async def test_a_camera_that_was_moved_takes_the_new_view_up_in_five_clips(
     yard = await _learn_yard(db)
     moved = _thumb(ImageChops.offset(yard, 190, 60).rotate(4, fillcolor=(0, 0, 0)))
     before = await db.get_scene_deviation("Yard", moved)
-    assert before is not None and before >= scene_baseline.DIFFERS_DEVIATION
+    assert before is not None
+    assert before >= scene_baseline.DIFFERS_DEVIATION
     changes = [await db.record_scene_baseline("Yard", moved) for _ in range(5)]
     assert changes[-1] == SceneChange.MOVED
     assert changes[:-1] == [SceneChange.NONE] * 4
@@ -227,7 +235,8 @@ async def test_a_visitor_in_the_opening_frame_does_not_change_the_background(
     ImageDraw.Draw(visitor).rectangle([300, 60, 560, 340], fill=(20, 20, 60))
     usual = _thumb(yard)
     gap = await db.get_scene_deviation("Yard", _thumb(visitor))
-    assert gap is not None and gap > scene_baseline.SETTLED_DEVIATION
+    assert gap is not None
+    assert gap > scene_baseline.SETTLED_DEVIATION
     for _ in range(3):
         assert await db.record_scene_baseline("Yard", _thumb(visitor)) == (
             SceneChange.NONE
@@ -276,7 +285,8 @@ async def test_a_rename_carries_what_the_camera_is_working_out(
     assert row is not None
     assert row["consecutive_deviation_count"] == 3
     assert row["night_consecutive_deviation_count"] == 3
-    assert row["candidate_thumbnail"] != "" and row["night_candidate_thumbnail"] != ""
+    assert row["candidate_thumbnail"] != ""
+    assert row["night_candidate_thumbnail"] != ""
     changes = [
         await db.record_scene_baseline("Front Porch", [0.5] * 4) for _ in range(2)
     ]
