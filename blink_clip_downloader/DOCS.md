@@ -1209,7 +1209,10 @@ weak evidence that has to agree with the frames before it counts for anything.
 And sound carries past what the camera can see, so a clip may be tagged with
 something happening entirely out of frame; the hint says that too. Only sounds
 plausibly relevant to security are passed on at all, above 15% confidence,
-and only the three most confident of those.
+and only the three most confident of those — except that a sound that raises
+a security event (breaking glass, a gunshot, an alarm) is always one of the
+three, however many everyday sounds such as speech or footsteps score higher.
+The security layer reads every relevant sound, not just those three.
 
 **It never delays a verdict.** An audio hint is supporting evidence, so this stage
 is explicitly not allowed to be the reason an analysis is late:
