@@ -251,6 +251,12 @@ _RETRY_FIRST_SECONDS = 60.0
 
 _RETRY_MAX_SECONDS = 3600.0
 
+#: Most doublings :meth:`LoadGuard.failed` applies. The ceiling above is reached
+#: after six; the cap exists so the power stays a number a float can hold, since
+#: a stage that keeps failing hourly passes 1,024 failures in about six weeks and
+#: ``60.0 * 2 ** 1024`` raises ``OverflowError`` out of ``ensure_ready``.
+_RETRY_MAX_DOUBLINGS = 30
+
 # What a failure's reason may say. Exception text from a model download can
 # be long and can name a path; the reason is shown on a settings tab, so it is
 # cut to one bounded line and anything shaped like a Hugging Face token is
@@ -363,9 +369,8 @@ class LoadGuard:
         self._failures += 1
         self._detail = reason
         self._permanent = permanent
-        delay = min(
-            _RETRY_FIRST_SECONDS * 2 ** (self._failures - 1), _RETRY_MAX_SECONDS
-        )
+        doublings = min(self._failures - 1, _RETRY_MAX_DOUBLINGS)
+        delay = min(_RETRY_FIRST_SECONDS * 2**doublings, _RETRY_MAX_SECONDS)
         self._retry_at = self._clock() + delay
         return is_new
 
