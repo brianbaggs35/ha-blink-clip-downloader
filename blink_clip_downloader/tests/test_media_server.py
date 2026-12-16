@@ -4517,6 +4517,30 @@ async def test_ai_test_success(db: ClipDatabase, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("route", "clip_id"), [("/api/ai/analyze/ls1", "ls1"), ("/api/ai/test", "ls1")]
+)
+async def test_only_a_clips_first_analysis_teaches_the_cameras_background(
+    db: ClipDatabase, route: str, clip_id: str
+) -> None:
+    """Analyze now and Test analysis re-run a clip that was already analysed.
+    Its opening frame is already part of the camera's learned background, and
+    folding it in again would count one clip as several: five presses of Test
+    on one odd clip look like five clips showing a changed view."""
+    await db.add_clip(_make_clip(clip_id))
+    analyzer = _make_analyzer(analyze_result=_make_analysis_result(clip_id))
+    server = MediaServer(db=db, port=0, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        assert (await tc.post(route)).status == 200
+        assert analyzer.analyze_clip.call_args.kwargs["learn_scene"] is True
+        assert (await tc.post(route)).status == 200
+        assert analyzer.analyze_clip.call_args.kwargs["learn_scene"] is False
+    finally:
+        await tc.close()
+
+
+@pytest.mark.parametrize(
     ("route", "clip_id"), [("/api/ai/analyze/ctx1", "ctx1"), ("/api/ai/test", "ctx1")]
 )
 async def test_an_analysis_run_by_hand_gets_the_context_the_queue_gives(

@@ -1016,6 +1016,24 @@ background normally looks like.
 - The baseline only learns from clips the AI did **not** flag as suspicious, so a
   genuine intruder or one-off anomaly can't teach the system to treat itself as
   normal.
+- **A camera that is moved, or put back slightly differently, relearns its view.**
+  Blink cameras get knocked, re-aimed, or end up a little off after you change their
+  batteries. A clip whose opening frame differs from the learned background is not
+  blended into it (so a visitor, who is in one clip only, never becomes "normal"); it is
+  held back instead, and once **five clips in a row differ from the background in the
+  same way**, the background is replaced by their average in one step. A view that is only
+  a little different (a few percent of the frame — a camera re-seated after a battery
+  change) is noted in the log (`The view of camera ... changed slightly`); one that is very
+  different (the camera was moved or re-aimed) is logged as a warning (`The view of camera
+  ... changed a lot`) — if you see that one, check that the camera's car zone (Vehicles tab)
+  and any marked assets (Assets tab) still line up with the new picture, since you drew
+  them on the old one. Day and night backgrounds follow a move separately, so a camera
+  moved in daylight finishes relearning its night view after five night clips. The 2% / 12%
+  / five-clip numbers are judgement calls tried on drawn scenes, not measured on real
+  cameras, and nothing about this is configurable.
+- Pressing **Analyze now** or **Test Analysis** on a clip that has already been analysed no
+  longer feeds its picture into the background again (it used to, so a few presses on one
+  odd clip looked like several clips showing a changed view).
 - This activates automatically — no configuration needed — and complements rather
   than replaces the anomaly score above.
 

@@ -249,7 +249,12 @@ class AiRoutesMixin(_MediaServerBase):
         camera. An analysis run by hand gets the same, so it is the same
         analysis -- the hour in particular decides whether
         ``ai_routine_door_use_enabled`` may clear a flag, and a manual
-        re-analysis that skipped it would clear clips the queue kept."""
+        re-analysis that skipped it would clear clips the queue kept.
+
+        ``learn_scene`` is whether this is the clip's first analysis: only
+        that one teaches the camera's learned background (see
+        ``BaseAnalyzer.analyze_clip``), or pressing Analyze now or Test
+        Analysis a few times on one clip would pass for a changed view."""
         timestamp = str(clip.get("timestamp", "") or "")
         duration = float(clip.get("duration") or 0)
         return {
@@ -259,6 +264,7 @@ class AiRoutesMixin(_MediaServerBase):
             "clip_timestamp": timestamp,
             "clip_duration": duration,
             "recent_corrections": await self._db.get_prompt_corrections(clip["camera"]),
+            "learn_scene": await self._db.get_analysis_for_clip(clip["id"]) is None,
         }
 
     async def _handle_ai_analyze_now(self, request: web.Request) -> web.Response:

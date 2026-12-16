@@ -18,6 +18,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from .. import scene_baseline
 from ..security.events import SecurityEventType
 from ..security.routine import is_visit_only
 from .core import _DatabaseBase
@@ -26,35 +27,23 @@ from .sql import (
     _qm,
 )
 
-# Minimum recorded clips before a camera's visual scene baseline is trusted
-# enough to report a deviation score — see get_scene_deviation().
-_SCENE_BASELINE_MIN_SAMPLES = 20
-
-# Deviation (see get_scene_deviation()) at or above this level counts as
-# "elevated" for the purposes of detecting a persistent scene change, once
-# the baseline is already established. Mirrors analyzer._SCENE_DEVIATION_ALERT_THRESHOLD.
-_SCENE_REFRESH_DEVIATION_THRESHOLD = 0.12
-
-# Number of consecutive ordinary (non-suspicious) clips that must show
-# elevated deviation before the baseline is treated as a persistent change
-# (something added/removed from the scene) rather than transient noise.
-_SCENE_REFRESH_STREAK = 5
-
-# Blend weight applied the one time the streak threshold is hit, so the
-# baseline snaps to the new normal quickly instead of waiting 45+ samples
-# for the slow steady-state EMA (alpha floor 0.05) to catch up.
-_SCENE_REFRESH_ALPHA = 0.5
-
 # Columns holding each of a camera's two scene baselines — daylight colour
-# (False) and infrared night (True): (thumbnail, sample count, deviation
-# streak). Fixed names, never user input, which is what makes interpolating
-# them into the SQL below safe.
-_SCENE_COLUMNS: dict[bool, tuple[str, str, str]] = {
-    False: ("thumbnail", "sample_count", "consecutive_deviation_count"),
+# (False) and infrared night (True): (thumbnail, sample count, agreeing-clip
+# streak, candidate new view). Fixed names, never user input, which is what
+# makes interpolating them into the SQL below safe. How a baseline follows a
+# changed view lives in ``scene_baseline``.
+_SCENE_COLUMNS: dict[bool, tuple[str, str, str, str]] = {
+    False: (
+        "thumbnail",
+        "sample_count",
+        "consecutive_deviation_count",
+        "candidate_thumbnail",
+    ),
     True: (
         "night_thumbnail",
         "night_sample_count",
         "night_consecutive_deviation_count",
+        "night_candidate_thumbnail",
     ),
 }
 
@@ -485,46 +474,9 @@ class AdaptiveLearningMixin(_DatabaseBase):
             return 0.1
         return 0.0
 
-    @staticmethod
-    def _blend_scene_baseline(
-        stored: Any, sample_count: Any, streak_value: Any, thumbnail: list[float]
-    ) -> tuple[list[float], int, int]:
-        """Blend a new thumbnail into one of a camera's stored baselines.
-
-        Returns ``(blended_thumbnail, sample_count_before_this_sample,
-        deviation_streak)``.
-        """
-        try:
-            existing = json.loads(stored)
-        except (json.JSONDecodeError, TypeError):
-            existing = []
-        count = int(sample_count or 0)
-        streak = int(streak_value) if streak_value is not None else 0
-
-        if not existing or len(existing) != len(thumbnail):
-            # No baseline yet for this lighting (a camera's first night), or
-            # the thumbnail size changed, or prior data was corrupt — start
-            # from this sample rather than blending mismatched data.
-            return thumbnail, 0, 0
-
-        alpha = max(0.05, 1.0 / (count + 1))
-        if count < _SCENE_BASELINE_MIN_SAMPLES:
-            # Still ramping up — the fast early-sample alpha above already
-            # converges quickly, so don't also track a deviation streak
-            # against a baseline that isn't considered trustworthy yet.
-            streak = 0
-        else:
-            diff = sum(abs(e - t) for e, t in zip(existing, thumbnail)) / len(existing)
-            streak = streak + 1 if diff >= _SCENE_REFRESH_DEVIATION_THRESHOLD else 0
-            if streak >= _SCENE_REFRESH_STREAK:
-                alpha = _SCENE_REFRESH_ALPHA
-                streak = 0
-        blended = [e * (1 - alpha) + t * alpha for e, t in zip(existing, thumbnail)]
-        return blended, count, streak
-
     async def record_scene_baseline(
         self, camera: str, thumbnail: list[float], night: bool = False
-    ) -> None:
+    ) -> scene_baseline.SceneChange:
         """Fold a clip's opening-frame thumbnail into this camera's learned scene.
 
         Blink cameras are fixed in place, so a given camera's background
@@ -549,20 +501,22 @@ class AdaptiveLearningMixin(_DatabaseBase):
         once established, so gradual lighting/seasonal drift is absorbed
         without letting any single clip swing it.
 
-        Once established, if several consecutive ordinary clips in a row
-        show elevated deviation from the current baseline, that's treated as
-        a persistent scene change (something was actually added to or
-        removed from the background) rather than transient noise, and the
-        baseline is snapped toward the new normal in one fast blend instead
-        of waiting 45+ samples for the slow steady-state average to catch up.
+        Once established, a clip that differs from the baseline is *not*
+        blended into it. It is held as a candidate, and when several clips in
+        a row differ in the same way the baseline is replaced by their
+        average in one step — a camera that was moved, re-aimed or put back
+        slightly differently after a battery change, or something added to or
+        removed from the scene. See ``scene_baseline`` for the rules. Returns
+        what happened to the baseline, so the caller can say so.
         """
         if self._pool is None:
-            return
-        image_col, count_col, streak_col = _SCENE_COLUMNS[night]
+            return scene_baseline.SceneChange.NONE
+        image_col, count_col, streak_col, candidate_col = _SCENE_COLUMNS[night]
         row = await self._pool.fetchrow(
             _qm(
                 f"SELECT {image_col} AS image, {count_col} AS count, "
-                f"{streak_col} AS streak FROM camera_scene_baselines WHERE camera=?"
+                f"{streak_col} AS streak, {candidate_col} AS candidate "
+                "FROM camera_scene_baselines WHERE camera=?"
             ),
             camera,
         )
@@ -571,8 +525,8 @@ class AdaptiveLearningMixin(_DatabaseBase):
         if row is None:
             # The daylight thumbnail column is NOT NULL, so a camera whose
             # first recorded clip is at night starts with an empty daylight
-            # baseline, which _blend_scene_baseline then reads as "nothing
-            # learned yet".
+            # baseline, which scene_baseline.update_baseline then reads as
+            # "nothing learned yet".
             columns = [image_col, count_col, streak_col]
             values: list[Any] = [json.dumps(thumbnail), 1, 0]
             if night:
@@ -588,26 +542,29 @@ class AdaptiveLearningMixin(_DatabaseBase):
                 now,
                 *values,
             )
-            return
+            return scene_baseline.SceneChange.NONE
 
-        blended, count, streak = self._blend_scene_baseline(
-            row["image"], row["count"], row["streak"], thumbnail
+        update = scene_baseline.update_baseline(
+            row["image"], row["count"], row["streak"], row["candidate"], thumbnail
         )
 
         await self._pool.execute(
             _qm(
                 f"""
                 UPDATE camera_scene_baselines
-                SET {image_col} = ?, {count_col} = ?, updated_at = ?, {streak_col} = ?
+                SET {image_col} = ?, {count_col} = ?, updated_at = ?, {streak_col} = ?,
+                    {candidate_col} = ?
                 WHERE camera = ?
                 """
             ),
-            json.dumps(blended),
-            count + 1,
+            json.dumps(update.thumbnail),
+            update.count + 1,
             now,
-            streak,
+            update.streak,
+            json.dumps(update.candidate) if update.candidate else "",
             camera,
         )
+        return update.change
 
     async def get_scene_deviation(
         self, camera: str, thumbnail: list[float], night: bool = False
@@ -617,13 +574,13 @@ class AdaptiveLearningMixin(_DatabaseBase):
         Compared with the baseline for the same lighting — daylight colour,
         or infrared when *night* (see :meth:`record_scene_baseline`). Returns
         ``None`` until that baseline has at least
-        :data:`_SCENE_BASELINE_MIN_SAMPLES` clips behind it — with too little
+        :data:`scene_baseline.MIN_SAMPLES` clips behind it — with too little
         history the "baseline" is just whatever the last clip or two happened
         to show, which isn't a reliable signal yet.
         """
         if self._pool is None:
             return None
-        image_col, count_col, _streak_col = _SCENE_COLUMNS[night]
+        image_col, count_col, _streak_col, _candidate_col = _SCENE_COLUMNS[night]
         row = await self._pool.fetchrow(
             _qm(
                 f"SELECT {image_col} AS image, {count_col} AS count "
@@ -631,13 +588,9 @@ class AdaptiveLearningMixin(_DatabaseBase):
             ),
             camera,
         )
-        if row is None or int(row["count"] or 0) < _SCENE_BASELINE_MIN_SAMPLES:
+        if row is None or int(row["count"] or 0) < scene_baseline.MIN_SAMPLES:
             return None
-        try:
-            existing = json.loads(row["image"])
-        except (json.JSONDecodeError, TypeError):
-            return None
+        existing = scene_baseline.load_thumbnail(row["image"])
         if not existing or len(existing) != len(thumbnail):
             return None
-        diff = sum(abs(e - t) for e, t in zip(existing, thumbnail)) / len(existing)
-        return min(1.0, diff)
+        return min(1.0, scene_baseline.mean_abs_difference(existing, thumbnail))

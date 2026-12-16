@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from . import scene_baseline
 from .security import describe_region
 
 if TYPE_CHECKING:
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
 
 # Deviation score (0.0-1.0, see ClipDatabase.get_scene_deviation) at or above
 # which the prompt calls out that the scene looks different from usual.
-SCENE_DEVIATION_ALERT_THRESHOLD: float = 0.12
+SCENE_DEVIATION_ALERT_THRESHOLD: float = scene_baseline.DIFFERS_DEVIATION
 
 # A clip at or under this length (seconds) is far more consistent with a
 # single brief interaction — using a door, grabbing mail or a delivery,
