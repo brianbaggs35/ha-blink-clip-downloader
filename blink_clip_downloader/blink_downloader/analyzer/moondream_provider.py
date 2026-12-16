@@ -990,7 +990,7 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 else self._bbox_min_pairwise_gap(other_vehicle_boxes)
             )
             augmented_prompt += f"\n\n{self._vehicle_proximity_hint(gap)}"
-        elif subjects and self._car_zones.get(camera):
+        elif subjects and (car_zone := self._car_zone_for(camera)):
             # Car detect found no car box at all this frame (e.g. the
             # vehicle is partly out of view or detect simply missed
             # it), but a fixed car zone is configured for this
@@ -1000,9 +1000,7 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
             # hint at all. _car_zone_bbox reduces either a rectangle or a
             # freeform polygon zone to the plain x_min/y_min/x_max/y_max
             # shape _bbox_min_gap expects.
-            gap = self._bbox_min_gap(
-                subjects, [self._car_zone_bbox(self._car_zones[camera])]
-            )
+            gap = self._bbox_min_gap(subjects, [self._car_zone_bbox(car_zone)])
             augmented_prompt += f"\n\n{self._proximity_hint(gap, 'person or animal')}"
         # else: car detect returned nothing and no zone is configured —
         # no proximity hint; the base prompt's vehicle-distance rules
@@ -1351,12 +1349,12 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 else self._bbox_min_pairwise_gap(other_vehicle_boxes)
             )
             augmented_prompt += f"\n\n{self._vehicle_proximity_hint(gap)}"
-        elif subjects and self._car_zones.get(camera):
+        elif subjects and (car_zone := self._car_zone_for(camera)):
             # See MoondreamCloudAnalyzer._call_model's matching comment:
             # fall back to the fixed car zone when detect found no car
             # box at all this frame, so a person standing where the car
             # normally is still gets flagged.
-            zone = self._car_zone_bbox(self._car_zones[camera])
+            zone = self._car_zone_bbox(car_zone)
             gap = self._bbox_min_gap(subjects, [zone])
             augmented_prompt += f"\n\n{self._proximity_hint(gap, 'person or animal')}"
         # else: car detect returned nothing and no zone is configured — no
