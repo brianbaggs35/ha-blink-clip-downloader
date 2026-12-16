@@ -6034,6 +6034,36 @@ async def test_faces_enroll_explicitly_unapproved(client: TestClient) -> None:
     assert faces[0]["approved"] is False
 
 
+async def test_faces_enroll_without_approved_approves_a_new_person(
+    client: TestClient,
+) -> None:
+    offered = await _offer(client, _face([1.0, 0.0]))
+    resp = await client.post(
+        "/api/ai/faces",
+        json={"name": "Brian", "candidate_ids": [offered[0]["id"]]},
+    )
+    assert (await resp.json())["approved"] is True
+
+
+@pytest.mark.parametrize("approved", ["false", "true", 0, 1, None, [], {}])
+async def test_faces_enroll_refuses_an_approved_that_is_not_a_boolean(
+    client: TestClient, db: ClipDatabase, approved: Any
+) -> None:
+    """``bool("false")`` is ``True``: read by truthiness, a request saying the
+    opposite approved someone for the suspicious-flag bypass."""
+    offered = await _offer(client, _face([1.0, 0.0]))
+    resp = await client.post(
+        "/api/ai/faces",
+        json={
+            "name": "Brian",
+            "approved": approved,
+            "candidate_ids": [offered[0]["id"]],
+        },
+    )
+    assert resp.status == 400
+    assert await db.list_face_enrollments() == []
+
+
 async def test_faces_enroll_adding_to_a_person_inherits_their_approval(
     client: TestClient,
 ) -> None:
@@ -6167,6 +6197,20 @@ async def test_people_patch_approves_every_photo(
         ("Brian", False),
         ("Amy", True),
     }
+
+
+@pytest.mark.parametrize("approved", ["false", "true", 0, 1, None, [], {}])
+async def test_people_patch_refuses_an_approved_that_is_not_a_boolean(
+    client: TestClient, db: ClipDatabase, approved: Any
+) -> None:
+    await db.add_face_enrollment("Brian", [0.1], approved=False)
+    resp = await client.patch(
+        "/api/ai/faces/people",
+        json={"name": "Brian", "approved": approved, "new_name": "Brain"},
+    )
+    assert resp.status == 400
+    faces = await db.list_face_enrollments()
+    assert [(f["name"], f["approved"]) for f in faces] == [("Brian", False)]
 
 
 async def test_people_patch_renames_every_photo(
