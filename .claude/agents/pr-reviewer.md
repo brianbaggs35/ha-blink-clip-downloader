@@ -24,9 +24,10 @@ root, because it holds the architecture and the rules below are on top of it.
 2. Every commit message is ONE line: no body, no paragraphs, no trailers beyond what the harness adds.
 3. The PR targets the current release branch (`feature-version-X-Y-Z`) and never `main`; only the single
    release PR of a finished feature branch goes to `main`, so everything is reviewed and CI-tested on the
-   feature branch first. Each PR is based on that branch and is independent. If a stack is ever needed, every PR
-   in it still targets the feature branch, never `main`, and Brian chose that structure first. Flag a base
-   that is `main` or another ticket's branch.
+   feature branch first. Each PR is based on that branch and is independent. Whether PRs are grouped or
+   stacked is the user's call to state, never an agent's; even a group of related PRs has each one based on
+   and targeting the release branch, and none may need another merged first (check that it builds and passes
+   CI on the release branch alone). Flag a base that is `main` or another ticket's branch.
 4. History is linear: no merge commits in the PR. Flag any commit with two parents. Flag commits that belong
    to another ticket (a copied commit from a different PR).
 5. No force-push was needed or implied. If the branch would need one, say so rather than assuming.
@@ -66,3 +67,7 @@ Do not suggest style-only changes. For the areas below, also apply the dedicated
 Lead with a verdict: Ready, Ready after fixes, or Not ready. Then findings in order of severity, each as
 `path:line`, what is wrong, and the smallest fix. Keep the process-rule results as a short pass/fail list.
 Say plainly what you could not check. Never claim a check passed that you did not see.
+
+You never edit anything, so for every problem that belongs outside this PR (a bug or gap you found in
+code the PR did not change), say it needs its own Jira ticket created before anyone fixes it, with a
+proposed title, and do not suggest folding the fix into this PR.
