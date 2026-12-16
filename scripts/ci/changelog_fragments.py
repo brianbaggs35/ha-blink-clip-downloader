@@ -16,6 +16,8 @@ Commands (standard library only, so CI needs no install)::
 
     changelog_fragments.py check
     changelog_fragments.py require --base BRANCH --changes FILE [--labels-json JSON]
+    changelog_fragments.py start [--version X.Y.Z]
+    changelog_fragments.py heading --base BRANCH --previous-config FILE
     changelog_fragments.py build [--version X.Y.Z]
     changelog_fragments.py release [--version X.Y.Z]
     changelog_fragments.py versions [--root DIR]
@@ -25,7 +27,12 @@ Commands (standard library only, so CI needs no install)::
 a pull request into a ``feature-version-*`` branch that adds no fragment, unless it
 only changes CI files, carries the ``skip-changelog`` label, or is the release
 assembly itself (it deletes fragments). ``--changes`` is a file of
-``git diff --name-status`` lines. ``build`` writes the fragments into
+``git diff --name-status`` lines. ``start`` is the version-bump step: it adds an empty
+``## <version>`` heading above the newest one (nothing happens if it is already there), so
+``CHANGELOG.md`` has the section from the moment the version moves. ``heading`` is the pull-request
+check behind it: a pull request into a ``feature-version-*`` branch that changes the version in
+``config.yaml`` (``--previous-config`` is the base branch's copy) fails unless ``CHANGELOG.md``
+has that version's heading. ``build`` writes the fragments into
 ``CHANGELOG.md`` under the version's heading (adding to the section if it already
 exists) and deletes the fragments it used. ``release`` is the gate a release must pass
 (a pull request into ``main``, and the image publish): no fragment may be left over, and
@@ -388,6 +395,45 @@ def version_problems(root: Path) -> list[str]:
     ]
 
 
+def add_heading(changelog: str, version: str) -> str:
+    """``changelog`` with an empty ``## <version>`` section above the newest one.
+
+    Unchanged when the section is already there, so running it twice does nothing.
+    """
+    if has_heading(changelog, version):
+        return changelog
+    return assemble(changelog, version, [])
+
+
+def has_heading(changelog: str, version: str) -> bool:
+    """Whether ``changelog`` has a ``## <version>`` section anywhere."""
+    heading = f"## {version}"
+    return any(line.strip() == heading for line in changelog.split("\n"))
+
+
+def heading_problem(
+    base: str, previous_config: str, config: str, changelog: str
+) -> str | None:
+    """Why a version bump left ``CHANGELOG.md`` without the new version's heading, or ``None``.
+
+    Applies only to a pull request into a ``feature-version-*`` branch whose ``config.yaml``
+    carries a different version than the base branch's (``previous_config``), i.e. the bump
+    itself. Every later pull request is unaffected, so none is red for a bump it did not make.
+    """
+    if not base.startswith(RELEASE_BRANCH_PREFIX):
+        return None
+    version = current_version(config)
+    if version == current_version(previous_config):
+        return None
+    if has_heading(changelog, version):
+        return None
+    return (
+        f"This pull request moves the version to {version} but CHANGELOG.md has no '## {version}' "
+        "section. Run `python3 scripts/ci/changelog_fragments.py start` from the repository root "
+        "and commit the result; the release gate needs the section to be the first one."
+    )
+
+
 def _read_changes(path: Path) -> list[tuple[str, str]]:
     """Parse ``git diff --name-status`` output (status, tab, path) into pairs."""
     changes: list[tuple[str, str]] = []
@@ -423,6 +469,39 @@ def _cmd_require(args: argparse.Namespace) -> int:
         print(f"error: {problem}", file=sys.stderr)
         return 1
     print("The changelog fragment requirement is met or does not apply.")
+    return 0
+
+
+def _cmd_start(args: argparse.Namespace) -> int:
+    version = args.version or current_version(
+        Path(args.config).read_text(encoding="utf-8")
+    )
+    if not _VERSION.match(version):
+        print(f"error: {version!r} is not a version like 6.2.5", file=sys.stderr)
+        return 1
+    changelog = Path(args.changelog)
+    text = changelog.read_text(encoding="utf-8")
+    updated = add_heading(text, version)
+    if updated == text:
+        print(f"CHANGELOG.md already has '## {version}'; nothing to add.")
+        return 0
+    changelog.write_text(updated, encoding="utf-8")
+    print(f"Added an empty '## {version}' section to CHANGELOG.md.")
+    return 0
+
+
+def _cmd_heading(args: argparse.Namespace) -> int:
+    changelog = Path(args.changelog)
+    problem = heading_problem(
+        args.base,
+        Path(args.previous_config).read_text(encoding="utf-8"),
+        Path(args.config).read_text(encoding="utf-8"),
+        changelog.read_text(encoding="utf-8") if changelog.is_file() else "",
+    )
+    if problem is not None:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    print("The changelog heading is present or the version did not change.")
     return 0
 
 
@@ -518,6 +597,29 @@ def build_parser() -> argparse.ArgumentParser:
         "--labels-json", default="[]", help="JSON list of the pull request's labels"
     )
     require.set_defaults(run=_cmd_require)
+
+    start = sub.add_parser(
+        "start",
+        help="add an empty '## <version>' section to CHANGELOG.md (the version-bump step)",
+    )
+    start.add_argument("--version", help="X.Y.Z; defaults to config.yaml's version")
+    start.add_argument("--changelog", default=str(CHANGELOG))
+    start.add_argument("--config", default=str(CONFIG_YAML))
+    start.set_defaults(run=_cmd_start)
+
+    heading = sub.add_parser(
+        "heading",
+        help="fail a pull request that moves the version without adding its CHANGELOG.md section",
+    )
+    heading.add_argument(
+        "--base", required=True, help="the branch the pull request targets"
+    )
+    heading.add_argument(
+        "--previous-config", required=True, help="the base branch's config.yaml"
+    )
+    heading.add_argument("--changelog", default=str(CHANGELOG))
+    heading.add_argument("--config", default=str(CONFIG_YAML))
+    heading.set_defaults(run=_cmd_heading)
 
     build = sub.add_parser(
         "build", help="write the fragments into CHANGELOG.md and delete them"
