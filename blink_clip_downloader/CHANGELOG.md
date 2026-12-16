@@ -1,5 +1,35 @@
 # Changelog
 
+## 6.2.5
+
+### Bug fixes
+
+- BCD-116: The `ai_cv_concurrency` option is described accurately. Its description (the add-on configuration, all six translations and DOCS.md) said it caps heavy computer-vision stages across every clip being analyzed, but clips are analyzed one at a time, so raising it changes nothing for clip analysis; it only decides whether a stage started from elsewhere, such as a clip scan on the Biometrics tab, may run alongside the clip being analyzed.
+
+- BCD-117: this release is version 6.2.5. Nothing else changes in this entry; the fixes and updates that follow it are listed below as they land. The version moves in `config.yaml`, `pyproject.toml`, `blink_downloader/__init__.py`, the Dockerfile's `BUILD_VERSION`, the About dialog (and the Playwright spec that opens it), both `package.json` files and their lockfiles, and the installed package's `PKG-INFO`.
+
+- BCD-120: AI analysis no longer records a guessed verdict for an answer the provider cut off at its token limit. OpenAI, Anthropic and Ollama now treat a half-finished JSON reply the way Hugging Face already did: the clip fails visibly and is retried, instead of the broken text falling through to keyword matching and being stored as a "not suspicious" (or falsely suspicious) result. A complete reply that happens to end at the limit is kept. The OpenAI and Anthropic clients also now give up after two minutes like every other provider, instead of waiting the SDK's ten, which held every queued clip and the Security Assistant behind one stalled connection, and a confidence of `NaN` in a model's reply is read as no confidence rather than as full confidence.
+
+- BCD-121: Audio analysis no longer lets everyday sounds hide an alarming one: only the three most confident sounds were passed on, and that same list was what raised the breaking-glass, gunshot and alarm events, so a clip where speech, a door and footsteps all scored higher than breaking glass raised no event for it. The security layer now reads every relevant sound, and the three shown in the prompt and the clip modal always include any sound that raises an event.
+
+- BCD-122: Reviewing the Security Events, Assets and Vehicles tabs found three faults, now fixed: the Security Events camera filter matched the camera's spelling exactly, so a clip recorded under different capitals ("front door" for "Front Door") vanished from a filtered timeline; the Assets tab's recent-activity counts were split across two rows for such a camera, and the tab showed only one of them; and the Vehicles tab's zone save accepted a clip from a different camera, storing the protected-vehicle zone against a picture of somewhere else (the Assets tab already refused that).
+
+- BCD-123: A phone's HDR or depth photo (a JPEG with a second picture attached, which Pillow calls "MPO"; every Android Ultra HDR photo is one) uploaded to the Biometrics tab is now decoded at a reduced size like any other JPEG. It used to be decoded in full when under 50 million pixels, with the memory cost the reduced decode exists to avoid, and refused as "too large to read" when over it.
+
+- BCD-126: A computer-vision model that keeps failing to load no longer takes clip analysis down after about six weeks. The retry back-off doubled its wait from a failure count that was never capped, so after 1,024 failed attempts (about six weeks at the hourly ceiling) the calculation overflowed and the error escaped the stage, failing every clip's analysis instead of the stage reporting itself unavailable. The wait now stays at the one-hour ceiling.
+
+- BCD-127: The protected vehicle is no longer read as an ambiguous choice when the object tracker gives one parked car two ids. The tracker renames a car it loses and finds again, and (since BCD-111) a car's first sighting can have no id while the rest do; scored as two cars at one spot they tied, so confidence fell from 0.88 to 0.31 for the same car, every security event about it was cut by the ambiguity factor, the prompt said it might be looking at the wrong car, and the camera stopped learning its parking spot. Vehicles that were never seen in the same frame and overlap at the same place are now one car, the same rule the clip modal's counts already used. People and the tracks the event rules read are unchanged.
+
+- BCD-128: The analyzer now finds a camera's settings whatever the capitals in its name: a clip recorded as "front door" against settings saved under "Front Door" was analyzed with none of them (no protected-vehicle rules or car zone, no custom prompt or camera description, no marked assets), and when other cameras were marked as seeing the protected vehicle its prompt even said this camera does not view it. A camera whose spelling already matched is read exactly as before.
+
+- BCD-129: The Biometrics routes that enroll a person and that approve or rename one now refuse an `approved` that is not a real true or false (a 400, before anything is written). They used to read it by truthiness, so a request carrying the text "false" approved the person for the face bypass and `null` quietly withdrew an approval; the Biometrics tab always sent a real boolean, so only another client could trigger it.
+
+### Release Workflow
+
+- BCD-119: made sure changelog fragments are put back into `CHANGELOG.md` when a release is made, because Home Assistant shows `CHANGELOG.md` when the add-on is updated and never reads `changelog.d/`. Found by review: 6.2.4 was published with 20 fragments (BCD-74, 82, 84, 93, 95 to 101, 104 to 107, 109 to 112 and 114) still in `changelog.d/`, so none of their entries appeared in the release notes; they are now built into the `## 6.2.4` section, where they belong. A new `changelog_fragments.py release` command fails when any fragment is left over, or when the first section of `CHANGELOG.md` is not the version in `config.yaml` or has no entries. The `Changelog` workflow runs it on a pull request into `main` (the release pull request), and `build.yaml` runs it as a new first job, so an image is not built or published for a release whose entries were never assembled. The routine is in `changelog.d/README.md`, `CONTRIBUTING.md` and `CLAUDE.md`. Nothing in the add-on changes.
+
+- BCD-125: the project's agent and contributor documentation now states the same pull request rules everywhere. `CLAUDE.md` has a new "Tickets, commits and pull requests" section, repeated in short in `.github/copilot-instructions.md` and `CONTRIBUTING.md`, and the four agents in `.claude/agents/` (`pr-reviewer`, `ticket-planner`, `safety-reviewer`, `workflow-reviewer`) follow it: a commit message is one line that starts with the Jira key; the user decides whether pull requests are grouped, and every pull request is still based on and targets the release branch, never `main` and never another pull request's branch; a changelog fragment is added so users can see what changed; and a problem found during a review gets its own Jira ticket before it is fixed. Nothing in the add-on changes.
+
 ## 6.2.4
 
 ### Bug fixes
