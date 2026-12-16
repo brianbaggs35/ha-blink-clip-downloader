@@ -704,9 +704,12 @@ configuration:
     name: Concurrence de la vision par ordinateur
     description: >-
       Nombre d'étapes lourdes de vision par ordinateur pouvant s'exécuter
-      simultanément sur l'ensemble des clips analysés. 1 convient à un
-      Raspberry Pi 5 et constitue la valeur par défaut. À augmenter uniquement
-      sur du matériel disposant d'une réelle marge.
+      simultanément. Les clips sont analysés un par un : cela ne change donc
+      rien à l'analyse des clips elle-même ; cela décide si une étape lancée
+      ailleurs (un scan de clip dans l'onglet Biométrie) peut s'exécuter en
+      même temps que le clip en cours d'analyse. 1 convient à un Raspberry Pi 5
+      et constitue la valeur par défaut. À augmenter uniquement sur du matériel
+      disposant d'une réelle marge.
   ai_risk_alert_threshold:
     name: Seuil d'alerte du score de risque
     description: >-

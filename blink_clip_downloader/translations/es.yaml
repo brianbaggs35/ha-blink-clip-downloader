@@ -692,9 +692,11 @@ configuration:
     name: Concurrencia de visión por computador
     description: >-
       Cuántas etapas pesadas de visión por computador pueden ejecutarse a la
-      vez en todos los clips analizados. 1 es lo adecuado para una Raspberry Pi
-      5 y es el valor por defecto. Auméntalo solo en hardware con capacidad
-      sobrante real.
+      vez. Los clips se analizan de uno en uno, así que esto no cambia el
+      análisis de clips en sí; decide si una etapa iniciada desde otro sitio (un
+      escaneo de clip en la pestaña Biometría) puede ejecutarse junto al clip
+      que se está analizando. 1 es lo adecuado para una Raspberry Pi 5 y es el
+      valor por defecto. Auméntalo solo en hardware con capacidad sobrante real.
   ai_risk_alert_threshold:
     name: Umbral de alerta por puntuación de riesgo
     description: >-

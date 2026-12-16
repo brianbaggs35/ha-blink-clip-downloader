@@ -613,12 +613,13 @@ options:
   # on very constrained hardware; 0 disables the wider scan entirely, which
   # makes every reported duration unreliable.
   ai_temporal_scan_frames: 12
-  # How many heavy computer-vision stages may run at once across all clips
-  # being analyzed. 1 is right for a Raspberry Pi 5 and is the default:
-  # these stages already run one after another within a single clip, so this
-  # only serializes a multi-clip backlog that would contend for the same CPU
-  # regardless — while stopping several large models from being loaded at
-  # the same moment. Raise it only on hardware with real spare capacity.
+  # How many heavy computer-vision stages may run at once. Clips are analyzed
+  # one at a time and the stages run one after another within a clip, so this
+  # changes nothing for clip analysis itself; it decides whether a stage
+  # started from elsewhere (a Biometrics clip scan) may run alongside the clip
+  # being analyzed. 1 is right for a Raspberry Pi 5 and is the default: it
+  # stops several large models being loaded and computing at the same moment.
+  # Raise it only on hardware with real spare capacity.
   ai_cv_concurrency: 1
   # Risk score (0-100) at or above which a clip is flagged suspicious even
   # when the AI model judged it unremarkable. The default (75) is the

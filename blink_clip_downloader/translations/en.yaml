@@ -619,12 +619,12 @@ configuration:
   ai_cv_concurrency:
     name: Computer-Vision Concurrency
     description: >-
-      How many heavy computer-vision stages may run at once across all clips
-      being analyzed. 1 is right for a Raspberry Pi 5 and is the default: these
-      stages already run one after another within a single clip, so this only
-      serializes a backlog that would contend for the same CPU anyway, while
-      stopping several large models from loading at the same moment. Raise only
-      on hardware with real spare capacity.
+      How many heavy computer-vision stages may run at once. Clips are analyzed
+      one at a time, so this changes nothing for clip analysis itself; it
+      decides whether a stage started from elsewhere (a Biometrics clip scan)
+      may run alongside the clip being analyzed. 1 is right for a Raspberry Pi 5
+      and is the default: it stops several large models loading and computing
+      at the same moment. Raise only on hardware with real spare capacity.
   ai_risk_alert_threshold:
     name: Risk Score Alert Threshold
     description: >-
