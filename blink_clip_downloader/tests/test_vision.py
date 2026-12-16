@@ -2593,6 +2593,32 @@ def test_a_large_jpeg_is_decoded_at_a_reduced_size() -> None:
     assert image.mode == "RGB"
 
 
+def _mpo_bytes(size: tuple[int, int]) -> bytes:
+    """A JPEG with a second picture attached, the way a phone's HDR/depth photo is
+    stored: Pillow reports its format as "MPO", not "JPEG"."""
+    buf = io.BytesIO()
+    Image.new("RGB", size, (128, 128, 128)).save(
+        buf, format="MPO", save_all=True, append_images=[Image.new("RGB", (64, 48))]
+    )
+    return buf.getvalue()
+
+
+def test_a_large_multi_picture_jpeg_is_decoded_at_a_reduced_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An MPO is a JPEG, so it is reduced like one and never refused for its size:
+    a 50 MP Ultra HDR photo used to take the unreduced path, which decodes it in
+    full when under the limit and turns it away when over it."""
+    from blink_downloader.vision import faces as faces_module
+
+    data = _mpo_bytes((4000, 3000))
+    assert Image.open(io.BytesIO(data)).format == "MPO"
+    monkeypatch.setattr(faces_module, "_MAX_UNREDUCED_PIXELS", 1000)
+    image = _open_for_detection(data)
+    assert max(image.size) <= 1280
+    assert image.mode == "RGB"
+
+
 def test_a_reduced_decode_keeps_the_exif_rotation() -> None:
     exif = Image.Exif()
     exif[0x0112] = 6
