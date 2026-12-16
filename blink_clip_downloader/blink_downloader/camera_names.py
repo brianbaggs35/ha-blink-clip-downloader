@@ -11,7 +11,7 @@ and the app can all use it without importing each other.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 
 def current_camera_name(
@@ -43,3 +43,29 @@ def current_camera_name(
         current = target
         key = current.lower()
     return current
+
+
+def camera_setting[T](settings: Mapping[str, T], camera: str, default: T) -> T:
+    """What *settings* holds for *camera*, whatever its capitalisation.
+
+    A camera is matched by name without regard to capitals everywhere else
+    (the library, the camera configs, the aliases above), and a clip carries
+    the spelling its camera had when it was recorded, which can differ from
+    the one a setting was saved under. An exact spelling is tried first, so a
+    camera whose spelling already matches is read exactly as it always was.
+    """
+    if camera in settings:
+        return settings[camera]
+    wanted = camera.lower()
+    for name, value in settings.items():
+        if name.lower() == wanted:
+            return value
+    return default
+
+
+def camera_listed(cameras: Collection[str], camera: str) -> bool:
+    """True when *camera* is one of *cameras*, whatever its capitalisation."""
+    if camera in cameras:
+        return True
+    wanted = camera.lower()
+    return any(name.lower() == wanted for name in cameras)

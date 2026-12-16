@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 
 from .. import frame_motion, prompt_segments
+from ..camera_names import camera_listed, camera_setting
 from ..face_outcomes import FaceEvidence, classify_face_outcome, face_evidence
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH, extract_jpeg_frames
 from ..log_text import loggable
@@ -785,7 +786,11 @@ class BaseAnalyzer(abc.ABC):
 
     def _marked_assets_for(self, camera: str) -> list[dict[str, Any]]:
         """The enabled assets marked on *camera*, or ``[]``."""
-        return self._marked_assets.get(camera, [])
+        return camera_setting(self._marked_assets, camera, [])
+
+    def _car_zone_for(self, camera: str) -> dict[str, Any] | None:
+        """The protected-vehicle zone drawn for *camera*, or ``None``."""
+        return camera_setting(self._car_zones, camera, None)
 
     def _asset_protection_applies(self, camera: str) -> bool:
         """True when *camera* watches something the user asked to protect:
@@ -841,7 +846,7 @@ class BaseAnalyzer(abc.ABC):
         """
         return bool(
             self._car_description
-            and (not self._car_cameras or camera in self._car_cameras)
+            and (not self._car_cameras or camera_listed(self._car_cameras, camera))
         )
 
     @staticmethod
@@ -1338,7 +1343,7 @@ class BaseAnalyzer(abc.ABC):
             "Car-zone check for camera=%r: zone_configured=%s, "
             "car_protection_applies=%s, zone_motion_fraction=%s",
             camera,
-            camera in self._car_zones,
+            self._car_zone_for(camera) is not None,
             self._car_protection_applies(camera),
             zone_motion_fraction,
         )
@@ -1872,8 +1877,9 @@ class BaseAnalyzer(abc.ABC):
         zones: list[dict[str, Any]] = [
             a["zone"] for a in self._marked_assets_for(camera)
         ]
-        if self._car_zones.get(camera) and self._car_protection_applies(camera):
-            zones.insert(0, self._car_zones[camera])
+        car_zone = self._car_zone_for(camera)
+        if car_zone and self._car_protection_applies(camera):
+            zones.insert(0, car_zone)
         boxes: list[tuple[float, float, float, float]] = []
         for zone in zones:
             bbox = self._car_zone_bbox(zone)
@@ -1934,7 +1940,7 @@ class BaseAnalyzer(abc.ABC):
             car_description=self._car_description,
             car_protection_applies=self._car_protection_applies(camera),
             raw_frames=raw_frames,
-            car_zone=self._car_zones.get(camera),
+            car_zone=self._car_zone_for(camera),
             camera=camera,
             frame_interval=self._current_frame_interval,
             vehicle_signature=await self._load_vehicle_signature(camera),
@@ -2162,7 +2168,7 @@ class BaseAnalyzer(abc.ABC):
 
         *thumbs* are precomputed by :meth:`_maybe_compute_motion_thumbnails`.
         """
-        car_zone = self._car_zones.get(camera)
+        car_zone = self._car_zone_for(camera)
         if car_zone and self._car_protection_applies(camera):
             return frame_motion.zone_motion_fraction(thumbs, car_zone)
         return None
@@ -2202,7 +2208,7 @@ class BaseAnalyzer(abc.ABC):
         before this shared precomputation existed.
         """
         zone_motion_possible = bool(
-            self._car_zones.get(camera) and self._car_protection_applies(camera)
+            self._car_zone_for(camera) and self._car_protection_applies(camera)
         ) or bool(self._marked_assets_for(camera))
         trajectory_possible = len(frames) >= frame_motion.MOTION_TRAJECTORY_MIN_FRAMES
         if not zone_motion_possible and not trajectory_possible:
@@ -2840,7 +2846,7 @@ class BaseAnalyzer(abc.ABC):
         """
         camera = getattr(self, "_current_camera", "")
         return (
-            self._camera_prompts.get(camera, self._base_prompt)
+            camera_setting(self._camera_prompts, camera, self._base_prompt)
             + self._camera_context_segment(camera)
             + self._marked_assets_segment(camera)
         )
@@ -2976,7 +2982,7 @@ class BaseAnalyzer(abc.ABC):
         signal, movement hint, recent human corrections, zone-motion
         evidence, short-event hint, optional computer-vision pipeline hints,
         structured security evidence, and asset-protection distance rules."""
-        base = self._camera_prompts.get(camera, self._base_prompt)
+        base = camera_setting(self._camera_prompts, camera, self._base_prompt)
         # The marked assets sit with the camera context — both describe what
         # this camera is for, neither changes from clip to clip, and together
         # they are the prompt's cacheable prefix (see _prompt_cache_prefix).
@@ -3075,7 +3081,7 @@ class BaseAnalyzer(abc.ABC):
         a backyard camera treats wildlife as routine — the same activity can
         be normal on one camera and worth flagging on another.
         """
-        camera_desc = self._camera_descriptions.get(camera, "")
+        camera_desc = camera_setting(self._camera_descriptions, camera, "")
         if camera_desc:
             return (
                 f"\n\nCamera location and purpose — {camera}: {camera_desc}\n"
