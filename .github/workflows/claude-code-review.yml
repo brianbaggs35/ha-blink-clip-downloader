@@ -1,35 +1,34 @@
 ---
 name: Claude Code Review
 
+# Manual only (BCD-130). A review runs when an owner, member or collaborator comments
+# `@claude review` (optionally followed by what to look at) on a pull request, never
+# automatically on open or push. Like every issue_comment workflow it runs from the default
+# branch's copy of this file, so it does nothing until it has reached `main`.
 on:
-  pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
-    # Optional: Only run on specific file changes
-    # paths:
-    #   - "src/**/*.ts"
-    #   - "src/**/*.tsx"
-    #   - "src/**/*.js"
-    #   - "src/**/*.jsx"
+  issue_comment:  # zizmor: ignore[dangerous-triggers] gated by author_association and the comment text
+    types: [created]
+
+concurrency:
+  group: claude-code-review-${{ github.event.issue.number }}
+  cancel-in-progress: false
 
 jobs:
   claude-review:
-    # Optional: Filter by PR author
-    # if: |
-    #   github.event.pull_request.user.login == 'external-contributor' ||
-    #   github.event.pull_request.user.login == 'new-developer' ||
-    #   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
-
-    # Skipped on a branch whose name ends in -no-ci.
-    if: ${{ !endsWith(github.head_ref || github.ref_name, '-no-ci') }}
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '@claude review') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write  # post the review and its inline comments
       issues: read
-      id-token: write
-
+      actions: read  # read CI results of the pull request
     steps:
       - name: Checkout repository
+        # The default branch, on purpose: the pull request's own CLAUDE.md and files are not
+        # trusted with this job's secrets. Claude reads the pull request itself through the API.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 1
@@ -39,12 +38,13 @@ jobs:
         id: claude-review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
           plugins: 'code-review@claude-code-plugins'
           prompt: >-
             /code-review:code-review --comment
-            ${{ github.repository }}/pull/${{ github.event.pull_request.number }}
+            ${{ github.repository }}/pull/${{ github.event.issue.number }}
           claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
