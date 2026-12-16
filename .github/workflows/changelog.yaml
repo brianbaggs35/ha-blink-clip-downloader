@@ -50,6 +50,17 @@ jobs:
             --changes "${RUNNER_TEMP}/changes.txt" \
             --labels-json "${LABELS}"
 
+      # The version-bump pull request must add the new version's heading to CHANGELOG.md
+      # (`changelog_fragments.py start`); no other pull request is asked for it.
+      - name: Require the new version's changelog heading
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          git show "origin/${BASE_REF}:blink_clip_downloader/config.yaml" > "${RUNNER_TEMP}/base-config.yaml"
+          python3 scripts/ci/changelog_fragments.py heading \
+            --base "${BASE_REF}" \
+            --previous-config "${RUNNER_TEMP}/base-config.yaml"
+
       # The release pull request: its branch must already have run `build`, so the
       # release's entries are in CHANGELOG.md under the version in config.yaml, and every other
       # place that holds the version must say the same thing.

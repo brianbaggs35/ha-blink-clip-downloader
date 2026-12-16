@@ -3,7 +3,8 @@
 Every pull request adds **its own small file here** instead of a line in
 `blink_clip_downloader/CHANGELOG.md`. Two pull requests then never touch the same
 lines, so merging one no longer makes the next one conflict. **Do not edit
-`CHANGELOG.md` in a pull request.**
+`CHANGELOG.md` in a pull request** (the one exception is the empty heading `start` adds when the
+version moves, below).
 
 ## The file
 
@@ -38,6 +39,24 @@ The `Changelog` workflow validates every file in this directory on every pull
 request. A pull request into a `feature-version-*` branch must also add one, with
 three exceptions: it changes only files under `.github/`, it carries the
 `skip-changelog` label, or it is the release assembly (it deletes fragments).
+
+## When the version moves
+
+Whoever bumps the version (see `CLAUDE.md`'s **Versioning**) also runs, from the repository
+root:
+
+```bash
+python3 scripts/ci/changelog_fragments.py start            # version from config.yaml
+python3 scripts/ci/changelog_fragments.py start --version 6.2.6
+```
+
+It adds an empty `## <version>` heading above the newest one in `CHANGELOG.md` (running it
+again does nothing), so the section exists from the first commit of the release and the gate
+described below never fails for a missing heading. This is the one change a pull request makes
+to `CHANGELOG.md`. The `Changelog` workflow checks it: a pull request into a `feature-version-*`
+branch that changes the version in `config.yaml` fails unless `CHANGELOG.md` has that version's
+heading, and says to run `start`. Pull requests that do not move the version are never asked.
+`build` (below) later writes the entries into that heading.
 
 ## At release time
 

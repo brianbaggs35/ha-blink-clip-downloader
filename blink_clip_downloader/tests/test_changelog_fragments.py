@@ -928,3 +928,148 @@ def test_the_same_two_branches_editing_the_changelog_do_conflict(
     _git(repo, "checkout", "-q", "release")
     assert _git(repo, "merge", "-q", "--no-edit", "one").returncode == 0
     assert _git(repo, "merge", "-q", "--no-edit", "two").returncode != 0
+
+
+# --- the heading, created when the version moves (BCD-135) ----------------------------------------
+
+
+def test_add_heading_puts_an_empty_section_above_the_newest() -> None:
+    out = cf.add_heading(CHANGELOG, "6.2.5")
+    assert out.startswith("# Changelog\n\n## 6.2.5\n\n## 6.2.4\n")
+    assert out.split("## 6.2.4", 1)[1] == CHANGELOG.split("## 6.2.4", 1)[1]
+
+
+def test_add_heading_twice_changes_nothing() -> None:
+    once = cf.add_heading(CHANGELOG, "6.2.5")
+    assert cf.add_heading(once, "6.2.5") == once
+    # An existing section is left exactly as written, even one the assembler would reflow.
+    odd = "# Changelog\n\n## 6.2.5\n- BCD-1: x\n## 6.2.4\n"
+    assert cf.add_heading(odd, "6.2.5") == odd
+
+
+def test_has_heading_matches_whole_headings_only() -> None:
+    assert cf.has_heading(CHANGELOG, "6.2.4")
+    assert not cf.has_heading(CHANGELOG, "6.2.5")
+    assert not cf.has_heading(CHANGELOG, "6.2")
+
+
+def test_an_empty_heading_is_filled_by_build_and_then_passes_the_gate(
+    fragments_dir: Path, tmp_path: Path
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(cf.add_heading(CHANGELOG, "6.2.5"), encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    args = ["--directory", str(fragments_dir), "--changelog", str(changelog)]
+    args += ["--config", str(config)]
+
+    assert cf.main(["build", *args]) == 0
+    assert cf.main(["release", *args]) == 0
+    text = changelog.read_text(encoding="utf-8")
+    assert "## 6.2.5\n\n### Bug fixes\n\n- BCD-5: fix five\n\n## 6.2.4" in text
+    assert text.count("## 6.2.5") == 1
+
+
+def test_an_empty_heading_alone_still_fails_the_release_gate(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    text = cf.add_heading(CHANGELOG, "6.2.5")
+    config = 'version: "v6.2.5"\n'
+    assert _release(fragments_dir, tmp_path, text, config=config) == 1
+    assert "'## 6.2.5' section has no entries" in capsys.readouterr().err
+
+
+def test_start_adds_the_heading_from_config_yaml(tmp_path: Path, capsys) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    args = ["start", "--changelog", str(changelog), "--config", str(config)]
+
+    assert cf.main(args) == 0
+    assert "Added an empty '## 6.2.5'" in capsys.readouterr().out
+    first = changelog.read_text(encoding="utf-8")
+    assert first.startswith("# Changelog\n\n## 6.2.5\n\n## 6.2.4")
+
+    assert cf.main(args) == 0  # a second run has nothing to do
+    assert "nothing to add" in capsys.readouterr().out
+    assert changelog.read_text(encoding="utf-8") == first
+
+
+def test_start_takes_an_explicit_version_and_refuses_a_bad_one(
+    tmp_path: Path, capsys
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    base = ["start", "--changelog", str(changelog)]
+    assert cf.main([*base, "--version", "7.0.0"]) == 0
+    assert "## 7.0.0\n\n## 6.2.4" in changelog.read_text(encoding="utf-8")
+    assert cf.main([*base, "--version", "seven"]) == 1
+    assert "not a version" in capsys.readouterr().err
+
+
+_FEATURE = "feature-version-6-2-5"
+
+
+def test_a_version_bump_without_its_heading_is_reported() -> None:
+    problem = cf.heading_problem(
+        _FEATURE, 'version: "v6.2.4"\n', 'version: "v6.2.5"\n', CHANGELOG
+    )
+    assert problem is not None
+    assert "6.2.5" in problem
+    assert "changelog_fragments.py start" in problem
+
+
+@pytest.mark.parametrize(
+    ("base", "previous", "config", "changelog"),
+    [
+        # the version moved and its heading is there
+        (_FEATURE, "6.2.4", "6.2.5", cf.add_heading(CHANGELOG, "6.2.5")),
+        # a later pull request: the version did not move, so a missing heading is not its fault
+        (_FEATURE, "6.2.5", "6.2.5", CHANGELOG),
+        # the release pull request is the release gate's business, not this check's
+        ("main", "6.2.4", "6.2.5", CHANGELOG),
+    ],
+)
+def test_the_heading_check_asks_only_of_the_pull_request_that_moves_the_version(
+    base: str, previous: str, config: str, changelog: str
+) -> None:
+    assert (
+        cf.heading_problem(
+            base, f'version: "v{previous}"\n', f'version: "v{config}"\n', changelog
+        )
+        is None
+    )
+
+
+def test_heading_command_reads_the_files(tmp_path: Path, capsys) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    previous = tmp_path / "previous.yaml"
+    previous.write_text('version: "v6.2.4"\n', encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    args = ["heading", "--base", _FEATURE, "--previous-config", str(previous)]
+    args += ["--changelog", str(changelog), "--config", str(config)]
+
+    assert cf.main(args) == 1
+    assert "no '## 6.2.5' section" in capsys.readouterr().err
+
+    assert (
+        cf.main(["start", "--changelog", str(changelog), "--config", str(config)]) == 0
+    )
+    assert cf.main(args) == 0
+    assert "present" in capsys.readouterr().out
+
+
+def test_heading_command_with_no_changelog_file_fails_for_a_bump(
+    tmp_path: Path,
+) -> None:
+    previous = tmp_path / "previous.yaml"
+    previous.write_text('version: "v6.2.4"\n', encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    args = ["heading", "--base", _FEATURE, "--previous-config", str(previous)]
+    args += ["--changelog", str(tmp_path / "missing.md"), "--config", str(config)]
+    assert cf.main(args) == 1

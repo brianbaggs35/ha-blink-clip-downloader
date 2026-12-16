@@ -1853,9 +1853,12 @@ npm files) that must all be updated together for any user-facing change
    re-running `pip install -e ".[test]"` after bumping the other files, don't
    hand-edit
 5. `blink_clip_downloader/CHANGELOG.md` — **never edited by a pull request**
-   (since BCD-82; see **Changelog fragments** below). The version-bump change
-   adds a fragment saying so instead of a `## X.Y.Z` section; the release
-   assembly creates the section.
+   (since BCD-82; see **Changelog fragments** below) with one exception
+   (BCD-135): the version-bump change runs `python3 scripts/ci/changelog_fragments.py
+   start` from the repo root, which adds an empty `## X.Y.Z` heading above the newest
+   one (a second run does nothing), so the section exists from the moment the version
+   moves and the release gate can never fail for a missing heading. The bump also adds
+   a fragment saying so; `build` writes the entries into that heading at release time.
 6. `blink_clip_downloader/frontend/src/components/layout/AppSidebar.vue` —
    the About dialog's `header="About Blink Clips X.Y.Z"`. **Hardcoded**, not
    read from any of the above, and it is the version a user actually sees in
@@ -1920,6 +1923,19 @@ branch" ignore them.) Now **a pull request adds one small file under
   (run beside it by both workflows) fails when `pyproject.toml`, `__version__`, the About
   dialog or any of the four npm files disagrees with `config.yaml`, the one version the
   gate and `build` read.
+- **The version heading is created when the version moves (BCD-135).** The 6.2.5 release
+  PR failed `release` because the bump (BCD-118 era) never created `## 6.2.5`, and nothing
+  asked it to. `changelog_fragments.py start [--version X.Y.Z]` is the bump step's answer
+  (empty heading above the newest, idempotent; `build` already fills an existing heading),
+  and `heading --base BRANCH --previous-config FILE` is the check behind it: for a pull
+  request into a `feature-version-*` branch whose `config.yaml` version differs from the
+  base branch's, it fails unless `CHANGELOG.md` has that version's `## ` heading. It
+  keys on the version *changing*, so no later pull request is red for a bump it did not
+  make, and a pull request into `main` is left to `release`. `changelog.yaml` runs it
+  after `require`. An empty heading alone still fails `release` ("no entries"), by
+  design: it is the entries, not the heading, that users must see. Only a script run can
+  create the heading: a workflow that pushed it would use `GITHUB_TOKEN`, whose pushes
+  do not trigger CI.
 - Entries already in `CHANGELOG.md` stay where they are. Fragments for a
   release whose section already exists are appended to it by `build`, each
   bullet after a blank line like the ones already there.
