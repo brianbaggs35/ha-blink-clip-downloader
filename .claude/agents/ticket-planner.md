@@ -14,6 +14,9 @@ Check and report:
 2. **Branch.** Named `<KEY>-short-description` (the same key prefixes every commit subject and the PR title), created from the latest current release branch
    (`feature-version-X-Y-Z`; confirm it exists with `git ls-remote --heads origin`; if it is missing,
    ask Brian which one is next). Never from `main`, never from another ticket's branch.
+   If the work will change **only documentation or agent files** (Markdown files anywhere, anything under
+   `.claude/` or `docs/`, which is exactly what the `No-CI guard` allows), end the branch name with `-no-ci`
+   (`BCD-12-short-description-no-ci`) so CI is skipped; if it will touch anything else, never use that suffix.
 3. **Target.** Every PR targets the release branch (`feature-version-X-Y-Z`) so all of it is reviewed and
    CI-tested there before one release PR goes to `main`. Prefer one independent PR per ticket. Whether PRs
    are grouped or stacked is the user's to state: ask, do not assume. Even a group of related PRs has each
