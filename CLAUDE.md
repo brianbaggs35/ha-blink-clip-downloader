@@ -463,6 +463,17 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     falls back to plain `bytetrack.yaml`. Re-read against ultralytics 8.4.240 (BCD-118): `byte_tracker.py` and
     `bytetrack.yaml`'s `tracker_type` are unchanged, and the new postprocess still passes `update` only
     `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session).
+    `face_weights.py` (BCD-132, stdlib only until entered) exists because facenet-pytorch's four
+    weight files (`pnet`/`rnet`/`onet` in the package, the VGGFace2 checkpoint downloaded from its
+    GitHub release) are in torch's pre-1.6 legacy format and it calls a bare `torch.load`: torch
+    2.15 still read that under the 2.6+ `weights_only=True` default, **torch 2.16 does not**, so
+    on 2026-12-16 the image (pin `torch>=2.15.0,<3`) started failing every face model load.
+    `trusted_facenet_weights()` wraps the model constructors in `FaceEmbedder._load_sync` and
+    lets `torch.load` use `weights_only=False` only when the caller did not set it **and** the
+    file's SHA-256 is one of the four in `FACENET_WEIGHT_SHA256`; any other or changed file keeps
+    the safe default. Bump those hashes with the pinned `facenet-pytorch`. Not tested against a
+    real torch 2.16 locally (its wheel host is not reachable from the sandbox): the HA
+    integration job's Biometrics specs are what exercise it for real.
     Two support modules, and the rule that goes with them: `runtime.py`
     holds what is genuinely **process-wide** (the single native-import
     lock, the single CV concurrency semaphore, the torch/CPU availability
