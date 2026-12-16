@@ -73,6 +73,23 @@ CREDENTIALS_FILE = Path("/data/google_drive_credentials.json")
 # an opaque bearer token that bricks the connection if a write is lost.
 SETTINGS_FILE = Path("/data/google_drive_settings.json")
 
+
+def _write_private(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically, readable by its owner only.
+
+    A temp file is written and renamed over the target, so a crash mid-write
+    cannot leave a truncated file (os.replace() is atomic on one filesystem),
+    and it is created 0600 so the OAuth client secret and tokens never exist
+    with the default, wider mode, even briefly.
+    """
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(tmp_path, 0o600)  # an older .tmp left by a crash keeps its mode
+    os.replace(tmp_path, path)
+
+
 _BACKUP_POLICIES = {"archived_only", "all_clips"}
 
 _HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30)
@@ -230,13 +247,9 @@ class GDriveClient:
             "needs_reauthorization": self.needs_reauthorization,
         }
         try:
-            # Write to a temp file and rename over the target so a crash
-            # mid-write can't leave a truncated/corrupt credentials file
-            # behind — os.replace() is atomic on the same filesystem (same
-            # convention as downloader.py's _persist_auth()/AUTH_FILE).
-            tmp_path = CREDENTIALS_FILE.with_suffix(CREDENTIALS_FILE.suffix + ".tmp")
-            tmp_path.write_text(json.dumps(data, indent=2))
-            os.replace(tmp_path, CREDENTIALS_FILE)
+            # Atomic and owner-only; same convention as downloader.py's
+            # _persist_auth()/AUTH_FILE.
+            _write_private(CREDENTIALS_FILE, json.dumps(data, indent=2))
         except OSError as exc:
             _LOGGER.warning("Could not persist Google Drive credentials: %s", exc)
 
@@ -324,18 +337,22 @@ class GDriveClient:
         how saving the OAuth form would have wiped a pause that was set
         from the queue controls.
         """
-        SETTINGS_FILE.write_text(
-            json.dumps(
-                {
-                    "client_id": self._client_id,
-                    "client_secret": self._client_secret,
-                    "backup_policy": self.backup_policy,
-                    "uploads_paused": self.uploads_paused,
-                    "pause_reason": self.pause_reason,
-                },
-                indent=2,
-            )
+        text = json.dumps(
+            {
+                "client_id": self._client_id,
+                "client_secret": self._client_secret,
+                "backup_policy": self.backup_policy,
+                "uploads_paused": self.uploads_paused,
+                "pause_reason": self.pause_reason,
+            },
+            indent=2,
         )
+        # The add-on must read the OAuth client secret back to refresh Google
+        # tokens, so it cannot be hashed, and encrypting it would need a key
+        # kept in this same /data folder, which protects nothing. What it can
+        # do is keep the file owner-only (see _write_private), which is the
+        # protection that is real here.
+        _write_private(SETTINGS_FILE, text)
 
     @property
     def client_id(self) -> str:
