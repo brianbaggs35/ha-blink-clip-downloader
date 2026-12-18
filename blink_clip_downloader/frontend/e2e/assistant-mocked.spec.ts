@@ -57,7 +57,7 @@ const STATUS = {
 
 async function fakeAssistant(page: Page, opts: Opts = {}) {
   const chats = opts.chats ?? []
-  const summaries = () => chats.map(({ messages: _m, ...rest }) => rest)
+  const summaries = () => chats.map((chat) => ({ ...chat, messages: undefined }))
   await page.route('**/api/assistant/status', (route) =>
     opts.failStatus ? route.fulfill({ status: 500, body: '' }) : json(route, { ...STATUS, ...opts.status }),
   )
