@@ -11,3 +11,14 @@
 # a setuptools older than 78.1.1 (check pip/_vendor/vendor.txt after each pip
 # upgrade; pip 26.3 still pins 70.3.0).
 CVE-2025-47273
+
+# CVE-2026-59890 (setuptools MANIFEST.in exclusion bypass in sdist via Unicode
+# normalization), added 2026-12-18 (BCD-141, code scanning alert 3379). Same
+# source as the entry above: pip/_vendor/vendor.txt pins `setuptools==70.3.0`,
+# pip's vendored copy of pkg_resources only, and the fix is in 83.0.0. The flaw
+# is in setuptools.command.egg_info.FileList and the distutils file list, which
+# is what builds an sdist; that copy contains neither and pip never builds an
+# sdist with it. The setuptools this image installs is 84.2.1. Remove this entry
+# when pip stops vendoring a setuptools older than 83.0.0 (check
+# pip/_vendor/vendor.txt after each pip upgrade; pip 26.3.1 still pins 70.3.0).
+CVE-2026-59890
