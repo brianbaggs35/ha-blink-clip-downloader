@@ -62,7 +62,7 @@ test('an offline provider with no model fetched has nothing to copy until one is
   await openAi(page, { provider: 'openai', model: 'gpt-5.4-nano', ai_online: false })
   await expect(card(page).getByText('Offline', { exact: true })).toBeVisible()
   await card(page).getByRole('button', { name: /Copy/ }).first().click()
-  await expect(page.getByText('Fetch models and pick one first')).toBeVisible()
+  await expect(page.getByText('Fetch models and pick one first').last()).toBeVisible()
 })
 
 test('OpenAI models carry their prices, the two recommended ones are starred, and the id can be copied', async ({
@@ -185,7 +185,7 @@ test('escalation models: none found (with and without a reason), a failure, an u
   await c.getByRole('button', { name: /Fetch Escalation Models/ }).click()
   await expect(page.getByText('Failed to fetch escalation models')).toBeVisible()
   await c.getByRole('button', { name: /Copy/ }).nth(1).click()
-  await expect(page.getByText('Fetch models and pick one first')).toBeVisible()
+  await expect(page.getByText('Fetch models and pick one first').last()).toBeVisible()
 })
 
 test('a local Moondream on an unsupported architecture says to use another provider', async ({ page }) => {

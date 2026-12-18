@@ -166,12 +166,12 @@ test('a switch or a delete the add-on refuses leaves the schedule as it was', as
   await openTab(page)
   const row = page.getByTestId('arming-schedules').locator('.as-row')
   await row.locator('input[role="switch"]').click()
-  await expect(page.getByText('Could not save the schedules.')).toBeVisible()
+  await expect(page.getByText('Could not save the schedules.').last()).toBeVisible()
   await expect(row).not.toHaveClass(/as-off/)
 
   await row.getByRole('button', { name: /^Delete / }).click()
   await page.getByRole('button', { name: 'Confirm' }).click()
-  await expect(page.getByText('Could not save the schedules.')).toBeVisible()
+  await expect(page.getByText('Could not save the schedules.').last()).toBeVisible()
   await expect(row).toBeVisible()
 })
 
