@@ -130,7 +130,7 @@ test('deleting a clip asks, says when Drive holds a copy, and a clip the add-on 
   s.deleteClip = {}
   await rows.nth(0).getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('button', { name: 'Confirm' }).click()
-  await expect(page.getByText('Clip deleted')).toBeVisible()
+  await expect(page.getByText('Clip deleted').last()).toBeVisible()
   await expect(section(page).locator('.archive-meta').first()).toContainText('1 clip ·')
 })
 
@@ -142,7 +142,7 @@ test('deleting the last clip of an archive removes the archive from the list', a
   await section(page).locator('.archive-panel-header').click()
   await section(page).getByRole('button', { name: 'Delete', exact: true }).click()
   await page.getByRole('button', { name: 'Confirm' }).click()
-  await expect(page.getByText('Clip deleted')).toBeVisible()
+  await expect(page.getByText('Clip deleted').last()).toBeVisible()
   await expect(section(page).getByText('No archived clips yet.')).toBeVisible()
 })
 

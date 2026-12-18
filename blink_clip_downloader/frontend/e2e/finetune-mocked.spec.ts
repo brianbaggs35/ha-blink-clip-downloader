@@ -118,13 +118,13 @@ test('saving a checkpoint can report that it was not saved, and can fail', async
   const { s, card } = await openCard(page)
   const save = card.getByRole('button', { name: '💾 Save Checkpoint' }).first()
   await save.click()
-  await expect(page.getByText('Failed to save checkpoint')).toBeVisible()
+  await expect(page.getByText('Failed to save checkpoint').last()).toBeVisible()
   s.save = { saved: true }
   await save.click()
   await expect(page.getByText('Checkpoint saved')).toBeVisible()
   s.fail.add('POST /ft-1/save-checkpoint')
   await save.click()
-  await expect(page.getByText('Failed to save checkpoint')).toBeVisible()
+  await expect(page.getByText('Failed to save checkpoint').last()).toBeVisible()
 })
 
 test('a fine-tune with no checkpoints says so, one that cannot be read says that, and activating can fail', async ({
