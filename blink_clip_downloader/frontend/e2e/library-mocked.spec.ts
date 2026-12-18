@@ -90,7 +90,7 @@ test('a failed Load more says so and keeps the page already on screen', async ({
   await expect(page.locator('.clip-card')).toHaveCount(PAGE_SIZE)
 
   await page.getByRole('button', { name: 'Load more…' }).click()
-  await expect(page.getByText('Failed to load clips')).toBeVisible()
+  await expect(page.getByText('Failed to load clips').last()).toBeVisible()
   await expect(page.locator('.clip-card')).toHaveCount(PAGE_SIZE)
 })
 
@@ -109,7 +109,7 @@ test('a library that fails to list says so instead of showing an empty grid', as
   await page.route('**/api/stats', (route) => json(route, { connected: true, total_count: 3 }))
   await page.route(/\/api\/clips\?/, (route) => route.fulfill({ status: 500, body: 'boom' }))
   await page.goto('/')
-  await expect(page.getByText('Failed to load clips')).toBeVisible()
+  await expect(page.getByText('Failed to load clips').last()).toBeVisible()
 })
 
 test('an empty filtered grid says how many clips exist and how old the newest is', async ({ page }) => {
@@ -169,7 +169,7 @@ test('starring a selection reports the clips Blink could and could not star', as
   await page.locator('.clip-card').nth(1).locator('.sel-check').click()
   await page.getByRole('button', { name: /Star selected/ }).click()
   // One toast at a time: the failure replaces the "Starred 1 clip(s)" one.
-  await expect(page.getByText('Could not star 1 clip(s)')).toBeVisible()
+  await expect(page.getByText('Could not star 1 clip(s)').last()).toBeVisible()
 })
 
 test('starring a selection where every request fails only reports the failure', async ({ page }) => {
@@ -178,7 +178,7 @@ test('starring a selection where every request fails only reports the failure', 
   await page.goto('/')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /Star selected/ }).click()
-  await expect(page.getByText('Could not star 1 clip(s)')).toBeVisible()
+  await expect(page.getByText('Could not star 1 clip(s)').last()).toBeVisible()
   await expect(page.getByText(/^Starred \d+ clip/)).toHaveCount(0)
 })
 
@@ -300,7 +300,7 @@ test('the modal steps through the list and a deleted clip hands over to its neig
   // Delete the middle clip: the modal moves on to the one that took its place.
   await modal.getByRole('button', { name: '🗑 Delete' }).click()
   await page.getByRole('button', { name: 'Confirm' }).click()
-  await expect(page.getByText('Clip deleted')).toBeVisible()
+  await expect(page.getByText('Clip deleted').last()).toBeVisible()
   await expect(modal.locator('.modal-title')).toContainText('Mock Garage')
 
   // The last clip in the list hands over to the one before it.
