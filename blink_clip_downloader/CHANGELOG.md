@@ -46,6 +46,8 @@
 
 - BCD-130: made the Claude code review manual: `claude-code-review.yml` no longer runs on every pull request open and push, and runs only when an owner, member or collaborator comments `@claude review` on a pull request (`claude.yml` skips that comment so the two do not both answer it). Both workflows now authenticate with the `ANTHROPIC_API_KEY` repository secret instead of `CLAUDE_CODE_OAUTH_TOKEN`, and the review posts through the workflow's own token with `pull-requests: write` instead of needing the Claude GitHub App. `README.md` and `CLAUDE.md` document the trigger. Nothing in the add-on changes.
 
+- BCD-135: the changelog heading for a version is now created when the version is bumped, so the release gate can no longer fail for a missing `## X.Y.Z` section (the 6.2.5 release PR did). `scripts/ci/changelog_fragments.py start [--version X.Y.Z]` adds an empty `## X.Y.Z` heading above the newest one in `CHANGELOG.md` (running it twice changes nothing), and `build` fills it at release time. A new `heading` command, run by the `Changelog` workflow, fails a pull request into a `feature-version-*` branch that changes the version in `config.yaml` unless `CHANGELOG.md` has that version's heading, and says to run `start`; pull requests that do not move the version are never asked, and a pull request into `main` is still judged only by `release`. `changelog.d/README.md` and `CLAUDE.md`'s Versioning section describe the step. Nothing in the add-on changes.
+
 ## 6.2.4
 
 ### Bug fixes
