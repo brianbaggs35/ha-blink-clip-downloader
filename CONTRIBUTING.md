@@ -51,6 +51,15 @@ branch): the same check fails it while any fragment is left, and `build.yaml`
 refuses to publish an image for a release that has any, because Home Assistant
 shows `CHANGELOG.md` and not `changelog.d/` when users update.
 
+To assemble the fragments before merging the release pull request, comment
+`@claude assemble the changelog` on it (owner or collaborators with write access
+only): a workflow builds them into `CHANGELOG.md` and commits the result to the
+release branch, then starts CI on that commit. If that is not working, run
+`python3 scripts/assemble_changelog.py` from a checkout of the release branch: it
+lists the fragments it found, asks before building and checks the result; add
+`--commit` to commit it as one line, then merge that branch into the release
+branch with a pull request. `changelog.d/README.md` has the details.
+
 Two more checks run on every pull request and report under the repository's
 Security > Code scanning tab: **CodeQL** (security and code quality analysis of
 the Python and TypeScript code and of the workflow files) and **Workflow

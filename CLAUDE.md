@@ -798,6 +798,8 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
   `tests/test_data_dir.py`. `scripts/standalone_server.py`'s
   `_redirect_data_files` walks the package the same way for the e2e
   backend.
+- `scripts/assemble_changelog.py` (repo root, BCD-144) — assembles the changelog fragments, by hand or
+  from the `@claude assemble the changelog` comment; see **Changelog fragments**.
 - `scripts/standalone_server.py` — boots a real `MediaServer` against a
   seeded throwaway Postgres database with no Home Assistant, blinkpy, or
   Docker involved; the backend `frontend/e2e/`'s Playwright tests run
@@ -1923,6 +1925,36 @@ branch" ignore them.) Now **a pull request adds one small file under
   (run beside it by both workflows) fails when `pyproject.toml`, `__version__`, the About
   dialog or any of the four npm files disagrees with `config.yaml`, the one version the
   gate and `build` read.
+- **Assembling can be done from a comment, or by hand (BCD-144).** Comment exactly
+  `@claude assemble the changelog` on the release pull request (`feature-version-X-Y-Z` into
+  `main`, open, from this repository) and `.github/workflows/assemble-changelog.yaml` builds the
+  fragments into `CHANGELOG.md` and pushes **one commit** (`BCD-144 Build changelog fragments into
+  X.Y.Z`) to that branch, then answers on the pull request. No AI runs: it is
+  `scripts/assemble_changelog.py` (the same script a person runs by hand, below), and the decision
+  whether a comment may act is its `gate` subcommand, tested in `tests/test_assemble_changelog.py`.
+  Rules that must not erode: the comment is **never** run or interpolated into a shell (it reaches
+  the script in an environment variable and is compared whole against the phrase; anything else
+  is ignored in silence, and `claude.yml` skips this phrase so the AI workflow does not answer
+  it too); only an `OWNER`/`MEMBER`/`COLLABORATOR` whose permission is write or higher, on an
+  open PR into `main` from a same-repository branch matching `feature-version-N-N-N`, gets
+  anything; the job's **write token only ever runs the default branch's copy of the script**,
+  pointed at a checkout of the release branch (`--root branch`), never a script from that branch;
+  the push is not forced, so a branch that moved since the comment fails and loses nothing. Like
+  every `issue_comment` workflow it runs from `main`'s copy, so it does nothing until it has
+  reached `main`. **A push with `GITHUB_TOKEN` starts no workflows**, so the workflow's last step
+  starts `ci.yaml`, `ha-integration.yaml` and `signin-ui-e2e.yaml` on the branch with
+  `workflow_dispatch` (an event `GITHUB_TOKEN` may create; the sonar scan skips such runs, they have
+  no pull request). Required checks are matched by name on the commit, so those runs satisfy
+  them; the `Changelog fragment`, CodeQL and zizmor checks have no dispatch and do not appear on
+  the new commit (none is required; the script runs the same `release`/`versions` checks itself).
+  A token other than `GITHUB_TOKEN` (a PAT or GitHub App) would start every workflow natively but
+  is a secret to create and rotate, so none is used. **By hand:** from any checkout of the
+  release branch (or a branch cut from it), `python3 scripts/assemble_changelog.py` lists the
+  fragments found (count, and per type each ticket with the start of its entry), asks before
+  building, runs `release` and `versions` afterwards, and with `--commit` commits just the changelog
+  paths as one line (refusing on `main`, without a ticket key, or over uncommitted changelog
+  work); `--dry-run` only lists, `--yes` skips the question (required without a terminal).
+  Push that branch and merge it into the release branch as any other PR.
 - **The version heading is created when the version moves (BCD-135).** The 6.2.5 release
   PR failed `release` because the bump (BCD-118 era) never created `## 6.2.5`, and nothing
   asked it to. `changelog_fragments.py start [--version X.Y.Z]` is the bump step's answer

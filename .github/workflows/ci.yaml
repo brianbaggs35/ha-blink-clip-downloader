@@ -432,10 +432,13 @@ jobs:
     needs: test
     # A PR from a fork doesn't have access to repository secrets (including
     # SONAR_TOKEN) - without this guard the scan would fail outright on
-    # every external contribution instead of just being skipped.
+    # every external contribution instead of just being skipped. A manual or
+    # assemble-changelog.yaml run (workflow_dispatch) has no pull request to
+    # analyse, so it skips the scan too.
     if: >-
       !endsWith(github.head_ref || github.ref_name, '-no-ci') &&
       github.actor != 'nektos/act' &&
+      github.event_name != 'workflow_dispatch' &&
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
