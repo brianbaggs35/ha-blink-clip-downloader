@@ -2,7 +2,8 @@
 name: Claude Code
 
 on:
-  # `@claude review` on a pull request belongs to claude-code-review.yml, not to this workflow.
+  # `@claude review` on a pull request belongs to claude-code-review.yml, and `@claude assemble the
+  # changelog` to assemble-changelog.yaml, not to this workflow.
   # Every job below runs only for an owner, member or collaborator (author_association),
   # and the action itself refuses actors without write access.
   issue_comment:  # zizmor: ignore[dangerous-triggers] gated by author_association
@@ -22,7 +23,8 @@ jobs:
       github.event.issue.author_association) &&
       (
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
-      !(github.event.issue.pull_request && startsWith(github.event.comment.body, '@claude review'))) ||
+      !(github.event.issue.pull_request && (startsWith(github.event.comment.body, '@claude review') ||
+      startsWith(github.event.comment.body, '@claude assemble the changelog')))) ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') ||
