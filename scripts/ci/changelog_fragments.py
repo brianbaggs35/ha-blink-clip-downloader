@@ -19,7 +19,7 @@ Commands (standard library only, so CI needs no install)::
     changelog_fragments.py start [--version X.Y.Z]
     changelog_fragments.py heading --base BRANCH --previous-config FILE
     changelog_fragments.py build [--version X.Y.Z]
-    changelog_fragments.py release [--version X.Y.Z]
+    changelog_fragments.py release [--version X.Y.Z] [--advisory]
     changelog_fragments.py versions [--root DIR]
 
 ``check`` validates every fragment, and fails for one whose entry is already in
@@ -37,7 +37,9 @@ has that version's heading. ``build`` writes the fragments into
 exists) and deletes the fragments it used. ``release`` is the gate a release must pass
 (a pull request into ``main``, and the image publish): no fragment may be left over, and
 ``CHANGELOG.md``, which is what Home Assistant shows when the add-on is updated, must have
-its newest section for the version being released and something written in it. ``versions``
+its newest section for the version being released and something written in it. With ``--advisory``
+(the release pull request) the leftovers are only a warning, because fragments merged after the last
+``build`` are normal there: ``build`` is tried in memory instead, and what it could not fix still fails. ``versions``
 checks that every place the add-on's version is written (``config.yaml``, ``pyproject.toml``,
 the package's ``__version__``, the About dialog and the npm files) says the same thing, so the
 version the changelog is checked against is the one that is being shipped.
@@ -551,11 +553,50 @@ def _cmd_release(args: argparse.Namespace) -> int:
     )
     changelog = Path(args.changelog)
     text = changelog.read_text(encoding="utf-8") if changelog.is_file() else ""
+    if args.advisory:
+        return _release_advisory(args, version, text, leftovers)
     problems = release_problems(text, version, leftovers)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
         return 1
+    print(
+        f"CHANGELOG.md is ready for {version}: it has the section and no fragment is left."
+    )
+    return 0
+
+
+def _release_advisory(
+    args: argparse.Namespace, version: str, text: str, leftovers: list[str]
+) -> int:
+    """The release pull request's check: try ``build`` in memory and only warn about the leftovers.
+
+    Fragments that merged after the last ``build`` are the normal state of a release branch,
+    so they are a ``::warning::`` annotation with the exact command to run, never a failure.
+    What would still be wrong *after* building fails: a fragment that is malformed or
+    already written, and a newest section that is not ``version``'s or has no entries.
+    Nothing is written; ``build.yaml`` still refuses to publish an image while fragments
+    remain.
+    """
+    fragments, problems = load_fragments(Path(args.directory))
+    problems += already_written(text, fragments)
+    if not problems:
+        built = assemble(text, version, fragments) if fragments else text
+        problems = release_problems(built, version, [])
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    if leftovers:
+        print(
+            f"::warning title=Changelog not assembled::{len(leftovers)} fragment(s) are still in "
+            f"{FRAGMENT_DIR.name}/ ({', '.join(leftovers)}). A trial build works, so this is not a "
+            "failure, but run `python3 scripts/ci/changelog_fragments.py build "
+            f"--version {version}` on the release branch and commit it before publishing the "
+            "release: Home Assistant shows CHANGELOG.md, never changelog.d/, and the image "
+            "build refuses to publish while fragments remain."
+        )
+        return 0
     print(
         f"CHANGELOG.md is ready for {version}: it has the section and no fragment is left."
     )
@@ -635,6 +676,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="fail unless CHANGELOG.md is ready for the version being released",
     )
     release.add_argument("--version", help="X.Y.Z; defaults to config.yaml's version")
+    release.add_argument(
+        "--advisory",
+        action="store_true",
+        help="try `build` in memory and only warn about fragments not yet assembled "
+        "(the release pull request); without it any leftover fragment fails",
+    )
     release.add_argument("--directory", default=str(FRAGMENT_DIR))
     release.add_argument("--changelog", default=str(CHANGELOG))
     release.add_argument("--config", default=str(CONFIG_YAML))
