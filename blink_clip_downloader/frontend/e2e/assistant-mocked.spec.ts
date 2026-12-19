@@ -70,9 +70,13 @@ async function fakeAssistant(page: Page, opts: Opts = {}) {
   await page.route(/\/api\/assistant\/chats(\/[^/]+)?(\/ask)?$/, async (route) => {
     const req = route.request()
     const url = new URL(req.url())
-    const parts = url.pathname.split('/').filter(Boolean)
-    const id = parts[3]
-    const ask = parts[4] === 'ask'
+    // Counted from the end of the chats path, because Home Assistant's ingress puts a prefix in front of it.
+    const parts = url.pathname
+      .replace(/^.*\/api\/assistant\/chats/, '')
+      .split('/')
+      .filter(Boolean)
+    const id = parts[0]
+    const ask = parts[1] === 'ask'
     if (!id) {
       if (req.method() === 'POST') {
         if (opts.failCreate) return route.fulfill({ status: 500, body: '' })
@@ -109,7 +113,7 @@ async function fakeAssistant(page: Page, opts: Opts = {}) {
       if (at >= 0) chats.splice(at, 1)
       return json(route, { deleted: true })
     }
-    return route.fallback()
+    return route.fulfill({ status: 405, body: '' })
   })
   return chats
 }
