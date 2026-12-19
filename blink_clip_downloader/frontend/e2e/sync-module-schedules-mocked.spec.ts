@@ -268,7 +268,7 @@ test('a schedule for one sync module saves against that module, and a sync-less 
     await dialog.locator('.p-select').click()
     await page.getByRole('option', { name: module }).click()
     await dialog.getByRole('button', { name: 'Save' }).click()
-    await expect(page.getByText('Schedule saved')).toBeVisible()
+    await expect(page.getByText('Schedule saved').last()).toBeVisible()
     expect(saved.at(-1)).toMatchObject({ scope: 'sync_module', sync_module: module, network_id: networkId })
     await expect(dialog).toHaveCount(0)
   }
