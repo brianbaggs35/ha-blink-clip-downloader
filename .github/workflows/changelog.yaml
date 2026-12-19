@@ -5,9 +5,10 @@
 # into CHANGELOG.md once, at release time. This check validates every fragment
 # and, for a pull request into a feature-version-* branch, fails when it adds
 # none (unless it only changes CI files, carries the skip-changelog label, or is
-# the release assembly itself). A pull request into main (the release pull request) must
-# also have the fragments assembled: Home Assistant shows CHANGELOG.md when the add-on
-# is updated, so entries still sitting in changelog.d/ would never be seen.
+# the release assembly itself). A pull request into main (the release pull request) gets a
+# trial build and a warning while fragments are unassembled: Home Assistant shows
+# CHANGELOG.md when the add-on is updated, so entries still sitting in changelog.d/ would never
+# be seen, which is why build.yaml refuses to publish an image until `build` has been run.
 name: Changelog
 
 "on":
@@ -61,11 +62,14 @@ jobs:
             --base "${BASE_REF}" \
             --previous-config "${RUNNER_TEMP}/base-config.yaml"
 
-      # The release pull request: its branch must already have run `build`, so the
-      # release's entries are in CHANGELOG.md under the version in config.yaml, and every other
-      # place that holds the version must say the same thing.
-      - name: Require the fragments to be assembled for release
+      # The release pull request (the only one into main). Fragments that merged after the
+      # last `build` are the normal state of a release branch, so they are a warning, not a
+      # failure: `--advisory` tries `build` in memory and fails only for what it could not fix
+      # (a malformed or duplicated fragment, a missing or empty section). Every other place
+      # that holds the version must say the same thing. build.yaml still refuses to publish an
+      # image while fragments remain, so nothing unassembled can ship.
+      - name: Trial-build the changelog for release
         if: ${{ github.event.pull_request.base.ref == 'main' }}
         run: |
-          python3 scripts/ci/changelog_fragments.py release
+          python3 scripts/ci/changelog_fragments.py release --advisory
           python3 scripts/ci/changelog_fragments.py versions
