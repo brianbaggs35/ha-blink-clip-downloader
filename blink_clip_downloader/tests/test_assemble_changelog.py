@@ -354,6 +354,14 @@ def _fragment(root: Path, name: str, text: str) -> None:
 def _repo(tmp_path: Path, branch: str = "BCD-144-assemble") -> Path:
     root = _checkout(tmp_path / "repo")
     assert _git(root, "init", "-q", "-b", branch).returncode == 0
+    # The script commits with the repository's own identity, so the test repo needs one
+    # (a CI runner has no global git identity).
+    for key, value in (
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ):
+        assert _git(root, "config", key, value).returncode == 0
     _git(root, "add", "-A")
     assert _git(root, "commit", "-q", "-m", "BCD-0 base").returncode == 0
     return root
