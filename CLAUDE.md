@@ -1913,11 +1913,20 @@ branch" ignore them.) Now **a pull request adds one small file under
   the directory, and they were written into `## 6.2.4` afterwards by BCD-119. `changelog_fragments.py
   release [--version X.Y.Z]` is the gate: it fails while any file other than `README.md`
   is left in `changelog.d/`, and unless the **first** `## ` section of `CHANGELOG.md` is the
-  `config.yaml` version and holds a bullet. `changelog.yaml` runs it on a pull request whose
-  base is `main` (the release pull request, never any other), and `build.yaml`'s first job
-  runs it before an image is built, so a release cut from a branch that skipped `build` stops
-  there. Order for a release: bump `config.yaml`, run `build`, commit it as its own change,
-  then open the release PR. A release branch that bumps its version *after* a fragment has
+  `config.yaml` version and holds a bullet. `build.yaml`'s first job runs it (strict) before an
+  image is built, so a release cut from a branch that skipped `build` stops there. **On the
+  release pull request (base `main`, never any other) `changelog.yaml` runs it with
+  `--advisory` (BCD-143)**: fragments that merged after the last `build` are the normal state
+  of a release branch and used to turn the PR red every time (BCD-119/131/134/137/139/142 were
+  all "assemble again" PRs), so `--advisory` tries `build` in memory and only warns
+  (`::warning`) with the exact command; it still fails for what `build` could not fix (a
+  malformed or already-written fragment, a missing or empty section). Pull requests into
+  `feature-version-*` are untouched by it. No workflow pushes the assembly (`GITHUB_TOKEN`
+  pushes do not start CI). **Release checklist:** (1) bump `config.yaml` and run `start`;
+  (2) once the last PR has merged into the release branch, run `build`, then `release` and
+  `versions`, and commit it as its own change; (3) open the release PR to `main` (a
+  `::warning` there means step 2 was skipped or went stale); (4) publish the release. Rerun
+  step 2 if anything merges after it. A release branch that bumps its version *after* a fragment has
   been built writes the entries under the old heading, so build last. (BCD-131)
   `release`'s message now gives the exact `build --version X.Y.Z` to run, and `versions`
   (run beside it by both workflows) fails when `pyproject.toml`, `__version__`, the About
