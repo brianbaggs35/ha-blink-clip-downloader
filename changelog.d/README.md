@@ -85,8 +85,26 @@ not the version in `config.yaml` or has no entries, and its message gives the ex
 command to run. The version always comes from `config.yaml`, so bump the add-on's version first;
 `python3 scripts/ci/changelog_fragments.py versions` fails when any other place that holds the
 version (`pyproject.toml`, `__version__`, the About dialog, the npm files) still says something else. The `Changelog` workflow runs both on
-every pull request into `main`, and `build.yaml` runs it before building the image for a
-published release.
+every pull request into `main` with `--advisory`, and `build.yaml` runs it (strict) before
+building the image for a published release.
+
+On the release pull request `release --advisory` does not fail for fragments that are still
+here: it tries `build` in memory and prints a `::warning` with the command to run, because
+pull requests keep merging into the release branch after any assembly. It still fails for
+what `build` could not fix (a malformed or already-written fragment, a missing or empty
+section for the version). A warning there means: assemble, then publish.
+
+### Release checklist
+
+1. Bump the version in every place (`CLAUDE.md`'s **Versioning**) and run `start`.
+2. When the last pull request has merged into the release branch, run
+   `python3 scripts/ci/changelog_fragments.py build`, then `release` and `versions`
+   (all three must pass), and commit the result as its own change. If anything merges
+   afterwards, run `build` again.
+3. Open the release pull request into `main`. The `Changelog` check should show no warning.
+4. Publish the release; `build.yaml` builds the image.
+
+No workflow does step 2 for you: a push made with `GITHUB_TOKEN` does not start CI.
 
 A fragment whose entry is already a bullet in `CHANGELOG.md` is an error (it would
 be written twice); if you move an entry here, delete its old bullet from

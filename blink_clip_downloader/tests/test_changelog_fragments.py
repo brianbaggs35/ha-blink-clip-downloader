@@ -692,6 +692,82 @@ def test_a_release_with_fragments_left_over_fails_and_names_them(
     assert "under '## 6.2.4'" in err
 
 
+def test_advisory_release_only_warns_about_fragments_left_over(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    # What failed the release PR every time something merged after the last `build`.
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    (fragments_dir / "README.md").write_text("the directory's own readme")
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--advisory") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("::warning title=Changelog not assembled::")
+    assert "1 fragment(s)" in out
+    assert "BCD-5.bug.md" in out
+    assert "README.md" not in out
+    assert "changelog_fragments.py build --version 6.2.4" in out
+    assert (fragments_dir / "BCD-5.bug.md").exists()  # a trial: nothing is written
+    assert (tmp_path / "CHANGELOG.md").read_text(encoding="utf-8") == CHANGELOG
+
+
+def test_advisory_release_with_everything_assembled_says_ready(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--advisory") == 0
+    out = capsys.readouterr().out
+    assert "ready for 6.2.4" in out
+    assert "::warning" not in out
+
+
+def test_advisory_release_still_fails_for_a_malformed_fragment(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    _fragment(fragments_dir, "BCD-5.bug.md", "# a heading is not allowed")
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--advisory") == 1
+    assert "BCD-5.bug.md" in capsys.readouterr().err
+
+
+def test_advisory_release_still_fails_for_an_entry_written_twice(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    _fragment(fragments_dir, "BCD-67.bug.md", "this release is version 6.2.4.")
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--advisory") == 1
+    assert "BCD-67" in capsys.readouterr().err
+
+
+def test_advisory_release_fails_when_there_is_no_section_and_nothing_to_build(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert (
+        _release(fragments_dir, tmp_path, CHANGELOG, "--advisory", "--version", "6.2.5")
+        == 1
+    )
+    assert "not '## 6.2.5'" in capsys.readouterr().err
+
+
+def test_advisory_release_accepts_fragments_that_would_create_the_section(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    assert (
+        _release(fragments_dir, tmp_path, CHANGELOG, "--advisory", "--version", "6.2.5")
+        == 0
+    )
+    assert "::warning" in capsys.readouterr().out
+
+
+def test_advisory_release_still_fails_for_an_empty_section(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    text = cf.add_heading(CHANGELOG, "6.2.5")
+    assert (
+        _release(
+            fragments_dir, tmp_path, text, "--advisory", config='version: "v6.2.5"\n'
+        )
+        == 1
+    )
+    assert "no entries" in capsys.readouterr().err
+
+
 def test_building_then_releasing_passes(
     fragments_dir: Path, tmp_path: Path, capsys
 ) -> None:
