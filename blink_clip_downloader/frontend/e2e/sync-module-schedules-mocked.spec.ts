@@ -40,6 +40,27 @@ function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 }
 
+// The tab shows the schedules card only when there is a sync module, which the real add-on has only when Blink is
+// connected. Registered first, so a test that scripts its own list of modules still takes priority.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/sync-modules', (route) =>
+    json(route, [
+      {
+        name: 'Hub One',
+        network_id: 11,
+        serial: null,
+        version: null,
+        status: 'online',
+        online: true,
+        armed: true,
+        region_id: null,
+        local_storage: false,
+        cameras: [],
+      },
+    ]),
+  )
+})
+
 async function openTab(page: Page) {
   await page.goto('/')
   await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
