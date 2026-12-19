@@ -111,3 +111,37 @@ be written twice); if you move an entry here, delete its old bullet from
 `CHANGELOG.md` in the same pull request.
 
 Check the files locally with `python3 scripts/ci/changelog_fragments.py check`.
+
+## Assembling from a comment, or by hand (BCD-144)
+
+**Comment** `@claude assemble the changelog` on the release pull request (the one from
+`feature-version-X-Y-Z` into `main`). If you are the owner or a collaborator with write access,
+the `Assemble changelog` workflow runs `build` for the version in `config.yaml`, commits the result
+to the release branch as one commit, and answers on the pull request. It does nothing for anyone
+else, for another pull request, or for a comment that says anything more than that. It works once
+the workflow has reached `main`.
+
+A push made by a workflow with `GITHUB_TOKEN` does not start CI, so the same workflow also starts
+`ci.yaml`, `ha-integration.yaml` and `signin-ui-e2e.yaml` on the release branch (`workflow_dispatch`).
+Those runs report the required checks on the pull request. The tradeoff: the `Changelog fragment`,
+CodeQL and zizmor checks are not started (the script runs the same changelog checks itself), and the
+runs show as manual runs of the branch rather than as the pull request's own. A personal access token
+or GitHub App token would start everything exactly as a normal push does, at the price of a secret to
+create and rotate; none is used.
+
+**By hand**, if the comment does not work, from a checkout of the release branch (or a branch cut
+from it):
+
+```bash
+python3 scripts/assemble_changelog.py --dry-run   # list the fragments, change nothing
+python3 scripts/assemble_changelog.py             # list them, ask, build, run the release checks
+python3 scripts/assemble_changelog.py --commit    # ... and commit it as one line
+```
+
+It shows how many fragments it found and, per type, each ticket with the start of its entry, so you
+can check they are all there, then asks `[y/N]` (`--yes` skips the question; without a terminal it
+is required). It stops with a message, changing nothing, for a misnamed, empty or already-written
+fragment, a missing `config.yaml` or `CHANGELOG.md`, or a version that is not `X.Y.Z`. `--commit`
+also refuses on `main`, on a branch with no ticket key (pass `--ticket BCD-NNN`) and when the
+changelog files have uncommitted changes. Push the branch and merge it into the release branch with
+a pull request.
