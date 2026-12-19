@@ -51,14 +51,14 @@ RUN --mount=type=secret,id=primevue_license_key,env=VITE_PRIMEVUE_LICENSE_KEY \
 # release publish, .github/workflows/ci.yaml's build job) drive the
 # target architecture via their own --platform/platforms input, same as
 # Supervisor's own local build does — nothing else needed to change.
-# Python 3.14.10 comes from the official python image rather than Debian: trixie
+# Python 3.14.11 comes from the official python image rather than Debian: trixie
 # ships 3.13.5 and has no 3.14 package, so `apt-get install python3` would
 # quietly run the add-on (and every `pip3 install` below) on 3.13 (BCD-66).
 # Only /usr/local is taken from this stage (the interpreter, its shared
 # libpython, the standard library and pip); the final stage below installs
 # the Debian libraries it links against. Same Debian release (trixie, glibc)
 # as the base image, so the binaries run unchanged on both architectures.
-FROM python:3.14.10-slim-trixie AS python-runtime
+FROM python:3.14.11-slim-trixie AS python-runtime
 
 FROM ghcr.io/home-assistant/base-debian:trixie
 
@@ -70,7 +70,7 @@ FROM ghcr.io/home-assistant/base-debian:trixie
 # affecting a much larger and more central set of dependencies. Debian's
 # "*-base-debian" images ship no interpreter at all (unlike the old
 # "*-base-python" Alpine images), so Python itself is installed explicitly
-# below: since BCD-66 it is Python 3.14.10 copied from the official python
+# below: since BCD-66 it is Python 3.14.11 copied from the official python
 # image (see the python-runtime stage above), not Debian trixie's own 3.13,
 # which still satisfies this project's requires-python = ">=3.13" but is not
 # what ships.
@@ -179,7 +179,7 @@ RUN : "apt cache bust: ${APT_CACHE_BUST}" \
     # already suppresses service auto-start on package install).
     && (pg_dropcluster --stop 17 main || echo "INFO: no default postgresql cluster to drop")
 
-# Python 3.14.10 (BCD-66). Placed after the apt layer so the libraries it needs
+# Python 3.14.11 (BCD-66). Placed after the apt layer so the libraries it needs
 # are already there, and before every pip3 call so each of them uses it. The
 # check fails the build, rather than the running add-on, if the interpreter
 # is not the one this image is meant to ship, or cannot load a module that
@@ -196,7 +196,7 @@ RUN ldconfig \
     && test "$(command -v python3)" = /usr/local/bin/python3 \
     && test "$(command -v pip3)" = /usr/local/bin/pip3 \
     && pip3 install --no-cache-dir --upgrade "pip>=26.3" \
-    && python3 -c "import sys; assert sys.version_info[:3] == (3, 14, 10), sys.version; import bz2, ctypes, dbm.gnu, decimal, lzma, readline, sqlite3, ssl, uuid, zlib, pyexpat; print('Python', sys.version.split()[0], ssl.OPENSSL_VERSION)"
+    && python3 -c "import sys; assert sys.version_info[:3] == (3, 14, 11), sys.version; import bz2, ctypes, dbm.gnu, decimal, lzma, readline, sqlite3, ssl, uuid, zlib, pyexpat; print('Python', sys.version.split()[0], ssl.OPENSSL_VERSION)"
 
 # Install Python dependencies first (Docker layer cache)
 COPY requirements.txt /tmp/requirements.txt
@@ -277,7 +277,7 @@ RUN ( \
         # enough, and nothing apt owns is left for a CVE scan to find.
         && pip3 install --no-cache-dir --upgrade "setuptools>=84.2.1" "wheel>=0.48.0" \
         && pip3 install --no-cache-dir --only-binary :all: \
-            "filelock==4.3.3" \
+            "filelock==4.6.1" \
             # lap isn't in ultralytics' own declared dependencies (`pip show
             # ultralytics` doesn't list it) — it's an optional extra
             # ultralytics only imports inside YOLO.track() (the Hungarian-
@@ -316,8 +316,8 @@ RUN ( \
             # backward-compatible surface across major versions, and this
             # add-on's usage here is exactly that surface, never
             # trust_remote_code (which stays at its safe default of False).
-            "transformers==5.26.0" \
-            "ultralytics==8.4.228" \
+            "transformers==5.27.1" \
+            "ultralytics==8.4.240" \
         && pip3 install --no-cache-dir --only-binary :all: --no-deps "facenet-pytorch==2.6.0" \
         2>&1 | tail -20 \
     ) || echo "INFO: computer-vision pipeline install failed; ai_object_detection_enabled \
@@ -390,7 +390,7 @@ RUN chmod a+x /etc/services.d/blink-downloader/run \
 # here lets code-only releases reuse the large Python/CV layers and lets
 # Supervisor pull only the changed application layer.
 ARG BUILD_ARCH
-ARG BUILD_VERSION=6.2.4
+ARG BUILD_VERSION=6.2.5
 
 LABEL \
     org.opencontainers.image.title="Blink Clip Downloader" \

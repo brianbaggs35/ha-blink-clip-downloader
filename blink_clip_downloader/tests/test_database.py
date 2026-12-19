@@ -5013,6 +5013,17 @@ async def test_timeline_filters_by_camera(db: ClipDatabase) -> None:
     assert result["total"] == 2
 
 
+async def test_timeline_camera_filter_ignores_capitalisation(
+    db: ClipDatabase,
+) -> None:
+    """The picker offers one spelling of a camera; clips recorded under
+    another one are still that camera's."""
+    await _seed_timeline(db)
+    result = await db.get_security_timeline(camera="driveway")
+    assert {e["clip_id"] for e in result["events"]} == {"c2", "c3"}
+    assert result["total"] == 2
+
+
 async def test_timeline_filters_by_minimum_severity(db: ClipDatabase) -> None:
     await _seed_timeline(db)
     result = await db.get_security_timeline(min_severity="suspicious")

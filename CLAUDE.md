@@ -31,14 +31,14 @@ other HA install types but that's not the primary support target
 (see `CONTRIBUTING.md`). The add-on's base image is Debian (`*-base-debian:trixie`,
 glibc) as of 4.1.0, not Alpine — PyTorch (a dependency of the optional
 computer-vision pipeline, see below) has no wheels for musl/Alpine on any
-architecture. Since 6.2.4 (BCD-66) the add-on runs on **Python 3.14.10**, copied
-from the official `python:3.14.10-slim-trixie` image's `/usr/local` into the
+architecture. Since 6.2.4 (BCD-66) the add-on runs on **Python 3.14.11**, copied
+from the official `python:3.14.11-slim-trixie` image's `/usr/local` into the
 Dockerfile's final stage — trixie itself only has 3.13, so an `apt-get install
 python3` silently ran everything on 3.13. The Debian libraries that interpreter
 links against are installed by name (the RUN right after the copy fails the build
 if any is missing). CI's `Tests`/`Lint` matrix still has a 3.13.18 leg because
 `requires-python` stays `>=3.13`; the 3.14 leg, the `.python-version` file, the
-smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
+smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
 
 ## Directory layout (`blink_clip_downloader/`)
 
@@ -249,6 +249,31 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     what a clip means, and it imports nothing from `analyzer`. Uses
     `security/geometry.py`'s `point_in_polygon` rather than keeping the
     second, identical copy the analyzer used to carry.
+  - `scene_baseline.py` (BCD-124) — how a camera's learned background (the
+    16x16 grayscale thumbnail of each clip's opening frame, two per camera:
+    daylight and infrared) follows a view that has changed. Stdlib only; the
+    database half is `ClipDatabase.record_scene_baseline`. A clip within
+    `SETTLED_DEVIATION` (0.02) of the background is averaged in; a clip that
+    differs is **never blended** but held as a *candidate* (stored in
+    `candidate_thumbnail`/`night_candidate_thumbnail`, with the clips-agreeing
+    count in the old `consecutive_deviation_count` columns), and `CHANGE_STREAK`
+    (5) clips in a row that agree with each other (within `AGREEMENT_SHARE` of
+    their distance from the background) replace the background with their
+    average at once, returning `SceneChange.ADJUSTED`, or `MOVED` at
+    `DIFFERS_DEVIATION` (0.12, the prompt's alert level) or more, which the
+    analyzer logs (`_log_scene_change`). The first version blended half-way
+    after each five, so a moved camera was still "differing" ten clips later.
+    The numbers rest on a synthetic yard (a 4% sideways shift reads 0.04, 7.5%
+    reads 0.07, a 10% exposure change 0.05, sensor noise 0.003); say they are
+    judgement calls, not measurements. Two traps: anything added to
+    `camera_scene_baselines` must also go in `cameras.py`'s rename copy, and
+    only a clip's **first** analysis may teach the background
+    (`analyze_clip(learn_scene=...)`, set by `media_server/ai.py`'s
+    `_analysis_context`), or Analyze now / Test Analysis on one odd clip
+    counts as five clips showing a changed view. A deliberate non-change: a
+    moved camera's learned vehicle signature is left alone, because it blends
+    toward new sightings by itself and a reset would drop the protected-car
+    path to the zone alone.
   - `log_text.py` — `loggable()`, which writes out the line breaks in text from outside
     (a camera name, clip id, username) before it goes into a log call, so it cannot start a
     forged line. Stdlib only, so any module can use it; wrap the *outside* arguments of a
@@ -391,6 +416,13 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     a learned per-camera parking position + a learned colour fingerprint),
     and is allowed to answer "none of them", which is what stops a
     neighbour's car being treated as yours.
+    `vehicles.identify_protected_vehicle` joins vehicle tracks that are one parked
+    car under several ids (`merge_same_place`: never sighted in the same frame, nearest
+    sightings overlapping at `tracks.SAME_PLACE_IOU`, the rule `object_counts` uses
+    for the chips) *before* scoring, because a car the tracker renamed otherwise ties
+    with itself and reads as ambiguous, cutting every event's confidence by 0.6 and
+    stopping signature learning. Vehicles only, and only there: never merge people,
+    and never feed it into `build_tracks`, whose ids the event rules read.
     `routine.py` is the policy half of **routine door use** (6.1.1,
     `ai_routine_door_use_enabled`, off by default; see the bypass section
     below for why it is safety-critical): `routine_door_visit` says whether one
@@ -453,7 +485,20 @@ smoke/e2e jobs and the Docker image all use 3.14.10, so bump them together.
     into `track_id=None` -- the same "tracking unavailable" shape the Hugging
     Face backend uses, which `security/tracks.py` already handles. If a future
     ultralytics changes what the registration relies on, it logs a warning and
-    falls back to plain `bytetrack.yaml`.
+    falls back to plain `bytetrack.yaml`. Re-read against ultralytics 8.4.240 (BCD-118): `byte_tracker.py` and
+    `bytetrack.yaml`'s `tracker_type` are unchanged, and the new postprocess still passes `update` only
+    `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session).
+    `face_weights.py` (BCD-132, stdlib only until entered) exists because facenet-pytorch's four
+    weight files (`pnet`/`rnet`/`onet` in the package, the VGGFace2 checkpoint downloaded from its
+    GitHub release) are in torch's pre-1.6 legacy format and it calls a bare `torch.load`: torch
+    2.15 still read that under the 2.6+ `weights_only=True` default, **torch 2.16 does not**, so
+    on 2026-12-16 the image (pin `torch>=2.15.0,<3`) started failing every face model load.
+    `trusted_facenet_weights()` wraps the model constructors in `FaceEmbedder._load_sync` and
+    lets `torch.load` use `weights_only=False` only when the caller did not set it **and** the
+    file's SHA-256 is one of the four in `FACENET_WEIGHT_SHA256`; any other or changed file keeps
+    the safe default. Bump those hashes with the pinned `facenet-pytorch`. Not tested against a
+    real torch 2.16 locally (its wheel host is not reachable from the sandbox): the HA
+    integration job's Biometrics specs are what exercise it for real.
     Two support modules, and the rule that goes with them: `runtime.py`
     holds what is genuinely **process-wide** (the single native-import
     lock, the single CV concurrency semaphore, the torch/CPU availability
@@ -1469,6 +1514,43 @@ household member whose per-enrollment "Approved for bypass" is off (e.g. a
 nanny) still gets named in their own routine clips. Do not collapse these
 two into one condition again — that's the bug this distinction fixes.
 
+## Tickets, commits and pull requests (Brian's rules — apply to every agent and skill)
+
+These rules are the same for people, Claude sessions and every agent in `.claude/agents/`. The
+`pr-reviewer` and `ticket-planner` agents check them; `.github/copilot-instructions.md` and
+`CONTRIBUTING.md` repeat them in short.
+
+- **A Jira ticket first.** Every branch, commit and pull request has a ticket in project BCD,
+  created before the work starts. The key prefixes all three: branch `BCD-12-short-name`, commit
+  subject `BCD-12 Short message`, PR title `BCD-12 Short title`. Jira's automation matches on the
+  key, so a branch such as `claude/...` does not link.
+- **A commit message is ONE line**, and it starts with the ticket key. No body, no paragraphs, no
+  bullet lists, no trailers. A second sentence belongs in the pull request description, not in the commit.
+- **Pull requests are independent unless the user says otherwise.** The user, not the agent, states
+  whether work is grouped or stacked, and an agent never restructures, restacks, closes or redoes
+  PRs without asking. Whatever the user says, **every PR is based on and targets the release branch**
+  (`feature-version-X-Y-Z`), never `main` and never another PR's branch, so each one can be merged
+  alone, then reviewed and CI-tested on the release branch. When the user asks for a group of related
+  PRs, the group is still one independent PR per ticket, each created from the latest release branch
+  and each targeting it, and none may need another one merged first to build or pass CI. Only the
+  finished release branch gets a PR to `main`.
+- **A branch that changes only documentation ends in `-no-ci`.** If every changed file is a Markdown file
+  or is under `.claude/` or `docs/` (exactly what the `No-CI guard` allows), name the branch
+  `BCD-12-short-name-no-ci` so CI is skipped; the pull request title and commits are unchanged. Never use
+  the suffix for a branch that touches anything else, since the guard fails it.
+- **History is linear.** No merge commits: rebase the ticket branch onto the release branch before
+  the first push. Never copy a commit from another ticket's PR. Force-push only with the user's explicit yes.
+- **Every user-facing change adds a changelog entry** so users can see what changed: a fragment
+  `changelog.d/<KEY>.<bug|dependency|release>.md` (see **Changelog fragments** below). Never edit
+  `CHANGELOG.md` in a pull request. Only a pull request that changes nothing but `.github/` files, or one
+  labelled `skip-changelog`, is exempt.
+- **An issue found during a review or while working gets a Jira ticket before it is fixed.** Create the
+  ticket first, then fix it on its own branch (`<NEW-KEY>-...`, from the release branch) with its own
+  PR; do not slip the fix into the current PR. If the user asked only for a review, report the finding
+  with its ticket and leave the fix to that ticket's PR.
+- **Done means green.** A ticket is not done until its PR is up, every CI check is green and every
+  CodeQL / github-advanced-security comment is resolved; fix failures until they are.
+
 ## Development workflow
 
 All commands assume you're in `blink_clip_downloader/` unless stated
@@ -1499,12 +1581,12 @@ ruff format --check .
 ruff check .
 ```
 
-CI installs `ruff==0.17.6` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
+CI installs `ruff==0.17.7` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
 it used to install unpinned and would periodically drift from whatever
 version was installed locally, causing CI-only lint failures on rules like
 import sorting that changed behavior between ruff releases with no config
 change on our side). Match that version locally
-(`pip install "ruff==0.17.6"`) rather than whatever `pip install ruff` pulls
+(`pip install "ruff==0.17.7"`) rather than whatever `pip install ruff` pulls
 latest — if you do need to bump it (e.g. to pick up a new rule on purpose),
 bump both this pin and the CI workflow's in the same change, not just one.
 
@@ -1658,10 +1740,16 @@ request that comes from a fork (the branch name is the fork author's to choose) 
 than a Markdown file, something under `.claude/` or something under `docs/`. It is skipped on every other
 branch and is not a required check, so it is Brian's call whether to make it one.
 
-`claude.yml` (the `@claude` comment trigger) runs from the **default branch's** copy of the file, because
-`issue_comment`, `issues` and `pull_request_review*` events always use `main`'s workflows. It does nothing until
-it has reached `main` (with a release PR); `claude-code-review.yml` runs on `pull_request`, from the PR's own
-merge ref, so it works on any branch that carries it.
+`claude.yml` (the `@claude` comment trigger) and `claude-code-review.yml` (BCD-130) both run from the
+**default branch's** copy of the file, because `issue_comment`, `issues` and `pull_request_review*` events always
+use `main`'s workflows, so neither does anything until it has reached `main` (with a release PR). Both use the
+`ANTHROPIC_API_KEY` repository secret (not `CLAUDE_CODE_OAUTH_TOKEN`). **A Claude code review is manual only:**
+`claude-code-review.yml` is triggered by an `issue_comment` on a pull request whose body starts with
+`@claude review` and whose author is an `OWNER`, `MEMBER` or `COLLABORATOR`; it never runs on `pull_request`
+(that trigger made it review every PR on every push). `claude.yml` skips that same comment (a `@claude review`
+on a PR) so the two do not both answer it; any other `@claude ...` comment still goes to `claude.yml`. The review
+job checks out the default branch (the PR's own `CLAUDE.md` is not trusted with the secret), takes only
+`pull-requests: write` beyond read access and posts through `GITHUB_TOKEN`, so it needs no Claude GitHub App.
 
 A separate workflow, `.github/workflows/ha-integration.yaml`, installs the
 add-on into a *real* Home Assistant Supervisor + Core (the official
@@ -1765,9 +1853,12 @@ npm files) that must all be updated together for any user-facing change
    re-running `pip install -e ".[test]"` after bumping the other files, don't
    hand-edit
 5. `blink_clip_downloader/CHANGELOG.md` — **never edited by a pull request**
-   (since BCD-82; see **Changelog fragments** below). The version-bump change
-   adds a fragment saying so instead of a `## X.Y.Z` section; the release
-   assembly creates the section.
+   (since BCD-82; see **Changelog fragments** below) with one exception
+   (BCD-135): the version-bump change runs `python3 scripts/ci/changelog_fragments.py
+   start` from the repo root, which adds an empty `## X.Y.Z` heading above the newest
+   one (a second run does nothing), so the section exists from the moment the version
+   moves and the release gate can never fail for a missing heading. The bump also adds
+   a fragment saying so; `build` writes the entries into that heading at release time.
 6. `blink_clip_downloader/frontend/src/components/layout/AppSidebar.vue` —
    the About dialog's `header="About Blink Clips X.Y.Z"`. **Hardcoded**, not
    read from any of the above, and it is the version a user actually sees in
@@ -1816,6 +1907,35 @@ branch" ignore them.) Now **a pull request adds one small file under
   only files under `.github/` (the exception above), carries the
   `skip-changelog` label, or deletes fragments (the release assembly). A pull
   request into `main` (the release PR) is not asked for one.
+- **Assembling is a release step, and it is checked (BCD-119).** Home Assistant shows
+  `CHANGELOG.md`, never `changelog.d/`, so a fragment that is not built into it is
+  invisible to users — 6.2.4 was published with 20 of them (BCD-74 to BCD-114) still in
+  the directory, and they were written into `## 6.2.4` afterwards by BCD-119. `changelog_fragments.py
+  release [--version X.Y.Z]` is the gate: it fails while any file other than `README.md`
+  is left in `changelog.d/`, and unless the **first** `## ` section of `CHANGELOG.md` is the
+  `config.yaml` version and holds a bullet. `changelog.yaml` runs it on a pull request whose
+  base is `main` (the release pull request, never any other), and `build.yaml`'s first job
+  runs it before an image is built, so a release cut from a branch that skipped `build` stops
+  there. Order for a release: bump `config.yaml`, run `build`, commit it as its own change,
+  then open the release PR. A release branch that bumps its version *after* a fragment has
+  been built writes the entries under the old heading, so build last. (BCD-131)
+  `release`'s message now gives the exact `build --version X.Y.Z` to run, and `versions`
+  (run beside it by both workflows) fails when `pyproject.toml`, `__version__`, the About
+  dialog or any of the four npm files disagrees with `config.yaml`, the one version the
+  gate and `build` read.
+- **The version heading is created when the version moves (BCD-135).** The 6.2.5 release
+  PR failed `release` because the bump (BCD-118 era) never created `## 6.2.5`, and nothing
+  asked it to. `changelog_fragments.py start [--version X.Y.Z]` is the bump step's answer
+  (empty heading above the newest, idempotent; `build` already fills an existing heading),
+  and `heading --base BRANCH --previous-config FILE` is the check behind it: for a pull
+  request into a `feature-version-*` branch whose `config.yaml` version differs from the
+  base branch's, it fails unless `CHANGELOG.md` has that version's `## ` heading. It
+  keys on the version *changing*, so no later pull request is red for a bump it did not
+  make, and a pull request into `main` is left to `release`. `changelog.yaml` runs it
+  after `require`. An empty heading alone still fails `release` ("no entries"), by
+  design: it is the entries, not the heading, that users must see. Only a script run can
+  create the heading: a workflow that pushed it would use `GITHUB_TOKEN`, whose pushes
+  do not trigger CI.
 - Entries already in `CHANGELOG.md` stay where they are. Fragments for a
   release whose section already exists are appended to it by `build`, each
   bullet after a blank line like the ones already there.

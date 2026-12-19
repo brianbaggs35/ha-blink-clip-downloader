@@ -639,6 +639,222 @@ def test_running_the_file_as_main_exits_with_the_commands_code(
     assert stopped.value.code == 0
 
 
+# --- release ----------------------------------------------------------------------------------
+
+
+def _release(
+    fragments_dir: Path,
+    tmp_path: Path,
+    changelog_text: str | None,
+    *extra: str,
+    config: str = 'version: "v6.2.4"\n',
+) -> int:
+    changelog = tmp_path / "CHANGELOG.md"
+    if changelog_text is not None:
+        changelog.write_text(changelog_text, encoding="utf-8")
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(config, encoding="utf-8")
+    return cf.main(
+        [
+            "release",
+            "--directory",
+            str(fragments_dir),
+            "--changelog",
+            str(changelog),
+            "--config",
+            str(config_file),
+            *extra,
+        ]
+    )
+
+
+def test_a_release_with_its_section_and_no_fragments_passes(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG) == 0
+    assert "ready for 6.2.4" in capsys.readouterr().out
+
+
+def test_a_release_with_fragments_left_over_fails_and_names_them(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    # The 6.2.4 release shipped like this: 20 fragments never reached CHANGELOG.md.
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    _fragment(fragments_dir, "junk.md", "not a fragment, but not assembled either")
+    (fragments_dir / "README.md").write_text("the directory's own readme")
+    assert _release(fragments_dir, tmp_path, CHANGELOG) == 1
+    err = capsys.readouterr().err
+    assert "2 changelog fragment(s)" in err
+    assert "BCD-5.bug.md" in err
+    assert "junk.md" in err
+    assert "README.md" not in err
+    assert "changelog_fragments.py build --version 6.2.4" in err
+    assert "under '## 6.2.4'" in err
+
+
+def test_building_then_releasing_passes(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("# Changelog\n\n## 6.2.3\n\n- BCD-1: old.\n", encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.4"\n', encoding="utf-8")
+    shared = [
+        "--directory",
+        str(fragments_dir),
+        "--changelog",
+        str(changelog),
+        "--config",
+        str(config),
+    ]
+    assert cf.main(["release", *shared]) == 1
+    assert cf.main(["build", *shared]) == 0
+    assert cf.main(["release", *shared]) == 0
+    assert "- BCD-5: fix five" in changelog.read_text(encoding="utf-8")
+
+
+def test_a_release_whose_section_is_missing_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--version", "6.2.5") == 1
+    err = capsys.readouterr().err
+    assert "'## 6.2.5'" in err
+    assert "'## 6.2.4'" in err
+
+
+def test_a_release_whose_section_is_not_the_newest_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--version", "6.2.3") == 1
+    assert "must be the first one" in capsys.readouterr().err
+
+
+def test_a_release_with_no_changelog_at_all_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, None) == 1
+    assert "newest section is not '## 6.2.4'" in capsys.readouterr().err
+
+
+def test_a_release_section_with_no_entries_fails(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    empty = "# Changelog\n\n## 6.2.4\n\n### Bug fixes\n\n## 6.2.3\n\n- BCD-61: older.\n"
+    assert _release(fragments_dir, tmp_path, empty) == 1
+    assert "has no entries" in capsys.readouterr().err
+
+
+def test_a_release_section_that_is_the_last_one_counts_its_entries(
+    fragments_dir: Path, tmp_path: Path
+) -> None:
+    assert _release(fragments_dir, tmp_path, "## 6.2.4\n\n- BCD-67: x.\n") == 0
+
+
+def test_release_takes_the_version_from_config_yaml(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert (
+        _release(fragments_dir, tmp_path, CHANGELOG, config='version: "v6.2.3"\n') == 1
+    )
+    assert "must be the first one" in capsys.readouterr().err
+
+
+def test_release_refuses_a_version_that_is_not_a_version(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    assert _release(fragments_dir, tmp_path, CHANGELOG, "--version", "6.2") == 1
+    assert "is not a version" in capsys.readouterr().err
+
+
+def test_release_with_no_fragment_directory_is_only_about_the_changelog(
+    tmp_path: Path,
+) -> None:
+    assert _release(tmp_path / "missing", tmp_path, CHANGELOG) == 0
+
+
+# --- versions ---------------------------------------------------------------------------------
+
+
+def _add_on_tree(root: Path, version: str = "6.2.5") -> Path:
+    """A repository skeleton with the version written everywhere it is kept."""
+    addon = root / "blink_clip_downloader"
+    files = {
+        "config.yaml": f'name: x\nversion: "v{version}"\n',
+        "pyproject.toml": f'[project]\nname = "x"\nversion = "{version}"\n',
+        "blink_downloader/__init__.py": f'__version__ = "{version}"\n',
+        "frontend/src/components/layout/AppSidebar.vue": (
+            f'<Dialog header="About Blink Clips {version}" />\n'
+        ),
+    }
+    for relative, text in files.items():
+        (addon / relative).parent.mkdir(parents=True, exist_ok=True)
+        (addon / relative).write_text(text, encoding="utf-8")
+    for folder in (addon / "frontend", root / "e2e"):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "package.json").write_text(
+            json.dumps({"name": "x", "version": version}), encoding="utf-8"
+        )
+        (folder / "package-lock.json").write_text(
+            json.dumps(
+                {
+                    "name": "x",
+                    "version": version,
+                    "packages": {"": {"name": "x", "version": version}},
+                }
+            ),
+            encoding="utf-8",
+        )
+    return root
+
+
+def test_versions_agree_when_every_place_says_the_same(tmp_path: Path, capsys) -> None:
+    root = _add_on_tree(tmp_path)
+    assert cf.version_problems(root) == []
+    assert cf.main(["versions", "--root", str(root)]) == 0
+    assert "agrees with config.yaml" in capsys.readouterr().out
+
+
+def test_a_place_still_on_the_previous_version_is_named(tmp_path: Path, capsys) -> None:
+    root = _add_on_tree(tmp_path)
+    sidebar = (
+        root / "blink_clip_downloader/frontend/src/components/layout/AppSidebar.vue"
+    )
+    sidebar.write_text(
+        '<Dialog header="About Blink Clips 6.2.4" />\n', encoding="utf-8"
+    )
+    lock = root / "e2e/package-lock.json"
+    data = json.loads(lock.read_text(encoding="utf-8"))
+    data["packages"][""]["version"] = "6.2.4"
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    assert cf.main(["versions", "--root", str(root)]) == 1
+    err = capsys.readouterr().err
+    assert (
+        "AppSidebar.vue says 6.2.4, but blink_clip_downloader/config.yaml says 6.2.5"
+        in err
+    )
+    assert "e2e/package-lock.json (root package) says 6.2.4" in err
+    assert err.count("error:") == 2
+
+
+def test_a_place_that_has_lost_its_version_is_reported(tmp_path: Path) -> None:
+    root = _add_on_tree(tmp_path)
+    (root / "blink_clip_downloader/pyproject.toml").write_text("[project]\n")
+    (root / "e2e/package.json").unlink()
+    problems = cf.version_problems(root)
+    assert any("pyproject.toml says no version" in p for p in problems)
+    assert any("e2e/package.json says no version" in p for p in problems)
+
+
+def test_versions_need_a_config_yaml(tmp_path: Path, capsys) -> None:
+    assert cf.main(["versions", "--root", str(tmp_path)]) == 1
+    assert "config.yaml is missing" in capsys.readouterr().err
+
+
+def test_this_repository_keeps_its_version_in_step() -> None:
+    assert cf.version_problems(cf.REPO_ROOT) == []
+
+
 # --- the reason for all of this --------------------------------------------------------------
 
 
@@ -712,3 +928,148 @@ def test_the_same_two_branches_editing_the_changelog_do_conflict(
     _git(repo, "checkout", "-q", "release")
     assert _git(repo, "merge", "-q", "--no-edit", "one").returncode == 0
     assert _git(repo, "merge", "-q", "--no-edit", "two").returncode != 0
+
+
+# --- the heading, created when the version moves (BCD-135) ----------------------------------------
+
+
+def test_add_heading_puts_an_empty_section_above_the_newest() -> None:
+    out = cf.add_heading(CHANGELOG, "6.2.5")
+    assert out.startswith("# Changelog\n\n## 6.2.5\n\n## 6.2.4\n")
+    assert out.split("## 6.2.4", 1)[1] == CHANGELOG.split("## 6.2.4", 1)[1]
+
+
+def test_add_heading_twice_changes_nothing() -> None:
+    once = cf.add_heading(CHANGELOG, "6.2.5")
+    assert cf.add_heading(once, "6.2.5") == once
+    # An existing section is left exactly as written, even one the assembler would reflow.
+    odd = "# Changelog\n\n## 6.2.5\n- BCD-1: x\n## 6.2.4\n"
+    assert cf.add_heading(odd, "6.2.5") == odd
+
+
+def test_has_heading_matches_whole_headings_only() -> None:
+    assert cf.has_heading(CHANGELOG, "6.2.4")
+    assert not cf.has_heading(CHANGELOG, "6.2.5")
+    assert not cf.has_heading(CHANGELOG, "6.2")
+
+
+def test_an_empty_heading_is_filled_by_build_and_then_passes_the_gate(
+    fragments_dir: Path, tmp_path: Path
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(cf.add_heading(CHANGELOG, "6.2.5"), encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    _fragment(fragments_dir, "BCD-5.bug.md", "fix five")
+    args = ["--directory", str(fragments_dir), "--changelog", str(changelog)]
+    args += ["--config", str(config)]
+
+    assert cf.main(["build", *args]) == 0
+    assert cf.main(["release", *args]) == 0
+    text = changelog.read_text(encoding="utf-8")
+    assert "## 6.2.5\n\n### Bug fixes\n\n- BCD-5: fix five\n\n## 6.2.4" in text
+    assert text.count("## 6.2.5") == 1
+
+
+def test_an_empty_heading_alone_still_fails_the_release_gate(
+    fragments_dir: Path, tmp_path: Path, capsys
+) -> None:
+    text = cf.add_heading(CHANGELOG, "6.2.5")
+    config = 'version: "v6.2.5"\n'
+    assert _release(fragments_dir, tmp_path, text, config=config) == 1
+    assert "'## 6.2.5' section has no entries" in capsys.readouterr().err
+
+
+def test_start_adds_the_heading_from_config_yaml(tmp_path: Path, capsys) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    args = ["start", "--changelog", str(changelog), "--config", str(config)]
+
+    assert cf.main(args) == 0
+    assert "Added an empty '## 6.2.5'" in capsys.readouterr().out
+    first = changelog.read_text(encoding="utf-8")
+    assert first.startswith("# Changelog\n\n## 6.2.5\n\n## 6.2.4")
+
+    assert cf.main(args) == 0  # a second run has nothing to do
+    assert "nothing to add" in capsys.readouterr().out
+    assert changelog.read_text(encoding="utf-8") == first
+
+
+def test_start_takes_an_explicit_version_and_refuses_a_bad_one(
+    tmp_path: Path, capsys
+) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    base = ["start", "--changelog", str(changelog)]
+    assert cf.main([*base, "--version", "7.0.0"]) == 0
+    assert "## 7.0.0\n\n## 6.2.4" in changelog.read_text(encoding="utf-8")
+    assert cf.main([*base, "--version", "seven"]) == 1
+    assert "not a version" in capsys.readouterr().err
+
+
+_FEATURE = "feature-version-6-2-5"
+
+
+def test_a_version_bump_without_its_heading_is_reported() -> None:
+    problem = cf.heading_problem(
+        _FEATURE, 'version: "v6.2.4"\n', 'version: "v6.2.5"\n', CHANGELOG
+    )
+    assert problem is not None
+    assert "6.2.5" in problem
+    assert "changelog_fragments.py start" in problem
+
+
+@pytest.mark.parametrize(
+    ("base", "previous", "config", "changelog"),
+    [
+        # the version moved and its heading is there
+        (_FEATURE, "6.2.4", "6.2.5", cf.add_heading(CHANGELOG, "6.2.5")),
+        # a later pull request: the version did not move, so a missing heading is not its fault
+        (_FEATURE, "6.2.5", "6.2.5", CHANGELOG),
+        # the release pull request is the release gate's business, not this check's
+        ("main", "6.2.4", "6.2.5", CHANGELOG),
+    ],
+)
+def test_the_heading_check_asks_only_of_the_pull_request_that_moves_the_version(
+    base: str, previous: str, config: str, changelog: str
+) -> None:
+    assert (
+        cf.heading_problem(
+            base, f'version: "v{previous}"\n', f'version: "v{config}"\n', changelog
+        )
+        is None
+    )
+
+
+def test_heading_command_reads_the_files(tmp_path: Path, capsys) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(CHANGELOG, encoding="utf-8")
+    previous = tmp_path / "previous.yaml"
+    previous.write_text('version: "v6.2.4"\n', encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    args = ["heading", "--base", _FEATURE, "--previous-config", str(previous)]
+    args += ["--changelog", str(changelog), "--config", str(config)]
+
+    assert cf.main(args) == 1
+    assert "no '## 6.2.5' section" in capsys.readouterr().err
+
+    assert (
+        cf.main(["start", "--changelog", str(changelog), "--config", str(config)]) == 0
+    )
+    assert cf.main(args) == 0
+    assert "present" in capsys.readouterr().out
+
+
+def test_heading_command_with_no_changelog_file_fails_for_a_bump(
+    tmp_path: Path,
+) -> None:
+    previous = tmp_path / "previous.yaml"
+    previous.write_text('version: "v6.2.4"\n', encoding="utf-8")
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "v6.2.5"\n', encoding="utf-8")
+    args = ["heading", "--base", _FEATURE, "--previous-config", str(previous)]
+    args += ["--changelog", str(tmp_path / "missing.md"), "--config", str(config)]
+    assert cf.main(args) == 1

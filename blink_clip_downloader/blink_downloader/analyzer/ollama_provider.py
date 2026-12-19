@@ -356,6 +356,21 @@ class ClipAnalyzer(BaseAnalyzer):
                     _LOGGER.warning("Ollama response contained invalid token counts")
                     self._last_prompt_tokens = 0
                     self._last_completion_tokens = 0
+                if data.get("done_reason") == "length" and not (
+                    self._is_well_formed_json_object(message["content"])
+                ):
+                    # Not an answer: parsed as one, half a JSON reply falls
+                    # through to keyword matching and is recorded with a
+                    # guessed verdict. Empty, it becomes a visible failed clip
+                    # that is retried, as it should.
+                    _LOGGER.warning(
+                        "Ollama: %s's answer was cut off at its context or "
+                        "token limit before it finished. This clip will be "
+                        "retried; if it keeps happening, choose a model that "
+                        "answers directly",
+                        self._model,
+                    )
+                    return ""
                 return message["content"]
         except TimeoutError:
             _LOGGER.warning("Ollama request timed out")

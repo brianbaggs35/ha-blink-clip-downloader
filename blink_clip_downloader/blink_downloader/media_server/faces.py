@@ -73,6 +73,7 @@ _UNAVAILABLE = (
 )
 _MODELS_FAILED = "The face-recognition models could not be loaded — see the add-on logs"
 _NAME_RULE = f"Enter a name of up to {_MAX_NAME_LENGTH} characters"
+_APPROVED_RULE = "approved must be true or false"
 
 
 def _person_name(value: Any) -> str | None:
@@ -102,6 +103,22 @@ def _existing_name(body: dict[str, Any]) -> str:
     if not isinstance(name, str) or not name or "\x00" in name:
         raise web.HTTPBadRequest(text="name is required")
     return name
+
+
+def _approved_flag(body: dict[str, Any], default: bool | None = None) -> bool:
+    """The ``approved`` a request asks for, which must be a real JSON boolean.
+
+    Approval gates the suspicious-flag bypass, so it is never read by truthiness:
+    ``bool("false")`` is ``True`` and would approve someone on a request that
+    said the opposite, and ``null`` would quietly withdraw an approval. A missing
+    key is *default* where there is one (enrolling a new person), else a 400.
+    """
+    if "approved" not in body and default is not None:
+        return default
+    value = body.get("approved")
+    if not isinstance(value, bool):
+        raise web.HTTPBadRequest(text=_APPROVED_RULE)
+    return value
 
 
 def _enrollment_id(request: web.Request) -> int:
@@ -463,11 +480,10 @@ class FaceRoutesMixin(_MediaServerBase):
         if name is None:
             return web.json_response({"error": _NAME_RULE}, status=400)
         ids = _candidate_ids(body)
+        requested = _approved_flag(body, default=True)
 
         existing = await self._db.get_person_approval(name)
-        approved = (
-            existing if existing is not None else bool(body.get("approved", True))
-        )
+        approved = existing if existing is not None else requested
         enrolled = 0
         for candidate_id in ids:
             # Taken before the insert is awaited, not after: a double-clicked
@@ -528,6 +544,7 @@ class FaceRoutesMixin(_MediaServerBase):
             return web.json_response(
                 {"error": "approved and/or new_name is required"}, status=400
             )
+        approved = _approved_flag(body) if "approved" in body else None
         new_name = None
         if "new_name" in body:
             new_name = _person_name(body["new_name"])
@@ -537,10 +554,8 @@ class FaceRoutesMixin(_MediaServerBase):
         # Validated in full before anything is written: a rename refused
         # after the approval had already been applied used to leave half of
         # a request done behind a 400.
-        if "approved" in body:
-            await self._db.set_face_enrollments_approved_by_name(
-                name, bool(body["approved"])
-            )
+        if approved is not None:
+            await self._db.set_face_enrollments_approved_by_name(name, approved)
         if new_name is not None:
             await self._db.rename_face_enrollments_by_name(name, new_name)
         return web.json_response({"updated": True})

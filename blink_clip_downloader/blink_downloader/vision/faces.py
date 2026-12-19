@@ -33,6 +33,7 @@ from .face_models import (
     FACENET_RESEMBLANCE_SIMILARITY,
     FaceModel,
 )
+from .face_weights import trusted_facenet_weights
 
 if TYPE_CHECKING:
     from ..database import ClipDatabase
@@ -254,8 +255,11 @@ class FaceEmbedder:
             )
 
             _LOGGER.info("Loading local face-recognition models")
-            self._mtcnn = MTCNN(keep_all=True)
-            self._resnet = InceptionResnetV1(pretrained="vggface2").eval()
+            # facenet-pytorch's weights are in torch's legacy format, which torch 2.16's
+            # safe default refuses; see face_weights.py for what is let through.
+            with trusted_facenet_weights():
+                self._mtcnn = MTCNN(keep_all=True)
+                self._resnet = InceptionResnetV1(pretrained="vggface2").eval()
             _LOGGER.info("Face-recognition models ready")
 
     async def ensure_ready(self, *, retry_now: bool = False) -> bool:
@@ -328,9 +332,10 @@ def _open_for_detection(frame: bytes) -> Any:
     Shared by both backends, so the photo is decoded the same way whichever
     one runs. Two things are done before the pixels are loaded, because the
     full-size decode is what costs: a JPEG is decoded already reduced
-    (``Image.draft``) -- a 108 MP phone photo took 1.3 GB and a second to decode
-    in full and 0.1 GB and 0.16 s reduced, on a board that shares its memory
-    with the database -- and any other format over ``_MAX_UNREDUCED_PIXELS`` is
+    (``Image.draft``, which also covers a phone's multi-picture "MPO" JPEG) -- a
+    108 MP phone photo took 1.3 GB and a second to decode in full and 0.1 GB and
+    0.16 s reduced, on a board that shares its memory with the database -- and any
+    other format over ``_MAX_UNREDUCED_PIXELS`` is
     refused, since it cannot be decoded smaller. Clip frames are already
     ``_MAX_DETECTION_SIDE`` wide at most and pass through unchanged.
 
@@ -342,9 +347,13 @@ def _open_for_detection(frame: bytes) -> Any:
     so analysis is unaffected.
     """
     from PIL import Image, ImageOps
+    from PIL.JpegImagePlugin import JpegImageFile
 
     photo = Image.open(io.BytesIO(frame))
-    if photo.format == "JPEG":
+    # Not ``photo.format == "JPEG"``: Pillow reports a phone's HDR or depth photo
+    # (a JPEG with a second picture attached, which is what an Android "Ultra HDR"
+    # file is) as "MPO", and that is still a JPEG it can decode reduced.
+    if isinstance(photo, JpegImageFile):
         photo.draft("RGB", (_MAX_DETECTION_SIDE, _MAX_DETECTION_SIDE))
     elif photo.width * photo.height > _MAX_UNREDUCED_PIXELS:
         raise ValueError(

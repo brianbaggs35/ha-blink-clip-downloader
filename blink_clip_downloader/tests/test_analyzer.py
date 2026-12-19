@@ -3236,7 +3236,9 @@ def test_anthropic_get_client_creates_client() -> None:
     with patch.dict(sys.modules, {"anthropic": mock_mod}):
         client = a._get_client()
     assert client is not None
-    mock_mod.AsyncAnthropic.assert_called_once_with(api_key="sk-ant-test")
+    mock_mod.AsyncAnthropic.assert_called_once_with(
+        api_key="sk-ant-test", timeout=120.0
+    )
 
 
 async def test_anthropic_health_check_permission_denied() -> None:
@@ -5481,7 +5483,9 @@ def test_openai_get_client_creates_client() -> None:
     with patch.dict(sys.modules, {"openai": mock_mod}):
         client = a._get_client()
     assert client is not None
-    mock_mod.AsyncOpenAI.assert_called_once_with(api_key="sk-openai-test")
+    mock_mod.AsyncOpenAI.assert_called_once_with(
+        api_key="sk-openai-test", timeout=120.0
+    )
 
 
 # ------------------------------------------------------------------
@@ -11037,6 +11041,49 @@ async def test_analyze_clip_of_a_renamed_camera_uses_its_current_name_but_keeps_
 
 
 @pytest.mark.asyncio
+async def test_analyze_clip_does_not_teach_the_background_twice_for_one_clip() -> None:
+    """A clip analysed again (Analyze now, Test analysis) has already taught
+    the camera's background once; learn_scene=False says so."""
+    analyzer = ClipAnalyzer(
+        ollama_url="http://localhost:11434",
+        model="llava",
+        prompt="p",
+        frame_strategy="uniform",
+        max_frames=1,
+    )
+    mock_db = MagicMock()
+    mock_db.get_scene_deviation = AsyncMock(return_value=0.05)
+    mock_db.record_scene_baseline = AsyncMock()
+    mock_db.current_camera_name.side_effect = lambda name: name
+    analyzer.attach_database(mock_db)
+    mock_proc = AsyncMock()
+    mock_proc.communicate = AsyncMock(return_value=(_real_jpeg(), b""))
+    mock_proc.returncode = 0
+    mock_resp = AsyncMock()
+    mock_resp.status = 200
+    mock_resp.json = AsyncMock(
+        return_value={
+            "message": {
+                "content": json.dumps(
+                    {"suspicious": False, "confidence": 0.5, "description": "OK"}
+                )
+            }
+        }
+    )
+    mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
+    mock_resp.__aexit__ = AsyncMock(return_value=False)
+    analyzer._session = _mock_session(post=MagicMock(return_value=mock_resp))
+
+    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
+        await analyzer.analyze_clip(
+            "/clips/test.mp4", "c1", "Driveway", learn_scene=False
+        )
+
+    mock_db.get_scene_deviation.assert_called_once()  # still compared
+    mock_db.record_scene_baseline.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_analyze_clip_skips_scene_baseline_recording_when_suspicious() -> None:
     """A confidently suspicious clip must never be folded into the 'normal' baseline."""
     mock_db, _ = await _run_analyze_clip_with_mock_db(
@@ -11875,6 +11922,23 @@ def test_assess_security_runs_on_a_heard_sound_with_nothing_in_frame(
     assert [str(e.event_type) for e in outcome.events] == ["glass_break_heard"]
     # Enough on its own to pass the default risk-alert threshold.
     assert outcome.risk_score >= 75
+
+
+def test_assess_security_hears_a_sound_the_prompt_cap_left_out(
+    analyzer: ClipAnalyzer,
+) -> None:
+    """The prompt carries three sounds; the security layer reads every one."""
+    heard = [
+        ("Speech", 0.9),
+        ("Door", 0.8),
+        ("Walk, footsteps", 0.7),
+        ("Breaking glass", 0.6),
+    ]
+    hints = VisionHints(audio_tags=AudioTags(labels=heard[:3], heard=heard))
+    outcome = analyzer._assess_security("Driveway", hints, "", None, 3, 3)
+
+    assert outcome is not None
+    assert [str(e.event_type) for e in outcome.events] == ["glass_break_heard"]
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -214,7 +215,7 @@ def test_set_settings_oserror_propagates_after_updating_in_memory(
     def _raise(*_a: object, **_k: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("pathlib.Path.write_text", _raise)
+    monkeypatch.setattr("blink_downloader.gdrive_client._write_private", _raise)
     with pytest.raises(OSError):
         client.set_settings("cid", "csecret", "archived_only")
 
@@ -347,7 +348,7 @@ def test_persist_credentials_oserror_is_logged(
     def _raise(*_a: object, **_k: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("pathlib.Path.write_text", _raise)
+    monkeypatch.setattr("blink_downloader.gdrive_client._write_private", _raise)
     with caplog.at_level("WARNING"):
         client.select_folder("f1", "Blink Clips")
 
@@ -1641,3 +1642,44 @@ async def test_get_session_reuses_open_session(client: GDriveClient) -> None:
     s1 = client._get_session()
     s2 = client._get_session()
     assert s1 is s2
+
+
+def test_write_private_creates_an_owner_only_file(tmp_path: Path) -> None:
+    from blink_downloader.gdrive_client import _write_private
+
+    target = tmp_path / "secret.json"
+    _write_private(target, '{"a": 1}')
+
+    assert target.read_text() == '{"a": 1}'
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert not target.with_suffix(".json.tmp").exists()
+
+
+def test_write_private_tightens_a_file_that_was_already_wider(
+    tmp_path: Path,
+) -> None:
+    """A settings file written by an older release (default mode) is tightened."""
+    from blink_downloader.gdrive_client import _write_private
+
+    target = tmp_path / "secret.json"
+    target.write_text("old")
+    target.chmod(0o644)
+    # A temp file a crash left behind keeps whatever mode it had.
+    leftover = target.with_suffix(".json.tmp")
+    leftover.write_text("half")
+    leftover.chmod(0o644)
+
+    _write_private(target, "new")
+
+    assert target.read_text() == "new"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_saved_settings_and_credentials_are_owner_only(client: GDriveClient) -> None:
+    from blink_downloader.gdrive_client import CREDENTIALS_FILE, SETTINGS_FILE
+
+    client.set_settings("cid", "csecret", "all_clips")
+    client.select_folder("f1", "Blink Clips")
+
+    assert stat.S_IMODE(SETTINGS_FILE.stat().st_mode) == 0o600
+    assert stat.S_IMODE(CREDENTIALS_FILE.stat().st_mode) == 0o600

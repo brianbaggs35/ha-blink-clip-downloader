@@ -30,7 +30,8 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
-from .. import frame_motion, prompt_segments
+from .. import frame_motion, prompt_segments, scene_baseline
+from ..camera_names import camera_listed, camera_setting
 from ..face_outcomes import FaceEvidence, classify_face_outcome, face_evidence
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH, extract_jpeg_frames
 from ..log_text import loggable
@@ -76,6 +77,7 @@ __all__ = [
     "_API_TIMEOUT",
     "_CONTENT_TYPE_JSON",
     "_HEALTH_TIMEOUT",
+    "_SDK_TIMEOUT_SECONDS",
     "_VISION_SYSTEM_PROMPT",
 ]
 
@@ -83,6 +85,11 @@ _LOGGER = logging.getLogger(__name__)
 
 _API_TIMEOUT = aiohttp.ClientTimeout(total=120)
 _HEALTH_TIMEOUT = aiohttp.ClientTimeout(total=10)
+#: The same two minutes for the providers that go through an SDK. Left alone the
+#: OpenAI and Anthropic SDKs wait ten minutes for a reply, and the analysis queue
+#: works through clips one at a time, so one stalled connection held every clip
+#: behind it (and the Security Assistant, which shares the client) for that long.
+_SDK_TIMEOUT_SECONDS = 120.0
 _CONTENT_TYPE_JSON = "application/json"
 
 # Blink motion clips can run up to 60 seconds. Frame extraction must sample
@@ -785,7 +792,11 @@ class BaseAnalyzer(abc.ABC):
 
     def _marked_assets_for(self, camera: str) -> list[dict[str, Any]]:
         """The enabled assets marked on *camera*, or ``[]``."""
-        return self._marked_assets.get(camera, [])
+        return camera_setting(self._marked_assets, camera, [])
+
+    def _car_zone_for(self, camera: str) -> dict[str, Any] | None:
+        """The protected-vehicle zone drawn for *camera*, or ``None``."""
+        return camera_setting(self._car_zones, camera, None)
 
     def _asset_protection_applies(self, camera: str) -> bool:
         """True when *camera* watches something the user asked to protect:
@@ -841,7 +852,7 @@ class BaseAnalyzer(abc.ABC):
         """
         return bool(
             self._car_description
-            and (not self._car_cameras or camera in self._car_cameras)
+            and (not self._car_cameras or camera_listed(self._car_cameras, camera))
         )
 
     @staticmethod
@@ -1223,8 +1234,15 @@ class BaseAnalyzer(abc.ABC):
         clip_timestamp: str = "",
         clip_duration: float = 0.0,
         recent_corrections: list[dict[str, Any]] | None = None,
+        learn_scene: bool = True,
     ) -> AnalysisResult:
         """Full pipeline: extract frames → select best → call AI → parse response.
+
+        ``learn_scene`` is False when the clip has been analysed before: its
+        opening frame has already been folded into the camera's learned
+        background, and folding the same picture in again would count one
+        clip as several (five analyses of one odd clip look like five clips
+        showing a changed view).
 
         ``clip_duration`` is the clip's real length in seconds (from Blink API
         metadata), when the caller has it available — passing it lets
@@ -1253,6 +1271,7 @@ class BaseAnalyzer(abc.ABC):
                 clip_timestamp=clip_timestamp,
                 clip_duration=clip_duration,
                 recent_corrections=recent_corrections,
+                learn_scene=learn_scene,
             )
         result.camera = camera
         return result
@@ -1266,6 +1285,7 @@ class BaseAnalyzer(abc.ABC):
         clip_timestamp: str = "",
         clip_duration: float = 0.0,
         recent_corrections: list[dict[str, Any]] | None = None,
+        learn_scene: bool = True,
     ) -> AnalysisResult:
         from datetime import datetime
 
@@ -1338,7 +1358,7 @@ class BaseAnalyzer(abc.ABC):
             "Car-zone check for camera=%r: zone_configured=%s, "
             "car_protection_applies=%s, zone_motion_fraction=%s",
             camera,
-            camera in self._car_zones,
+            self._car_zone_for(camera) is not None,
             self._car_protection_applies(camera),
             zone_motion_fraction,
         )
@@ -1433,9 +1453,10 @@ class BaseAnalyzer(abc.ABC):
         risk_override_applied = verdict.risk_override_applied
         routine_visit_applied = verdict.routine_visit_applied
 
-        await self._maybe_update_scene_baseline(
-            camera, scene_thumbnail, is_suspicious, confidence, night=scene_night
-        )
+        if learn_scene:
+            await self._maybe_update_scene_baseline(
+                camera, scene_thumbnail, is_suspicious, confidence, night=scene_night
+            )
 
         self._log_analysis_summary(
             clip_id, camera, frames, vision_hints, security, is_suspicious
@@ -1872,8 +1893,9 @@ class BaseAnalyzer(abc.ABC):
         zones: list[dict[str, Any]] = [
             a["zone"] for a in self._marked_assets_for(camera)
         ]
-        if self._car_zones.get(camera) and self._car_protection_applies(camera):
-            zones.insert(0, self._car_zones[camera])
+        car_zone = self._car_zone_for(camera)
+        if car_zone and self._car_protection_applies(camera):
+            zones.insert(0, car_zone)
         boxes: list[tuple[float, float, float, float]] = []
         for zone in zones:
             bbox = self._car_zone_bbox(zone)
@@ -1934,7 +1956,7 @@ class BaseAnalyzer(abc.ABC):
             car_description=self._car_description,
             car_protection_applies=self._car_protection_applies(camera),
             raw_frames=raw_frames,
-            car_zone=self._car_zones.get(camera),
+            car_zone=self._car_zone_for(camera),
             camera=camera,
             frame_interval=self._current_frame_interval,
             vehicle_signature=await self._load_vehicle_signature(camera),
@@ -2006,7 +2028,7 @@ class BaseAnalyzer(abc.ABC):
         # only guard that is exactly as wide as the behaviour it enables.
         audio = getattr(vision_hints, "audio_tags", None)
         if not getattr(vision_hints, "tracks", None) and not detect_audio_events(
-            audio.labels if audio else None
+            audio.heard if audio else None
         ):
             return None
         try:
@@ -2074,7 +2096,7 @@ class BaseAnalyzer(abc.ABC):
                     vision_hints
                 ),
                 audio_labels=(
-                    vision_hints.audio_tags.labels if vision_hints.audio_tags else None
+                    vision_hints.audio_tags.heard if vision_hints.audio_tags else None
                 ),
                 marked_assets=getattr(vision_hints, "marked_assets", None) or [],
                 examined_asset_key=getattr(vision_hints, "examined_asset_key", None),
@@ -2162,7 +2184,7 @@ class BaseAnalyzer(abc.ABC):
 
         *thumbs* are precomputed by :meth:`_maybe_compute_motion_thumbnails`.
         """
-        car_zone = self._car_zones.get(camera)
+        car_zone = self._car_zone_for(camera)
         if car_zone and self._car_protection_applies(camera):
             return frame_motion.zone_motion_fraction(thumbs, car_zone)
         return None
@@ -2202,7 +2224,7 @@ class BaseAnalyzer(abc.ABC):
         before this shared precomputation existed.
         """
         zone_motion_possible = bool(
-            self._car_zones.get(camera) and self._car_protection_applies(camera)
+            self._car_zone_for(camera) and self._car_protection_applies(camera)
         ) or bool(self._marked_assets_for(camera))
         trajectory_possible = len(frames) >= frame_motion.MOTION_TRAJECTORY_MIN_FRAMES
         if not zone_motion_possible and not trajectory_possible:
@@ -2255,7 +2277,39 @@ class BaseAnalyzer(abc.ABC):
             and self._db is not None
             and not confident_suspicious
         ):
-            await self._db.record_scene_baseline(camera, scene_thumbnail, night=night)
+            change = await self._db.record_scene_baseline(
+                camera, scene_thumbnail, night=night
+            )
+            self._log_scene_change(camera, change, night)
+
+    @staticmethod
+    def _log_scene_change(
+        camera: str, change: scene_baseline.SceneChange, night: bool
+    ) -> None:
+        """Say so when a camera's learned background was just replaced.
+
+        Nothing else tells anyone the camera was knocked, or put back
+        slightly differently after its batteries were changed, and a camera
+        that really moved has car zones and marked assets drawn for the old
+        view.
+        """
+        lighting = "night" if night else "daytime"
+        if change == scene_baseline.SceneChange.MOVED:
+            _LOGGER.warning(
+                "The view of camera %s changed a lot and has stayed that way, so "
+                "its learned %s background was replaced. If the camera was moved, "
+                "check that its car zone and marked assets still line up.",
+                loggable(camera),
+                lighting,
+            )
+        elif change == scene_baseline.SceneChange.ADJUSTED:
+            _LOGGER.info(
+                "The view of camera %s changed slightly and has stayed that way "
+                "(re-seated after a battery change, or something added to the "
+                "scene), so its learned %s background was updated.",
+                loggable(camera),
+                lighting,
+            )
 
     # ------------------------------------------------------------------
     # Two-tier escalation (any provider may act as tier 2 for any other)
@@ -2840,7 +2894,7 @@ class BaseAnalyzer(abc.ABC):
         """
         camera = getattr(self, "_current_camera", "")
         return (
-            self._camera_prompts.get(camera, self._base_prompt)
+            camera_setting(self._camera_prompts, camera, self._base_prompt)
             + self._camera_context_segment(camera)
             + self._marked_assets_segment(camera)
         )
@@ -2976,7 +3030,7 @@ class BaseAnalyzer(abc.ABC):
         signal, movement hint, recent human corrections, zone-motion
         evidence, short-event hint, optional computer-vision pipeline hints,
         structured security evidence, and asset-protection distance rules."""
-        base = self._camera_prompts.get(camera, self._base_prompt)
+        base = camera_setting(self._camera_prompts, camera, self._base_prompt)
         # The marked assets sit with the camera context — both describe what
         # this camera is for, neither changes from clip to clip, and together
         # they are the prompt's cacheable prefix (see _prompt_cache_prefix).
@@ -3075,7 +3129,7 @@ class BaseAnalyzer(abc.ABC):
         a backyard camera treats wildlife as routine — the same activity can
         be normal on one camera and worth flagging on another.
         """
-        camera_desc = self._camera_descriptions.get(camera, "")
+        camera_desc = camera_setting(self._camera_descriptions, camera, "")
         if camera_desc:
             return (
                 f"\n\nCamera location and purpose — {camera}: {camera_desc}\n"
@@ -3316,9 +3370,14 @@ class BaseAnalyzer(abc.ABC):
         else:
             suspicious = bool(raw_suspicious)
         try:
-            confidence = max(0.0, min(1.0, float(obj.get("confidence", 0.0))))
+            raw_confidence = float(obj.get("confidence", 0.0))
         except (TypeError, ValueError):
-            confidence = 0.0
+            raw_confidence = 0.0
+        # float() also accepts "nan", and max/min with NaN return the other
+        # argument, so a NaN would otherwise come out as full confidence.
+        confidence = (
+            0.0 if math.isnan(raw_confidence) else max(0.0, min(1.0, raw_confidence))
+        )
         description = str(obj.get("description", "") or "")
         return suspicious, confidence, description
 

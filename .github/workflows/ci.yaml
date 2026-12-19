@@ -23,7 +23,7 @@ env:
   # ("Tests (${{ matrix.label }})") and never satisfies the required check
   # "Tests (3.13)". The jobs without a matrix skip with a job-level `if:`.
   NO_CI: ${{ endsWith(github.head_ref || github.ref_name, '-no-ci') }}
-  PYTHON_VERSION: "3.14.10"
+  PYTHON_VERSION: "3.14.11"
   # Built and loaded locally within this same workflow run only (never
   # pushed to a registry) — a fixed lowercase name avoids "repository name
   # must be lowercase" failures when github.repository_owner has uppercase
@@ -44,11 +44,11 @@ jobs:
     strategy:
       matrix:
         # Keep the check label stable if the exact Python patch version changes.
-        python-version: ["3.13.18", "3.14.10"]
+        python-version: ["3.13.18", "3.14.11"]
         include:
           - python-version: "3.13.18"
             label: "3.13"
-          - python-version: "3.14.10"
+          - python-version: "3.14.11"
             label: "3.14"
 
     env:
@@ -78,7 +78,7 @@ jobs:
           python -m pip install --only-binary :all: pip==26.3
           # CI deliberately tests the latest versions allowed by pyproject ranges.
           pip install --only-binary :all: -e "blink_clip_downloader[test]" # NOSONAR
-          pip install --only-binary :all: pyright==1.1.414 yamllint==1.38.0 "ruff==0.17.6" "bandit[toml]==1.9.4"
+          pip install --only-binary :all: pyright==1.1.414 yamllint==1.38.0 "ruff==0.17.7" "bandit[toml]==1.9.4"
 
       - name: Run Home Assistant add-on linter
         if: ${{ env.NO_CI != 'true' }}
@@ -166,11 +166,11 @@ jobs:
     strategy:
       matrix:
         # Keep the check label stable if the exact Python patch version changes.
-        python-version: ["3.13.18", "3.14.10"]
+        python-version: ["3.13.18", "3.14.11"]
         include:
           - python-version: "3.13.18"
             label: "3.13"
-          - python-version: "3.14.10"
+          - python-version: "3.14.11"
             label: "3.14"
 
     env:

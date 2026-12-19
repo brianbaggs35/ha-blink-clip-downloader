@@ -268,7 +268,10 @@ class DetectionsMixin(_DatabaseBase):
         where = ["1=1"]
         params: list[Any] = []
         if camera:
-            where.append("se.camera=?")
+            # Case-insensitive like every other camera lookup: the picker
+            # offers one spelling, and a clip recorded under another one
+            # would otherwise vanish from the filtered timeline.
+            where.append("LOWER(se.camera) = LOWER(?)")
             params.append(camera)
         if min_severity:
             allowed = _severities_at_or_above(min_severity)
@@ -378,6 +381,10 @@ class DetectionsMixin(_DatabaseBase):
         with the most severe event seen and when the latest was. Counted in
         clips rather than events for the reason the timeline collapses them:
         one visit to the front door is half a dozen events and one clip.
+        Camera spellings that differ only in capitals count as one camera
+        (the first in byte order is reported, whatever the
+        database's locale), so an asset's count
+        is never split across two rows the tab would then collapse.
         Vehicle events are left out — the protected vehicle is not a marked
         asset, and its own activity already has the Security Events tab.
         """
@@ -387,7 +394,7 @@ class DetectionsMixin(_DatabaseBase):
         rows = await self._pool.fetch(
             _qm(
                 f"""
-                SELECT se.camera, se.asset_name,
+                SELECT MIN(se.camera COLLATE "C") AS camera, se.asset_name,
                        COUNT(DISTINCT se.clip_id) AS clips,
                        MAX(c.timestamp) AS last_seen,
                        MAX({_SEVERITY_RANK_SQL}) AS top_rank
@@ -395,8 +402,8 @@ class DetectionsMixin(_DatabaseBase):
                 JOIN clips c ON c.id = se.clip_id
                 WHERE c.timestamp >= ? AND se.asset_name <> ''
                   AND se.asset_type <> 'vehicle'
-                GROUP BY se.camera, se.asset_name
-                ORDER BY se.camera, se.asset_name
+                GROUP BY LOWER(se.camera), se.asset_name
+                ORDER BY LOWER(se.camera), se.asset_name
                 """
             ),
             cutoff,

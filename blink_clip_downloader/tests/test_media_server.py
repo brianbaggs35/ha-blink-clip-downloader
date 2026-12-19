@@ -4517,6 +4517,30 @@ async def test_ai_test_success(db: ClipDatabase, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("route", "clip_id"), [("/api/ai/analyze/ls1", "ls1"), ("/api/ai/test", "ls1")]
+)
+async def test_only_a_clips_first_analysis_teaches_the_cameras_background(
+    db: ClipDatabase, route: str, clip_id: str
+) -> None:
+    """Analyze now and Test analysis re-run a clip that was already analysed.
+    Its opening frame is already part of the camera's learned background, and
+    folding it in again would count one clip as several: five presses of Test
+    on one odd clip look like five clips showing a changed view."""
+    await db.add_clip(_make_clip(clip_id))
+    analyzer = _make_analyzer(analyze_result=_make_analysis_result(clip_id))
+    server = MediaServer(db=db, port=0, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        assert (await tc.post(route)).status == 200
+        assert analyzer.analyze_clip.call_args.kwargs["learn_scene"] is True
+        assert (await tc.post(route)).status == 200
+        assert analyzer.analyze_clip.call_args.kwargs["learn_scene"] is False
+    finally:
+        await tc.close()
+
+
+@pytest.mark.parametrize(
     ("route", "clip_id"), [("/api/ai/analyze/ctx1", "ctx1"), ("/api/ai/test", "ctx1")]
 )
 async def test_an_analysis_run_by_hand_gets_the_context_the_queue_gives(
@@ -6034,6 +6058,36 @@ async def test_faces_enroll_explicitly_unapproved(client: TestClient) -> None:
     assert faces[0]["approved"] is False
 
 
+async def test_faces_enroll_without_approved_approves_a_new_person(
+    client: TestClient,
+) -> None:
+    offered = await _offer(client, _face([1.0, 0.0]))
+    resp = await client.post(
+        "/api/ai/faces",
+        json={"name": "Brian", "candidate_ids": [offered[0]["id"]]},
+    )
+    assert (await resp.json())["approved"] is True
+
+
+@pytest.mark.parametrize("approved", ["false", "true", 0, 1, None, [], {}])
+async def test_faces_enroll_refuses_an_approved_that_is_not_a_boolean(
+    client: TestClient, db: ClipDatabase, approved: Any
+) -> None:
+    """``bool("false")`` is ``True``: read by truthiness, a request saying the
+    opposite approved someone for the suspicious-flag bypass."""
+    offered = await _offer(client, _face([1.0, 0.0]))
+    resp = await client.post(
+        "/api/ai/faces",
+        json={
+            "name": "Brian",
+            "approved": approved,
+            "candidate_ids": [offered[0]["id"]],
+        },
+    )
+    assert resp.status == 400
+    assert await db.list_face_enrollments() == []
+
+
 async def test_faces_enroll_adding_to_a_person_inherits_their_approval(
     client: TestClient,
 ) -> None:
@@ -6167,6 +6221,20 @@ async def test_people_patch_approves_every_photo(
         ("Brian", False),
         ("Amy", True),
     }
+
+
+@pytest.mark.parametrize("approved", ["false", "true", 0, 1, None, [], {}])
+async def test_people_patch_refuses_an_approved_that_is_not_a_boolean(
+    client: TestClient, db: ClipDatabase, approved: Any
+) -> None:
+    await db.add_face_enrollment("Brian", [0.1], approved=False)
+    resp = await client.patch(
+        "/api/ai/faces/people",
+        json={"name": "Brian", "approved": approved, "new_name": "Brain"},
+    )
+    assert resp.status == 400
+    faces = await db.list_face_enrollments()
+    assert [(f["name"], f["approved"]) for f in faces] == [("Brian", False)]
 
 
 async def test_people_patch_renames_every_photo(
@@ -6423,12 +6491,15 @@ async def test_vehicle_settings_put_bad_json(db: ClipDatabase, tmp_path: Path) -
 
 
 def _make_clip_with_thumb(
-    db_dir: Path, clip_id: str, jpeg: bytes = b"\xff\xd8\xff" + b"\x00" * 16
+    db_dir: Path,
+    clip_id: str,
+    jpeg: bytes = b"\xff\xd8\xff" + b"\x00" * 16,
+    camera: str = "Front Door",
 ) -> dict:
     fp = db_dir / f"{clip_id}.mp4"
     fp.write_bytes(b"vid")
     (db_dir / f"{clip_id}.jpg").write_bytes(jpeg)
-    return _make_clip(clip_id, path=str(fp))
+    return _make_clip(clip_id, camera, path=str(fp))
 
 
 def test_vehicle_zone_snapshot_path_slugifies_the_camera_name() -> None:
@@ -6592,7 +6663,7 @@ async def test_vehicle_zone_put_and_delete_find_the_entry_whatever_its_capitalis
 async def test_vehicle_zone_put_saves_polygon_zone(
     db: ClipDatabase, tmp_path: Path
 ) -> None:
-    await db.add_clip(_make_clip_with_thumb(tmp_path, "z2"))
+    await db.add_clip(_make_clip_with_thumb(tmp_path, "z2", camera="Driveway"))
     server = MediaServer(db=db, port=0)
     tc = TestClient(TestServer(server._build_app()))
     await tc.start_server()
@@ -6632,7 +6703,7 @@ async def test_vehicle_zone_put_preserves_other_camera_config_fields(
 ) -> None:
     """Saving a zone must not clobber description/custom_prompt someone set
     from the AI tab's Camera Configurations section for the same camera."""
-    await db.add_clip(_make_clip_with_thumb(tmp_path, "z3"))
+    await db.add_clip(_make_clip_with_thumb(tmp_path, "z3", camera="Driveway"))
     cfg_file = tmp_path / "camera_configs.json"
     cfg_file.write_text(
         json.dumps(
@@ -6690,6 +6761,38 @@ async def test_vehicle_zone_put_preserves_other_camera_config_fields(
     assert entry["is_car_camera"] is True
 
 
+async def test_vehicle_zone_put_refuses_a_clip_from_another_camera(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """A zone drawn on another camera's frame would be saved against a
+    picture of somewhere else; the Assets tab refuses it and so does this."""
+    await db.add_clip(_make_clip_with_thumb(tmp_path, "zx"))  # camera "Front Door"
+    server = MediaServer(db=db, port=0)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    cfg_file = tmp_path / "camera_configs.json"
+    zone = {"shape": "rect", "x_min": 0.1, "y_min": 0.1, "x_max": 0.5, "y_max": 0.5}
+    try:
+        with (
+            patch(
+                "blink_downloader.media_server.MediaServer._CAMERA_CONFIGS_FILE",
+                new=cfg_file,
+            ),
+            patch(
+                "blink_downloader.media_server.MediaServer._VEHICLE_ZONE_SNAPSHOTS_DIR",
+                new=tmp_path / "snapshots",
+            ),
+        ):
+            resp = await tc.put(
+                "/api/vehicle/zone/Driveway", json={"zone": zone, "clip_id": "zx"}
+            )
+            assert resp.status == 400
+            assert not cfg_file.exists()
+            assert not (tmp_path / "snapshots").exists()
+    finally:
+        await tc.close()
+
+
 async def test_vehicle_zone_put_invalid_zone_returns_400(client: TestClient) -> None:
     resp = await client.put(
         "/api/vehicle/zone/Driveway",
@@ -6745,7 +6848,7 @@ async def test_vehicle_zone_put_clip_with_no_thumbnail_returns_404(
 ) -> None:
     fp = tmp_path / "z4.mp4"
     fp.write_bytes(b"vid")
-    await db.add_clip(_make_clip("z4", path=str(fp)))  # no .jpg written
+    await db.add_clip(_make_clip("z4", "Driveway", path=str(fp)))  # no .jpg written
     server = MediaServer(db=db, port=0)
     tc = TestClient(TestServer(server._build_app()))
     await tc.start_server()
@@ -6771,7 +6874,7 @@ async def test_vehicle_zone_put_clip_with_no_thumbnail_returns_404(
 async def test_vehicle_zone_put_survives_snapshot_write_failure(
     db: ClipDatabase, tmp_path: Path
 ) -> None:
-    await db.add_clip(_make_clip_with_thumb(tmp_path, "z5"))
+    await db.add_clip(_make_clip_with_thumb(tmp_path, "z5", camera="Driveway"))
     server = MediaServer(db=db, port=0)
     tc = TestClient(TestServer(server._build_app()))
     await tc.start_server()
@@ -6817,7 +6920,7 @@ async def test_vehicle_zone_put_applies_live_but_returns_500_on_camera_configs_w
     the client as an error — but the snapshot and live analyzer are still
     updated for this run regardless, matching the vehicle_settings.json
     precedent."""
-    await db.add_clip(_make_clip_with_thumb(tmp_path, "z6"))
+    await db.add_clip(_make_clip_with_thumb(tmp_path, "z6", camera="Driveway"))
     analyzer = _make_analyzer()
     server = MediaServer(db=db, port=0, analyzer=analyzer)
     tc = TestClient(TestServer(server._build_app()))
@@ -6862,7 +6965,7 @@ async def test_vehicle_zone_put_with_corrupt_existing_camera_configs_starts_fres
 ) -> None:
     """A corrupt camera_configs.json on disk must not block saving a new
     zone — treated as empty, same as the AI tab's GET handler does."""
-    await db.add_clip(_make_clip_with_thumb(tmp_path, "z7"))
+    await db.add_clip(_make_clip_with_thumb(tmp_path, "z7", camera="Driveway"))
     cfg_file = tmp_path / "camera_configs.json"
     cfg_file.write_text("not valid json")
     server = MediaServer(db=db, port=0)

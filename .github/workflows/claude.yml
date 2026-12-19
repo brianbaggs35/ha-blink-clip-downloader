@@ -2,6 +2,7 @@
 name: Claude Code
 
 on:
+  # `@claude review` on a pull request belongs to claude-code-review.yml, not to this workflow.
   # Every job below runs only for an owner, member or collaborator (author_association),
   # and the action itself refuses actors without write access.
   issue_comment:  # zizmor: ignore[dangerous-triggers] gated by author_association
@@ -20,7 +21,8 @@ jobs:
       github.event.comment.author_association || github.event.review.author_association ||
       github.event.issue.author_association) &&
       (
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
+      !(github.event.issue.pull_request && startsWith(github.event.comment.body, '@claude review'))) ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') ||
@@ -44,7 +46,7 @@ jobs:
         id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 
           # This is an optional setting that allows Claude to read CI results on PRs
           additional_permissions: |

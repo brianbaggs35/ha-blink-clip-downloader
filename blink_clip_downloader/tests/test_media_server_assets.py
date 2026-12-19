@@ -484,6 +484,30 @@ async def test_activity_counts_clips_per_marked_asset(
     assert long["activity"][0]["top_severity"] == "critical"
 
 
+async def test_activity_counts_one_camera_spelt_two_ways_once(
+    api: _Api, db: ClipDatabase, tmp_path: Path
+) -> None:
+    """Events keep the spelling the camera had when they were recorded, so
+    one asset can have rows under "Porch" and "porch"; the tab looks them up
+    by lower-cased camera and would otherwise show only one of the two."""
+    recent = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    await db.add_clip(_clip(tmp_path, "s1", "Porch", timestamp=recent))
+    await db.add_clip(_clip(tmp_path, "s2", "porch", timestamp=recent))
+    await _event(db, "s1", "Porch", "Front door", "door", "noteworthy")
+    await _event(db, "s2", "porch", "Front door", "door", "suspicious")
+
+    body = await (await api.client.get("/api/assets/activity")).json()
+    assert body["activity"] == [
+        {
+            "camera": "Porch",
+            "asset_name": "Front door",
+            "clips": 2,
+            "last_seen": recent,
+            "top_severity": "suspicious",
+        }
+    ]
+
+
 async def test_activity_rejects_a_non_number(api: _Api) -> None:
     assert (await api.client.get("/api/assets/activity?days=week")).status == 400
 

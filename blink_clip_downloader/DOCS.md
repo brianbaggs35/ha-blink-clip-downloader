@@ -788,7 +788,7 @@ worth making for a few cents a month.
 |--------|---------|-------------|
 | `ai_prompt` | _(see config.yaml)_ | Global prompt sent to the AI for each clip. Must request a JSON response with `"suspicious"`, `"confidence"`, and `"description"` keys. |
 | `ai_car_description` | `""` | Description of a vehicle to protect (e.g. `"Silver Kia Forte, parked in the driveway"`). When set, the AI applies strict distance rules and flags anyone within ~2 feet of the vehicle as suspicious. |
-| `ai_car_cameras` | `[]` | Camera names for which car-proximity rules apply. Must exactly match your Blink camera name (case-sensitive). Leave empty to apply to all cameras. Cameras not listed focus only on their own description, preventing false positives on cameras that cannot see the car. Easier to set via the **Vehicles** tab in the web UI, which lists your actual cameras instead of requiring you to type the name. |
+| `ai_car_cameras` | `[]` | Camera names for which car-proximity rules apply. Must match your Blink camera name (capitals are ignored). Leave empty to apply to all cameras. Cameras not listed focus only on their own description, preventing false positives on cameras that cannot see the car. Easier to set via the **Vehicles** tab in the web UI, which lists your actual cameras instead of requiring you to type the name. |
 | `ai_min_confidence` | `0.5` | Minimum confidence threshold (0.0–1.0) for sending suspicious-activity alerts. Clips are still analysed and stored; only alert dispatch is gated. The default matches the confidence floor the AI prompt itself uses for a genuine suspicious verdict, so low-confidence hedges don't spam notifications. Set to `0.0` to send alerts for every result, or higher (e.g. `0.7`) to only alert when the AI is very certain. |
 | `ai_suspicious_keywords` | _(list)_ | Words that trigger a suspicious flag when found in an AI plain-text response (used as fallback when the AI does not return valid JSON). |
 
@@ -888,7 +888,8 @@ per-camera AI prompt tuning):
   clip happens to be newest whenever you revisit it later — so a car, person,
   or anything else that shows up in a *newer* clip never appears to overlap
   a zone that was set before it arrived. Click **Edit zone** to redraw from a
-  fresh frame, or **Clear zone** (with a confirmation prompt) to remove it
+  fresh frame (always one of that camera's own clips — a zone cannot be saved
+  against another camera's picture), or **Clear zone** (with a confirmation prompt) to remove it
   and its reference image entirely. Since a Blink camera doesn't move, the
   zone itself is stable ground truth that doesn't depend on any single
   clip's object detection succeeding: it sharpens accuracy in two ways — a
@@ -1015,6 +1016,24 @@ background normally looks like.
 - The baseline only learns from clips the AI did **not** flag as suspicious, so a
   genuine intruder or one-off anomaly can't teach the system to treat itself as
   normal.
+- **A camera that is moved, or put back slightly differently, relearns its view.**
+  Blink cameras get knocked, re-aimed, or end up a little off after you change their
+  batteries. A clip whose opening frame differs from the learned background is not
+  blended into it (so a visitor, who is in one clip only, never becomes "normal"); it is
+  held back instead, and once **five clips in a row differ from the background in the
+  same way**, the background is replaced by their average in one step. A view that is only
+  a little different (a few percent of the frame — a camera re-seated after a battery
+  change) is noted in the log (`The view of camera ... changed slightly`); one that is very
+  different (the camera was moved or re-aimed) is logged as a warning (`The view of camera
+  ... changed a lot`) — if you see that one, check that the camera's car zone (Vehicles tab)
+  and any marked assets (Assets tab) still line up with the new picture, since you drew
+  them on the old one. Day and night backgrounds follow a move separately, so a camera
+  moved in daylight finishes relearning its night view after five night clips. The 2% / 12%
+  / five-clip numbers are judgement calls tried on drawn scenes, not measured on real
+  cameras, and nothing about this is configurable.
+- Pressing **Analyze now** or **Test Analysis** on a clip that has already been analysed no
+  longer feeds its picture into the background again (it used to, so a few presses on one
+  odd clip looked like several clips showing a changed view).
 - This activates automatically — no configuration needed — and complements rather
   than replaces the anomaly score above.
 
@@ -1102,12 +1121,12 @@ you'll see them report unavailable there.
 | `ai_face_recognition_enabled` | `false` | Local-only face recognition (facenet-pytorch by default; an experimental OpenCV backend is selectable, see `ai_face_recognition_backend`) to suppress alerts for enrolled household members — see below. Kept as its own toggle since it's privacy-sensitive rather than just heavier compute. |
 | `ai_face_recognition_ignore_unclear_faces` | `false` | Whether a face too poor to identify still counts as a possible stranger. Off keeps the suspicious-flag bypass exactly as strict as it has always been: every face that matches nobody blocks it, so one blurred frame of a household member can stop a whole clip being marked recognized. On, such a face is set aside instead — only when it is a poor look or a clear likeness of someone recognized in the clip, and a different recognized person nearby can account for each one. See **Unclear faces** under the Biometrics tab below for exactly when, what it measured, and what it costs, and the **Recognition results** panel for how many of your own clips it would change. It needs enough pixels on a face, so raise `ai_face_recognition_resolution` to `high` or `very_high` with it. Face data stays on the device either way, and the hint sent to the AI provider stays nameless. |
 | `ai_face_recognition_backend` | `facenet` | Which models find and compare faces. `facenet` (the default) is facenet-pytorch's MTCNN + InceptionResnetV1, what every enrollment so far was made with and the only backend whose thresholds were measured. `opencv` is an **experimental, opt-in** alternative: YuNet (detection) and SFace (recognition), both run by `opencv-python-headless`, which is actively maintained and needs no PyTorch. The two cannot be compared with each other, so after switching everyone must be enrolled again — see **Switching the face-recognition backend** under the Biometrics tab below before changing it. |
-| `ai_face_recognition_resolution` | `standard` | How much detail faces are matched with — face recognition's equivalent of the other stages' model size, since it has one recognition network and what there is to trade is pixels per face. `standard` uses the 640px-wide frames analysis already extracts; `high` (960px) and `very_high` (1280px) look again at the same moments in more detail. Measured on a face about 60px wide in a 1080p frame (someone a few metres from the camera), standard recognized it 11 times in 30, high 27 and very high 30, with no wrong-person match at any setting, at roughly 1.2× and 1.7× the face stage's CPU time. The Biometrics tab's clip scans use the same resolution, and a face matches best against photos enrolled at the same one — after changing it, scan a clip of each person again (the tab points out which photos were captured at the old one). Photos you upload are shrunk to at most 1280px on the long side before faces are looked for; a JPEG is decoded at a reduced size straight away (a 108-megapixel phone photo needs about a tenth of the memory), and any other format over 50 million pixels is refused rather than risk running a small device out of memory. |
+| `ai_face_recognition_resolution` | `standard` | How much detail faces are matched with — face recognition's equivalent of the other stages' model size, since it has one recognition network and what there is to trade is pixels per face. `standard` uses the 640px-wide frames analysis already extracts; `high` (960px) and `very_high` (1280px) look again at the same moments in more detail. Measured on a face about 60px wide in a 1080p frame (someone a few metres from the camera), standard recognized it 11 times in 30, high 27 and very high 30, with no wrong-person match at any setting, at roughly 1.2× and 1.7× the face stage's CPU time. The Biometrics tab's clip scans use the same resolution, and a face matches best against photos enrolled at the same one — after changing it, scan a clip of each person again (the tab points out which photos were captured at the old one). Photos you upload are shrunk to at most 1280px on the long side before faces are looked for; a JPEG, including the multi-picture HDR photos newer phones take, is decoded at a reduced size straight away (a 108-megapixel phone photo needs about a tenth of the memory), and any other format over 50 million pixels is refused rather than risk running a small device out of memory. |
 | `ai_pose_estimation_enabled` | `false` | Body-keypoint (pose) estimation for whoever is nearest the protected vehicle, on the one frame the depth and contact stages already examine. Adds three facts a bounding box cannot give: an arm extended toward the vehicle (trying a handle, reaching through a window), an arm raised above shoulder height, and a crouched or bent-over posture. Its own small model, downloaded on first use. |
 | `ai_pose_model` | `yolo26n-pose.pt` | Which Ultralytics pose checkpoint the stage above runs. YOLO26-pose is the current generation, matching the object detector's own default; `yolo11n/s/m/l/x-pose.pt` are deprecated in the same way (still work, warned about at start-up, to be removed in a later release). "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; larger sizes are more accurate and much slower. All output the same 17 COCO keypoints. |
 | `ai_audio_analysis_enabled` | `false` | Sound-event classification of the clip's own audio track (an Audio Spectrogram Transformer fine-tuned on Google's AudioSet, via transformers). Adds an **AUDIO** hint naming what it heard — breaking glass, a raised voice, a car alarm, a door, footsteps, a power tool, a dog — as weak supporting evidence the model has to reconcile with the frames, never as a verdict of its own. It **classifies sound and never transcribes speech**: no words are read, nothing is sent anywhere, and the model runs on the same machine as the add-on (see *Audio analysis and privacy* below). A general "animal" label is never reported by itself, because the classifier can rate it above its floor on a clip with no animal in it; a specific animal sound such as a dog, a cat or a bark is reported as usual. Clips from a camera with no microphone, or with it switched off, produce no hint at all — the stage detects that in the same pass it uses to read the audio, so it costs nothing on installs that have no audio to analyze. Independent of `ai_enhanced_detection_enabled`: this one reads the clip file, not the sampled frames. |
 | `ai_audio_model` | *(blank)* | Optional override for the audio-classification checkpoint the stage above runs. Blank uses the tested default (`MIT/ast-finetuned-audioset-10-10-0.4593`). Any Hugging Face `audio-classification` model works; a checkpoint whose class names don't resemble AudioSet's will mostly be filtered out as irrelevant, so only change this if you know the labels the model emits. |
-| `ai_cv_concurrency` | `1` | How many of these heavy stages may run at once **across every clip being analyzed**. The stages already run one after another within a single clip, so the default only serializes a multi-clip backlog — which would have contended for the same CPU anyway — while stopping four large models from being resident and computing simultaneously. Raise it only on hardware with real spare capacity. |
+| `ai_cv_concurrency` | `1` | How many of these heavy stages may run at once. Clips are analyzed one at a time and the stages run one after another within a clip, so this changes nothing for clip analysis itself; it decides whether a stage started from elsewhere — a clip scan on the **Biometrics** tab — may run alongside the clip being analyzed. The default of `1` makes it wait its turn, which stops several large models from being resident and computing simultaneously. Raise it only on hardware with real spare capacity. |
 
 None of these packages are required to install or run the add-on normally; if a
 package fails to install in the Docker image (see the Dockerfile) or isn't present
@@ -1120,7 +1139,9 @@ PyTorch cannot run on — the **AI** tab's AI Connection card says which stage c
 not load and why, and that it is skipped until fixed. A failure waiting cannot fix
 (a missing package, an incompatible CPU) says so and is not retried until the add-on
 restarts. Any other failure is retried after one minute, then two, four and so on up
-to once an hour, rather than on every clip as before, and the log carries one warning
+to once an hour however long it keeps failing (a stage that failed every hour for six
+weeks used to stop analysing clips altogether), rather than on every clip as before, and
+the log carries one warning
 per distinct reason instead of a traceback per attempt. Every optional
 stage handles it this way — object detection, pose estimation, depth estimation,
 contact segmentation, audio analysis and face recognition (the Biometrics tab shows
@@ -1209,7 +1230,10 @@ weak evidence that has to agree with the frames before it counts for anything.
 And sound carries past what the camera can see, so a clip may be tagged with
 something happening entirely out of frame; the hint says that too. Only sounds
 plausibly relevant to security are passed on at all, above 15% confidence,
-and only the three most confident of those.
+and only the three most confident of those — except that a sound that raises
+a security event (breaking glass, a gunshot, an alarm) is always one of the
+three, however many everyday sounds such as speech or footsteps score higher.
+The security layer reads every relevant sound, not just those three.
 
 **It never delays a verdict.** An audio hint is supporting evidence, so this stage
 is explicitly not allowed to be the reason an analysis is late:
@@ -1439,7 +1463,8 @@ a worse view of the property than no timeline at all.
 
 Filter by camera, by minimum severity, or by period — a filter that matches
 nothing says so, and offers to clear itself, rather than claiming nothing has
-been analyzed. **Show evidence** expands a row into that clip's full event
+been analyzed. The camera filter ignores capitals, so a clip recorded while
+the camera was spelled "front door" still shows under "Front Door". **Show evidence** expands a row into that clip's full event
 list with the risk score and evidence quality behind it.
 
 Every row carries the clip's own thumbnail, so the timeline can be scanned
@@ -1489,6 +1514,13 @@ independent pieces of evidence, any of which may be missing:
    camera's view across previous clips, accumulated over time.
 3. **Learned appearance** — a coarse colour fingerprint, which separates a
    silver hatchback from the red pickup beside it.
+
+The frames the add-on samples are seconds apart, so the object tracker sometimes
+gives one parked car two ids (it loses the car for a few frames and finds it again,
+or has not confirmed the car in its first frame). Two vehicles that were never seen
+in the same frame and whose outlines line up at the same spot are counted as one
+car before this weighing, so a single parked car is not mistaken for two cars it
+cannot choose between.
 
 Only *confident* identifications teach the learned signature, because learning
 from a guess is how a signature drifts onto the neighbour's car and stays there.
@@ -3103,8 +3135,8 @@ Downloaded clips are saved under the `share` folder, accessible via:
 | `/data/vehicle_zone_snapshots/` | One reference frame (JPEG) per camera with a saved car zone — the exact image the zone was drawn on, so the Vehicles tab's preview never silently shows a different, newer frame |
 | `/data/moondream_packages/` | The `moondream` Python package itself, installed here via the AI tab's **Install** button so it persists across restarts |
 | `/data/model_cache/` | Downloaded computer-vision models (YOLO, Depth Anything V2, SAM2, facenet-pytorch; the OpenCV face backend's two models are in its `opencv_faces/` subfolder) — see **Disk Space** above |
-| `/data/google_drive_settings.json` | Google OAuth client ID/secret and backup policy, set via the Storage tab |
-| `/data/google_drive_credentials.json` | Cached Google Drive OAuth token, selected backup folder, and whether Google has rejected the sign-in (do not edit) |
+| `/data/google_drive_settings.json` | Google OAuth client ID/secret and backup policy, set via the Storage tab. Saved readable by the add-on only (mode `0600`) |
+| `/data/google_drive_credentials.json` | Cached Google Drive OAuth token, selected backup folder, and whether Google has rejected the sign-in (do not edit). Saved readable by the add-on only (mode `0600`) |
 | `/data/web_access.json` | The direct-port sign-ins that are in force (kept as hashes, so the file cannot be used to sign in), and the access token Home Assistant's own calls carry (do not edit; delete it to sign every browser out and replace the token) |
 
 > All `/data/` files are stored inside the add-on's private data directory and are
@@ -3184,6 +3216,14 @@ Downloaded clips are saved under the `share` folder, accessible via:
   **Test Analysis** button to confirm end-to-end connectivity.
 - If using Ollama, verify `ollama_url` is reachable from the HA host and that the
   model named in `ollama_model` is installed (`ollama pull <model>`).
+
+**Clips fail analysis with "the provider returned an empty response", and the log says an answer was "cut off"**
+- The model ran out of its token allowance before it finished its JSON reply
+  (OpenAI, Anthropic, Ollama and Hugging Face all report this). The clip is
+  marked failed and retried rather than given a verdict guessed from half a
+  reply. A model that thinks before it answers can use the whole allowance;
+  choose one that answers directly. OpenAI and Anthropic requests give up after
+  two minutes, like every other provider.
 
 **AI responses contain technical terms like "bounding box" or "normalized"**
 - Update to v3.0.1 or later. Prior versions did not suppress internal spatial data

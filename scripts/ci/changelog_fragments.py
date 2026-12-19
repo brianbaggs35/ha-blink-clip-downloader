@@ -16,16 +16,31 @@ Commands (standard library only, so CI needs no install)::
 
     changelog_fragments.py check
     changelog_fragments.py require --base BRANCH --changes FILE [--labels-json JSON]
+    changelog_fragments.py start [--version X.Y.Z]
+    changelog_fragments.py heading --base BRANCH --previous-config FILE
     changelog_fragments.py build [--version X.Y.Z]
+    changelog_fragments.py release [--version X.Y.Z]
+    changelog_fragments.py versions [--root DIR]
 
 ``check`` validates every fragment, and fails for one whose entry is already in
 ``CHANGELOG.md`` (it would be written a second time at release). ``require`` is the pull-request gate: it fails
 a pull request into a ``feature-version-*`` branch that adds no fragment, unless it
 only changes CI files, carries the ``skip-changelog`` label, or is the release
 assembly itself (it deletes fragments). ``--changes`` is a file of
-``git diff --name-status`` lines. ``build`` writes the fragments into
+``git diff --name-status`` lines. ``start`` is the version-bump step: it adds an empty
+``## <version>`` heading above the newest one (nothing happens if it is already there), so
+``CHANGELOG.md`` has the section from the moment the version moves. ``heading`` is the pull-request
+check behind it: a pull request into a ``feature-version-*`` branch that changes the version in
+``config.yaml`` (``--previous-config`` is the base branch's copy) fails unless ``CHANGELOG.md``
+has that version's heading. ``build`` writes the fragments into
 ``CHANGELOG.md`` under the version's heading (adding to the section if it already
-exists) and deletes the fragments it used.
+exists) and deletes the fragments it used. ``release`` is the gate a release must pass
+(a pull request into ``main``, and the image publish): no fragment may be left over, and
+``CHANGELOG.md``, which is what Home Assistant shows when the add-on is updated, must have
+its newest section for the version being released and something written in it. ``versions``
+checks that every place the add-on's version is written (``config.yaml``, ``pyproject.toml``,
+the package's ``__version__``, the About dialog and the npm files) says the same thing, so the
+version the changelog is checked against is the one that is being shipped.
 """
 
 from __future__ import annotations
@@ -41,6 +56,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FRAGMENT_DIR = REPO_ROOT / "changelog.d"
 CHANGELOG = REPO_ROOT / "blink_clip_downloader" / "CHANGELOG.md"
 CONFIG_YAML = REPO_ROOT / "blink_clip_downloader" / "config.yaml"
+ADDON_DIR = "blink_clip_downloader"
 
 # Fragment type -> the CHANGELOG subsection it is written under, in the order the
 # subsections appear in a release.
@@ -276,6 +292,148 @@ def requirement_problem(
     )
 
 
+def release_problems(changelog: str, version: str, leftovers: list[str]) -> list[str]:
+    """Why ``changelog`` is not ready for ``version`` to be released, one sentence each.
+
+    Home Assistant shows ``CHANGELOG.md`` when the add-on is updated, so a release whose
+    entries are still sitting in ``changelog.d/`` (``leftovers`` are their file names)
+    shows users nothing. The newest section must be ``version``'s and must hold at least one
+    bullet.
+    """
+    problems: list[str] = []
+    if leftovers:
+        problems.append(
+            f"{len(leftovers)} changelog fragment(s) are still in {FRAGMENT_DIR.name}/ "
+            f"({', '.join(leftovers)}); run `python3 scripts/ci/changelog_fragments.py build "
+            f"--version {version}` on the release branch and commit the result, so they appear "
+            f"in CHANGELOG.md under '## {version}'"
+        )
+    lines = changelog.split("\n")
+    headings = [
+        (i, line.strip()) for i, line in enumerate(lines) if line.startswith("## ")
+    ]
+    heading = f"## {version}"
+    if not headings or headings[0][1] != heading:
+        found = f"; the newest is {headings[0][1]!r}" if headings else ""
+        problems.append(
+            f"CHANGELOG.md's newest section is not '{heading}'{found}; the section for the "
+            "version being released must be the first one"
+        )
+        return problems
+    end = headings[1][0] if len(headings) > 1 else len(lines)
+    if not any(line.startswith("- ") for line in lines[headings[0][0] + 1 : end]):
+        problems.append(f"CHANGELOG.md's '{heading}' section has no entries")
+    return problems
+
+
+# Where the add-on's version is written besides config.yaml: (file under the repository root,
+# pattern whose first group is the version). Regular expressions, because one of the files is
+# a Vue component and the other two are read as plain text as well.
+_VERSION_LINES = (
+    (
+        f"{ADDON_DIR}/pyproject.toml",
+        re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE),
+    ),
+    (
+        f"{ADDON_DIR}/blink_downloader/__init__.py",
+        re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE),
+    ),
+    (
+        f"{ADDON_DIR}/frontend/src/components/layout/AppSidebar.vue",
+        re.compile(r'header="About Blink Clips ([^"]+)"'),
+    ),
+)
+# npm files: the package's own version, and for a lock file the root package's as well.
+_NPM_PACKAGES = (f"{ADDON_DIR}/frontend", "e2e")
+
+
+def _npm_versions(root: Path) -> dict[str, str | None]:
+    """The version each npm ``package.json`` and ``package-lock.json`` carries for the add-on itself."""
+    found: dict[str, str | None] = {}
+    for folder in _NPM_PACKAGES:
+        for name in ("package.json", "package-lock.json"):
+            path = root / folder / name
+            label = f"{folder}/{name}"
+            if not path.is_file():
+                found[label] = None
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            found[label] = data.get("version")
+            if name == "package-lock.json":
+                found[f"{label} (root package)"] = (
+                    data.get("packages", {}).get("", {}).get("version")
+                )
+    return found
+
+
+def version_problems(root: Path) -> list[str]:
+    """Every place under ``root`` whose version differs from ``config.yaml``'s, one sentence each.
+
+    ``config.yaml`` is the version the release gate and ``build`` use, so a file that still
+    says the previous release means the version was only half moved: the add-on would publish
+    under one number and report another.
+    """
+    config = root / ADDON_DIR / "config.yaml"
+    if not config.is_file():
+        return [
+            f"{ADDON_DIR}/config.yaml is missing, so there is no version to compare with"
+        ]
+    expected = current_version(config.read_text(encoding="utf-8"))
+    found: dict[str, str | None] = {}
+    for relative, pattern in _VERSION_LINES:
+        path = root / relative
+        match = (
+            pattern.search(path.read_text(encoding="utf-8")) if path.is_file() else None
+        )
+        found[relative] = match.group(1) if match else None
+    found.update(_npm_versions(root))
+    return [
+        f"{place} says {seen or 'no version'}, but {ADDON_DIR}/config.yaml says {expected}; "
+        "move every place that holds the version together (see CLAUDE.md, Versioning)"
+        for place, seen in found.items()
+        if seen != expected
+    ]
+
+
+def add_heading(changelog: str, version: str) -> str:
+    """``changelog`` with an empty ``## <version>`` section above the newest one.
+
+    Unchanged when the section is already there, so running it twice does nothing.
+    """
+    if has_heading(changelog, version):
+        return changelog
+    return assemble(changelog, version, [])
+
+
+def has_heading(changelog: str, version: str) -> bool:
+    """Whether ``changelog`` has a ``## <version>`` section anywhere."""
+    heading = f"## {version}"
+    return any(line.strip() == heading for line in changelog.split("\n"))
+
+
+def heading_problem(
+    base: str, previous_config: str, config: str, changelog: str
+) -> str | None:
+    """Why a version bump left ``CHANGELOG.md`` without the new version's heading, or ``None``.
+
+    Applies only to a pull request into a ``feature-version-*`` branch whose ``config.yaml``
+    carries a different version than the base branch's (``previous_config``), i.e. the bump
+    itself. Every later pull request is unaffected, so none is red for a bump it did not make.
+    """
+    if not base.startswith(RELEASE_BRANCH_PREFIX):
+        return None
+    version = current_version(config)
+    if version == current_version(previous_config):
+        return None
+    if has_heading(changelog, version):
+        return None
+    return (
+        f"This pull request moves the version to {version} but CHANGELOG.md has no '## {version}' "
+        "section. Run `python3 scripts/ci/changelog_fragments.py start` from the repository root "
+        "and commit the result; the release gate needs the section to be the first one."
+    )
+
+
 def _read_changes(path: Path) -> list[tuple[str, str]]:
     """Parse ``git diff --name-status`` output (status, tab, path) into pairs."""
     changes: list[tuple[str, str]] = []
@@ -314,6 +472,39 @@ def _cmd_require(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_start(args: argparse.Namespace) -> int:
+    version = args.version or current_version(
+        Path(args.config).read_text(encoding="utf-8")
+    )
+    if not _VERSION.match(version):
+        print(f"error: {version!r} is not a version like 6.2.5", file=sys.stderr)
+        return 1
+    changelog = Path(args.changelog)
+    text = changelog.read_text(encoding="utf-8")
+    updated = add_heading(text, version)
+    if updated == text:
+        print(f"CHANGELOG.md already has '## {version}'; nothing to add.")
+        return 0
+    changelog.write_text(updated, encoding="utf-8")
+    print(f"Added an empty '## {version}' section to CHANGELOG.md.")
+    return 0
+
+
+def _cmd_heading(args: argparse.Namespace) -> int:
+    changelog = Path(args.changelog)
+    problem = heading_problem(
+        args.base,
+        Path(args.previous_config).read_text(encoding="utf-8"),
+        Path(args.config).read_text(encoding="utf-8"),
+        changelog.read_text(encoding="utf-8") if changelog.is_file() else "",
+    )
+    if problem is not None:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    print("The changelog heading is present or the version did not change.")
+    return 0
+
+
 def _cmd_build(args: argparse.Namespace) -> int:
     version = args.version or current_version(
         Path(args.config).read_text(encoding="utf-8")
@@ -338,6 +529,46 @@ def _cmd_build(args: argparse.Namespace) -> int:
     for fragment in fragments:
         fragment.path.unlink()
     print(f"Wrote {len(fragments)} fragment(s) under ## {version} and removed them.")
+    return 0
+
+
+def _cmd_release(args: argparse.Namespace) -> int:
+    version = args.version or current_version(
+        Path(args.config).read_text(encoding="utf-8")
+    )
+    if not _VERSION.match(version):
+        print(f"error: {version!r} is not a version like 6.2.5", file=sys.stderr)
+        return 1
+    directory = Path(args.directory)
+    leftovers = (
+        sorted(
+            path.name
+            for path in directory.iterdir()
+            if path.is_file() and path.name not in _IGNORED
+        )
+        if directory.is_dir()
+        else []
+    )
+    changelog = Path(args.changelog)
+    text = changelog.read_text(encoding="utf-8") if changelog.is_file() else ""
+    problems = release_problems(text, version, leftovers)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print(
+        f"CHANGELOG.md is ready for {version}: it has the section and no fragment is left."
+    )
+    return 0
+
+
+def _cmd_versions(args: argparse.Namespace) -> int:
+    problems = version_problems(Path(args.root))
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print("Every place that holds the add-on's version agrees with config.yaml.")
     return 0
 
 
@@ -367,6 +598,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     require.set_defaults(run=_cmd_require)
 
+    start = sub.add_parser(
+        "start",
+        help="add an empty '## <version>' section to CHANGELOG.md (the version-bump step)",
+    )
+    start.add_argument("--version", help="X.Y.Z; defaults to config.yaml's version")
+    start.add_argument("--changelog", default=str(CHANGELOG))
+    start.add_argument("--config", default=str(CONFIG_YAML))
+    start.set_defaults(run=_cmd_start)
+
+    heading = sub.add_parser(
+        "heading",
+        help="fail a pull request that moves the version without adding its CHANGELOG.md section",
+    )
+    heading.add_argument(
+        "--base", required=True, help="the branch the pull request targets"
+    )
+    heading.add_argument(
+        "--previous-config", required=True, help="the base branch's config.yaml"
+    )
+    heading.add_argument("--changelog", default=str(CHANGELOG))
+    heading.add_argument("--config", default=str(CONFIG_YAML))
+    heading.set_defaults(run=_cmd_heading)
+
     build = sub.add_parser(
         "build", help="write the fragments into CHANGELOG.md and delete them"
     )
@@ -375,6 +629,23 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--changelog", default=str(CHANGELOG))
     build.add_argument("--config", default=str(CONFIG_YAML))
     build.set_defaults(run=_cmd_build)
+
+    release = sub.add_parser(
+        "release",
+        help="fail unless CHANGELOG.md is ready for the version being released",
+    )
+    release.add_argument("--version", help="X.Y.Z; defaults to config.yaml's version")
+    release.add_argument("--directory", default=str(FRAGMENT_DIR))
+    release.add_argument("--changelog", default=str(CHANGELOG))
+    release.add_argument("--config", default=str(CONFIG_YAML))
+    release.set_defaults(run=_cmd_release)
+
+    versions = sub.add_parser(
+        "versions",
+        help="fail unless every place that holds the add-on's version agrees with config.yaml",
+    )
+    versions.add_argument("--root", default=str(REPO_ROOT))
+    versions.set_defaults(run=_cmd_versions)
     return parser
 
 

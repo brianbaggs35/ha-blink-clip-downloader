@@ -275,6 +275,19 @@ Existing tooling:
 
 Use existing project configuration and scripts rather than inventing alternative tooling.
 
+## Tickets, commits and pull requests
+
+The full rules are in `CLAUDE.md` ("Tickets, commits and pull requests"). In short:
+
+* Every branch, commit and PR starts with a Jira key from project BCD, for example `BCD-12-short-name`, `BCD-12 Short message`. Create the ticket first.
+* A branch that changes only documentation (Markdown files, `.claude/` or `docs/`) ends in `-no-ci`, for example `BCD-12-short-name-no-ci`, so CI is skipped. Never use the suffix when anything else changes.
+* A commit message is ONE line that starts with the ticket key. No body, no paragraphs, no trailers.
+* The user states whether PRs are grouped or stacked. Whatever they say, each PR is based on and targets the release branch `feature-version-X-Y-Z`, never `main` and never another PR's branch, and each must merge cleanly on its own.
+* History is linear: no merge commits, and no commits copied from another ticket's PR.
+* Add a changelog fragment `changelog.d/<KEY>.<bug|dependency|release>.md` so users can see what changed. Do not edit `CHANGELOG.md`.
+* If a review or the work turns up another issue, create a Jira ticket for it before fixing it, and fix it in its own PR.
+* A ticket is done only when the PR is up, all CI checks are green and all code-scanning comments are resolved.
+
 ## Completion
 
 Before considering a change complete:
@@ -285,6 +298,7 @@ Before considering a change complete:
 4. Run relevant checks.
 5. Check for regressions and architecture compatibility.
 6. Verify Home Assistant compatibility where applicable.
+7. Add the changelog fragment, and create a Jira ticket for any other issue found along the way.
 
 For broad changes, run applicable checks covering:
 

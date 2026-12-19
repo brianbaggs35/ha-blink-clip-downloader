@@ -508,6 +508,10 @@ If any one of those checks fail, the entire PR fails. I use claude code to help 
 development so I also built a very thorough CI pipeline to detect any issues or mistakes
 made by the AI.
 
+On top of that, a Claude code review of a pull request runs only when asked: the repository
+owner (or a member or collaborator) comments `@claude review` on the pull request. It never
+runs by itself on open or push, and it uses the repository's `ANTHROPIC_API_KEY` secret.
+
 ## Support
 
 Open an issue at <https://github.com/brianbaggs35/ha-blink-clip-downloader/issues>.

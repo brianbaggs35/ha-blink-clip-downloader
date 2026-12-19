@@ -3,7 +3,8 @@
 Every pull request adds **its own small file here** instead of a line in
 `blink_clip_downloader/CHANGELOG.md`. Two pull requests then never touch the same
 lines, so merging one no longer makes the next one conflict. **Do not edit
-`CHANGELOG.md` in a pull request.**
+`CHANGELOG.md` in a pull request** (the one exception is the empty heading `start` adds when the
+version moves, below).
 
 ## The file
 
@@ -39,6 +40,24 @@ request. A pull request into a `feature-version-*` branch must also add one, wit
 three exceptions: it changes only files under `.github/`, it carries the
 `skip-changelog` label, or it is the release assembly (it deletes fragments).
 
+## When the version moves
+
+Whoever bumps the version (see `CLAUDE.md`'s **Versioning**) also runs, from the repository
+root:
+
+```bash
+python3 scripts/ci/changelog_fragments.py start            # version from config.yaml
+python3 scripts/ci/changelog_fragments.py start --version 6.2.6
+```
+
+It adds an empty `## <version>` heading above the newest one in `CHANGELOG.md` (running it
+again does nothing), so the section exists from the first commit of the release and the gate
+described below never fails for a missing heading. This is the one change a pull request makes
+to `CHANGELOG.md`. The `Changelog` workflow checks it: a pull request into a `feature-version-*`
+branch that changes the version in `config.yaml` fails unless `CHANGELOG.md` has that version's
+heading, and says to run `start`. Pull requests that do not move the version are never asked.
+`build` (below) later writes the entries into that heading.
+
 ## At release time
 
 From the repository root, once, on the release branch:
@@ -51,6 +70,23 @@ python3 scripts/ci/changelog_fragments.py build --version 6.2.5
 This writes the fragments into `CHANGELOG.md` under `## <version>` (adding to the
 section if it already exists), in ticket-number order, and deletes the fragment
 files. Commit the result. Run it again and it has nothing to do.
+
+**Do this before the release pull request to `main` is merged, and before the release is
+published.** Home Assistant shows `CHANGELOG.md` when the add-on is updated; a fragment
+left in this directory is never shown to anyone. Two checks stop that from happening
+quietly (6.2.4 shipped with 20 fragments unassembled, which is why they exist):
+
+```bash
+python3 scripts/ci/changelog_fragments.py release          # the gate, runnable locally
+```
+
+It fails if any fragment is still here, or if the first `## ` section of `CHANGELOG.md` is
+not the version in `config.yaml` or has no entries, and its message gives the exact `build --version`
+command to run. The version always comes from `config.yaml`, so bump the add-on's version first;
+`python3 scripts/ci/changelog_fragments.py versions` fails when any other place that holds the
+version (`pyproject.toml`, `__version__`, the About dialog, the npm files) still says something else. The `Changelog` workflow runs both on
+every pull request into `main`, and `build.yaml` runs it before building the image for a
+published release.
 
 A fragment whose entry is already a bullet in `CHANGELOG.md` is an error (it would
 be written twice); if you move an entry here, delete its old bullet from

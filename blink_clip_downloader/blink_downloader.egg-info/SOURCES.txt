@@ -11,6 +11,7 @@ blink_downloader/assistant.py
 blink_downloader/assistant_search.py
 blink_downloader/battery_monitor.py
 blink_downloader/camera_names.py
+blink_downloader/clip_list.py
 blink_downloader/config.py
 blink_downloader/digest.py
 blink_downloader/downloader.py
@@ -53,6 +54,7 @@ blink_downloader/analyzer/anthropic_provider.py
 blink_downloader/analyzer/base.py
 blink_downloader/analyzer/chat.py
 blink_downloader/analyzer/factory.py
+blink_downloader/analyzer/failure_notes.py
 blink_downloader/analyzer/huggingface_provider.py
 blink_downloader/analyzer/moondream_provider.py
 blink_downloader/analyzer/ollama_provider.py
@@ -135,11 +137,13 @@ tests/test_alert_actions.py
 tests/test_alert_media.py
 tests/test_analysis_queue.py
 tests/test_analyzer.py
+tests/test_analyzer_camera_spelling.py
 tests/test_analyzer_chat.py
 tests/test_analyzer_huggingface.py
 tests/test_analyzer_marked_assets.py
 tests/test_analyzer_replicate.py
 tests/test_analyzer_routine_door_use.py
+tests/test_analyzer_truncation.py
 tests/test_app.py
 tests/test_archiver.py
 tests/test_arming_schedule.py
@@ -153,11 +157,14 @@ tests/test_backup_restore.py
 tests/test_backup_staging.py
 tests/test_battery_monitor.py
 tests/test_camera_names.py
+tests/test_changelog_fragments.py
+tests/test_clip_list.py
 tests/test_config.py
 tests/test_data_dir.py
 tests/test_database.py
 tests/test_database_assistant.py
 tests/test_database_backup.py
+tests/test_database_door_visit_feedback.py
 tests/test_database_pool.py
 tests/test_digest.py
 tests/test_downloader.py
@@ -166,6 +173,7 @@ tests/test_event_watcher.py
 tests/test_face_enrollment.py
 tests/test_face_models.py
 tests/test_face_outcomes.py
+tests/test_failure_notes.py
 tests/test_ffmpeg_output.py
 tests/test_frame_motion.py
 tests/test_gdrive_client.py
@@ -187,6 +195,7 @@ tests/test_media_server_routes.py
 tests/test_media_server_sync_schedules.py
 tests/test_media_server_tls.py
 tests/test_module_names.py
+tests/test_no_ci_guard.py
 tests/test_notification_channels.py
 tests/test_notifier.py
 tests/test_object_counts.py

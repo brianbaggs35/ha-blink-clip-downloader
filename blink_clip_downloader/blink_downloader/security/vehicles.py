@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .geometry import Box, Zone, box_area, box_iou
-from .tracks import VEHICLE_LABELS, ObjectTrack, TrackPoint
+from .tracks import SAME_PLACE_IOU, VEHICLE_LABELS, ObjectTrack, TrackPoint
 
 #: Weight each evidence source carries when all are available. Zone overlap
 #: dominates because it is the user's own explicit statement of where their
@@ -290,6 +290,79 @@ def _normalize(box: Box, frame_size: tuple[float, float]) -> Box:
     return (box[0] / width, box[1] / height, box[2] / width, box[3] / height)
 
 
+def _continues(track: ObjectTrack, group: list[ObjectTrack]) -> float:
+    """How well *track* continues *group* as one car left where it was, or
+    0.0 when it cannot be.
+
+    It cannot when any member of the group was sighted in a frame *track* was
+    also sighted in: two boxes in one frame are two cars, whatever their
+    overlap. Otherwise the score is the overlap between the two sightings
+    nearest in time, and anything under ``SAME_PLACE_IOU`` is no match.
+    """
+    mine = {p.frame_index: p.box for p in track.points}
+    best = 0.0
+    for member in group:
+        theirs = {p.frame_index: p.box for p in member.points}
+        if mine.keys() & theirs.keys():
+            return 0.0
+        a, b = min(
+            ((a, b) for a in mine for b in theirs),
+            key=lambda pair: (abs(pair[0] - pair[1]), pair),
+        )
+        best = max(best, box_iou(mine[a], theirs[b]))
+    return best if best >= SAME_PLACE_IOU else 0.0
+
+
+def _join(group: list[ObjectTrack]) -> ObjectTrack:
+    """One track made of the sightings of every track in *group*.
+
+    Labelled by the sighting the detector was surest of (a car that was a
+    "truck" for a few frames is the same vehicle), and given the first real
+    tracker id any member had, so a colour fingerprint keyed by that id still
+    finds it.
+    """
+    if len(group) == 1:
+        return group[0]
+    points = sorted(
+        (point for track in group for point in track.points),
+        key=lambda point: point.frame_index,
+    )
+    surest = max(group, key=lambda track: max(p.confidence for p in track.points))
+    tracked = [track for track in group if track.tracked]
+    return ObjectTrack(
+        label=surest.label,
+        track_id=tracked[0].track_id if tracked else None,
+        points=points,
+        frame_size=group[0].frame_size,
+        tracked=bool(tracked),
+    )
+
+
+def merge_same_place(vehicles: list[ObjectTrack]) -> list[ObjectTrack]:
+    """Join the tracks that are one parked vehicle under more than one id.
+
+    The tracker is handed frames sampled seconds apart, and it gives a car it
+    lost and found again a new id; a car whose first sighting the tracker had
+    not yet confirmed has none for that frame and one for the rest. Scored as
+    they come, each id is a separate vehicle at the same spot: the two tie,
+    the margin over the runner-up is nil, and the one car the camera watches
+    reads as an ambiguous choice between two. The rule is the one the clip
+    modal's counts use (``object_counts``): two tracks are one vehicle when
+    they were never sighted in the same frame and their nearest sightings
+    overlap at ``SAME_PLACE_IOU``. For vehicles only, and only here: the
+    tracks the event rules read keep the tracker's own identities.
+    """
+    groups: list[list[ObjectTrack]] = []
+    for track in sorted(vehicles, key=lambda t: t.points[0].frame_index):
+        scored = [(_continues(track, group), i) for i, group in enumerate(groups)]
+        score, index = max(scored, default=(0.0, -1), key=lambda s: (s[0], -s[1]))
+        if score > 0.0:
+            groups[index].append(track)
+        else:
+            groups.append([track])
+    return [_join(group) for group in groups]
+
+
 def _score_candidate(
     track: ObjectTrack,
     frame_size: tuple[float, float],
@@ -371,7 +444,7 @@ def identify_protected_vehicle(
     these frames — which is the case the old nearest-vehicle heuristic
     could not express.
     """
-    vehicles = [t for t in tracks if t.label in VEHICLE_LABELS]
+    vehicles = merge_same_place([t for t in tracks if t.label in VEHICLE_LABELS])
     if not vehicles:
         return VehicleIdentification(basis="no vehicle detected in these frames")
 

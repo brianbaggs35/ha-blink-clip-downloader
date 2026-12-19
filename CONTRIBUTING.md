@@ -28,6 +28,15 @@ hotspots still to review, so there is no need to open sonarcloud.io to see what
 to fix. (Pull requests from forks cannot use the repository's SonarCloud token,
 so that job is skipped for them.)
 
+Every branch, commit and pull request carries a Jira key from the project's BCD
+project (`BCD-12-short-name`, `BCD-12 Short message`), and a commit message is
+one line. A pull request is based on and targets the current release branch
+(`feature-version-X-Y-Z`), never `main` and never another pull request's branch,
+so it can be merged on its own. If you find another problem while working, open
+or ask for a separate ticket and pull request for it. A branch that changes only
+documentation (Markdown files, `.claude/` or `docs/`) ends in `-no-ci`
+(`BCD-12-short-name-no-ci`) so CI is skipped; use it for nothing else.
+
 Every pull request that changes more than CI files adds a **changelog
 fragment**: one small file under `changelog.d/`, named `<TICKET>.<type>.md`
 (for example `changelog.d/BCD-82.bug.md`), holding the text of the entry. Do not
@@ -36,6 +45,11 @@ into it at release time, which is what stops every pull request from conflicting
 with the one merged before it. The `Changelog` check fails a pull request into a
 release branch that has none; `changelog.d/README.md` has the details, and a
 pull request that truly needs no entry can carry the `skip-changelog` label.
+The release pull request into `main` must have the fragments assembled first
+(`python3 scripts/ci/changelog_fragments.py build`, committed on the release
+branch): the same check fails it while any fragment is left, and `build.yaml`
+refuses to publish an image for a release that has any, because Home Assistant
+shows `CHANGELOG.md` and not `changelog.d/` when users update.
 
 Two more checks run on every pull request and report under the repository's
 Security > Code scanning tab: **CodeQL** (security and code quality analysis of
