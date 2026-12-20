@@ -208,6 +208,12 @@ class AnalysisQueue:
                 self._db, item["camera"], clip_timestamp, clip_duration
             )
             recent_corrections = await self._db.get_prompt_corrections(item["camera"])
+            # Only a clip's first analysis teaches the camera's learned
+            # background. The queue can meet a clip that already has a verdict
+            # (Analyze now ran while it was pending, or a restart requeued it
+            # after the result was saved), and folding its frame in again
+            # would count one clip as several; media_server/ai.py does the same.
+            learn_scene = await self._db.get_analysis_for_clip(clip_id) is None
 
             result = await self._analyzer.analyze_clip(
                 clip_path=item["clip_path"],
@@ -217,6 +223,7 @@ class AnalysisQueue:
                 clip_timestamp=clip_timestamp,
                 clip_duration=clip_duration,
                 recent_corrections=recent_corrections,
+                learn_scene=learn_scene,
             )
             await self._db.save_analysis(result)
             await self._db.update_queue_status(clip_id, "completed")

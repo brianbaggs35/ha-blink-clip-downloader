@@ -766,6 +766,27 @@ async def test_process_pending_exception_in_anomaly_score_is_swallowed(
 # ===========================================================================
 
 
+async def test_process_pending_learns_the_scene_only_on_a_first_analysis(
+    db: ClipDatabase,
+) -> None:
+    """A clip with no verdict yet teaches the camera's background; one that
+    already has a verdict (Analyze now ran first, or a restart requeued it)
+    does not, so its opening frame is not folded in twice."""
+    analyzer = _make_analyzer_mock()
+    queue = _make_queue(analyzer, db)
+    queue._running = True
+
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+    await queue._process_pending()
+    assert analyzer.analyze_clip.call_args.kwargs["learn_scene"] is True
+
+    # The first run saved a verdict; queue the same clip again.
+    await db.update_queue_status("c1", "pending")
+    await queue._process_pending()
+    assert analyzer.analyze_clip.call_args.kwargs["learn_scene"] is False
+
+
 async def test_process_pending_passes_recent_corrections_to_analyzer(
     db: ClipDatabase,
 ) -> None:
