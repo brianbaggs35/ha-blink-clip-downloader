@@ -271,20 +271,10 @@ class StorageManager:
             stamp = found.get("timestamp") or f"{found['date']}_{found['time']}"
             digits = stamp.replace("-", "")
             day = f"{digits[:4]}-{digits[4:6]}-{digits[6:8]}"
-            if date_dir is not None and date_dir != day:
-                continue
-            camera = found.get("camera")
-            if camera is not None and camera_dir is not None:
-                if camera != camera_dir:
-                    continue
-            elif (camera or camera_dir) not in known:
-                continue
-            try:
-                # resolve_path names a clip in local time.
-                taken = datetime.strptime(digits, "%Y%m%d_%H%M%S").astimezone()
-            except ValueError:
-                taken = None
-            return True, taken
+            if date_dir in (None, day) and _camera_agrees(
+                found.get("camera"), camera_dir, known
+            ):
+                return True, _local_time(digits)
         return False, None
 
     def _remove_emptied_dirs(self, files: Iterable[Path]) -> None:
@@ -350,20 +340,14 @@ def _name_pattern(filename_format: str) -> re.Pattern[str] | None:
     ``None`` if such a name could not be told from any other file: the format
     cannot be rendered, or it carries no full date and time.
     """
-    parts: list[str] = []
-    seen: set[str] = set()
     try:
         parsed = list(string.Formatter().parse(filename_format))
     except ValueError:
         return None
+    parts: list[str] = []
+    seen: set[str] = set()
     for index, (literal, field, spec, conversion) in enumerate(parsed):
-        # resolve_path sanitizes the whole rendered name, literals included.
-        literal = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in literal)
-        if index == 0:
-            literal = literal.lstrip("_")
-        if field is None:
-            literal = literal.rstrip("_")
-        parts.append(re.escape(literal))
+        parts.append(_literal_pattern(literal, index == 0, field is None))
         if field is None:
             continue
         if field not in _TOKEN_PATTERNS or spec or conversion:
@@ -376,6 +360,38 @@ def _name_pattern(filename_format: str) -> re.Pattern[str] | None:
     if "timestamp" not in seen and not {"date", "time"} <= seen:
         return None
     return re.compile("".join(parts))
+
+
+def _literal_pattern(literal: str, at_start: bool, at_end: bool) -> str:
+    """The regex for the text between two tokens of a filename_format.
+
+    resolve_path sanitizes the whole rendered name, literals included, and
+    strips underscores from both ends of it.
+    """
+    literal = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in literal)
+    if at_start:
+        literal = literal.lstrip("_")
+    if at_end:
+        literal = literal.rstrip("_")
+    return re.escape(literal)
+
+
+def _camera_agrees(in_name: str | None, folder: str | None, known: set[str]) -> bool:
+    """Whether a clip's name and folder point at one of the add-on's cameras."""
+    if in_name is not None and folder is not None:
+        return in_name == folder
+    return (in_name or folder) in known
+
+
+def _local_time(digits: str) -> datetime | None:
+    """The time a ``YYYYMMDD_HHMMSS`` file name stands for, if it is a real one.
+
+    resolve_path names a clip in local time.
+    """
+    try:
+        return datetime.strptime(digits, "%Y%m%d_%H%M%S").astimezone()
+    except ValueError:
+        return None
 
 
 def _parse_time(value: str) -> datetime | None:
