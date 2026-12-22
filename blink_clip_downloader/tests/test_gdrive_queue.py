@@ -1757,16 +1757,24 @@ async def test_a_permanent_failure_keeps_its_reason_and_is_announced_once(
     notifier.announce.assert_awaited_once()
     assert "HTTP 400" in notifier.announce.await_args.args[0]
 
+    async def one_cycle() -> None:
+        async def fake_sleep(_delay: float) -> None:
+            queue.stop()
+
+        with patch("asyncio.sleep", fake_sleep):
+            await queue.start()
+        queue._running = True
+
+    # Still listed: another failure is not announced.
+    await one_cycle()
+    await _queue_clips(db, queue, tmp_path, "c3")
+    await queue._process_pending()
+    notifier.announce.assert_awaited_once()
+
     # Cleared on the Storage tab, so the next failure is news again.
     await db.clear_failed_gdrive_uploads()
-
-    async def fake_sleep(_delay: float) -> None:
-        queue.stop()
-
-    with patch("asyncio.sleep", fake_sleep):
-        await queue.start()
-    queue._running = True
-    await _queue_clips(db, queue, tmp_path, "c3")
+    await one_cycle()
+    await _queue_clips(db, queue, tmp_path, "c4")
     await queue._process_pending()
 
     assert notifier.announce.await_count == 2
