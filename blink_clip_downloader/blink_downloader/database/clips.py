@@ -158,11 +158,15 @@ class ClipLibraryMixin(_DatabaseBase):
         filesystem (glob + unlink) rather than by clip ID, so it doesn't
         leave an orphaned DB row (and orphaned analysis_results/
         analysis_queue rows) behind for a file that no longer exists.
+
+        An archived clip keeps its record: its video is in the ZIP, and the
+        file retention found is only one the archiver was stopped before it
+        could delete.
         """
         if self._pool is None:
             return False
         status = await self._pool.execute(
-            _qm("DELETE FROM clips WHERE file_path=?"), file_path
+            _qm("DELETE FROM clips WHERE file_path=? AND archived=FALSE"), file_path
         )
         return _affected(status) > 0
 

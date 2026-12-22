@@ -328,6 +328,15 @@ async def test_delete_clip_by_path(db: ClipDatabase) -> None:
     assert await db.get_clip("clip1") is None
 
 
+async def test_delete_clip_by_path_keeps_an_archived_clip(db: ClipDatabase) -> None:
+    """A source file left behind by a stopped archive run is only a spare
+    copy: retention deleting it must not take the record of the archived one."""
+    await db.add_clip(_make_clip())
+    await db.mark_archived("clip1", "/share/blink-clips/archives/a.zip")
+    assert await db.delete_clip_by_path("/share/blink-clips/clip1.mp4") is False
+    assert await db.get_clip("clip1") is not None
+
+
 async def test_delete_clip_by_path_nonexistent_returns_false(db: ClipDatabase) -> None:
     assert await db.delete_clip_by_path("/no/such/file.mp4") is False
 

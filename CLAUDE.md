@@ -776,6 +776,14 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `media_server/backup.py`. **Read "Backup & Restore" below before
     changing any of it** — its rules are what keep a restore from losing or
     doubling data.
+  - `zip_journal.py` (BCD-191, stdlib only) — the only writer of the monthly
+    ZIPs. Appending overwrites a ZIP's index, so the index is journalled
+    beside it first and put back if the append never finished; a new ZIP is
+    written as `.part` and renamed. Never open a finished ZIP with mode `"a"`
+    or `"w"` anywhere else. `roll_back_unfinished` must only run under
+    `ClipArchiver._lock`. A ZIP that will not open is neither written, moved
+    nor pruned (its records are kept and it is reported); new clips go to
+    `..._2.zip`.
   - `event_watcher.py`, `notifier.py`, `notification_channels.py`,
     `digest.py`, `battery_monitor.py`, `archiver.py`, `storage.py`,
     `library_scanner.py`, `tracker.py`, `manifest.py` — supporting modules

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
+from blink_downloader import zip_journal
 from blink_downloader.archiver import ClipArchiver
 
 
@@ -279,100 +281,17 @@ async def test_run_unknown_timestamp_uses_unknown_bucket(tmp_path: Path) -> None
 # ------------------------------------------------------------------
 
 
-async def test_quarantine_if_corrupted_noop_when_file_does_not_exist(
-    tmp_path: Path,
-) -> None:
-    """The normal case for a brand-new month's archive — nothing to do,
-    must not raise just because there's nothing there yet."""
-    from blink_downloader.archiver import ClipArchiver
-
-    zip_path = tmp_path / "blink_archive_2024-06.zip"
-    ClipArchiver._quarantine_if_corrupted(zip_path, "2024-06")
-    assert not zip_path.exists()
+def _damaged_zip(path: Path) -> bytes:
+    """A ZIP cut short, as an interrupted write of an earlier release left it."""
+    _write_real_zip(path, {"Cam/already-archived.mp4": os.urandom(10_000)})
+    data = path.read_bytes()[: path.stat().st_size // 2]
+    path.write_bytes(data)
+    return data
 
 
-async def test_quarantine_if_corrupted_leaves_valid_zip_alone(tmp_path: Path) -> None:
-    from blink_downloader.archiver import ClipArchiver
-
-    zip_path = tmp_path / "blink_archive_2024-06.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Cam/clip1.mp4", b"data")
-
-    ClipArchiver._quarantine_if_corrupted(zip_path, "2024-06")
-
-    assert zip_path.exists()
-    with zipfile.ZipFile(zip_path) as zf:
-        assert zf.namelist() == ["Cam/clip1.mp4"]
-    assert list(tmp_path.glob("*.corrupted-*")) == []
-
-
-async def test_quarantine_if_corrupted_moves_aside_unreadable_zip(
-    tmp_path: Path,
-) -> None:
-    """The actual bug this guards against: zipfile.ZipFile(path, "a") does
-    not reliably raise on a truncated/corrupted file — it can silently
-    treat it as empty and discard every entry already inside on the very
-    next successful-looking write. Catching this proactively, before any
-    write is attempted, is the only reliable way to avoid that."""
-    from blink_downloader.archiver import ClipArchiver
-
-    zip_path = tmp_path / "blink_archive_2024-06.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Cam/clip1.mp4", b"x" * 10_000)
-    # Truncate well past the point a real crash-mid-write would - this is
-    # confirmed (via direct testing against CPython's zipfile module) to
-    # NOT raise BadZipFile on a subsequent append, only to silently drop
-    # the existing entry - exactly the failure mode being guarded against.
-    size = zip_path.stat().st_size
-    with zip_path.open("r+b") as f:
-        f.truncate(size // 2)
-    assert not zipfile.is_zipfile(zip_path)
-
-    ClipArchiver._quarantine_if_corrupted(zip_path, "2024-06")
-
-    assert not zip_path.exists()
-    quarantined = list(tmp_path.glob("blink_archive_2024-06.zip.corrupted-*"))
-    assert len(quarantined) == 1
-
-
-async def test_quarantine_if_corrupted_rename_failure_is_logged(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    from unittest.mock import patch
-
-    from blink_downloader.archiver import ClipArchiver
-
-    zip_path = tmp_path / "blink_archive_2024-06.zip"
-    zip_path.write_bytes(b"not a zip")
-
-    with (
-        patch("pathlib.Path.rename", side_effect=OSError("permission denied")),
-        caplog.at_level("WARNING"),
-    ):
-        ClipArchiver._quarantine_if_corrupted(zip_path, "2024-06")
-
-    assert zip_path.exists()  # rename failed, original left in place
-    assert "could not be quarantined" in caplog.text
-
-
-async def test_run_recovers_from_corrupted_archive_for_remaining_clips(
-    tmp_path: Path,
-) -> None:
-    """Integration test for the actual reported bug: a corrupted month's
-    archive must not silently block every clip for that month forever -
-    it gets quarantined and a fresh archive picks up where a healthy one
-    would have."""
-    archives_dir = tmp_path / "archives"
-    archives_dir.mkdir()
-    zip_path = archives_dir / "blink_archive_2024-06.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Cam/already-archived.mp4", b"x" * 10_000)
-    size = zip_path.stat().st_size
-    with zip_path.open("r+b") as f:
-        f.truncate(size // 2)
-
+def _june_clips(tmp_path: Path, count: int) -> list[dict]:
     clips = []
-    for i in range(3):
+    for i in range(count):
         src = tmp_path / f"clip{i}.mp4"
         src.write_bytes(f"data{i}".encode())
         clips.append(
@@ -383,19 +302,116 @@ async def test_run_recovers_from_corrupted_archive_for_remaining_clips(
                 "timestamp": "2024-06-01T00:00:00+00:00",
             }
         )
-    archiver, db = _make_archiver(tmp_path, clips=clips)
+    return clips
+
+
+async def test_run_keeps_a_damaged_zip_and_writes_beside_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The damaged file may be repairable, and records point at it: it is
+    neither moved nor written to, and it is reported once."""
+    zip_path = tmp_path / "archives" / "blink_archive_2024-06.zip"
+    damaged = _damaged_zip(zip_path)
+    archiver, db = _make_archiver(tmp_path, clips=_june_clips(tmp_path, 3))
+    archiver._on_damaged = AsyncMock(return_value=True)
 
     result = await archiver.run()
 
     assert len(result) == 3
-    assert db.mark_archived.await_count == 3
-    assert zipfile.is_zipfile(zip_path)
+    assert zip_path.read_bytes() == damaged
+    beside = tmp_path / "archives" / "blink_archive_2024-06_2.zip"
+    with zipfile.ZipFile(beside) as zf:
+        assert sorted(zf.namelist()) == [f"Cam/clip{i}.mp4" for i in range(3)]
+    assert {c.args[1] for c in db.mark_archived.await_args_list} == {str(beside)}
+    archiver._on_damaged.assert_awaited_once_with(zip_path)
+
+    db.get_clips_to_archive.return_value = _june_clips(tmp_path, 1)
+    await archiver.run()
+    archiver._on_damaged.assert_awaited_once()
+    assert caplog.text.count("is damaged") == 1
+
+
+async def test_run_passes_over_every_damaged_zip_of_a_month(tmp_path: Path) -> None:
+    archives = tmp_path / "archives"
+    _damaged_zip(archives / "blink_archive_2024-06.zip")
+    _damaged_zip(archives / "blink_archive_2024-06_2.zip")
+    archiver, _ = _make_archiver(tmp_path, clips=_june_clips(tmp_path, 1))
+
+    assert len(await archiver.run()) == 1
+
+    with zipfile.ZipFile(archives / "blink_archive_2024-06_3.zip") as zf:
+        assert zf.namelist() == ["Cam/clip0.mp4"]
+
+
+@pytest.mark.parametrize("outcome", [False, RuntimeError("HA is restarting")])
+async def test_report_of_a_damaged_zip_is_retried_until_it_is_sent(
+    tmp_path: Path, outcome: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    archiver, _ = _make_archiver(tmp_path, clips=[])
+    archiver._on_damaged = AsyncMock(side_effect=[outcome, True])
+    zip_path = tmp_path / "blink_archive_2024-06.zip"
+
+    for _attempt in range(3):
+        await archiver._report_damaged(zip_path)
+
+    assert archiver._on_damaged.await_count == 2
+    assert caplog.text.count("is damaged") == 1
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_an_interrupted_write_is_undone(tmp_path: Path, enabled: bool) -> None:
+    """By the next run, or by start-up's cleanup when archiving is now off."""
+    zip_path = tmp_path / "archives" / "blink_archive_2024-06.zip"
+    _write_real_zip(zip_path, {"Cam/old.mp4": b"old"})
+    zip_journal._save_index(zip_path)
+    with zipfile.ZipFile(zip_path, "a") as zf:
+        start = zf.start_dir
+    zip_path.write_bytes(zip_path.read_bytes()[:start] + b"half a clip")
+    part = zip_path.with_name("blink_archive_2024-07.zip.part")
+    part.write_bytes(b"half a new zip")
+    archiver, db = _make_archiver(tmp_path, clips=[], enabled=enabled)
+    db.get_archived_clip_records.return_value = [
+        {
+            "id": "old",
+            "camera": "Cam",
+            "file_path": "/x/old.mp4",
+            "archive_path": str(zip_path),
+        }
+    ]
+
+    if enabled:
+        await archiver.run()
+    else:
+        assert await archiver.prune_orphaned_archives() == 0
+
     with zipfile.ZipFile(zip_path) as zf:
-        names = zf.namelist()
-    assert len(names) == 3
-    assert all(f"clip{i}.mp4" in " ".join(names) for i in range(3))
-    quarantined = list(archives_dir.glob("blink_archive_2024-06.zip.corrupted-*"))
-    assert len(quarantined) == 1
+        assert zf.read("Cam/old.mp4") == b"old"
+    assert [p.name for p in zip_path.parent.iterdir()] == [zip_path.name]
+
+
+async def test_a_write_that_cannot_be_undone_is_not_written_over(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its journal is the only way back to the old members, so the next clips
+    go elsewhere until the roll back works."""
+    archives = tmp_path / "archives"
+    zip_path = archives / "blink_archive_2024-06.zip"
+    _write_real_zip(zip_path, {"Cam/old.mp4": b"old"})
+    zip_journal._save_index(zip_path)
+    (archives / "blink_archive_2024-07.zip.part").mkdir()
+    archiver, _ = _make_archiver(tmp_path, clips=_june_clips(tmp_path, 1))
+
+    with patch(
+        "blink_downloader.archiver.roll_back_unfinished",
+        side_effect=OSError("read-only"),
+    ):
+        assert len(await archiver.run()) == 1
+
+    assert zip_journal.journal_path(zip_path).exists()
+    with zipfile.ZipFile(archives / "blink_archive_2024-06_2.zip") as zf:
+        assert zf.namelist() == ["Cam/clip0.mp4"]
+    assert "Could not undo" in caplog.text
+    assert "Could not remove" in caplog.text
 
 
 async def test_archive_month_bad_zip_file_is_logged(tmp_path: Path) -> None:
@@ -599,7 +615,7 @@ async def test_prune_orphaned_archives_removes_rows_whose_member_is_missing(
     db.delete_clip.assert_awaited_once_with("c1")
 
 
-async def test_prune_orphaned_archives_removes_rows_in_unreadable_zip(
+async def test_prune_orphaned_archives_keeps_rows_in_unreadable_zip(
     tmp_path: Path,
 ) -> None:
     zip_path = tmp_path / "archives" / "blink_archive_2026-05.zip"
@@ -618,10 +634,14 @@ async def test_prune_orphaned_archives_removes_rows_in_unreadable_zip(
         ]
     )
 
+    archiver._on_damaged = AsyncMock(return_value=True)
+
     removed = await archiver.prune_orphaned_archives()
 
-    assert removed == 1
-    db.delete_clip.assert_awaited_once_with("c1")
+    assert removed == 0
+    db.delete_clip.assert_not_awaited()
+    archiver._on_damaged.assert_awaited_once_with(zip_path)
+    assert zip_path.exists()
 
 
 async def test_prune_orphaned_archives_removes_missing_zip_rows(

@@ -3696,3 +3696,17 @@ async def test_finish_startup_logs_the_model_of_the_new_providers(
 
     assert f"provider={provider}, model={expected}" in caplog.text
     assert "(auto)" not in caplog.text
+
+
+async def test_damaged_archive_is_announced(app: BlinkClipDownloaderApp) -> None:
+    app._notifier.announce = AsyncMock(return_value=True)
+    path = app._config.download_path / "archives" / "blink_archive_2026-09.zip"
+
+    assert app._archiver._on_damaged is not None
+    assert await app._archiver._on_damaged(path) is True
+
+    args = app._notifier.announce.await_args
+    assert args is not None
+    assert path.name in args.args[0]
+    assert "kept" in args.args[0]
+    assert args.kwargs["notification_id"].endswith("blink_archive_2026-09")
