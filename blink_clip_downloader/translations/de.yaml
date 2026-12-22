@@ -121,12 +121,16 @@ configuration:
   enable_media_server:
     name: Web-Bibliotheksoberfläche aktivieren
     description: >-
-      Startet den integrierten Webserver auf dem konfigurierten Port,
+      Startet den integrierten Webserver auf Port 8099,
       damit du gespeicherte Clips von jedem Browser aus durchsuchen,
       suchen, markieren und streamen kannst.
   media_server_port:
-    name: Web-UI-Port
-    description: TCP-Port des Webservers der Clip-Bibliothek (Standard 8099).
+    name: Web-UI-Port (veraltet)
+    description: >-
+      Veraltet und wird ignoriert. Die Weboberfläche lauscht immer auf Port
+      8099, den die Seitenleiste benötigt. Um sie über einen anderen Port zu
+      öffnen, ändern Sie auf dieser Registerkarte unter „Netzwerk“ den Port
+      für 8099/tcp und entfernen Sie dann diese Option.
   direct_access_login:
     name: Anmeldung beim Direktzugriff
     description: >-

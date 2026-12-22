@@ -137,10 +137,8 @@ options:
   # --- Media server / web UI ---
   # Enable the built-in web UI for browsing and playing clips.
   enable_media_server: true
-  # TCP port the web UI listens on for direct (non-ingress) access.
-  media_server_port: 8099
   # Ask for a Home Assistant username and password on the direct-access
-  # port above. The Home Assistant sidebar panel (ingress) never asks.
+  # port (8099/tcp). The Home Assistant sidebar panel (ingress) never asks.
   # Home Assistant's own cameras and scripts that call this port use an
   # access token instead, which the Automations tab puts in the YAML it
   # generates. Turn off only if every device that can reach the port is
@@ -719,7 +717,10 @@ schema:
   create_clip_manifest: "bool"
   enable_library_db: "bool"
   enable_media_server: "bool"
-  media_server_port: "int(1024,65535)"
+  # Deprecated and ignored: the web UI always listens on 8099, which ingress
+  # and the port mapping point at. Change the host port under Network instead.
+  # Kept so that a saved value does not stop the add-on from starting.
+  media_server_port: "int(1024,65535)?"
   direct_access_login: "bool"
   ssl: "bool"
   certfile: "str"

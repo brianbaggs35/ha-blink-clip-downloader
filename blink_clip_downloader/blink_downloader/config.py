@@ -18,6 +18,10 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_CERTFILE = "fullchain.pem"
 DEFAULT_KEYFILE = "privkey.pem"
 
+#: The container port the web server listens on. Not an option: Supervisor's
+#: ingress (ingress_port's default) and config.yaml's port mapping point here.
+MEDIA_SERVER_PORT = 8099
+
 OPTIONS_FILE = Path("/data/options.json")
 _VALID_LOG_LEVELS = frozenset({"debug", "info", "warning", "error"})
 _VALID_AI_PROVIDERS = frozenset(
@@ -104,7 +108,9 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
 
     # --- Media server ---
     enable_media_server: bool = True
-    media_server_port: int = 8099
+    # load_config always sets MEDIA_SERVER_PORT: the option of this name is
+    # deprecated and ignored (see _resolve_media_server_port).
+    media_server_port: int = MEDIA_SERVER_PORT
     # Require a Home Assistant sign-in on the direct port (ingress is never
     # asked). See media_server/access.py.
     direct_access_login: bool = True
@@ -772,13 +778,32 @@ def _parse_notification_kwargs(data: dict) -> dict[str, Any]:
     }
 
 
+def _resolve_media_server_port(data: dict) -> int:
+    """The port the web server listens on: always :data:`MEDIA_SERVER_PORT`.
+
+    The deprecated ``media_server_port`` option moved only the add-on's own
+    listener, while Supervisor's ingress and the port mapping kept pointing
+    at 8099, so any other value took the whole web UI away. A saved value is
+    ignored with a warning; the host port is changed on the Network card.
+    """
+    saved = data.get("media_server_port")
+    if saved is not None and str(saved) != str(MEDIA_SERVER_PORT):
+        _LOGGER.warning(
+            "media_server_port is deprecated and ignored (saved value: %s): the "
+            "web UI always listens on port %d, which the sidebar panel needs. To "
+            "open it on another port, change the port for 8099/tcp under Network "
+            "on the add-on's Configuration tab, then remove media_server_port.",
+            _sanitize_for_log(str(saved)),
+            MEDIA_SERVER_PORT,
+        )
+    return MEDIA_SERVER_PORT
+
+
 def _parse_media_server_kwargs(data: dict) -> dict[str, Any]:
     return {
         "enable_library_db": bool(data.get("enable_library_db", True)),
         "enable_media_server": bool(data.get("enable_media_server", True)),
-        "media_server_port": max(
-            1024, min(65535, int(data.get("media_server_port", 8099)))
-        ),
+        "media_server_port": _resolve_media_server_port(data),
         "direct_access_login": bool(data.get("direct_access_login", True)),
         "ssl": bool(data.get("ssl", False)),
         "certfile": str(data.get("certfile") or DEFAULT_CERTFILE),

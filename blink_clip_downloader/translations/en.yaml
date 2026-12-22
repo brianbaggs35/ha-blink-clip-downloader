@@ -105,11 +105,14 @@ configuration:
   enable_media_server:
     name: Enable Web Library UI
     description: >-
-      Start the built-in web server on the configured port so you can browse,
+      Start the built-in web server on port 8099 so you can browse,
       search, star, and stream saved clips from any browser.
   media_server_port:
-    name: Web UI Port
-    description: TCP port for the clip library web server (default 8099).
+    name: Web UI Port (deprecated)
+    description: >-
+      Deprecated and ignored. The web UI always listens on port 8099, which the
+      sidebar panel needs. To open it on another port, change the port for
+      8099/tcp under Network on this tab, then remove this option.
   direct_access_login:
     name: Direct Access Sign-In
     description: >-
