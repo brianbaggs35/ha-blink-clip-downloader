@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .clip_paths import CLIP_ID_SUFFIX_RE, IMPORTED_CLIP_ID_PREFIX
 from .database import ClipDatabase
 from .downloader import probe_clip_duration
 
@@ -30,11 +31,6 @@ _LOGGER = logging.getLogger(__name__)
 _TIMESTAMP_RE = re.compile(r"(\d{8}_\d{6})")
 _DATE_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ARCHIVE_DIR = "archives"
-
-#: Every clip this scan creates has an id starting with this. Such a record
-#: was rebuilt from a file name alone, so a backup restore treats it as a
-#: stand-in for the real record rather than a clip with history of its own.
-IMPORTED_CLIP_ID_PREFIX = "import-"
 
 
 async def import_existing_clips(
@@ -273,6 +269,14 @@ def _local_instant(name_time: datetime, file_path: Path | None) -> datetime:
 
 
 def _camera_from_filename(stem: str) -> str:
-    """Strip a trailing ``_YYYYMMDD_HHMMSS`` timestamp to recover the camera name."""
-    name = _TIMESTAMP_RE.sub("", stem).strip("_- ").replace("_", " ").strip()
+    """Strip a trailing ``_YYYYMMDD_HHMMSS`` timestamp to recover the camera name.
+
+    A clip ID added to keep two clips' names apart (see clip_paths.py) goes too.
+    """
+    name = (
+        _TIMESTAMP_RE.sub("", CLIP_ID_SUFFIX_RE.sub("", stem))
+        .strip("_- ")
+        .replace("_", " ")
+        .strip()
+    )
     return name or "unknown"

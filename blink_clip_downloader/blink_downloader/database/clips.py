@@ -14,6 +14,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from .core import _DatabaseBase
@@ -195,6 +196,25 @@ class ClipLibraryMixin(_DatabaseBase):
             return None
         row = await self._pool.fetchrow(_qm("SELECT * FROM clips WHERE id=?"), clip_id)
         return _row_to_dict(row) if row else None
+
+    async def get_clips_sharing_name(self, file_path: str) -> list[dict[str, Any]]:
+        """Clips saved as *file_path*, or as it with a clip ID added.
+
+        What the downloader asks to tell whose file a name is (see
+        clip_paths.py): ``{id, camera, file_path, timestamp, network_id}``.
+        """
+        if self._pool is None:
+            return []
+        path = Path(file_path)
+        rows = await self._pool.fetch(
+            _qm(
+                "SELECT id, camera, file_path, timestamp, network_id FROM clips "
+                "WHERE file_path=? OR starts_with(file_path, ?)"
+            ),
+            file_path,
+            str(path.with_name(f"{path.stem}_id")),
+        )
+        return [_row_to_dict(r) for r in rows]
 
     async def get_clips_missing_duration(self) -> list[dict[str, Any]]:
         """Clips with no known duration, for app.py's startup backfill.

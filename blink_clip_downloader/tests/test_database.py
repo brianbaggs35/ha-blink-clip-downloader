@@ -6022,3 +6022,24 @@ async def test_upgrading_clears_a_vehicle_fingerprint_measured_the_old_way(
         assert kept.histogram == tuple([0.9] * 64)
     finally:
         await restarted.close()
+
+
+async def test_get_clips_sharing_name_finds_a_name_and_its_id_copies(
+    db: ClipDatabase,
+) -> None:
+    for clip_id, path in (
+        ("1", "/share/c/Front_Door.mp4"),
+        ("2", "/share/c/Front_Door_id2.mp4"),
+        ("3", "/share/c/Front_Door_2.mp4"),
+        ("4", "/share/c/FrontXDoor_id4.mp4"),
+    ):
+        await db.add_clip({"id": clip_id, "camera": "Front Door", "path": path})
+
+    rows = await db.get_clips_sharing_name("/share/c/Front_Door.mp4")
+
+    assert sorted(row["id"] for row in rows) == ["1", "2"]
+    assert {"id", "camera", "file_path", "timestamp", "network_id"} <= set(rows[0])
+
+
+async def test_get_clips_sharing_name_without_a_database() -> None:
+    assert await ClipDatabase().get_clips_sharing_name("/share/c/a.mp4") == []
