@@ -20,6 +20,7 @@ mixin owns the tables for a single job and can be read on its own:
     faces       enrolled household members and the bypass audit trail
     learning    user feedback, activity baselines, scene drift
     queues      the analysis and Google Drive upload work queues
+    alerts      suspicious-activity alerts waiting to be delivered
     cameras     battery history, and carrying a rename across every table
     legacy      the one-time import of a pre-5.0.0 SQLite library
     backup      reading the whole library out for a backup, and merging one in
@@ -41,6 +42,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .alerts import AlertDeliveriesMixin
 from .analysis import AnalysisResultsMixin
 from .assistant import AssistantMixin
 from .backup import BACKUP_TABLES, TRANSIENT_TABLES, BackupMixin
@@ -76,6 +78,7 @@ class ClipDatabase(
     FaceEnrollmentsMixin,
     AdaptiveLearningMixin,
     QueuesMixin,
+    AlertDeliveriesMixin,
     CameraStateMixin,
     LegacyImportMixin,
     BackupMixin,

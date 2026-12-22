@@ -2276,6 +2276,28 @@ deleted. A `mobile_app_target` that is not a companion app (a notify group,
 say) keeps getting plain text, and if Home Assistant ever refuses the richer
 push, the plain one is sent instead.
 
+### When an alert cannot be sent
+
+A suspicious-activity alert is saved, once for each enabled channel, before it
+is sent. If a send fails because of a passing problem (the network is down, the
+server times out or is busy, Home Assistant is restarting), that channel tries
+again after 30 seconds, 2 minutes and then every 10 minutes. An alert still
+undelivered after about 2 hours is dropped, with a line in the log. An alert
+that was delayed says so and says when the clip was recorded. One channel that
+is failing does not hold up the others, and alerts still waiting are sent
+after a restart. In the rare case where the connection drops just as a message
+is accepted, it can arrive twice.
+
+A problem that trying again cannot fix is not retried: a webhook that no longer
+exists, a refused mail login, a rejected Home Assistant token or a channel that
+is switched on with a setting missing. Each channel's last problem, and how
+many alerts are waiting, are shown under **Automations → Notification
+Channels**. When a channel fails for good, or three times in a row, one Home
+Assistant notification says so.
+
+This needs `enable_library_db` (on by default); without it each alert gets one
+attempt. Low-battery alerts are sent once.
+
 | Option | Default | Description |
 |--------|---------|-------------|
 | `alert_include_image` | `true` | Attach the clip's key frame to companion app, email and Discord alerts |

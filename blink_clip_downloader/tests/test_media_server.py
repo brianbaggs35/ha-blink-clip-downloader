@@ -11918,3 +11918,26 @@ async def test_health_answers_with_the_poll_loop_report(
         resp = await http.get("/health")
         assert resp.status == code
         assert await resp.json() == report
+
+
+async def test_delivery_status_reports_real_alerts(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    now = "2026-12-22T12:00:00+00:00"
+    row = await db.add_alert_delivery("c1", "discord", "{}", None, now)
+    assert row is not None
+    await db.finish_alert_delivery(row, "failed", 1, now, "Timed out")
+
+    resp = await client.get("/api/notifications/status")
+
+    assert resp.status == 200
+    assert await resp.json() == {
+        "channels": {
+            "discord": {
+                "pending": 0,
+                "last_delivered_at": "",
+                "last_error": "Timed out",
+                "last_error_at": now,
+            }
+        }
+    }

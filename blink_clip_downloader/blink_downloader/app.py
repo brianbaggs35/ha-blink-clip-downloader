@@ -17,6 +17,7 @@ from typing import Any
 
 from .alert_actions import AlertActionHandler, AlertActionSigner
 from .alert_media import AlertImageStore
+from .alert_outbox import AlertOutbox
 from .analysis_queue import AnalysisQueue, local_hour
 from .analyzer import (
     AnalyzerSettings,
@@ -268,6 +269,14 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 include_image=config.alert_include_image,
             )
         )
+        # A suspicious-activity alert is saved until each channel has it, so a
+        # network that is down for a while does not lose it.
+        self._alert_outbox = AlertOutbox(
+            self._db,
+            self._alert_dispatcher.deliver,
+            announce=self._notifier.announce,
+        )
+        self._alert_dispatcher.attach_outbox(self._alert_outbox)
         # Sign-in and 2FA problems are reported whatever notify_ha says.
         self._problems = ProblemNotices(
             announce=self._notifier.announce,
@@ -1039,6 +1048,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             # not a live Blink session.
             self._bg_tasks.append(
                 asyncio.create_task(self._gdrive_queue.start(), name="gdrive_queue")
+            )
+            # Not gated on Blink sign-in either: an alert saved before a
+            # restart must not wait for it.
+            self._bg_tasks.append(
+                asyncio.create_task(self._alert_outbox.run(), name="alert_outbox")
             )
 
         # ── Configuration error mode ─────────────────────────────────────────

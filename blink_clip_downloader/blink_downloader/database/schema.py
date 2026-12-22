@@ -229,6 +229,27 @@ CREATE TABLE IF NOT EXISTS assistant_usage (
 CREATE INDEX IF NOT EXISTS idx_assistant_usage_recorded
     ON assistant_usage (recorded_at);
 
+-- Suspicious-activity alerts until each channel has delivered them (see
+-- blink_downloader/alert_outbox.py). No camera column and no foreign key: the
+-- alert's text is what happened when it was written, and it is still worth
+-- sending if retention has since removed the clip.
+CREATE TABLE IF NOT EXISTS alert_deliveries (
+    id              INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    clip_id         TEXT    NOT NULL DEFAULT '',
+    channel         TEXT    NOT NULL,
+    payload         TEXT    NOT NULL DEFAULT '',
+    image           BYTEA,
+    status          TEXT    NOT NULL,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT    NOT NULL,
+    next_attempt_at TEXT    NOT NULL,
+    finished_at     TEXT    NOT NULL DEFAULT '',
+    last_error      TEXT    NOT NULL DEFAULT '',
+    last_error_at   TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_alert_deliveries_due
+    ON alert_deliveries (status, channel, next_attempt_at);
+
 CREATE TABLE IF NOT EXISTS analysis_queue (
     id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     clip_id       TEXT    NOT NULL UNIQUE REFERENCES clips(id) ON DELETE CASCADE,

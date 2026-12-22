@@ -390,6 +390,11 @@ Home Assistant's own persistent notifications stay text only.
 Turn the pictures off with `alert_include_image`. Details are in
 [the docs](blink_clip_downloader/DOCS.md#what-a-suspicious-activity-alert-carries).
 
+An alert that cannot be sent, because your network or a mail server is down, is kept
+and [tried again](blink_clip_downloader/DOCS.md#when-an-alert-cannot-be-sent) for up to
+about two hours, one channel at a time on its own schedule, and it survives a restart.
+The **Automations** tab shows what went wrong last on each channel.
+
 ## Scheduled arming
 
 The **Sync Module** tab can arm or disarm your whole system, or just one sync module, on a
