@@ -367,6 +367,17 @@ recorded. The Status tab's Blink Connection card shows
 asked for again) and **Downloads given up (7 days)** whenever either is
 above zero.
 
+#### When a step after a download fails
+
+A downloaded clip still has to be added to the library, announced (the
+`blink_clip_downloaded` event and your webhook), queued for AI analysis and,
+with the `all_clips` backup policy, queued for Google Drive. The add-on keeps
+the clip on a to-do list until this has worked, so a database that is
+restarting or a full disk delays a clip instead of losing it: the next poll
+finishes what is left, also after a restart. A clip is never announced twice,
+and one clip's failure doesn't hold up the others. A clip whose video has
+been deleted in the meantime is taken off the list.
+
 ### Retention & Quota
 
 | Option | Default | Description |

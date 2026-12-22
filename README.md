@@ -68,6 +68,8 @@ and photos kept in the same folder are safe.
 A clip that fails to download is asked for again until it arrives, so a network blip, a
 busy burst of motion or a full `max_clips_per_poll` never silently drops footage. Clips waiting on a retry, and the rare clip that is still failing after six hours
 and is given up on, are shown on the web UI's Status tab.
+A downloaded clip that could not be recorded or queued for analysis, for example while
+the database was restarting, is finished on the next poll.
 
 ## System Requirements
 
