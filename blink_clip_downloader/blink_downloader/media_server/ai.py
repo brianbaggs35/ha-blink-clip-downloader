@@ -259,7 +259,7 @@ class AiRoutesMixin(_MediaServerBase):
         duration = float(clip.get("duration") or 0)
         return {
             "anomaly_score": await compute_anomaly_score(
-                self._db, clip["camera"], timestamp, duration
+                self._db, clip["camera"], clip
             ),
             "clip_timestamp": timestamp,
             "clip_duration": duration,

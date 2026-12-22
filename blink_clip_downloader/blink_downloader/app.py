@@ -16,7 +16,7 @@ from typing import Any
 
 from .alert_actions import AlertActionHandler, AlertActionSigner
 from .alert_media import AlertImageStore
-from .analysis_queue import AnalysisQueue
+from .analysis_queue import AnalysisQueue, local_hour
 from .analyzer import (
     AnalyzerSettings,
     BaseAnalyzer,
@@ -1457,6 +1457,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 _MAX_AUTO_ANALYZE_BURST,
             )
 
+        # Before anything is queued for analysis, and oldest first, so that
+        # each clip is scored against what came before it.
+        await self._record_baselines(clips)
+
         for clip in clips:
             analyze = analyze_ids is None or clip.get("id") in analyze_ids
             await self._handle_downloaded_clip(clip, analyze=analyze)
@@ -1480,6 +1484,26 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 "last_download": last_dl,
             },
         )
+
+    async def _record_baselines(self, clips: list[dict[str, Any]]) -> None:
+        """Add new clips to their cameras' behavior baselines, so anomaly
+        scoring improves over time whether or not AI analysis is enabled."""
+        if not self._config.enable_library_db:
+            return
+        for clip in sorted(clips, key=lambda c: str(c.get("timestamp") or "")):
+            try:
+                await self._db.record_clip_baseline(
+                    camera=str(clip.get("camera") or ""),
+                    hour=local_hour(str(clip.get("timestamp") or "")),
+                    duration=float(clip.get("duration") or 0),
+                    clip_id=str(clip.get("id") or ""),
+                )
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.debug(
+                    "Could not record behavior baseline for clip %s: %s",
+                    clip.get("id"),
+                    exc,
+                )
 
     async def _handle_downloaded_clip(
         self, clip: dict[str, Any], analyze: bool = True
@@ -1529,24 +1553,6 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # clips from ever being backed up.
         if self._gdrive_client.backup_policy == "all_clips":
             await self._gdrive_queue.enqueue(clip)
-
-        # Record clip in behavior baseline so anomaly scoring improves over time.
-        # This runs regardless of whether AI analysis is enabled.
-        if self._config.enable_library_db:
-            try:
-                ts = str(clip.get("timestamp") or "")
-                hour = datetime.fromisoformat(ts).hour if ts else datetime.now(UTC).hour
-                await self._db.record_clip_baseline(
-                    camera=str(clip.get("camera") or ""),
-                    hour=hour,
-                    duration=float(clip.get("duration") or 0),
-                )
-            except Exception as exc:  # noqa: BLE001
-                _LOGGER.debug(
-                    "Could not record behavior baseline for clip %s: %s",
-                    clip.get("id"),
-                    exc,
-                )
 
     # ------------------------------------------------------------------
     # Fast-poll mode (triggered by HA motion events)

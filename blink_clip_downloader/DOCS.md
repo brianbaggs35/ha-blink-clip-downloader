@@ -979,6 +979,16 @@ download. This
 data powers an **anomaly score** (0.0–1.0) computed for every clip that goes through AI
 analysis.
 
+A clip is scored against what the camera saw **before** it, so the first clip ever
+recorded in an hour gets the highest score for that hour (0.5). The score is kept
+with the clip when it is downloaded, so analyzing it again later gives the same
+figure. Hours are your local ones, so a daily routine stays at the same hour when
+the clocks change. When you update from 6.2.5 or earlier, the history already
+learned (which was kept in UTC) is moved once to local hours using the current
+time difference; the part recorded under the other daylight saving setting lands
+one hour out and evens out as new clips arrive. A backup made by 6.2.5 or earlier
+is moved the same way the next time the add-on starts after restoring it.
+
 - **Anomaly score 0.0–0.5:** Normal activity for this camera and time of day.
 - **Anomaly score ≥ 0.6:** The AI prompt automatically includes a **BEHAVIOR ALERT**
   flag, telling the model to apply heightened scrutiny.

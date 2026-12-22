@@ -2022,6 +2022,15 @@ work).
   static output does).
 - `ai_car_cameras` empty = "applies to all cameras" is intentional, documented
   behavior, not a bug — see **AI provider architecture** above.
+- The anomaly score's baseline (`camera_baselines`) is kept in **local** hours
+  (BCD-165) and a clip is added to it at download, before anything analyzes it.
+  So `record_clip_baseline` first scores the clip against what came before and
+  keeps that on `clips.arrival_anomaly_score` (NULL below 30 events of history);
+  `compute_anomaly_score` uses it, and otherwise calls `get_anomaly_score(...,
+  counted=True)` to take the clip back out. `app._record_baselines` runs oldest
+  first, before anything is queued. `hour_basis` defaults to `'utc'` on purpose:
+  rows from before 6.3.0 (an upgrade, or an older backup) are shifted once by
+  `database/core.py`'s `relabel_utc_hours`, and every insert names `'local'`.
 - Two coordinate spaces exist and must not be mixed: **normalized** (0-1, how
   user-drawn zones and learned vehicle signatures are stored, so they survive a
   resolution change) and **pixel** (what the detector returns).
