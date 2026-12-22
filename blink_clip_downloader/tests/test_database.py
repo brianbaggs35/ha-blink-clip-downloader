@@ -3705,13 +3705,17 @@ async def test_a_length_that_was_never_averaged_leaves_the_average_alone(
 async def test_utc_hour_baselines_are_moved_to_local_hours_once(
     db: ClipDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Imported here so that the module-level name ``time`` can be whatever the
+    # other tests in this file need it to be.
+    import time as system_clock
+
     assert db._pool is not None
     insert = "INSERT INTO camera_baselines (camera, hour, count) VALUES ($1, $2, $3)"
     # As an upgrade (or a backup from before it) leaves them: no hour_basis.
     await db._pool.execute(insert, "Porch", 1, 5)
     await db._pool.execute(insert, "Porch", 2, 7)
     monkeypatch.setenv("TZ", "EST5")
-    time.tzset()
+    system_clock.tzset()
     try:
         for _ in range(2):
             d2 = ClipDatabase(TEST_DB_DSN)
@@ -3719,7 +3723,7 @@ async def test_utc_hour_baselines_are_moved_to_local_hours_once(
             await d2.close()
     finally:
         monkeypatch.undo()
-        time.tzset()
+        system_clock.tzset()
 
     rows = await db._pool.fetch(
         "SELECT hour, count, hour_basis FROM camera_baselines ORDER BY hour"
