@@ -307,7 +307,8 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     Library-scan `import-` rows identify nothing. Both download paths in
     `downloader.py` go through `ClipDestinations.claim`, which also keeps two
     concurrent downloads off one path. Anything new that reads a clip's file
-    name must allow for the `_id` suffix (`CLIP_ID_SUFFIX_RE`).
+    name must allow for the `_id` suffix (`CLIP_ID_SUFFIX_RE`, in `storage.py`);
+    retention's layout check tries the name with and without it.
   - `ffmpeg_output.py` — reading what ffmpeg wrote: splitting its
     concatenated-JPEG stdout into frames, and condensing its stderr into
     one loggable line. A leaf module (stdlib only) because both

@@ -396,7 +396,8 @@ folders, including empty ones. A file counts as the add-on's when:
   install) but sits where the add-on puts clips and is named the way it names
   them: `filename_format` (or the default) with a date and time, a camera on your
   account in the name or the folder (the two must match when there are both),
-  and a date folder that matches the name.
+  and a date folder that matches the name. The `_id<number>` ending added to
+  keep two clips' names apart is allowed for.
 
 A clip's age is counted from **when it was recorded**, not from when the file
 was written, so copying or restoring a clip does not restart its time. A clip

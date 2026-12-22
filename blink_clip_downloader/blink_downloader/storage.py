@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 import shutil
@@ -22,6 +23,10 @@ _CLIP_GLOB = "*.mp4"
 _THUMB_GLOB = "*.jpg"
 
 _DATE_DIR_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+#: The clip ID added to the end of a file name another clip already has (cloud
+#: and local-storage ids; see clip_paths.py).
+CLIP_ID_SUFFIX_RE = re.compile(r"_id(?:local_)?\d+$")
 
 #: What each filename_format token renders as (see StorageManager.resolve_path).
 _TOKEN_PATTERNS = {
@@ -273,8 +278,12 @@ class StorageManager:
             return False, None
         camera_dir = folders[0] if folders else None
 
-        for pattern in self._name_patterns:
-            match = pattern.fullmatch(clip_path.stem)
+        # The name as it is, then without a clip ID added to keep it unique.
+        stems = dict.fromkeys(
+            (clip_path.stem, CLIP_ID_SUFFIX_RE.sub("", clip_path.stem))
+        )
+        for pattern, stem in itertools.product(self._name_patterns, stems):
+            match = pattern.fullmatch(stem)
             if match is None:
                 continue
             found = match.groupdict()

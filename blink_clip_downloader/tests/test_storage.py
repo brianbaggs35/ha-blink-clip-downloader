@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from blink_downloader.clip_paths import with_clip_id
 from blink_downloader.storage import StorageManager, _safe_name
 
 
@@ -542,3 +543,27 @@ def test_a_separator_in_filename_format_becomes_part_of_the_name(
     storage = make_storage(tmp_path, filename_format="{camera}/{id}")
     path = storage.resolve_path("Front Door", TS, "abc123")
     assert path.name == "Front_Door_abc123.mp4"
+
+
+@pytest.mark.parametrize("clip_id", ["99001", "local_42"])
+@pytest.mark.parametrize("organize_by_camera", [True, False])
+def test_retention_recognises_a_name_with_an_added_clip_id(
+    tmp_path, clip_id, organize_by_camera
+):
+    """Two clips whose names collide are told apart by ID (see clip_paths.py)."""
+    s = make_storage(tmp_path, retention_days=7, organize_by_camera=organize_by_camera)
+    taken = (datetime.now(UTC) - timedelta(days=10)).astimezone()
+    plain = s.resolve_path("Front Door", taken, clip_id)
+    clip = _write(with_clip_id(plain, clip_id))
+    thumb = _write(clip.with_suffix(".jpg"))
+
+    assert s.apply_retention_policy_paths(cameras=["Front Door"]) == [clip]
+    assert not thumb.exists()
+
+
+def test_retention_keeps_a_suffixed_name_that_is_not_the_add_ons(tmp_path):
+    s = make_storage(tmp_path, retention_days=7)
+    other = _write(tmp_path / "clips" / "holiday_id12.mp4", days_old=400)
+
+    assert s.apply_retention_policy_paths(cameras=["Front Door"]) == []
+    assert other.exists()
