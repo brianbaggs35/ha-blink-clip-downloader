@@ -19,7 +19,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from .delivery import Delivery
 from .rich_alerts import AlertExtras
@@ -65,7 +65,7 @@ class AlertMessage:
     risk_override: bool
     extras: AlertExtras
 
-    def late(self) -> AlertMessage:
+    def late(self) -> Self:
         """This alert as a delayed send words it: saying when it was recorded."""
         note = "This alert was delayed."
         if self.extras.recorded_local:

@@ -612,7 +612,8 @@ async def test_deliver_says_when_a_channel_is_off_or_not_set_up() -> None:
     for channel in alert_outbox.CHANNEL_LABELS:
         assert (await off.deliver(channel, message)).skipped
         outcome = await on.deliver(channel, message)
-        assert outcome.permanent and outcome.error.startswith("Not set up")
+        assert outcome.permanent
+        assert outcome.error.startswith("Not set up")
 
 
 class _Response:
@@ -655,7 +656,8 @@ async def test_deliver_reports_what_home_assistant_said(channel: str) -> None:
         assert (await dispatcher.deliver(channel, _message())).ok
         assert (await dispatcher.deliver(channel, _message())).permanent
         outcome = await dispatcher.deliver(channel, _message())
-    assert not outcome.ok and not outcome.permanent
+    assert not outcome.ok
+    assert not outcome.permanent
 
 
 async def test_deliver_reports_what_the_mail_server_said() -> None:
