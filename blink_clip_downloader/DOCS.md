@@ -250,6 +250,18 @@ refresh token expires (typically after 30+ days with the add-on stopped).
 > echo "123456" > /data/two_fa_code.txt
 > ```
 
+### When Blink can't be reached
+
+A network drop, a timeout, a Blink outage or "too many requests" while signing
+in does not count against your saved sign-in. The add-on keeps the cached
+tokens, says it can't reach Blink, and tries again by itself: after 1 minute,
+then 2, 4 and 8, and every 10 minutes from then on. You don't need to restart
+it or enter a new 2FA code.
+
+Only when Blink turns the sign-in down does the add-on clear the saved tokens.
+If it turns down the username and password too, the add-on stops trying, so the
+account isn't locked, and asks you to fix them and restart.
+
 ---
 
 ## Configuration Options

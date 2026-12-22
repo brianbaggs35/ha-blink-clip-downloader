@@ -16,6 +16,7 @@ from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
 
 from blink_downloader.app import BlinkClipDownloaderApp
 from blink_downloader.downloader import AuthenticationError, TwoFARequired
+from blink_downloader.sign_in import BlinkUnavailable
 from tests.snapshot_helpers import whole_jpeg
 
 # ---------------------------------------------------------------------------
@@ -1558,6 +1559,29 @@ async def test_connect_with_retry_retries_on_error(app):
     result = await app._connect_with_retry()
     assert result is True
     assert attempt == 3
+
+
+async def test_connect_with_retry_backs_off_up_to_the_cap(app, caplog):
+    """While Blink cannot be reached the wait doubles, then stays at the cap."""
+    app._running = True
+    delays = []
+    errors = [BlinkUnavailable("HTTP 503"), RuntimeError("boom")] * 4
+
+    async def _connect():
+        if errors:
+            raise errors.pop(0)
+
+    async def _wait(seconds):
+        delays.append(seconds)
+        return True
+
+    app._downloader.connect = _connect
+    app._interruptible_wait = _wait
+
+    assert await app._connect_with_retry() is True
+    assert delays == [60, 120, 240, 480, 600, 600, 600, 600]
+    assert "keeping the saved sign-in" in caplog.text
+    app._notifier.notify.assert_not_awaited()
 
 
 async def test_connect_with_retry_returns_false_on_sigterm(app):

@@ -2151,7 +2151,7 @@ async def test_connect_sets_auth_state_connected(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
     ):
         await dl.connect()
 
@@ -2175,7 +2175,7 @@ async def test_connect_start_raises_two_fa_required_calls_handle_2fa(dl, tmp_pat
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
     ):
         await dl.connect()
 
@@ -2183,10 +2183,10 @@ async def test_connect_start_raises_two_fa_required_calls_handle_2fa(dl, tmp_pat
     assert dl.auth_state == "connected"
 
 
-async def test_connect_generic_exception_sets_error_and_deletes_cache(dl, tmp_path):
-    """An unexpected exception from blink.start() must set auth_state to
-    'error', delete the (now-possibly-invalid) cached auth file, and re-raise
-    rather than being silently swallowed."""
+async def test_connect_unexpected_exception_keeps_the_cache(dl, tmp_path):
+    """An unexpected exception from blink.start() says nothing about the saved
+    session, so it must set auth_state to 'error', keep the cached auth file
+    and re-raise rather than being silently swallowed."""
     auth_file = tmp_path / "auth.json"
     auth_file.write_text(json.dumps({"token": "cached_token", "host": "rest-us"}))
 
@@ -2196,13 +2196,13 @@ async def test_connect_generic_exception_sets_error_and_deletes_cache(dl, tmp_pa
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         pytest.raises(RuntimeError),
     ):
         await dl.connect()
 
     assert dl.auth_state == "error"
-    assert not auth_file.exists()
+    assert auth_file.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -2224,7 +2224,7 @@ async def test_connect_uses_cached_credentials(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2246,7 +2246,7 @@ async def test_connect_proceeds_without_cached_file(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2270,7 +2270,7 @@ async def test_connect_falls_back_when_auth_file_is_wrong_shape(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2308,7 +2308,7 @@ async def test_connect_cached_credentials_do_not_override_config(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2322,36 +2322,27 @@ async def test_connect_cached_credentials_do_not_override_config(dl, tmp_path):
 async def test_connect_retries_with_fresh_credentials_when_cached_tokens_invalid(
     dl, tmp_path
 ):
-    """Invalid/expired cached tokens (account_id stays unset after start())
-    trigger one retry with fresh credentials -- and since _get_session()
-    already ran once before this point without ever needing a real session
-    close, self._session is still None here, so there's nothing to close
-    before the retry."""
+    """A refused cached session triggers one retry with fresh credentials --
+    and since _get_session() already ran once before this point without ever
+    needing a real session close, self._session is still None here, so there's
+    nothing to close before the retry."""
     auth_file = tmp_path / "auth.json"
     auth_file.write_text(json.dumps({"token": "stale_token", "host": "rest-us"}))
 
     mock_blink = AsyncMock()
-    mock_blink.auth = MagicMock()
-    mock_blink.auth.login_attributes = {"token": "stale_token"}
-    call_count = {"start": 0}
-
-    async def fake_start() -> bool:
-        call_count["start"] += 1
-        mock_blink.account_id = None if call_count["start"] == 1 else 99
-        return True
-
-    mock_blink.start = fake_start
+    mock_blink.start = AsyncMock(side_effect=[UnauthorizedError, True])
+    mock_blink.account_id = 99
 
     assert dl._session is None
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         patch.object(dl, "_get_session", return_value=MagicMock(closed=False)),
     ):
         await dl.connect()
 
-    assert call_count["start"] == 2
+    assert mock_blink.start.await_count == 2
     assert dl._session is None
 
 
@@ -2377,7 +2368,7 @@ async def test_connect_unauthorized_without_cache_raises_authentication_error(
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         pytest.raises(AuthenticationError) as excinfo,
     ):
         await dl.connect()
@@ -2386,40 +2377,14 @@ async def test_connect_unauthorized_without_cache_raises_authentication_error(
     assert dl.auth_state == "error"
 
 
-async def test_connect_start_returns_false_without_cache_raises_authentication_error(
-    dl, tmp_path
-):
-    """blinkpy >= 0.25 returns False (no exception) when OAuth login fails.
-
-    A fresh (non-cached) login that fails this way must still raise
-    AuthenticationError with a useful message, just like the old
-    UnauthorizedError path did.
-    """
-    missing_auth = tmp_path / "no_auth.json"
-
-    mock_blink = AsyncMock()
-    mock_blink.start = AsyncMock(return_value=False)
-
-    with (
-        patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
-        patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
-        pytest.raises(AuthenticationError) as excinfo,
-    ):
-        await dl.connect()
-
-    assert str(excinfo.value)
-    assert dl.auth_state == "error"
-
-
-async def test_connect_start_returns_false_with_cache_retries_fresh(dl, tmp_path):
-    """A stale cached token (start() returns False) triggers one retry with
-    fresh credentials, which then succeeds."""
+async def test_connect_refused_cache_retries_fresh(dl, tmp_path):
+    """A refused cached token triggers one retry with fresh credentials, which
+    then succeeds."""
     auth_file = tmp_path / "auth.json"
     auth_file.write_text(json.dumps({"token": "stale_token", "host": "rest-us"}))
 
     mock_blink = AsyncMock()
-    mock_blink.start = AsyncMock(side_effect=[False, True])
+    mock_blink.start = AsyncMock(side_effect=[UnauthorizedError, True])
     mock_blink.account_id = 42
     mock_blink.auth = MagicMock()
     mock_blink.auth.login_attributes = {"token": "fresh_token"}
@@ -2427,7 +2392,7 @@ async def test_connect_start_returns_false_with_cache_retries_fresh(dl, tmp_path
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         patch("blink_downloader.downloader.asyncio.sleep", AsyncMock()),
     ):
         await dl.connect()
@@ -2462,7 +2427,7 @@ async def test_connect_generates_and_persists_hardware_id(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", hw_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2488,7 +2453,7 @@ async def test_connect_reuses_persisted_hardware_id(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", hw_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2516,7 +2481,7 @@ async def test_connect_adopts_hardware_id_from_auth_cache(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", hw_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2545,7 +2510,7 @@ async def test_connect_passes_through_password_with_symbols(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", tmp_path / "hw.txt"),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 

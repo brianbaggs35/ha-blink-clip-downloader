@@ -17,7 +17,6 @@ from typing import Any
 import aiofiles
 import aiohttp
 from blinkpy.auth import (
-    Auth,
     BlinkTwoFARequiredError,
     LoginError,
     TokenRefreshFailed,
@@ -27,10 +26,11 @@ from blinkpy.blinkpy import Blink
 from blinkpy.camera import BlinkCamera
 from blinkpy.sync_module import BlinkLotus, BlinkOwl
 
-from . import clip_list
+from . import clip_list, sign_in
 from .config import AppConfig
 from .database import ClipDatabase
 from .log_text import loggable
+from .sign_in import BlinkUnavailable, SignInAuth
 from .snapshots import SnapshotKeeper
 from .storage import StorageManager
 from .tracker import GIVE_UP_AFTER, ClipTracker, as_utc
@@ -286,7 +286,12 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     # ------------------------------------------------------------------
 
     async def connect(self) -> None:
-        """Authenticate with Blink, reusing cached tokens when possible."""
+        """Authenticate with Blink, reusing cached tokens when possible.
+
+        Raises AuthenticationError only when Blink turned the sign-in down,
+        and BlinkUnavailable (keeping the cached tokens) when it could not be
+        completed for a reason that may pass.
+        """
         self.auth_state = "authenticating"
         self.auth_message = "Connecting to Blink…"
         session = self._get_session()
@@ -328,34 +333,37 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             login_data.get("hardware_id")
         )
 
-        auth = Auth(login_data=login_data, no_prompt=True, session=session)
+        cached_refresh_token = login_data.get("refresh_token")
+        auth = SignInAuth(login_data=login_data, no_prompt=True, session=session)
         self._blink = Blink(session=session)
         self._blink.auth = auth
 
-        try:
-            started = await self._blink.start()
-        except BlinkTwoFARequiredError:
-            await self._handle_2fa()
-            started = True
-        except UnauthorizedError:
-            # blinkpy >= 0.25's OAuth v2 flow doesn't raise this for bad
-            # credentials (start() returns False instead) but handle it the
-            # same way in case an older/newer blinkpy raises it directly.
-            started = False
-        except Exception:
-            self.auth_state = "error"
-            self.auth_message = "Authentication failed. Check your Blink credentials."
-            _LOGGER.exception("Authentication error")
-            # Delete cached auth to force fresh login on next retry
-            AUTH_FILE.unlink(missing_ok=True)
-            raise
+        with sign_in.watch() as attempt:
+            try:
+                started = await self._blink.start()
+            except BlinkTwoFARequiredError:
+                await self._handle_2fa()
+                started = True
+            except UnauthorizedError:
+                # A 401 from Blink: the session or credentials were refused.
+                started = False
+                attempt.refused = True
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                raise self._unavailable(type(exc).__name__) from exc
+            except Exception:
+                self._unavailable(attempt.describe())
+                raise
 
         # blinkpy >= 0.25's start() returns False (without raising) when the
-        # OAuth login/refresh flow fails, leaving account_id unset. Treat
-        # that the same as an invalid-credentials error: retry once with
-        # fresh credentials if a cache was used, otherwise report a clear,
+        # sign-in or the account setup after it fails, for whatever reason,
+        # leaving account_id unset. Only a refusal counts against the cached
+        # tokens or the configured credentials: retry once with fresh
+        # credentials if a cache was used, otherwise report a clear,
         # actionable authentication error.
         if not started or not self._blink.account_id:
+            if not attempt.refused:
+                self._keep_renewed_token(cached_refresh_token)
+                raise self._unavailable(attempt.describe())
             if use_cached:
                 _LOGGER.warning(
                     "Cached auth tokens invalid or expired. "
@@ -392,6 +400,25 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # including persisted identity/rename checks, before battery monitoring.
         self._last_topology_refresh = 0.0
         _LOGGER.info("Connected to Blink (account_id=%s)", self._blink.account_id)
+
+    def _unavailable(self, reason: str) -> BlinkUnavailable:
+        """Report that Blink could not be reached, and return the error for it."""
+        self.auth_state = "error"
+        self.auth_message = (
+            "Can't reach Blink right now. The add-on keeps trying by itself; "
+            "no restart is needed."
+        )
+        return BlinkUnavailable(reason)
+
+    def _keep_renewed_token(self, cached_refresh_token: str | None) -> None:
+        """Save a token Blink issued during a sign-in that then failed.
+
+        Blink replaces the refresh token each time it is used, so dropping the
+        new one here could leave only a dead one on disk.
+        """
+        issued = getattr(getattr(self._blink, "auth", None), "refresh_token", None)
+        if isinstance(issued, str) and issued and issued != cached_refresh_token:
+            self._persist_auth()
 
     async def disconnect(self) -> None:
         """Close the local HTTP session on shutdown, without revoking the
@@ -2238,7 +2265,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # browser/app client and lets the whole OAuth flow share cookies
             # as intended.
             self._session = aiohttp.ClientSession(
-                cookie_jar=aiohttp.CookieJar(unsafe=True)
+                cookie_jar=aiohttp.CookieJar(unsafe=True),
+                trace_configs=[sign_in.trace_config()],
             )
         return self._session
 
