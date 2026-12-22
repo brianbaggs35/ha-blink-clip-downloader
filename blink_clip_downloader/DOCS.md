@@ -1230,10 +1230,11 @@ weak evidence that has to agree with the frames before it counts for anything.
 And sound carries past what the camera can see, so a clip may be tagged with
 something happening entirely out of frame; the hint says that too. Only sounds
 plausibly relevant to security are passed on at all, above 15% confidence,
-and only the three most confident of those — except that a sound that raises
-a security event (breaking glass, a gunshot, an alarm) is always one of the
-three, however many everyday sounds such as speech or footsteps score higher.
-The security layer reads every relevant sound, not just those three.
+and only the three most confident of those — except that a sound a security
+event can come from (glass or smashing, a gunshot, an alarm) is kept ahead of
+everyday sounds such as speech or footsteps once it reaches 50%, even when they
+score higher. The security layer reads every relevant sound, not just those
+three.
 
 **It never delays a verdict.** An audio hint is supporting evidence, so this stage
 is explicitly not allowed to be the reason an analysis is late:
@@ -1294,9 +1295,18 @@ appear on the Security Events tab.
 
 | Heard | Event | What it does |
 |---|---|---|
-| Breaking glass, shattering, smashing | `glass_break_heard` | Critical. On its own, enough to pass the default `ai_risk_alert_threshold` and flag the clip — **even if nothing at all was visible**. |
+| Glass breaking or shattering (see below) | `glass_break_heard` | Critical. On its own, enough to pass the default `ai_risk_alert_threshold` and flag the clip — **even if nothing at all was visible**. |
 | A gunshot or explosion | `gunshot_heard` | Critical, same as above. |
 | A car alarm, house alarm, smoke detector, siren | `alarm_heard` | Contributes real risk, but deliberately not enough to raise an alert on its own — a passing emergency siren matches it. |
+
+**Clinking glass is not breaking glass.** The classifier has a general *Glass*
+label, which any glass sound can get, and a *Smash, crash* label for anything
+smashing. Neither raises an event alone, so bottles that only clink on their way
+into a recycling bin stay a hint. One of them raises `glass_break_heard` when the
+same clip also has another breaking sound (*Shatter*, *Breaking*, or the other
+of the two) at 15% or more, so a loud clatter heard as two of these still
+raises it. *Shatter* raises it alone. The 50% and 15% figures are judgement
+calls that have not been measured on real camera audio.
 
 A sound needs **50% confidence** to become one of these, against the 15% it
 needs merely to be mentioned to the AI. The gap is the point: a hint is

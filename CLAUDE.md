@@ -403,6 +403,11 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     sounds with a near-zero routine-household rate raise an event at all;
     speech, footsteps, a dog, a car, a door and a power tool stay hints,
     because an event that fires daily is noise wearing a security label.
+    For the same reason (BCD-166) AudioSet's general "Glass" and "Smash,
+    crash" classes raise nothing alone, since a recycling bin produces both:
+    one needs another breaking sound in the same clip ("Shatter", "Breaking"
+    or the other of the two, at 15%, a judgement call). So `detect_audio_events`
+    must be given every heard label, never the capped three.
     That same test is why `GLASS_BREAK_HEARD`/`GUNSHOT_HEARD` are in
     `BYPASS_BLOCKING_EVENTS` and `ALARM_HEARD` is not (a passing
     ambulance matches it). Correspondingly, `_assess_security` runs when
