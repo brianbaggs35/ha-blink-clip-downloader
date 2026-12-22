@@ -13,6 +13,7 @@ import logging
 import os
 import tempfile
 import zipfile
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
@@ -40,6 +41,22 @@ _TRIGGER_FILE = Path("/data/trigger_download")
 # folder is recreated by opening a clip again.
 ARCHIVE_CACHE_DIR = Path("/data/archive_cache")
 _ARCHIVE_CACHE_KEEP = 20
+
+
+def _time_window(q: Mapping[str, str]) -> tuple[str | None, str | None]:
+    """The ``since``/``until`` bounds a clip listing asked for, if any.
+
+    ``date=YYYY-MM-DD`` is one whole day in the add-on's own time zone, the one
+    the Status tab's activity chart counts in. It replaces ``since``/``until``,
+    whatever zone the browser is in.
+    """
+    day = q.get("date")
+    if not day:
+        return q.get("since") or None, q.get("until") or None
+    try:
+        return local_date_bounds(date.fromisoformat(day))
+    except (ValueError, OverflowError) as exc:
+        raise web.HTTPBadRequest(text="date must be YYYY-MM-DD") from exc
 
 
 class LibraryRoutesMixin(StorageRoutesMixin):
@@ -84,16 +101,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         min_confidence = (
             self._analysis_queue.min_confidence if self._analysis_queue else 0.0
         )
-        since = q.get("since") or None
-        until = q.get("until") or None
-        # "date=YYYY-MM-DD" is one whole day in the add-on's own time zone, the
-        # one the Status tab's activity chart counts in. It replaces
-        # since/until, whatever zone the browser is in.
-        if day := q.get("date"):
-            try:
-                since, until = local_date_bounds(date.fromisoformat(day))
-            except (ValueError, OverflowError) as exc:
-                raise web.HTTPBadRequest(text="date must be YYYY-MM-DD") from exc
+        since, until = _time_window(q)
 
         clips = await self._db.get_clips(
             ClipFilters(
