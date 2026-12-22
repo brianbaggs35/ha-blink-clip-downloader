@@ -33,8 +33,9 @@ configuration:
   retention_days:
     name: Aufbewahrung (Tage)
     description: >-
-      Löscht Clips, die älter als diese Anzahl an Tagen sind. Auf 0
-      setzen, um alle Clips dauerhaft zu behalten.
+      Löscht die Clips des Add-ons, deren Aufnahme länger als diese
+      Anzahl an Tagen zurückliegt. Andere Dateien im Ordner bleiben
+      erhalten. Auf 0 setzen, um alle Clips dauerhaft zu behalten.
   max_storage_gb:
     name: Speicherkontingent (GB)
     description: >-

@@ -45,7 +45,11 @@ from .gdrive_queue import GDriveUploadQueue
 from .ha_config import HAConfigWriter
 from .ha_entities import HAEntityPublisher
 from .ha_links import HALinkResolver
-from .library_scanner import import_existing_clips, reconcile_restored_media
+from .library_scanner import (
+    IMPORTED_CLIP_ID_PREFIX,
+    import_existing_clips,
+    reconcile_restored_media,
+)
 from .live_view import LiveViewManager
 from .manifest import ClipManifest
 from .media_server import MediaServer
@@ -1330,9 +1334,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             for clip in archived:
                 await self._gdrive_queue.enqueue(clip)
 
-        deleted_paths = await asyncio.to_thread(
-            self._storage.apply_retention_policy_paths
-        )
+        deleted_paths = await self._apply_retention()
         if deleted_paths:
             _LOGGER.info("Retention removed %d file(s)", len(deleted_paths))
             if self._config.enable_library_db:
@@ -1411,6 +1413,18 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         await self._write_stats()
         await self._publish_storage_sensors(self._media_server.extra_status["disk"])
         _LOGGER.debug("Poll cycle finished (%d new clip(s))", len(downloaded))
+
+    async def _apply_retention(self) -> list[Path]:
+        """Delete expired clips, telling storage which files are the add-on's."""
+        records: list[dict[str, Any]] = []
+        if self._config.enable_library_db and self._config.retention_days:
+            records = await self._db.get_recorded_clip_times(IMPORTED_CLIP_ID_PREFIX)
+        return await asyncio.to_thread(
+            self._storage.apply_retention_policy_paths,
+            {str(r["file_path"]): str(r["timestamp"]) for r in records},
+            {str(r["camera"]) for r in records}
+            | set(self._downloader.list_camera_names()),
+        )
 
     async def _publish_storage_sensors(self, disk: dict[str, Any]) -> None:
         """Write the local/cloud storage percentage sensors to HA.

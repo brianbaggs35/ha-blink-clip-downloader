@@ -33,8 +33,9 @@ configuration:
   retention_days:
     name: Retención (días)
     description: >-
-      Elimina los clips con más de este número de días de antigüedad.
-      Establece 0 para conservar todos los clips indefinidamente.
+      Elimina los clips del complemento grabados hace más de este número
+      de días. Los demás archivos de la carpeta no se tocan. Establece 0
+      para conservar todos los clips indefinidamente.
   max_storage_gb:
     name: Cuota de almacenamiento (GB)
     description: >-

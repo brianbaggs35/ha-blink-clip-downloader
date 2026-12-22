@@ -2020,6 +2020,12 @@ work).
   vitest) — see **Web UI** above. Neither ships the other's tooling into the
   final Docker image (Node/`node_modules` never land in it; only the built
   static output does).
+- **Retention deletes only what the add-on wrote** (BCD-150): `download_path`
+  may be a whole share. `StorageManager` deletes a file only when its clip is
+  recorded by a download (`get_recorded_clip_times`, which leaves out the library
+  scan's `import-` rows) or matches `resolve_path`'s layout with a known camera,
+  and removes only folders its own clips emptied. Never go back to a plain glob
+  by age, and keep anything new that deletes by walking the tree to the same rule.
 - `ai_car_cameras` empty = "applies to all cameras" is intentional, documented
   behavior, not a bug — see **AI provider architecture** above.
 - Two coordinate spaces exist and must not be mixed: **normalized** (0-1, how

@@ -457,6 +457,34 @@ async def test_poll_cycle_retention_skips_db_cleanup_when_library_db_disabled(ap
     app._db.delete_clip_by_path.assert_not_awaited()
 
 
+async def test_poll_cycle_retention_is_told_which_files_are_the_add_ons(app):
+    """Recorded clips and known cameras decide what retention may delete."""
+    app._config.enable_library_db = True
+    app._db.get_recorded_clip_times = AsyncMock(
+        return_value=[
+            {"camera": "Old Name", "file_path": "/share/a.mp4", "timestamp": "t1"}
+        ]
+    )
+    app._downloader.list_camera_names = MagicMock(return_value=["Front Door"])
+
+    await app._poll_cycle()
+
+    app._db.get_recorded_clip_times.assert_awaited_once_with("import-")
+    app._storage.apply_retention_policy_paths.assert_called_once_with(
+        {"/share/a.mp4": "t1"}, {"Old Name", "Front Door"}
+    )
+
+
+async def test_poll_cycle_retention_reads_no_records_without_a_library(app):
+    app._config.enable_library_db = False
+    app._db.get_recorded_clip_times = AsyncMock()
+
+    await app._poll_cycle()
+
+    app._db.get_recorded_clip_times.assert_not_awaited()
+    app._storage.apply_retention_policy_paths.assert_called_once_with({}, set())
+
+
 async def test_poll_cycle_logs_when_archiver_compresses_clips(app):
     app._archiver.run = AsyncMock(
         return_value=[
@@ -514,7 +542,7 @@ async def test_poll_cycle_archiver_runs_before_retention(app):
         call_order.append("archive")
         return []
 
-    def _fake_retention():
+    def _fake_retention(*_args):
         call_order.append("retention")
         return []
 

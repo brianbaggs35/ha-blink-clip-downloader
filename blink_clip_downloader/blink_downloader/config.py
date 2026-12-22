@@ -674,6 +674,68 @@ def _resolve_ai_escalation(data: dict, ai_provider: str) -> tuple[bool, str, str
     )
 
 
+_DEFAULT_DOWNLOAD_PATH = "/share/blink-clips"
+#: Refused as download_path itself: the root, and the add-on's own state folder.
+_REFUSED_PATHS = ("/", "/data")
+#: System folders, refused along with everything below them.
+_SYSTEM_DIRS = (
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/ssl",
+    "/sys",
+    "/usr",
+    "/var",
+)
+#: Whole Home Assistant folders: usable, but other things are kept in them.
+_SHARE_ROOTS = frozenset(
+    {
+        "/addon_configs",
+        "/addons",
+        "/backup",
+        "/config",
+        "/homeassistant",
+        "/media",
+        "/share",
+    }
+)
+
+
+def _parse_download_path(data: dict) -> Path:
+    """The download folder, refusing system paths and warning about share roots."""
+    raw = str(data.get("download_path", _DEFAULT_DOWNLOAD_PATH))
+    path = os.path.normpath(raw)
+    # normpath keeps a leading "//", which Linux treats as "/".
+    path = "/" + path.lstrip("/") if path.startswith("/") else path
+    if (
+        not path.startswith("/")
+        or path in _REFUSED_PATHS
+        or any(path == d or path.startswith(f"{d}/") for d in _SYSTEM_DIRS)
+    ):
+        _LOGGER.error(
+            "download_path %r is not a folder clips can be kept in; using %s "
+            "instead. Set it to a folder under /share or /media.",
+            _sanitize_for_log(raw),
+            _DEFAULT_DOWNLOAD_PATH,
+        )
+        return Path(_DEFAULT_DOWNLOAD_PATH)
+    if path in _SHARE_ROOTS:
+        _LOGGER.warning(
+            "download_path is the whole %s folder. Retention only deletes the "
+            "add-on's own clips, but everything in the folder counts towards "
+            "max_storage_gb; use a sub-folder such as %s/blink-clips.",
+            path,
+            path,
+        )
+    return Path(raw)
+
+
 def _parse_storage_kwargs(data: dict) -> dict[str, Any]:
     camera_filter = [
         c.strip()
@@ -681,7 +743,7 @@ def _parse_storage_kwargs(data: dict) -> dict[str, Any]:
         if isinstance(c, str) and c.strip()
     ]
     return {
-        "download_path": Path(str(data.get("download_path", "/share/blink-clips"))),
+        "download_path": _parse_download_path(data),
         "organize_by_camera": bool(data.get("organize_by_camera", True)),
         "organize_by_date": bool(data.get("organize_by_date", True)),
         "filename_format": str(data.get("filename_format", "{camera}_{timestamp}")),

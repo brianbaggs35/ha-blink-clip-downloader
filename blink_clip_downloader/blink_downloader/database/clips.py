@@ -473,6 +473,27 @@ class ClipLibraryMixin(_DatabaseBase):
         rows = await self._pool.fetch("SELECT file_path FROM clips")
         return {r["file_path"] for r in rows}
 
+    async def get_recorded_clip_times(
+        self, exclude_id_prefix: str
+    ) -> list[dict[str, Any]]:
+        """``{camera, file_path, timestamp}`` of every clip whose id does not
+        start with *exclude_id_prefix*.
+
+        What retention may delete: the prefix leaves out the rows the library
+        scan made from whatever files it found under ``download_path``, which
+        are not proof that the add-on wrote them.
+        """
+        if self._pool is None:
+            return []
+        rows = await self._pool.fetch(
+            _qm(
+                "SELECT camera, file_path, timestamp FROM clips "
+                "WHERE NOT starts_with(id, ?)"
+            ),
+            exclude_id_prefix,
+        )
+        return [_row_to_dict(r) for r in rows]
+
     async def get_clips_to_archive(self, older_than_days: int) -> list[dict[str, Any]]:
         """Clips old enough to compress into a monthly ZIP.
 

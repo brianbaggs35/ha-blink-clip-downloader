@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
+import string
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from .tracker import as_utc
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -15,6 +20,17 @@ _DEFAULT_FILENAME_FORMAT = "{camera}_{timestamp}"
 
 _CLIP_GLOB = "*.mp4"
 _THUMB_GLOB = "*.jpg"
+
+_DATE_DIR_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+#: What each filename_format token renders as (see StorageManager.resolve_path).
+_TOKEN_PATTERNS = {
+    "camera": r"[\w.-]+?",
+    "timestamp": r"\d{8}_\d{6}",
+    "date": r"\d{4}-\d{2}-\d{2}",
+    "time": r"\d{6}",
+    "id": r"[\w.-]+?",
+}
 
 
 class StorageManager:
@@ -39,6 +55,13 @@ class StorageManager:
         # Set once the configured format has been seen to fail, so the
         # warning below is logged per add-on run rather than per clip.
         self._format_warned = False
+        # How a file name this add-on wrote can be told from anyone else's.
+        # The default is included too: resolve_path falls back to it.
+        self._name_patterns = [
+            pattern
+            for fmt in dict.fromkeys((filename_format, _DEFAULT_FILENAME_FORMAT))
+            if (pattern := _name_pattern(fmt)) is not None
+        ]
 
     # ------------------------------------------------------------------
     # Directory management
@@ -138,8 +161,22 @@ class StorageManager:
     # Retention
     # ------------------------------------------------------------------
 
-    def apply_retention_policy_paths(self) -> list[Path]:
-        """Delete clips (and thumbnails) older than *retention_days*.
+    def apply_retention_policy_paths(
+        self,
+        recorded: Mapping[str, str] | None = None,
+        cameras: Iterable[str] = (),
+    ) -> list[Path]:
+        """Delete this add-on's clips (and thumbnails) older than *retention_days*.
+
+        ``download_path`` may be a folder other things are kept in, so a file
+        is only ever deleted if this add-on wrote it: its clip is in
+        *recorded* (``file_path`` to recording time, the clips the add-on
+        downloaded), or its path is one :meth:`resolve_path` would have
+        produced, which covers clips with no record (no library database, or
+        left over from an earlier install). *cameras* are the camera names
+        known to this account, needed to recognise such a clip when it has no
+        camera folder. A thumbnail goes with its clip. Age is the clip's
+        recording time, or the file's mtime if that cannot be read.
 
         Returns the deleted clip (``.mp4``) paths so the caller can remove
         the matching rows from the ClipDatabase — this class has no DB
@@ -147,46 +184,119 @@ class StorageManager:
         must reconcile the two themselves or the DB accumulates orphaned
         rows for files that no longer exist on disk.
         """
-        _, deleted_clips = self._apply_retention_policy()
-        return deleted_clips
-
-    def _apply_retention_policy(self) -> tuple[int, list[Path]]:
         if self._retention_days == 0 or not self._base.exists():
-            return 0, []
+            return []
 
         cutoff = datetime.now(UTC) - timedelta(days=self._retention_days)
-        cutoff_ts = cutoff.timestamp()
+        recorded = recorded or {}
+        known = {_safe_name(camera) for camera in cameras}
         deleted_clips: list[Path] = []
-        deleted_count = 0
+        deleted: list[Path] = []
 
         for pattern in (_CLIP_GLOB, _THUMB_GLOB):
             for f in self._base.rglob(pattern):
-                if not self._delete_if_expired(f, cutoff_ts):
+                if not self._delete_if_expired(f, cutoff, recorded, known):
                     continue
-                deleted_count += 1
+                deleted.append(f)
                 if pattern == _CLIP_GLOB:
                     deleted_clips.append(f)
 
-        if deleted_count:
-            # Only worth doing when something was actually removed: this
-            # walks and sorts the *whole* tree (every file and directory,
-            # not just clips), and ran on every poll cycle even on the
-            # overwhelmingly common one where nothing had expired — the
-            # single most expensive thing this class did, for no effect.
-            _cleanup_empty_dirs(self._base)
-            _LOGGER.info("Retention policy removed %d file(s)", deleted_count)
-        return deleted_count, deleted_clips
+        # Folders these deletes emptied, and those of expired clips that are
+        # already gone (the archiver removes a clip and leaves its folder).
+        # Never any other empty folder: it may not be the add-on's.
+        gone = [
+            path
+            for path, when in recorded.items()
+            if (taken := _parse_time(when)) is not None and taken < cutoff
+        ]
+        self._remove_emptied_dirs([*deleted, *map(Path, gone)])
 
-    @staticmethod
-    def _delete_if_expired(f: Path, cutoff_ts: float) -> bool:
-        """Delete *f* if its mtime predates *cutoff_ts*; return whether it was deleted."""
+        if deleted:
+            _LOGGER.info("Retention policy removed %d file(s)", len(deleted))
+        return deleted_clips
+
+    def _delete_if_expired(
+        self,
+        f: Path,
+        cutoff: datetime,
+        recorded: Mapping[str, str],
+        known: set[str],
+    ) -> bool:
+        """Delete *f* if it is the add-on's and predates *cutoff*.
+
+        Returns whether it was deleted.
+        """
+        clip_path = f.with_suffix(".mp4")
+        when = recorded.get(str(clip_path))
+        if when is None:
+            ours, taken = self._match_layout(clip_path, known)
+            if not ours:
+                return False
+        else:
+            taken = _parse_time(when)
         try:
-            if f.stat().st_mtime < cutoff_ts:
+            if taken is None:
+                taken = datetime.fromtimestamp(f.stat().st_mtime, tz=UTC)
+            if taken < cutoff:
                 f.unlink()
                 return True
         except OSError as exc:
             _LOGGER.warning("Could not delete %s: %s", f, exc)
         return False
+
+    def _match_layout(
+        self, clip_path: Path, known: set[str]
+    ) -> tuple[bool, datetime | None]:
+        """Whether *clip_path* is laid out the way this add-on writes clips.
+
+        Returns that and the recording time its name carries (``None`` if the
+        digits are not a real date). A matching name is not enough: phones
+        and cameras name files ``IMG_20240101_120000`` too, so the camera in
+        the name or the folder must be one this add-on knows, or the two must
+        agree. A date folder must agree with the name.
+        """
+        folders = list(clip_path.relative_to(self._base).parent.parts)
+        date_dir = None
+        if folders and _DATE_DIR_RE.fullmatch(folders[-1]):
+            date_dir = folders.pop()
+        if len(folders) > 1:
+            return False, None
+        camera_dir = folders[0] if folders else None
+
+        for pattern in self._name_patterns:
+            match = pattern.fullmatch(clip_path.stem)
+            if match is None:
+                continue
+            found = match.groupdict()
+            stamp = found.get("timestamp") or f"{found['date']}_{found['time']}"
+            digits = stamp.replace("-", "")
+            day = f"{digits[:4]}-{digits[4:6]}-{digits[6:8]}"
+            if date_dir is not None and date_dir != day:
+                continue
+            camera = found.get("camera")
+            if camera is not None and camera_dir is not None:
+                if camera != camera_dir:
+                    continue
+            elif (camera or camera_dir) not in known:
+                continue
+            try:
+                # resolve_path names a clip in local time.
+                taken = datetime.strptime(digits, "%Y%m%d_%H%M%S").astimezone()
+            except ValueError:
+                taken = None
+            return True, taken
+        return False, None
+
+    def _remove_emptied_dirs(self, files: Iterable[Path]) -> None:
+        """Remove the folders below the base that *files* have left empty."""
+        for folder in {f.parent for f in files}:
+            while self._base in folder.parents:
+                try:
+                    folder.rmdir()
+                except OSError:
+                    # Not empty, already gone or in use: leave it alone.
+                    break
+                folder = folder.parent
 
     # ------------------------------------------------------------------
     # Stats
@@ -234,12 +344,43 @@ def _safe_name(name: str) -> str:
     return result
 
 
-def _cleanup_empty_dirs(root: Path) -> None:
-    """Remove empty sub-directories left behind after retention deletes."""
-    for dirpath in sorted(root.rglob("*"), reverse=True):
-        if dirpath.is_dir() and dirpath != root:
-            try:
-                dirpath.rmdir()
-            except OSError:
-                # Not empty (or in use): leave the directory alone.
-                pass
+def _name_pattern(filename_format: str) -> re.Pattern[str] | None:
+    """A regex for the file names *filename_format* renders to.
+
+    ``None`` if such a name could not be told from any other file: the format
+    cannot be rendered, or it carries no full date and time.
+    """
+    parts: list[str] = []
+    seen: set[str] = set()
+    try:
+        parsed = list(string.Formatter().parse(filename_format))
+    except ValueError:
+        return None
+    for index, (literal, field, spec, conversion) in enumerate(parsed):
+        # resolve_path sanitizes the whole rendered name, literals included.
+        literal = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in literal)
+        if index == 0:
+            literal = literal.lstrip("_")
+        if field is None:
+            literal = literal.rstrip("_")
+        parts.append(re.escape(literal))
+        if field is None:
+            continue
+        if field not in _TOKEN_PATTERNS or spec or conversion:
+            return None
+        if field in seen:
+            parts.append(f"(?P={field})")
+        else:
+            parts.append(f"(?P<{field}>{_TOKEN_PATTERNS[field]})")
+            seen.add(field)
+    if "timestamp" not in seen and not {"date", "time"} <= seen:
+        return None
+    return re.compile("".join(parts))
+
+
+def _parse_time(value: str) -> datetime | None:
+    """A recorded clip timestamp, or ``None`` if it cannot be read."""
+    try:
+        return as_utc(datetime.fromisoformat(value))
+    except ValueError:
+        return None
