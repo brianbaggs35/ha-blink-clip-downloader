@@ -861,6 +861,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     digest, per-camera battery tracking/alerts, cold storage archiving,
     storage quota enforcement, filesystem library scan/reconcile,
     download-session tracking, clip manifest export).
+    `tracker.py` also holds each downloaded clip until it is handed over
+    (BCD-189: in the library, announced and queued); `app._finish_held_clips`
+    retries what a failed step left, so a new post-download step belongs in
+    both `_announce_and_queue` and, if safe to repeat, `_queue_held_clip`.
 - `frontend/` — the Vue 3 + PrimeVue + Pinia web UI, a separate npm project
   (its own `package.json`/`node_modules`/toolchain). See **Web UI** below,
   including `frontend/e2e/`'s Playwright interaction tests.

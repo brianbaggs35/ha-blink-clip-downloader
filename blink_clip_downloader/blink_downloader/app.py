@@ -54,6 +54,7 @@ from .library_scanner import (
     unrecognised_imports,
 )
 from .live_view import LiveViewManager
+from .log_text import loggable
 from .manifest import ClipManifest
 from .media_server import MediaServer
 from .media_server.tls import TlsConfigError, load_ssl_context
@@ -1445,6 +1446,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
     async def _poll_cycle(self) -> None:
         _LOGGER.debug("Poll cycle started")
+        await self._finish_held_clips()
 
         await self._downloader.refresh_camera_state()
         await self._battery_monitor.check_and_alert()
@@ -1717,6 +1719,136 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     async def _handle_downloaded_clip(
         self, clip: dict[str, Any], analyze: bool = True
     ) -> None:
+        """Hand one downloaded clip over, without letting it affect the next.
+
+        A clip a step failed for stays held by the tracker, and the rest of
+        its steps are tried again on the next poll.
+        """
+        clip_id = str(clip.get("id") or "")
+        # Noted before announcing: better to miss an announcement in a crash
+        # than to make one twice.
+        if self._tracker.mark_announced(clip_id, analyze):
+            self._save_tracker()
+
+        problem: Exception | None = None
+        try:
+            # First, as queueing needs the library row; a no-op when the
+            # download already added it.
+            await self._add_to_library(clip)
+        except Exception as exc:  # noqa: BLE001
+            problem = exc
+        try:
+            await self._announce_and_queue(clip, analyze)
+        except Exception as exc:  # noqa: BLE001
+            problem = problem or exc
+
+        if problem is None:
+            self._tracker.release_held(clip_id)
+        else:
+            _LOGGER.warning(
+                "Could not finish processing clip %s, will try again on the "
+                "next poll: %s",
+                loggable(clip_id),
+                problem,
+            )
+
+    async def _add_to_library(self, clip: dict[str, Any]) -> None:
+        if self._config.enable_library_db:
+            await self._db.add_clip(clip)
+
+    def _wants_analysis(self, clip: dict[str, Any], analyze: bool) -> bool:
+        """Whether *clip* goes to the automatic analysis queue.
+
+        analyze=False is for backlog clips beyond _MAX_AUTO_ANALYZE_BURST (see
+        _on_clips_downloaded): still downloaded, notified, and stored
+        normally, just not queued for (paid) AI analysis. source="liveview"
+        clips are excluded the same way regardless of the burst limiter:
+        they're recordings of a session the user was already watching live,
+        so an automatic analysis would just spend tokens summarizing
+        something already seen firsthand. This only affects the automatic
+        queue: media_server/ai.py's _handle_ai_analyze_now ("Analyze Now" on
+        the clip modal) is a separate, unconditional path and still works
+        for these clips on request.
+        """
+        return (
+            analyze
+            and clip.get("source") != "liveview"
+            and not self._auto_analysis_disabled_for(str(clip.get("camera") or ""))
+        )
+
+    async def _finish_held_clips(self) -> None:
+        """Hand over clips an earlier poll downloaded but could not finish.
+
+        Never raises: whatever is wrong here must not stop new downloads.
+        """
+        try:
+            await self._hand_over_held_clips()
+        except Exception:
+            _LOGGER.exception("Could not finish processing earlier downloads")
+
+    async def _hand_over_held_clips(self) -> None:
+        held = self._tracker.held_clips()
+        if not held:
+            return
+        on_disk = await asyncio.to_thread(
+            lambda: [Path(str(h.clip.get("path") or "")).is_file() for h in held]
+        )
+        missed: list[dict[str, Any]] = []
+        unfinished = []
+        for item, present in zip(held, on_disk):
+            if not present:
+                # Deleted by the user or by retention: nothing left to do.
+                self._tracker.release_held(str(item.clip.get("id") or ""))
+            elif item.announced:
+                unfinished.append(item)
+            else:
+                missed.append(item.clip)
+
+        if missed:
+            self._session_downloads += len(missed)
+            await self._on_clips_downloaded(missed)
+
+        failures: list[Exception] = []
+        for item in unfinished:
+            try:
+                await self._queue_held_clip(item.clip, item.analyze)
+            except Exception as exc:  # noqa: BLE001
+                failures.append(exc)
+            else:
+                self._tracker.release_held(str(item.clip.get("id") or ""))
+        if failures:
+            _LOGGER.warning(
+                "%d downloaded clip(s) still could not be added to the library "
+                "or queued, will try again on the next poll: %s",
+                len(failures),
+                failures[0],
+            )
+        self._save_tracker()
+
+    async def _queue_held_clip(self, clip: dict[str, Any], analyze: bool) -> None:
+        """The steps of an announced clip that are safe to repeat."""
+        await self._add_to_library(clip)
+        if self._analysis_queue and self._wants_analysis(clip, analyze):
+            await self._analysis_queue.enqueue(clip)
+        if self._gdrive_client.backup_policy == "all_clips":
+            await self._gdrive_queue.enqueue(clip)
+
+    async def _record_held_clips(self) -> None:
+        """Add the library rows of clips still waiting to be handed over."""
+        for item in self._tracker.held_clips():
+            if await asyncio.to_thread(Path(str(item.clip.get("path"))).is_file):
+                try:
+                    await self._db.add_clip(item.clip)
+                except Exception as exc:  # noqa: BLE001
+                    _LOGGER.warning("Could not add a downloaded clip: %s", exc)
+
+    def _save_tracker(self) -> None:
+        try:
+            self._tracker.save()
+        except OSError as exc:
+            _LOGGER.warning("Could not save the download tracker: %s", exc)
+
+    async def _announce_and_queue(self, clip: dict[str, Any], analyze: bool) -> None:
         if self._config.create_clip_manifest:
             self._manifest.append(clip)
 
@@ -1734,23 +1866,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         )
         await self._notifier.call_webhook(clip)
 
-        # analyze=False for backlog clips beyond _MAX_AUTO_ANALYZE_BURST (see
-        # _on_clips_downloaded) — still downloaded, notified, and stored
-        # normally, just not queued for (paid) AI analysis. source="liveview"
-        # clips are excluded the same way regardless of the burst limiter:
-        # they're recordings of a session the user was already watching live,
-        # so an automatic analysis would just spend tokens summarizing
-        # something already seen firsthand. This only affects the automatic
-        # queue — media_server/ai.py's _handle_ai_analyze_now ("Analyze Now" on
-        # the clip modal) is a separate, unconditional path and still works
-        # for these clips on request.
-        camera = str(clip.get("camera") or "")
-        if (
-            analyze
-            and clip.get("source") != "liveview"
-            and self._analysis_queue
-            and not self._auto_analysis_disabled_for(camera)
-        ):
+        if self._analysis_queue and self._wants_analysis(clip, analyze):
             await self._analysis_queue.enqueue(clip)
 
         # Regular (not-yet-archived) clips only get backed up under the
@@ -1884,6 +2000,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             await self._reimport_library()
 
     async def _reimport_library(self) -> None:
+        # Before the scan below: a clip downloaded just before a restart and
+        # not yet in the library would otherwise be imported a second time,
+        # under a made-up ID.
+        await self._record_held_clips()
         # Must run before import_existing_clips below: that function
         # reconstructs untracked clip *files* with synthetic IDs and none
         # of a clip's original metadata, so migrating any pre-5.0.0 SQLite

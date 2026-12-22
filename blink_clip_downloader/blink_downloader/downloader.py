@@ -1531,7 +1531,19 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             if not manifest:
                 continue
 
-            quota_hit = await self._download_local_storage_manifest(manifest, results)
+            try:
+                quota_hit = await self._download_local_storage_manifest(
+                    manifest, results
+                )
+            except AUTH_FATAL_EXCEPTIONS:
+                raise
+            except Exception:
+                # A full disk or a pulled USB drive here must not hold up
+                # the clips this poll already has.
+                _LOGGER.exception(
+                    "Downloading local-storage clips from %r failed", sync_name
+                )
+                continue
             if quota_hit:
                 return results
 
@@ -1723,9 +1735,31 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             "duration": await probe_clip_duration(dest),
             "source": "local_storage",
         }
-        if self._db:
-            await self._db.add_clip(result)
+        await self._record_download(result)
         return result
+
+    async def _record_download(self, result: dict[str, Any]) -> None:
+        """Hold a just-downloaded clip for hand-over and add its library row.
+
+        The tracker already counts it as downloaded, so nothing would ask for
+        it again. It is written to the tracker's hand-over list first, so
+        that a failure here or later, or a restart, leaves it to be finished
+        on a later poll (see app.py's _finish_held_clips).
+        """
+        self._tracker.hold_for_handover(result)
+        try:
+            self._tracker.save()
+        except OSError as exc:
+            _LOGGER.warning("Could not save the download tracker: %s", exc)
+        if self._db:
+            try:
+                await self._db.add_clip(result)
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Could not add clip %s to the library yet: %s",
+                    loggable(result["id"]),
+                    exc,
+                )
 
     # ------------------------------------------------------------------
     # Internal: clip list
@@ -1941,8 +1975,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 "duration": duration,
                 "source": str(clip.get("source") or ""),
             }
-            if self._db:
-                await self._db.add_clip(result)
+            await self._record_download(result)
             return result
 
     def _already_on_disk(
