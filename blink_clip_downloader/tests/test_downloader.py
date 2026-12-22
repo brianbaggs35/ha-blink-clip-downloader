@@ -5469,7 +5469,8 @@ async def test_clips_with_one_file_name_are_all_downloaded(
             Path(result["path"]).read_bytes().endswith(f"{result['id']}.mp4".encode())
         )
         row = await db.get_clip(result["id"])
-        assert row is not None and row["file_path"] == result["path"]
+        assert row is not None
+        assert row["file_path"] == result["path"]
 
 
 @pytest.mark.parametrize("keep_library", [True, False])
@@ -5494,7 +5495,8 @@ async def test_clips_already_on_disk_are_not_kept_twice_after_a_tracker_reset(
 
     assert [r.get("skipped") for r in results] == [True, True]
     assert len(list((tmp_path / "clips").rglob("*.mp4"))) == 2
-    assert again._tracker.is_downloaded("1") and again._tracker.is_downloaded("2")
+    assert again._tracker.is_downloaded("1")
+    assert again._tracker.is_downloaded("2")
 
 
 async def test_local_storage_copy_of_a_cloud_clip_is_not_saved_again(
