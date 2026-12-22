@@ -814,6 +814,90 @@ describe('LiveViewPage', () => {
     })
   })
 
+  describe('a camera switch that fails', () => {
+    const OLD: LiveViewStatus = { active: true, session_id: 's1', camera: 'Front Door', state: 'live' }
+
+    /** A live Front Door session whose switch to Backyard fails. *status* answers
+     * every status request after the failure. */
+    async function failASwitch(status: () => Promise<Response>, start?: () => Promise<Response>) {
+      let failed = false
+      const fetchMock = vi.fn((url: string) => {
+        if (url === '/api/liveview/cameras')
+          return Promise.resolve(jsonResponse({ cameras: ['Front Door', 'Backyard'] }))
+        if (url === '/api/liveview/status') return failed ? status() : Promise.resolve(jsonResponse(OLD))
+        if (url === '/api/liveview/start') {
+          failed = true
+          return start ? start() : Promise.resolve(jsonResponse({}, false))
+        }
+        return Promise.resolve(jsonResponse({ ok: true }))
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      vi.useFakeTimers()
+      const wrapper = mountPage()
+      await flushPromises()
+      fakePlayer.src.mockClear()
+
+      wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Backyard')
+      await flushPromises()
+      const calls = (path: string) => fetchMock.mock.calls.filter((c) => c[0] === path).length
+      return { wrapper, calls }
+    }
+
+    function expectPickerState(wrapper: ReturnType<typeof mountPage>) {
+      expect(wrapper.text()).toContain('Select a camera above to start watching.')
+      expect(wrapper.text()).not.toContain('Stop')
+      expect(wrapper.find('.player-wrap').classes()).toContain('video-hidden')
+      expect(wrapper.findComponent(SelectButton).props('modelValue')).toBeNull()
+    }
+
+    it('goes back to the picker when the server has nothing running', async () => {
+      const { wrapper, calls } = await failASwitch(() => Promise.resolve(jsonResponse(INACTIVE)))
+
+      expectPickerState(wrapper)
+      expect(useToastStore().isError).toBe(true)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(calls('/api/liveview/status')).toBe(2)
+      expect(calls('/api/liveview/heartbeat')).toBe(0)
+    })
+
+    it('shows the old stream again, polled and kept alive, when the request never arrived', async () => {
+      const { wrapper, calls } = await failASwitch(
+        () => Promise.resolve(jsonResponse(OLD)),
+        () => Promise.reject(new TypeError('Failed to fetch')),
+      )
+
+      expect(fakePlayer.src).toHaveBeenCalledWith(expect.objectContaining({ src: '/api/liveview/hls/s1/stream.m3u8' }))
+      expect(wrapper.find('.player-wrap').classes()).not.toContain('video-hidden')
+      expect(wrapper.findComponent(SelectButton).props('modelValue')).toBe('Front Door')
+      expect(calls('/api/liveview/heartbeat')).toBe(1)
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(calls('/api/liveview/heartbeat')).toBe(2)
+      expect(calls('/api/liveview/status')).toBeGreaterThan(2)
+    })
+
+    it('goes back to the picker when the server cannot be reached at all', async () => {
+      const { wrapper } = await failASwitch(() => Promise.reject(new TypeError('Failed to fetch')))
+
+      expectPickerState(wrapper)
+    })
+
+    it('leaves Stop in charge when it is pressed while the status is being checked', async () => {
+      let answer!: (r: Response) => void
+      const { wrapper, calls } = await failASwitch(() => new Promise<Response>((resolve) => (answer = resolve)))
+
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('Stop'))!
+        .trigger('click')
+      answer(jsonResponse(OLD))
+      await flushPromises()
+
+      expectPickerState(wrapper)
+      expect(fakePlayer.src).not.toHaveBeenCalledWith(expect.objectContaining({ type: expect.any(String) }))
+      expect(calls('/api/liveview/heartbeat')).toBe(0)
+    })
+  })
+
   describe('the camera picker after a session ends', () => {
     // The picker has no empty choice, so clicking the option that is already
     // selected emits nothing: a camera left selected could not be started again.

@@ -2401,6 +2401,9 @@ time, directly in the web UI — no separate app or RTSP client needed.
   different camera (from any browser tab) stops the previous stream first.
   A second tab watching the *same* camera joins the existing stream instead
   of starting a new one.
+- If the camera you switch to can't start, a message says why and the tab goes
+  back to the camera picker. If the request never reached the add-on, the stream
+  you were watching stays on screen.
 - A session stops automatically after a period of inactivity, always after
   a 30-minute safety cap, and immediately when you navigate away from the
   tab — there's also a **Stop** button for stopping it manually at any

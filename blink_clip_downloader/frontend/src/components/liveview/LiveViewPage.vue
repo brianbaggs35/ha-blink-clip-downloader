@@ -311,6 +311,23 @@ async function loadCameras() {
   }
 }
 
+/** Make the page match what the server has running after a start that failed.
+ *
+ * The server stops the old session before starting the new one, so usually
+ * nothing is left. A request that never reached it leaves the old stream
+ * running, which has to be shown and kept alive again. */
+async function resumeAfterFailedStart(generation: number) {
+  // A status that can't be read counts as nothing running: the server ends a
+  // session nobody sends heartbeats for.
+  const s = await getLiveViewStatus().catch((): LiveViewStatus => ({ active: false }))
+  if (unmounted || generation !== selectGeneration) return
+  applyStatus(s)
+  if (!s.active) return
+  startTimers()
+  // Heartbeats stopped for the whole failed attempt, so don't wait for the next.
+  void sendHeartbeat()
+}
+
 async function selectCamera(camera: string | null) {
   if (!camera) return
   const generation = ++selectGeneration
@@ -346,6 +363,7 @@ async function selectCamera(camera: string | null) {
       // Unselected so the same camera can be tried again (see applyStatus).
       selectedCamera.value = null
       toast.show(err instanceof Error ? err.message : 'Failed to start live view', true)
+      await resumeAfterFailedStart(generation)
     }
   } finally {
     if (generation === selectGeneration) starting.value = false

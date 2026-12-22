@@ -502,3 +502,62 @@ test('plays the session playlist through hls.js and clears the error banner once
   expect(requested).toEqual(expect.arrayContaining(['stream.m3u8', 'init.mp4', 'seg0.m4s']))
   await expect(page.getByText(/Live view playback failed/)).toHaveCount(0)
 })
+
+// Switching away from a running stream to a camera that fails to start. The
+// add-on stops the old session before it starts the new one, so it usually has
+// nothing left; a request that never reached it leaves the old stream running.
+for (const { title, reachesTheAddon } of [
+  { title: 'a camera switch that fails goes back to the picker', reachesTheAddon: true },
+  { title: 'a camera switch that never reaches the add-on keeps the old stream', reachesTheAddon: false },
+]) {
+  test(title, async ({ page }) => {
+    let running = false
+    await page.route('**/api/liveview/**', async (route) => {
+      const request = route.request()
+      const path = appPathname(request.url())
+      const json = (body: unknown) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+      const session = { active: true, session_id: 'front-session', camera: 'Front Door', state: 'live' }
+
+      if (path === '/api/liveview/cameras') return json({ cameras: ['Front Door', 'Backyard'] })
+      if (path === '/api/liveview/status') return json(running ? session : { active: false })
+      if (path === '/api/liveview/start') {
+        if ((request.postDataJSON() as { camera: string }).camera === 'Front Door') {
+          running = true
+          return json(session)
+        }
+        if (!reachesTheAddon) return route.abort()
+        running = false
+        return route.fulfill({ status: 502, contentType: 'text/plain', body: 'Camera is offline' })
+      }
+      if (path === '/api/liveview/heartbeat') return json({ ok: true })
+      if (path === '/api/liveview/stop') return json({ stopped: true })
+      if (path.startsWith('/api/liveview/hls/')) {
+        return route.fulfill({ status: 200, contentType: 'application/vnd.apple.mpegurl', body: '#EXTM3U\n' })
+      }
+      await route.fallback()
+    })
+
+    await page.goto('/')
+    await page.locator('.app-nav-tab[data-tab="liveview"]').click()
+    const front = page.getByRole('button', { name: 'Front Door', exact: true })
+    const stop = page.getByRole('button', { name: '■ Stop' })
+    const player = page.locator('#page-liveview .player-wrap')
+    await front.click()
+    await expect(player).not.toHaveClass(/video-hidden/)
+
+    await page.getByRole('button', { name: 'Backyard', exact: true }).click()
+
+    if (reachesTheAddon) {
+      await expect(page.getByText(/Camera is offline/)).toBeVisible()
+      await expect(page.getByText('Select a camera above to start watching.')).toBeVisible()
+      await expect(player).toHaveClass(/video-hidden/)
+      await expect(stop).toHaveCount(0)
+    } else {
+      await expect(front).toHaveAttribute('aria-pressed', 'true')
+      await expect(player).not.toHaveClass(/video-hidden/)
+      await stop.click()
+      await expect(page.getByText('Select a camera above to start watching.')).toBeVisible()
+    }
+  })
+}
