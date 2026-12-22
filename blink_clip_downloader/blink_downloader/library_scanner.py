@@ -5,6 +5,10 @@ Assistant wipes when the add-on is uninstalled. ``download_path`` (typically
 under ``/share``) is not wiped, so a reinstall can leave behind ``.mp4``
 files that are no longer tracked anywhere. On startup, scan for any such
 files and add them to the database so they reappear in the web UI.
+
+``download_path`` may also hold videos that are nothing to do with this
+add-on, and a clip in the library can be archived into a ZIP, so only files
+laid out the way the add-on writes clips are taken for its own.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ import asyncio
 import hashlib
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,10 +37,15 @@ _ARCHIVE_DIR = "archives"
 IMPORTED_CLIP_ID_PREFIX = "import-"
 
 
-async def import_existing_clips(db: ClipDatabase, download_path: Path) -> int:
+async def import_existing_clips(
+    db: ClipDatabase,
+    download_path: Path,
+    is_own: Callable[[Path], bool] | None = None,
+) -> int:
     """Add any untracked ``.mp4`` files under *download_path* to *db*.
 
-    Returns the number of clips added.
+    With *is_own* (see :meth:`StorageManager.wrote`), a file it refuses is
+    left out. Returns the number of clips added.
     """
     # First, so the clips imported below are never looked at again.
     await correct_imported_times(db)
@@ -46,6 +55,7 @@ async def import_existing_clips(db: ClipDatabase, download_path: Path) -> int:
 
     known = await db.get_all_file_paths()
     added = 0
+    refused = 0
 
     # rglob()/stat() are blocking syscalls; a large library means an
     # unbounded number of them, so yield periodically to keep this from
@@ -70,6 +80,9 @@ async def import_existing_clips(db: ClipDatabase, download_path: Path) -> int:
         path_str = str(file_path)
         if path_str in known:
             continue
+        if is_own is not None and not is_own(file_path):
+            refused += 1
+            continue
 
         record = _build_clip_record(download_path, file_path)
         # A reconciled file has no API response to draw from — only the
@@ -87,7 +100,32 @@ async def import_existing_clips(db: ClipDatabase, download_path: Path) -> int:
             added,
             download_path,
         )
+    if refused:
+        _LOGGER.info(
+            "Not importing %d .mp4 file(s) under %s that are not laid out the "
+            "way this add-on writes clips",
+            refused,
+            download_path,
+        )
     return added
+
+
+async def unrecognised_imports(
+    db: ClipDatabase, is_own: Callable[[Path], bool]
+) -> set[str]:
+    """Files of clips an earlier scan imported that are not the add-on's.
+
+    Releases up to 6.2.5 imported every ``.mp4``. These are still listed, but
+    nothing may move them or write beside them.
+    """
+    recorded = {
+        str(clip["file_path"])
+        for clip in await db.get_recorded_clip_times(IMPORTED_CLIP_ID_PREFIX)
+    }
+    imported = await db.get_all_file_paths() - recorded
+    return await asyncio.to_thread(
+        lambda: {path for path in imported if not is_own(Path(path))}
+    )
 
 
 #: Names dated before this day were written in UTC, by releases before 5.4.1.

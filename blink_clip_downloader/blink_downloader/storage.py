@@ -133,6 +133,16 @@ class StorageManager:
 
         return Path(*parts)
 
+    def wrote(self, path: Path, cameras: Iterable[str]) -> bool:
+        """Whether *path* is laid out the way this add-on writes clips.
+
+        For a file with no download record; *cameras* are as in
+        :meth:`apply_retention_policy_paths`.
+        """
+        if not path.is_relative_to(self._base):
+            return False
+        return self._match_layout(path, {_safe_name(c) for c in cameras})[0]
+
     # ------------------------------------------------------------------
     # Quota
     # ------------------------------------------------------------------

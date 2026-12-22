@@ -84,6 +84,9 @@ class ClipArchiver:
     A ZIP that no longer opens is left where it is, with the records of its
     clips, so it can be repaired; *on_damaged* is told about it and new clips
     for that month go into a numbered ZIP beside it.
+
+    *leave_alone* gives the paths of library clips whose files are not the
+    add-on's, which stay where they are.
     """
 
     def __init__(
@@ -93,8 +96,10 @@ class ClipArchiver:
         archive_after_days: int,
         enabled: bool,
         on_damaged: Callable[[Path], Awaitable[bool]] | None = None,
+        leave_alone: Callable[[], Awaitable[set[str]]] | None = None,
     ) -> None:
         self._db = db
+        self._leave_alone = leave_alone
         self._on_damaged = on_damaged
         # Damaged ZIPs already logged, and those on_damaged has passed on.
         self._logged_damaged: set[Path] = set()
@@ -117,6 +122,15 @@ class ClipArchiver:
         async with self._lock:
             await asyncio.to_thread(self._finish_interrupted_writes)
             clips = await self._db.get_clips_to_archive(self._archive_after)
+            if clips and self._leave_alone is not None:
+                # A file that has gone still goes on to have its record removed.
+                kept = await self._leave_alone()
+                clips = [
+                    clip
+                    for clip in clips
+                    if str(clip.get("file_path")) not in kept
+                    or not Path(str(clip.get("file_path"))).exists()
+                ]
             if not clips:
                 return []
 
