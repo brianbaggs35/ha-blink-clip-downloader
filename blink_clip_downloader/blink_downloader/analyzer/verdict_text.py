@@ -195,7 +195,8 @@ def asserted_keywords(text: str, keywords: list[str]) -> list[str]:
     *keywords* are lower case and matched anywhere, as part of a word too.
     """
     lower = text.lower()
-    any_keyword = "|".join(re.escape(k) for k in sorted(keywords, key=len)[::-1] if k)
+    keywords = [k for k in keywords if k]
+    any_keyword = "|".join(re.escape(k) for k in sorted(keywords, key=len)[::-1])
     return [
         keyword
         for keyword in keywords
@@ -219,9 +220,8 @@ def _is_denied(text: str, start: int, end: int, any_keyword: str) -> bool:
         return True
 
     clause = _CLAUSE_BREAK_RE.split(text[:word_start])[-1]
-    if any_keyword:
-        # A neighbouring keyword is part of the same list, whatever it says.
-        clause = re.sub(rf"(?:{any_keyword})[\w-]*", "other", clause)
+    # A neighbouring keyword is part of the same list, whatever it says.
+    clause = re.sub(rf"(?:{any_keyword})[\w-]*", "other", clause)
     words = _WORD_RE.findall(clause)
     comma = False
     for index in range(len(words) - 1, -1, -1):
