@@ -856,23 +856,28 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 unexamined += 1
                 if exc.stop:
                     break
-                kind, resp = "failed", ""
-            if kind == "no_response":
-                unexamined += 1
-            if kind == "no_subject":
-                best.offer_unranked(self._no_subject_response())
-            elif kind == "result":
-                suspicious, confidence, description = self._try_parse_json(resp)
-                if description:
-                    best.offer(suspicious, confidence, resp)
-                else:
-                    best.offer_unranked(resp)
-            # "failed" / "no_response": counted above, nothing to rank.
+            else:
+                if not self._offer_frame(best, kind, resp):
+                    unexamined += 1
 
             if i != len(frames) - 1:
                 await asyncio.sleep(0.55)
 
         return _verdict_or_nothing(self, best.response, unexamined, len(frames))
+
+    def _offer_frame(self, best: _MostAlarming, kind: str, resp: str) -> bool:
+        """Rank one frame's outcome in *best*; False when it was not examined."""
+        if kind == "no_response":
+            return False
+        if kind == "no_subject":
+            best.offer_unranked(self._no_subject_response())
+            return True
+        suspicious, confidence, description = self._try_parse_json(resp)
+        if description:
+            best.offer(suspicious, confidence, resp)
+        else:
+            best.offer_unranked(resp)
+        return True
 
     async def _analyze_one_moondream_frame(
         self, frame: bytes, prompt: str, camera: str, car_applies: bool
