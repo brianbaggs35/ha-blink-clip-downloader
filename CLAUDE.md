@@ -297,6 +297,17 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     (a camera name, clip id, username) before it goes into a log call, so it cannot start a
     forged line. Stdlib only, so any module can use it; wrap the *outside* arguments of a
     `_LOGGER` call in it, not the whole message.
+  - `clip_paths.py` (BCD-190) — which file a downloaded clip is saved as.
+    `filename_format` is free text, so two recordings can render to one path;
+    **an existing file is only taken to be a clip when something says it is that
+    recording** (a library row, the clip ID in the name, a name carrying camera,
+    day and second, or identical bytes), and otherwise the clip is saved as
+    `<name>_id<clip id>.mp4`. A recording is one camera at one second, so a
+    cloud clip and its Sync Module USB copy (different ids) stay one file.
+    Library-scan `import-` rows identify nothing. Both download paths in
+    `downloader.py` go through `ClipDestinations.claim`, which also keeps two
+    concurrent downloads off one path. Anything new that reads a clip's file
+    name must allow for the `_id` suffix (`CLIP_ID_SUFFIX_RE`).
   - `ffmpeg_output.py` — reading what ffmpeg wrote: splitting its
     concatenated-JPEG stdout into frames, and condensing its stderr into
     one loggable line. A leaf module (stdlib only) because both

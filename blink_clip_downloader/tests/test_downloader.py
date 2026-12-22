@@ -1842,9 +1842,11 @@ async def test_download_clip_already_on_disk_marks_downloaded(dl, tmp_path):
         "created_at": "2024-06-01T08:30:00+00:00",
         "deleted": False,
     }
-    dest = tmp_path / "existing.mp4"
+    dest = dl._storage.resolve_path(
+        "Front Door", datetime(2024, 6, 1, 8, 30, tzinfo=UTC), "4"
+    )
+    dest.parent.mkdir(parents=True)
     dest.write_bytes(b"already here")
-    dl._storage.resolve_path = MagicMock(return_value=dest)  # type: ignore[method-assign]
 
     sem = asyncio.Semaphore(1)
     result = await dl._download_clip(clip, sem)
@@ -3047,9 +3049,9 @@ async def test_download_local_storage_already_on_disk_marks_downloaded(dl, tmp_p
     dl._blink.sync = {"Network": mock_sync}
     dl._db = None
 
-    existing = tmp_path / "existing_local.mp4"
+    existing = dl._storage.resolve_path("Patio", mock_item.created_at, "local_4244")
+    existing.parent.mkdir(parents=True)
     existing.write_bytes(b"already here")
-    dl._storage.resolve_path = MagicMock(return_value=existing)  # type: ignore[method-assign]
 
     results = await dl.download_local_storage_clips()
 
@@ -5406,3 +5408,161 @@ async def test_local_storage_download_reports_progress_for_each_clip(
         await downloader._download_local_storage_manifest(items, [])
 
     assert len(beats) == 2
+
+
+# ---------------------------------------------------------------------------
+# Clips whose file names render alike (BCD-190)
+# ---------------------------------------------------------------------------
+
+
+def _coarse_downloader(base_config, tracker, tmp_path, db=None):
+    """A downloader whose filename_format names a day's clips alike, with a
+    stand-in network that answers each URL with that URL as the video."""
+    storage = StorageManager(
+        base_path=tmp_path / "clips",
+        max_storage_gb=10,
+        retention_days=30,
+        organize_by_camera=True,
+        organize_by_date=True,
+        filename_format="{camera}_{date}",
+    )
+    dl = BlinkDownloader(base_config, storage, tracker, db)
+
+    async def stream(url: str, dest: Path) -> int:
+        await asyncio.sleep(0)
+        dest.write_bytes(url.encode())
+        return len(url)
+
+    dl._stream_to_file = stream  # type: ignore[method-assign]
+    return dl
+
+
+def _day_clip(clip_id: int, hour: int) -> dict:
+    return {
+        "id": clip_id,
+        "device_name": "Front Door",
+        "media": f"http://blink.test/{clip_id}.mp4",
+        "created_at": f"2024-06-15T{hour:02d}:00:00+00:00",
+        "duration": 5,
+    }
+
+
+async def test_clips_with_one_file_name_are_all_downloaded(
+    base_config, tracker, tmp_path, db
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path, db)
+
+    results = await dl._download_batch(
+        [_day_clip(1, 8), _day_clip(2, 9), _day_clip(3, 10)]
+    )
+
+    names = [Path(r["path"]).name for r in results]
+    assert sorted(names) == [
+        "Front_Door_2024-06-15.mp4",
+        "Front_Door_2024-06-15_id2.mp4",
+        "Front_Door_2024-06-15_id3.mp4",
+    ]
+    for result in results:
+        assert (
+            Path(result["path"]).read_bytes().endswith(f"{result['id']}.mp4".encode())
+        )
+        row = await db.get_clip(result["id"])
+        assert row is not None and row["file_path"] == result["path"]
+
+
+@pytest.mark.parametrize("keep_library", [True, False])
+async def test_clips_already_on_disk_are_not_kept_twice_after_a_tracker_reset(
+    base_config, tmp_path, db, keep_library
+):
+    """With the library's records no clip is fetched again; without them (a
+    reinstall) a fetched clip that matches the file on disk is dropped."""
+    clips = [_day_clip(1, 8), _day_clip(2, 9)]
+    first = _coarse_downloader(
+        base_config, ClipTracker(tmp_path / "one.json"), tmp_path, db
+    )
+    await first._download_batch(clips)
+
+    again = _coarse_downloader(
+        base_config,
+        ClipTracker(tmp_path / "two.json"),
+        tmp_path,
+        db if keep_library else None,
+    )
+    results = await again._download_batch(clips)
+
+    assert [r.get("skipped") for r in results] == [True, True]
+    assert len(list((tmp_path / "clips").rglob("*.mp4"))) == 2
+    assert again._tracker.is_downloaded("1") and again._tracker.is_downloaded("2")
+
+
+async def test_local_storage_copy_of_a_cloud_clip_is_not_saved_again(
+    base_config, tracker, tmp_path, db
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path, db)
+    await dl._download_batch([_day_clip(1, 8), _day_clip(2, 9)])
+    item = MagicMock()
+    item.id = 77
+    item.name = "Front Door"
+    item.created_at = datetime(2024, 6, 15, 9, tzinfo=UTC)
+    item.prepare_download = AsyncMock()
+
+    assert await dl._download_local_storage_item("local_77", item) is None
+
+    item.prepare_download.assert_not_awaited()
+    assert tracker.is_downloaded("local_77")
+    assert len(list((tmp_path / "clips").rglob("*.mp4"))) == 2
+
+
+@pytest.mark.parametrize("matches_file_on_disk", [True, False])
+async def test_local_storage_clip_beside_an_unrecorded_file_of_its_name(
+    base_config, tracker, tmp_path, matches_file_on_disk
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path)
+    existing = tmp_path / "clips" / "Front_Door" / "2024-06-15"
+    existing.mkdir(parents=True)
+    (existing / "Front_Door_2024-06-15.mp4").write_bytes(b"video")
+
+    async def download_video(_blink, path: str, **_kwargs) -> bool:
+        Path(path).write_bytes(b"video" if matches_file_on_disk else b"another")
+        return True
+
+    item = MagicMock()
+    item.id = 77
+    item.name = "Front Door"
+    item.size = 5
+    item.created_at = datetime(2024, 6, 15, 9, tzinfo=UTC)
+    item.prepare_download = AsyncMock()
+    item.download_video = download_video
+    dl._blink = MagicMock()
+
+    with patch(
+        "blink_downloader.downloader.probe_clip_duration", AsyncMock(return_value=5)
+    ):
+        result = await dl._download_local_storage_item("local_77", item)
+
+    assert tracker.is_downloaded("local_77")
+    files = sorted(f.name for f in existing.iterdir())
+    if matches_file_on_disk:
+        assert result is None
+        assert files == ["Front_Door_2024-06-15.mp4"]
+    else:
+        assert result is not None
+        assert files == [
+            "Front_Door_2024-06-15.mp4",
+            "Front_Door_2024-06-15_idlocal_77.mp4",
+        ]
+
+
+async def test_a_failed_download_leaves_its_file_name_free(
+    base_config, tracker, tmp_path
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path)
+    stream = dl._stream_to_file
+    dl._stream_to_file = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    assert await dl._download_clip(_day_clip(1, 8), asyncio.Semaphore(1)) is None
+
+    dl._stream_to_file = stream  # type: ignore[method-assign]
+    result = await dl._download_clip(_day_clip(2, 9), asyncio.Semaphore(1))
+
+    assert result is not None
+    assert Path(result["path"]).name == "Front_Door_2024-06-15.mp4"

@@ -317,6 +317,16 @@ in the log, and `/share/blink-clips` is used instead.
 | `{time}` | `083000` | Time part only |
 | `{id}` | `99001` | Blink clip ID |
 
+Two different clips are never merged because of their names. When a name is
+already another clip's (`{camera}_{date}` names every clip of a day alike), the
+later clip gets its Blink ID added, for example
+`Front_Door_2024-06-15_id99002.mp4`.
+
+A clip that is already on disk is not saved a second time. If the add-on has no
+record of an existing file (after a reinstall, say) and its name does not say
+which clip it is, the clip is downloaded once to compare the two, and the new
+copy is removed when they are identical.
+
 ### Polling
 
 | Option | Default | Description |

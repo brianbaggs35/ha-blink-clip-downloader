@@ -27,6 +27,7 @@ from blinkpy.camera import BlinkCamera
 from blinkpy.sync_module import BlinkLotus, BlinkOwl
 
 from . import clip_list, sign_in
+from .clip_paths import ClipDestinations, Recording
 from .config import AppConfig
 from .database import ClipDatabase
 from .log_text import loggable
@@ -215,6 +216,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._storage = storage
         self._tracker = tracker
         self._db = db
+        # Keeps two clips whose file names render alike apart.
+        self._destinations = ClipDestinations()
         self._on_camera_renamed = on_camera_renamed
         self._on_camera_replaced = on_camera_replaced
         self._on_two_fa_required = on_two_fa_required
@@ -1637,13 +1640,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             except (ValueError, AttributeError):
                 ts = datetime.now(UTC)
 
-        # See the identical .astimezone() call (and its comment) in
-        # _download_clip above — local-storage clips need the same local-day
-        # folder/filename treatment, not raw UTC.
-        dest = self._storage.resolve_path(camera_name, ts.astimezone(), clip_id)
+        destination = await self._destinations.claim(
+            self._storage, self._db, Recording(clip_id, camera_name, ts)
+        )
+        dest = destination.path
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        if dest.exists():
+        if destination.present:
             size = dest.stat().st_size
             self._tracker.mark_downloaded(clip_id, size)
             return None
@@ -1673,6 +1676,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             _LOGGER.exception("Error downloading local-storage clip %s", item.id)
             if tmp_dest.exists():
                 tmp_dest.unlink(missing_ok=True)
+            self._destinations.release(destination)
             return None
 
         if not success:
@@ -1681,6 +1685,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             )
             if tmp_dest.exists():
                 tmp_dest.unlink(missing_ok=True)
+            self._destinations.release(destination)
             return None
 
         if not tmp_dest.exists():
@@ -1689,11 +1694,14 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 "was written",
                 item.id,
             )
+            self._destinations.release(destination)
             return None
         os.replace(tmp_dest, dest)
 
         size = dest.stat().st_size
         self._tracker.mark_downloaded(clip_id, size)
+        if await self._destinations.drop_if_copy(destination) != dest:
+            return None
         _LOGGER.info(
             "Downloaded local-storage clip %s from %r → %s (%d KB)",
             item.id,
@@ -1868,39 +1876,34 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 _LOGGER.warning("Storage quota reached, skipping clip %s", clip_id)
                 raise _QuotaReachedError(clip_id)
 
-            # The on-disk date folder/filename must reflect the *local*
-            # calendar day, not raw UTC (Blink's created_at is always UTC,
-            # confirmed by _in_time_window's identical conversion below) —
-            # same reasoning as gdrive_queue.py's _local_date_str. Using the
-            # UTC day here instead used to file a clip that happened at, say,
-            # 9:30pm local under the *next* day's folder for any timezone
-            # behind UTC — mismatching the Google Drive backup folder (which
-            # already converts to local), so the same clip could show up in
-            # two different "day" folders depending on which one you looked
-            # at. Only the path changes; the DB/result "timestamp" below
+            # The path is filed under the *local* day and time (see
+            # ClipDestinations.claim), but the DB/result "timestamp" below
             # stays the original UTC instant, unconverted.
-            dest = self._storage.resolve_path(
-                camera_name, timestamp.astimezone(), clip_id
+            destination = await self._destinations.claim(
+                self._storage,
+                self._db,
+                Recording(
+                    clip_id,
+                    camera_name,
+                    timestamp,
+                    int(clip.get("network_id") or 0),
+                ),
             )
+            dest = destination.path
             dest.parent.mkdir(parents=True, exist_ok=True)
 
             # Already on disk but not in tracker (e.g. tracker was reset).
-            if dest.exists():
-                size = dest.stat().st_size
-                self._tracker.mark_downloaded(clip_id, size)
-                return {
-                    "id": clip_id,
-                    "camera": camera_name,
-                    "path": str(dest),
-                    "timestamp": timestamp.isoformat(),
-                    "size_bytes": size,
-                    "skipped": True,
-                }
+            if destination.present:
+                return self._already_on_disk(clip_id, camera_name, dest, timestamp)
 
             full_url = self._resolve_url(url)
             size = await self._stream_to_file(full_url, dest)
             if size is None:
+                self._destinations.release(destination)
                 return None
+            kept = await self._destinations.drop_if_copy(destination)
+            if kept != dest:
+                return self._already_on_disk(clip_id, camera_name, kept, timestamp)
 
             self._tracker.mark_downloaded(clip_id, size)
             _LOGGER.info(
@@ -1941,6 +1944,21 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             if self._db:
                 await self._db.add_clip(result)
             return result
+
+    def _already_on_disk(
+        self, clip_id: str, camera_name: str, path: Path, timestamp: datetime
+    ) -> dict[str, Any]:
+        """Record a clip whose video is on disk already, and say it was skipped."""
+        size = path.stat().st_size
+        self._tracker.mark_downloaded(clip_id, size)
+        return {
+            "id": clip_id,
+            "camera": camera_name,
+            "path": str(path),
+            "timestamp": timestamp.isoformat(),
+            "size_bytes": size,
+            "skipped": True,
+        }
 
     def _resolve_url(self, url: str) -> str:
         """Prepend the Blink base URL to relative paths."""
