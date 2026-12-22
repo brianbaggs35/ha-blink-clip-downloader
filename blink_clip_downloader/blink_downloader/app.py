@@ -75,7 +75,7 @@ from .protected_assets import read_assets
 from .rich_alerts import RichAlertBuilder
 from .sign_in import BlinkUnavailable
 from .sqlite_migration import migrate_legacy_sqlite
-from .storage import StorageManager
+from .storage import StorageManager, bytes_under
 from .tracker import ClipTracker
 from .vision import (
     FACE_RESOLUTION_WIDTHS,
@@ -118,6 +118,21 @@ _THUMBNAIL_BACKFILL_BATCH = 15
 # analyzable on demand via "Analyze Now" like any other unanalyzed clip.
 _MAX_AUTO_ANALYZE_BURST = 5
 
+#: One "storage full" notice at a time, taken down once there is room again.
+_STORAGE_FULL_NOTIFICATION_ID = "blink_storage_full"
+#: The share of the limit the folder has to fall below before a full-storage
+#: episode counts as over (a judgement call). Downloads resume as soon as it is
+#: under the limit; this only stops retention freeing one clip from taking the
+#: notice down and raising it again.
+_STORAGE_FULL_OVER_BELOW = 0.95
+
+
+def _format_size(size: int) -> str:
+    """MB below 1 GB, GB to two decimals from there, as the web UI shows it."""
+    if size < 1024**3:
+        return f"{size / 1024**2:.1f} MB"
+    return f"{size / 1024**3:.2f} GB"
+
 
 class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
     """Co-ordinates polling, downloading, library, media server, and events."""
@@ -143,6 +158,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             organize_by_date=config.organize_by_date,
             filename_format=config.filename_format,
         )
+        # None until the first poll: a notice from before a restart may still
+        # be up.
+        self._storage_full: bool | None = None
+        self._storage_full_notified = False
+        self._archive_dir = config.download_path / "archives"
         self._tracker = ClipTracker()
         self._manifest = ClipManifest()
         self._db = ClipDatabase()
@@ -203,7 +223,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         )
         self._archiver = ClipArchiver(
             db=self._db,
-            archive_dir=config.download_path / "archives",
+            archive_dir=self._archive_dir,
             archive_after_days=config.archive_after_days,
             enabled=config.archive_enabled,
             on_damaged=self._announce_damaged_archive,
@@ -1427,10 +1447,6 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         _LOGGER.debug("Poll cycle started")
 
         await self._downloader.refresh_camera_state()
-        # Runs before the quota early-return below (and everything else in
-        # this cycle) so battery monitoring never silently stops just
-        # because the library is full — it has nothing to do with download
-        # quota.
         await self._battery_monitor.check_and_alert()
 
         # Archiver runs BEFORE retention, not after: both are independent,
@@ -1473,31 +1489,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 for path in deleted_paths:
                     await self._db.delete_clip_by_path(str(path))
 
-        if await asyncio.to_thread(self._storage.is_over_quota):
-            msg = (
-                "Storage quota exceeded — skipping download. "
-                "Delete old clips or raise the quota in settings."
-            )
-            _LOGGER.warning(msg)
-            await self._notifier.notify(msg, title="Blink Downloader: Storage Full")
-            disk = await asyncio.to_thread(self._storage.disk_stats)
-            self._media_server.extra_status["disk"] = disk
-            # Publish here too, not just on the normal path below: a full
-            # library is exactly when someone's storage-threshold automation
-            # needs the sensor to be current.
-            await self._publish_storage_sensors(disk)
-            await self._write_stats()
-            return
-
-        downloaded = await self._downloader.download_new_clips()
-        retries = self._downloader.download_retry_status()
-        self._media_server.extra_status["download_retries"] = retries
-        await self._announce_quiet_feed(retries.get("quiet_hours"))
-
-        # Augment with clips from the Sync Module's USB local storage.
-        if self._config.download_local_storage:
-            local_clips = await self._downloader.download_local_storage_clips()
-            downloaded = [*downloaded, *local_clips]
+        # A full library pauses downloading and nothing else: the rest of the
+        # cycle, the digest and the sensors included, carries on.
+        downloaded: list[dict[str, Any]] = []
+        if not await self._pause_downloads_when_full():
+            downloaded = await self._download_from_blink()
 
         # Clips already present on disk get re-linked into the tracker (see
         # BlinkDownloader._download_clip) rather than re-downloaded, which
@@ -1552,6 +1548,76 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             {str(r["file_path"]): str(r["timestamp"]) for r in records},
             {str(r["camera"]) for r in records}
             | set(self._downloader.list_camera_names()),
+        )
+
+    async def _download_from_blink(self) -> list[dict[str, Any]]:
+        """Fetch new clips from Blink's cloud and, if enabled, the Sync Module."""
+        downloaded = await self._downloader.download_new_clips()
+        retries = self._downloader.download_retry_status()
+        self._media_server.extra_status["download_retries"] = retries
+        await self._announce_quiet_feed(retries.get("quiet_hours"))
+
+        # Augment with clips from the Sync Module's USB local storage.
+        if self._config.download_local_storage:
+            local_clips = await self._downloader.download_local_storage_clips()
+            downloaded = [*downloaded, *local_clips]
+        return downloaded
+
+    async def _pause_downloads_when_full(self) -> bool:
+        """Whether the storage limit stops this cycle's downloads.
+
+        Home Assistant is told once when the folder fills up, and the notice
+        is taken down once there is room again. A notice that could not be
+        sent or taken down is tried again on the next cycle.
+        """
+        if not await asyncio.to_thread(self._storage.is_over_quota):
+            await self._clear_storage_full_notice()
+            return False
+
+        new_episode = not self._storage_full
+        if new_episode:
+            self._storage_full = True
+            self._storage_full_notified = False
+        if not self._storage_full_notified:
+            message = await self._storage_full_message()
+            if new_episode:
+                _LOGGER.warning(message)
+            # announce, not notify: downloading has stopped until someone acts,
+            # and it is said once, so notify_ha does not silence it.
+            self._storage_full_notified = await self._notifier.announce(
+                message,
+                title="Blink Downloader: Storage Full",
+                notification_id=_STORAGE_FULL_NOTIFICATION_ID,
+            )
+        return True
+
+    async def _clear_storage_full_notice(self) -> None:
+        """Take the "storage full" notice down once the folder has room again."""
+        if self._storage_full is False:
+            return
+        if self._storage_full and not await asyncio.to_thread(
+            self._storage.is_below_quota_share, _STORAGE_FULL_OVER_BELOW
+        ):
+            return
+        if await self._notifier.dismiss(_STORAGE_FULL_NOTIFICATION_ID):
+            if self._storage_full:
+                _LOGGER.info("The download folder has room again")
+            self._storage_full = False
+
+    async def _storage_full_message(self) -> str:
+        """Say what fills the folder, clips or archives, and how to make room."""
+        used = await asyncio.to_thread(self._storage.used_bytes)
+        archives = await asyncio.to_thread(bytes_under, self._archive_dir)
+        return (
+            "The download folder has reached its storage limit of "
+            f"{_format_size(self._storage.quota_bytes)}. New clips are not "
+            "downloaded while it is at the limit. In use: "
+            f"{_format_size(max(used - archives, 0))} "
+            f"of clips and other files, {_format_size(archives)} of monthly "
+            "archives. To make room, delete clips in the Library or lower "
+            "retention_days, delete whole monthly archives on the Storage tab "
+            "(deleting single archived clips frees no space), or raise "
+            "max_storage_gb in the add-on configuration."
         )
 
     async def _publish_storage_sensors(self, disk: dict[str, Any]) -> None:

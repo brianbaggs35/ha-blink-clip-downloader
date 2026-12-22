@@ -383,7 +383,19 @@ above zero.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `retention_days` | `30` | Auto-delete clips older than N days (0 = keep forever) |
-| `max_storage_gb` | `10.0` | Stop downloading when the folder exceeds N GB (0 = unlimited) |
+| `max_storage_gb` | `10.0` | Stop downloading while the download folder is at N GB or more (0 = unlimited) |
+
+**When the limit is reached only downloading pauses.** The daily digest, battery
+alerts, archiving, retention, AI analysis and the Home Assistant sensors carry
+on, and nothing is deleted to make room. Home Assistant gets one **Blink
+Downloader: Storage Full** persistent notification (sent even with `notify_ha`
+off) that says how much of the folder is clips and other files and how much is
+monthly archives. Downloads resume as soon as the folder is under the limit, and
+the notification is dismissed once it is under 95% of it.
+
+The monthly ZIPs in `archives/` count toward the limit, and `retention_days`
+does not remove them. To free that space, delete a whole monthly archive on the
+Storage tab; deleting single archived clips does not shrink the ZIP.
 
 #### What retention deletes
 
@@ -448,7 +460,7 @@ The Status tab's Storage card and the Library's storage figure show how much the
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `notify_ha` | `false` | Send a persistent HA notification when new clips arrive (also covers the daily digest and system events — 2FA/auth/storage). Off by default: a continuously-syncing account can download clips every poll cycle, and a notification per download quickly becomes noise. See `notify_ha_suspicious` below for an alert scoped to suspicious clips only. |
+| `notify_ha` | `false` | Send a persistent HA notification when new clips arrive (also covers the daily digest and system events — 2FA/auth). The [Storage Full](#retention--quota) notice is sent even when this is off. Off by default: a continuously-syncing account can download clips every poll cycle, and a notification per download quickly becomes noise. See `notify_ha_suspicious` below for an alert scoped to suspicious clips only. |
 | `ha_notification_title` | `"Blink Clip Downloaded"` | Title for HA notifications |
 
 ### Problems that are always reported

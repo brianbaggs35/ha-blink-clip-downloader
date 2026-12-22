@@ -40,7 +40,9 @@ configuration:
     name: Speicherkontingent (GB)
     description: >-
       Stoppt den Download, sobald der Zielordner diese Größe
-      überschreitet. Auf 0 setzen für unbegrenzten Speicher.
+      überschreitet. Auf 0 setzen für unbegrenzten Speicher. Monatsarchive
+      zählen mit. Nur der Download pausiert; es wird nichts gelöscht, um
+      Platz zu schaffen.
   camera_filter:
     name: Kamera-Whitelist
     description: >-
@@ -87,7 +89,7 @@ configuration:
       Sendet bei jedem Eintreffen neuer Clips eine dauerhafte Home
       Assistant-Benachrichtigung, ebenso für die tägliche
       Zusammenfassung und Systemereignisse (2FA erforderlich,
-      Authentifizierungsfehler, Speicher voll). Dies erscheint im
+      Authentifizierungsfehler). Dies erscheint im
       Benachrichtigungsbereich von HA, nicht als Push-Benachrichtigung
       auf dem Smartphone — für Warnungen speziell bei verdächtigen
       Clips (ohne das Rauschen jedes einzelnen Downloads) weiter unten

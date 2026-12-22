@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
 
-from blink_downloader.app import BlinkClipDownloaderApp
+from blink_downloader.app import BlinkClipDownloaderApp, _format_size
 from blink_downloader.downloader import AuthenticationError, TwoFARequired
 from blink_downloader.poll_health import STALL_AFTER_SECONDS, PollHealth
 from blink_downloader.problem_notices import ProblemNotices
@@ -44,6 +44,8 @@ def app(base_config):
     a._downloader.disconnect = AsyncMock()
     a._downloader.download_new_clips = AsyncMock(return_value=[])
     a._notifier.notify = AsyncMock(return_value=True)
+    a._notifier.announce = AsyncMock(return_value=True)
+    a._notifier.dismiss = AsyncMock(return_value=True)
     a._notifier.fire_event = AsyncMock(return_value=True)
     a._notifier.update_sensor = AsyncMock(return_value=True)
     a._notifier.call_webhook = AsyncMock(return_value=True)
@@ -138,7 +140,7 @@ async def test_poll_cycle_checks_battery_monitor(app):
     app._battery_monitor.check_and_alert.assert_awaited_once_with()
 
 
-async def test_poll_cycle_checks_battery_before_quota_early_return(app):
+async def test_poll_cycle_checks_battery_when_the_library_is_full(app):
     """Battery monitoring has nothing to do with download quota — a full
     library must not silently stop battery checks every cycle."""
     app._storage.is_over_quota = MagicMock(return_value=True)
@@ -437,17 +439,113 @@ async def test_poll_cycle_mix_of_skipped_and_new_clips(app):
     assert app._session_downloads == 1
 
 
-async def test_poll_cycle_quota_exceeded_skips_download(app):
+async def test_poll_cycle_quota_exceeded_pauses_only_the_download_step(app):
+    """A full library stops downloading; the rest of the cycle still runs."""
     app._storage.is_over_quota = MagicMock(return_value=True)
+    app._config.download_local_storage = True
+    app._downloader.download_local_storage_clips = AsyncMock(return_value=[])
+    app._downloader.backfill_thumbnails = AsyncMock(return_value=0)
+    app._digest.check_and_send = AsyncMock()
+    app._write_stats = AsyncMock()
 
     await app._poll_cycle()
 
     app._downloader.download_new_clips.assert_not_awaited()
-    app._notifier.notify.assert_awaited_once()
-    notify_call = app._notifier.notify.call_args
-    assert (
-        "quota" in notify_call[0][0].lower() or "storage" in notify_call[0][0].lower()
-    )
+    app._downloader.download_local_storage_clips.assert_not_awaited()
+    app._downloader.backfill_thumbnails.assert_awaited_once()
+    app._digest.check_and_send.assert_awaited_once()
+    app._write_stats.assert_awaited_once()
+    assert app._media_server.extra_status["disk"] == {
+        "used_mb": 1.0,
+        "free_gb": 99.0,
+    }
+
+
+async def test_a_full_library_is_announced_once_with_clips_and_archives(app, caplog):
+    """One notice per episode, under a fixed id, saying what fills the folder."""
+    download_path = app._config.download_path
+    (download_path / "archives").mkdir(parents=True)
+    (download_path / "Front").mkdir()
+    (download_path / "Front" / "clip.mp4").write_bytes(b"x" * 1024 * 1024)
+    (download_path / "archives" / "2026-11.zip").write_bytes(b"x" * 3 * 1024 * 1024)
+    app._storage.is_over_quota = MagicMock(return_value=True)
+
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.app"):
+        await app._poll_cycle()
+        await app._poll_cycle()
+        await app._poll_cycle()
+
+    app._notifier.announce.assert_awaited_once()
+    message = app._notifier.announce.call_args[0][0]
+    assert "1.0 MB of clips and other files, 3.0 MB of monthly archives" in message
+    assert app._notifier.announce.call_args.kwargs == {
+        "title": "Blink Downloader: Storage Full",
+        "notification_id": "blink_storage_full",
+    }
+    assert caplog.text.count("storage limit") == 1
+    app._notifier.notify.assert_not_awaited()
+    app._notifier.dismiss.assert_not_awaited()
+
+
+async def test_a_full_library_notice_that_failed_to_send_is_tried_again(app, caplog):
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    app._notifier.announce = AsyncMock(side_effect=[False, True])
+
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.app"):
+        for _ in range(3):
+            await app._poll_cycle()
+
+    assert app._notifier.announce.await_count == 2
+    assert caplog.text.count("storage limit") == 1
+
+
+async def test_the_full_library_notice_is_dismissed_once_there_is_room(app):
+    """Downloads resume under the limit; the notice stays until there is some
+    margin, so a single expired clip does not raise it all over again."""
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    await app._poll_cycle()
+
+    app._storage.is_over_quota = MagicMock(return_value=False)
+    app._storage.is_below_quota_share = MagicMock(return_value=False)
+    await app._poll_cycle()
+    app._downloader.download_new_clips.assert_awaited_once()
+    app._notifier.dismiss.assert_not_awaited()
+
+    # Full again within the same episode: nothing new is said.
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    await app._poll_cycle()
+    app._notifier.announce.assert_awaited_once()
+
+    app._storage.is_over_quota = MagicMock(return_value=False)
+    app._storage.is_below_quota_share = MagicMock(return_value=True)
+    await app._poll_cycle()
+    await app._poll_cycle()
+    app._notifier.dismiss.assert_awaited_once_with("blink_storage_full")
+    app._storage.is_below_quota_share.assert_called_once_with(0.95)
+
+    # A later episode is announced again.
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    await app._poll_cycle()
+    assert app._notifier.announce.await_count == 2
+
+
+async def test_a_notice_left_from_before_a_restart_is_dismissed_once(app):
+    """Also retried until Home Assistant takes it."""
+    app._notifier.dismiss = AsyncMock(side_effect=[False, True])
+
+    for _ in range(3):
+        await app._poll_cycle()
+
+    assert app._notifier.dismiss.await_count == 2
+    app._notifier.announce.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("size", "shown"),
+    [(0, "0.0 MB"), (5 * 1024**2, "5.0 MB"), (int(1.5 * 1024**3), "1.50 GB")],
+)
+def test_storage_sizes_are_shown_as_the_web_ui_does(size, shown):
+    assert _format_size(size) == shown
 
 
 async def test_poll_cycle_calls_retention(app):
@@ -3363,7 +3461,7 @@ async def test_storage_sensors_report_the_drive_quota_when_connected(app):
 
 async def test_storage_sensors_are_published_when_the_quota_stops_downloads(app):
     """A full library is exactly when a storage-threshold automation needs
-    the sensor to be current, and that path returns early."""
+    the sensor to be current."""
     app._storage.is_over_quota = MagicMock(return_value=True)
 
     await app._poll_cycle()

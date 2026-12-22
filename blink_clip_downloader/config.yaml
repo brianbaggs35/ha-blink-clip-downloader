@@ -83,7 +83,9 @@ options:
   # --- Retention & quota ---
   # Delete clips older than this many days (0 = keep forever).
   retention_days: 30
-  # Delete oldest clips when total library exceeds this size in GB.
+  # Stop downloading new clips while the download folder, monthly archives
+  # included, is at this size in GB (0 = unlimited). Nothing is deleted to make
+  # room.
   max_storage_gb: 10.0
 
   # --- Filtering ---

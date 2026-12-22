@@ -152,25 +152,26 @@ class StorageManager:
     # Quota
     # ------------------------------------------------------------------
 
+    @property
+    def quota_bytes(self) -> int:
+        """The configured limit in bytes, 0 when there is none."""
+        return self._max_bytes
+
     def used_bytes(self) -> int:
         """Return total bytes consumed under the base directory."""
-        total = 0
-        if not self._base.exists():
-            return 0
-        for path in self._base.rglob("*"):
-            if path.is_file():
-                try:
-                    total += path.stat().st_size
-                except OSError:
-                    # The file vanished or is unreadable; leave it out of the total.
-                    pass
-        return total
+        return bytes_under(self._base)
 
     def is_over_quota(self) -> bool:
         """Return True if the quota is set and has been exceeded."""
         if self._max_bytes == 0:
             return False
         return self.used_bytes() >= self._max_bytes
+
+    def is_below_quota_share(self, share: float) -> bool:
+        """Return True if less than *share* of the quota is in use, or there is none."""
+        if self._max_bytes == 0:
+            return True
+        return self.used_bytes() < self._max_bytes * share
 
     # ------------------------------------------------------------------
     # Retention
@@ -334,6 +335,21 @@ class StorageManager:
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
+
+
+def bytes_under(directory: Path) -> int:
+    """Total size of the files under *directory*, 0 if it does not exist."""
+    total = 0
+    if not directory.exists():
+        return 0
+    for path in directory.rglob("*"):
+        if path.is_file():
+            try:
+                total += path.stat().st_size
+            except OSError:
+                # The file vanished or is unreadable; leave it out of the total.
+                pass
+    return total
 
 
 def _safe_name(name: str) -> str:

@@ -40,7 +40,8 @@ configuration:
     name: Cuota de almacenamiento (GB)
     description: >-
       Detiene la descarga cuando la carpeta de destino supera este
-      tamaño. Establece 0 para que no tenga límite.
+      tamaño. Establece 0 para que no tenga límite. Los archivos mensuales
+      cuentan. Solo se pausa la descarga y no se borra nada para hacer sitio.
   camera_filter:
     name: Lista blanca de cámaras
     description: >-
@@ -82,8 +83,7 @@ configuration:
     description: >-
       Envía una notificación persistente de Home Assistant cada vez que
       llegan clips nuevos, además del resumen diario y los eventos del
-      sistema (2FA requerido, fallos de autenticación, almacenamiento
-      lleno). Esto aparece en el panel de notificaciones de HA, no como
+      sistema (2FA requerido, fallos de autenticación). Esto aparece en el panel de notificaciones de HA, no como
       una notificación push al teléfono — para las alertas de clips
       sospechosos específicamente (sin el ruido de cada descarga), usa
       en su lugar «Activar alertas de Home Assistant» más abajo.

@@ -43,7 +43,9 @@ configuration:
     name: Quota de stockage (Go)
     description: >-
       Arrête le téléchargement lorsque le dossier de destination dépasse
-      cette taille. Mettre à 0 pour un espace illimité.
+      cette taille. Mettre à 0 pour un espace illimité. Les archives
+      mensuelles sont comptées. Seul le téléchargement est suspendu et rien
+      n'est supprimé pour faire de la place.
   camera_filter:
     name: Liste blanche de caméras
     description: >-
@@ -86,8 +88,7 @@ configuration:
     description: >-
       Envoie une notification persistante Home Assistant à chaque
       arrivée de nouveaux clips, ainsi que pour le résumé quotidien et
-      les événements système (2FA requis, échecs d'authentification,
-      stockage plein). Ceci s'affiche dans le panneau de notifications
+      les événements système (2FA requis, échecs d'authentification). Ceci s'affiche dans le panneau de notifications
       de HA, pas comme une notification push sur téléphone — pour les
       alertes de clip suspect spécifiquement (sans le bruit de chaque
       téléchargement), utilisez plutôt « Activer les alertes Home
