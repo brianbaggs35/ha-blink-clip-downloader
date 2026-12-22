@@ -129,14 +129,13 @@ by default; use a hostname covered by that certificate. See
 
 The Library tab opens on **This week**. If nothing was recorded in that range, or any
 filter matches nothing, it says how many clips the library holds and when the newest one
-is from, and offers **Show all time** and **Clear all filters**. The camera counts in the
+is from, and offers **Show all time** and **Clear all filters**. Clicking a day on the
+Status tab's activity chart opens that day's clips here, marked by a date chip you can
+remove. The camera counts in the
 sidebar always count every clip, whatever the filters are. Clips moved into a monthly ZIP are
 listed too (marked **Archived**) and play from there. If the newest clip is older than you
 expect, the add-on has not stored a newer one: the Status tab warns, and Home Assistant gets a
 notification, when Blink lists no new clip for 12 hours.
-
-Clicking a day on the Status tab's activity chart opens that day's clips in the Library,
-marked by a date chip you can remove.
 
 ### Updating from 4.0.2 or earlier
 
