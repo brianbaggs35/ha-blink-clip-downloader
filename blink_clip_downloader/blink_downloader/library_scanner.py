@@ -22,9 +22,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .clip_paths import CLIP_ID_SUFFIX_RE, IMPORTED_CLIP_ID_PREFIX
+from .clip_paths import IMPORTED_CLIP_ID_PREFIX
 from .database import ClipDatabase
 from .downloader import probe_clip_duration
+from .storage import CLIP_ID_SUFFIX_RE
 
 _LOGGER = logging.getLogger(__name__)
 

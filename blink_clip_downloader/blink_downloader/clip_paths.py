@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import filecmp
 import logging
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -29,10 +28,6 @@ _LOGGER = logging.getLogger(__name__)
 #: record was rebuilt from a file name alone, so it does not say which
 #: recording the file is.
 IMPORTED_CLIP_ID_PREFIX = "import-"
-
-#: The end of a file name :func:`with_clip_id` made (cloud and local-storage
-#: ids), for reading a camera name back out of it.
-CLIP_ID_SUFFIX_RE = re.compile(r"_id(?:local_)?\d+$")
 
 # Paths handed out this run that are remembered; far more than can be in flight.
 _MAX_CLAIMS = 10_000
