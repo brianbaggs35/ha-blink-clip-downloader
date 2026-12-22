@@ -60,6 +60,7 @@ from .sql import (
     _qm,
     _row_to_dict,
     _severities_at_or_above,
+    local_date_bounds,
 )
 
 if TYPE_CHECKING:
@@ -143,4 +144,5 @@ __all__ = [
     "_qm",
     "_row_to_dict",
     "_severities_at_or_above",
+    "local_date_bounds",
 ]

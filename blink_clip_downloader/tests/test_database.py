@@ -7,8 +7,9 @@ import inspect
 import json
 import os
 import re
-import time
-from datetime import UTC, datetime, timedelta
+import time as time_module
+from collections import Counter
+from datetime import UTC, date, datetime, time, timedelta
 from unittest import mock
 from unittest.mock import AsyncMock
 
@@ -22,6 +23,7 @@ from blink_downloader.database import (
     _local_day_bounds,
     _row_to_dict,
     _severities_at_or_above,
+    local_date_bounds,
 )
 from blink_downloader.database import cameras as cameras_module
 from blink_downloader.database.cameras import CLIP_HISTORY_TABLES
@@ -71,7 +73,7 @@ def _local_timezone(tz_name: str):
     """
     original = os.environ.get("TZ")
     os.environ["TZ"] = tz_name
-    time.tzset()
+    time_module.tzset()
     try:
         yield
     finally:
@@ -79,7 +81,7 @@ def _local_timezone(tz_name: str):
             del os.environ["TZ"]
         else:
             os.environ["TZ"] = original
-        time.tzset()
+        time_module.tzset()
 
 
 def _local_boundary_case() -> tuple[str, bool]:
@@ -1507,9 +1509,8 @@ async def test_get_activity_data_excludes_old_clips(db: ClipDatabase) -> None:
 
 
 async def test_get_activity_data_counts_correctly(db: ClipDatabase) -> None:
-    # date/hour are bucketed by local time (see database._local_utc_offset_sql),
-    # not the UTC fields a bare timestamptz cast would read back under the
-    # pinned-UTC session — so the expected bucket must be derived from the
+    # date/hour are bucketed by local time (see get_activity_data),
+    # not the UTC fields of the stored timestamp — so the expected bucket must be derived from the
     # local wall clock too, not base's own UTC hour/date, or this test would
     # only pass by coincidence in a UTC-local test environment.
     base = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -1546,6 +1547,82 @@ async def test_get_activity_data_buckets_by_local_calendar_day(
     assert len(matching) == 1
     assert matching[0]["count"] == 1
     assert (local_date == today_local) == is_local_today
+
+
+@pytest.mark.parametrize(
+    "tz_name", ["America/New_York", "Australia/Lord_Howe", "Asia/Kolkata", "UTC"]
+)
+async def test_activity_totals_match_the_clips_listed_for_each_day(
+    db: ClipDatabase,
+    tz_name: str,
+) -> None:
+    """The chart's bar for a day and the Library's clips for that date must
+    agree, also for days on the other side of a DST change (BCD-170)."""
+    with _local_timezone(tz_name):
+        # Just after and just before midnight, on the days around both of
+        # 2024's DST changes and on a day far from either.
+        local_days = [
+            date(2024, month, day)
+            for month, day in ((1, 15), (3, 10), (3, 11), (7, 1), (11, 3), (11, 4))
+        ]
+        for n, day in enumerate(local_days):
+            for m, clock in enumerate((time(0, 5), time(23, 55))):
+                instant = datetime.combine(day, clock).astimezone(UTC)
+                await db.add_clip(
+                    _make_clip(f"d{n}-{m}", timestamp=instant.isoformat())
+                )
+        data = await db.get_activity_data(days=10_000)
+        listed = {}
+        for day in local_days:
+            since, until = local_date_bounds(day)
+            listed[day.isoformat()] = await db.get_clips(
+                ClipFilters(since=since, until=until)
+            )
+
+    totals: Counter[str] = Counter()
+    for row in data:
+        totals[row["date"]] += row["count"]
+        assert row["hour"] in (0, 23)
+    assert totals == {day.isoformat(): 2 for day in local_days}
+    assert {day: len(clips) for day, clips in listed.items()} == totals
+
+
+def test_local_date_bounds_follow_the_length_of_the_day() -> None:
+    with _local_timezone("America/New_York"):
+        assert local_date_bounds(date(2024, 3, 10)) == (
+            "2024-03-10T05:00:00+00:00",
+            "2024-03-11T03:59:59.999999+00:00",
+        )
+        assert local_date_bounds(date(2024, 11, 3)) == (
+            "2024-11-03T04:00:00+00:00",
+            "2024-11-04T04:59:59.999999+00:00",
+        )
+
+
+async def test_get_activity_data_starts_at_a_local_midnight(db: ClipDatabase) -> None:
+    """The oldest day on the chart is a whole one, not the part of it that
+    happens to be within the last 7 x 24 hours."""
+    first_midnight = datetime.combine(
+        datetime.now().date() - timedelta(days=7), time.min
+    ).astimezone(UTC)
+    await db.add_clip(_make_clip("in", timestamp=first_midnight.isoformat()))
+    await db.add_clip(
+        _make_clip("out", timestamp=(first_midnight - timedelta(seconds=1)).isoformat())
+    )
+    data = await db.get_activity_data(days=7)
+    assert sum(row["count"] for row in data) == 1
+
+
+async def test_get_activity_data_reads_odd_timestamps(db: ClipDatabase) -> None:
+    """A time without an offset is UTC; one that is no time at all is left out."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    await db.add_clip(
+        _make_clip("naive", timestamp=now.replace(tzinfo=None).isoformat())
+    )
+    await db.add_clip(_make_clip("garbled", timestamp="not-a-time"))
+    data = await db.get_activity_data(days=1)
+    local = now.astimezone()
+    assert data == [{"date": local.date().isoformat(), "hour": local.hour, "count": 1}]
 
 
 async def test_get_activity_data_without_init() -> None:

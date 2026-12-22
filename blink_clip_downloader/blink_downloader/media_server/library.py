@@ -13,13 +13,14 @@ import logging
 import os
 import tempfile
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import aiofiles
 from aiohttp import web
 
 from ..archiver import extract_archive_member, find_archive_member
-from ..database import ClipFilters
+from ..database import ClipFilters, local_date_bounds
 from .storage import StorageRoutesMixin
 from .support import (
     _CLIP_NOT_FOUND,
@@ -83,12 +84,22 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         min_confidence = (
             self._analysis_queue.min_confidence if self._analysis_queue else 0.0
         )
+        since = q.get("since") or None
+        until = q.get("until") or None
+        # "date=YYYY-MM-DD" is one whole day in the add-on's own time zone, the
+        # one the Status tab's activity chart counts in. It replaces
+        # since/until, whatever zone the browser is in.
+        if day := q.get("date"):
+            try:
+                since, until = local_date_bounds(date.fromisoformat(day))
+            except (ValueError, OverflowError) as exc:
+                raise web.HTTPBadRequest(text="date must be YYYY-MM-DD") from exc
 
         clips = await self._db.get_clips(
             ClipFilters(
                 camera=q.get("camera") or None,
-                since=q.get("since") or None,
-                until=q.get("until") or None,
+                since=since,
+                until=until,
                 starred=starred,
                 source=q.get("source") or None,
                 tag=q.get("tag") or None,

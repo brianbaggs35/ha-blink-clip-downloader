@@ -2168,7 +2168,12 @@ from any browser without leaving Home Assistant.
   newest/oldest/camera/size/duration, starred filter, and a camera sidebar. The
   storage stat shows both free disk space and, when `max_storage_gb` is
   configured, how much of that quota is used — since a large amount of free disk
-  space doesn't mean much if the configured quota is small.
+  space doesn't mean much if the configured quota is small. A day opened from
+  the Status tab's activity chart shows as a **Showing** *date* chip above the
+  grid: the camera selection and the other filters are cleared, so the grid lists
+  what that bar counted. The day stays while you load more, sort or filter
+  further, until you remove the chip (which returns to all dates) or pick a date
+  range.
 - **Status tab** — a per-camera battery strip at the top (Normal/Low, color-coded,
   with the camera's own temperature underneath in °C — hover it for °F — as of
   the last refresh; nothing is shown for a camera that reports none, and the
@@ -2179,7 +2184,9 @@ from any browser without leaving Home Assistant.
   above for the matching alert), Blink connection status (with **Retrying
   downloads** and **Downloads given up (7 days)** rows whenever a clip is
   failing to download — see [How a clip is never skipped](#how-a-clip-is-never-skipped)),
-  library stats, per-camera breakdown, a 7-day activity chart, and an **AI Analysis** card
+  library stats, per-camera breakdown, a 7-day activity chart (click a day's bar
+  to open its clips in the Library; days are whole calendar days in Home
+  Assistant's time zone, also across a clock change), and an **AI Analysis** card
   showing provider name, online/offline status, model, pending queue count, and
   suspicious-clip count.
 - **AI tab** — AI provider configuration (with a Fetch Models picker for both the

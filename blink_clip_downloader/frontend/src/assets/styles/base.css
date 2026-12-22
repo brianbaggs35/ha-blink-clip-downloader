@@ -662,6 +662,18 @@ body.nav-collapsed {
   padding: 1rem 1.5rem;
   flex-shrink: 0;
 }
+.lib-day-filter {
+  padding: 0.5rem 1.5rem 0;
+  flex-shrink: 0;
+}
+.lib-day-remove {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.25rem 0.35rem;
+  line-height: 1;
+}
 .lib-search {
   min-width: 220px;
   flex: 1 1 220px;
