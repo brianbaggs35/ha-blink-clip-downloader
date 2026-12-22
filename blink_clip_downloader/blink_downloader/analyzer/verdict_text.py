@@ -37,7 +37,10 @@ _CONFIDENCE_FIELD_RE = re.compile(
 _DESCRIPTION_FIELD_RE = re.compile(
     r"[\"']description[\"']\s*:\s*\"((?:[^\"\\]|\\.)*)", re.IGNORECASE
 )
-_JSON_OBJECT_RE = re.compile(r"^\s*(?:```(?:json)?\s*)?\{|\{\s*[\"']\w+[\"']\s*:")
+# An answer that opens a brace, or holds a quoted key after one.
+_JSON_OBJECT_RE = re.compile(
+    r"(?:^\s*(?:```(?:json)?\s*)?\{)|(?:\{\s*[\"']\w+[\"']\s*:)"
+)
 
 # Where one statement ends and a denial in it stops applying.
 _CLAUSE_BREAK_RE = re.compile(
@@ -196,7 +199,9 @@ def asserted_keywords(text: str, keywords: list[str]) -> list[str]:
     """
     lower = text.lower()
     keywords = [k for k in keywords if k]
-    any_keyword = "|".join(re.escape(k) for k in sorted(keywords, key=len)[::-1])
+    any_keyword = "|".join(
+        re.escape(k) for k in sorted(keywords, key=len, reverse=True)
+    )
     return [
         keyword
         for keyword in keywords
@@ -223,20 +228,30 @@ def _is_denied(text: str, start: int, end: int, any_keyword: str) -> bool:
     # A neighbouring keyword is part of the same list, whatever it says.
     clause = re.sub(rf"(?:{any_keyword})[\w-]*", "other", clause)
     words = _WORD_RE.findall(clause)
-    comma = False
+    negator = _reaching_negator(words)
+    if negator is None:
+        return False
+    return (
+        "," not in words[negator + 1 :]
+        or "or" in words
+        or _LIST_GOES_ON_RE.match(text, end) is not None
+    )
+
+
+def _reaching_negator(words: list[str]) -> int | None:
+    """Where the denial is that reaches past the end of *words*, if one does."""
     for index in range(len(words) - 1, -1, -1):
         word = words[index]
         if word in _NEGATORS or word.endswith(("n't", "n’t")):
-            return (
-                not comma
-                or "or" in words
-                or _LIST_GOES_ON_RE.match(text, end) is not None
-            )
-        if word == ",":
-            comma = True
-        elif word in _AFTER_NEGATOR_ONLY:
-            if not index or words[index - 1] not in _NEGATORS:
-                return False
-        elif word not in _CARRIERS:
-            return False
-    return False
+            return index
+        if not _carries_denial(words, index):
+            break
+    return None
+
+
+def _carries_denial(words: list[str], index: int) -> bool:
+    """Whether a denial before ``words[index]`` reaches past that word."""
+    word = words[index]
+    if word in _AFTER_NEGATOR_ONLY:
+        return index > 0 and words[index - 1] in _NEGATORS
+    return word == "," or word in _CARRIERS

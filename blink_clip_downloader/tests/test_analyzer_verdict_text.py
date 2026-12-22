@@ -213,8 +213,9 @@ def test_a_recovered_confidence_does_not_count_as_the_models_own() -> None:
     "response", ['{"suspicious": tr', '{"description": "A man breaking in']
 )
 def test_json_with_no_readable_verdict_is_a_failed_parse(response: str) -> None:
+    analyzer = _analyzer()
     with pytest.raises(RuntimeError, match="cut off or malformed"):
-        _analyzer().parse_response(response)
+        analyzer.parse_response(response)
 
 
 async def test_an_unreadable_answer_fails_the_clip() -> None:
