@@ -472,8 +472,12 @@ file and what it will do before anything changes, only ever *adds* what is
 missing (it never overwrites or duplicates what you have, so it is safe to run
 twice), and checks its own result afterwards.
 
-A backup never contains a password or sign-in, and it does not contain the clip
-videos, which are too large for it. See [Backup &
+Home Assistant's own backups include the add-on's data as well: the add-on is
+stopped for the moment it takes to copy it, so the database is copied whole, and
+clips recorded meanwhile are downloaded once it is back.
+
+A backup made on the tab never contains a password or sign-in, and it does not
+contain the clip videos, which are too large for it. See [Backup &
 Restore](blink_clip_downloader/DOCS.md#backup--restore) for what is and is not
 included, how restoring treats clips whose video is not on the device, and when
 to restart the add-on afterwards.

@@ -233,7 +233,7 @@ supervisor_api() {
   local method="$1" path="$2" body="${3:-}"
   if [[ -z "$body" ]]; then
     docker exec "$CONTAINER_NAME" docker exec hassio_cli sh -c "
-      curl -sf --max-time 30 -X '$method' 'http://supervisor$path' \
+      curl -sf --max-time ${SUPERVISOR_API_TIMEOUT:-30} -X '$method' 'http://supervisor$path' \
         -H \"Authorization: Bearer \$SUPERVISOR_TOKEN\" \
         -H 'Content-Type: application/json'
     "
@@ -249,7 +249,7 @@ supervisor_api() {
   # Supervisor refusing the value rather than a quoting bug here.
   printf '%s' "$body" \
     | docker exec -i "$CONTAINER_NAME" docker exec -i hassio_cli sh -c "
-      curl -sf --max-time 30 -X '$method' 'http://supervisor$path' \
+      curl -sf --max-time ${SUPERVISOR_API_TIMEOUT:-30} -X '$method' 'http://supervisor$path' \
         -H \"Authorization: Bearer \$SUPERVISOR_TOKEN\" \
         -H 'Content-Type: application/json' \
         --data-binary @-
@@ -474,7 +474,23 @@ cmd_restart() {
   ha_cli apps stop "$ADDON_SLUG" --raw-json
   poll "Supervisor reports '${ADDON_SLUG}' stopped" 120 3 \
     bash -c "docker exec '$CONTAINER_NAME' ha apps info '$ADDON_SLUG' --raw-json | grep -q '\"state\": *\"stopped\"'"
+  poll "the stop shut the database down cleanly, after the app" 30 3 \
+    clean_database_shutdown
   cmd_start
+}
+
+# Succeeds when the add-on's log shows its last stop in the order it must
+# happen: the app first, then a fast PostgreSQL shutdown that completed. A
+# database killed instead would have to recover at the next start, and a
+# cold Home Assistant backup would copy it in that state.
+clean_database_shutdown() {
+  local log app requested done_line
+  log="$(ha_cli apps logs "$ADDON_SLUG" 2>&1 || true)"
+  app="$(grep -n 'Blink Clip Downloader stopped' <<<"$log" | tail -1 | cut -d: -f1)"
+  requested="$(grep -n 'received fast shutdown request' <<<"$log" | tail -1 | cut -d: -f1)"
+  done_line="$(grep -n 'database system is shut down' <<<"$log" | tail -1 | cut -d: -f1)"
+  [[ -n "$app" && -n "$requested" && -n "$done_line" ]] &&
+    ((app < requested && requested < done_line))
 }
 
 # Error lines that are *expected* on a healthy run in this environment. The
@@ -1114,7 +1130,7 @@ cmd_enable_frontend_e2e_fixtures() {
   # explicit fixture flag; no image, repository file, or shipped option is
   # changed.
   if ! docker exec "$CONTAINER_NAME" docker exec "$container" sh -eu -c '
-    run=/etc/services.d/blink-downloader/run
+    run=/run/service/blink-downloader/run
     if ! grep -q "^export BLINK_E2E_FIXTURES=1$" "$run"; then
       grep -q "^exec python3 -m blink_downloader$" "$run"
       sed -i "/^exec python3 -m blink_downloader$/i export BLINK_E2E_FIXTURES=1" "$run"
@@ -1347,6 +1363,45 @@ cmd_assert_seed_survived() {
   echo "OK: clips seeded before the restart are still queryable after it"
 }
 
+# A real Home Assistant backup of the add-on, restored over changed data.
+# Only Supervisor reads config.yaml's backup settings, so this is the one place
+# they can be checked: the add-on is stopped for the copy, the database comes
+# back as it was at the backup, and the add-on starts on it.
+cmd_assert_backup_restores() {
+  local response slug markers
+  addon_psql <<'SQL' || return 1
+CREATE TABLE ci_backup_marker (note text);
+INSERT INTO ci_backup_marker VALUES ('before-backup');
+SQL
+
+  response="$(SUPERVISOR_API_TIMEOUT=300 supervisor_api POST /backups/new/partial \
+    "{\"name\":\"ci-database\",\"addons\":[\"${ADDON_SLUG}\"]}")" || {
+    echo "Supervisor could not back the add-on up." >&2
+    return 1
+  }
+  slug="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["slug"])' <<<"$response")"
+  poll "add-on running again after the backup" 180 3 \
+    curl -sf "http://127.0.0.1:${ADDON_PORT}/health" || return 1
+
+  echo "INSERT INTO ci_backup_marker VALUES ('after-backup');" | addon_psql || return 1
+  SUPERVISOR_API_TIMEOUT=300 supervisor_api POST "/backups/${slug}/restore/partial" \
+    "{\"addons\":[\"${ADDON_SLUG}\"]}" >/dev/null || {
+    echo "Supervisor could not restore the backup ${slug}." >&2
+    return 1
+  }
+  poll "add-on running again after the restore" 180 3 \
+    curl -sf "http://127.0.0.1:${ADDON_PORT}/health" || return 1
+
+  markers="$(echo "SELECT note FROM ci_backup_marker;" | addon_psql -tA)" || return 1
+  if [[ "$markers" != "before-backup" ]]; then
+    echo "The restored database is not the one that was backed up." >&2
+    echo "  expected only 'before-backup', got: ${markers:-<nothing>}" >&2
+    return 1
+  fi
+  echo "DROP TABLE ci_backup_marker;" | addon_psql || return 1
+  cmd_assert_seed_survived
+}
+
 cmd_assert_log_contains() {
   # Proves the add-on actually *consumed* what Supervisor stored. app.py
   # logs its resolved configuration at startup, so a value appearing there
@@ -1402,6 +1457,7 @@ case "${1:-}" in
   seed-frontend-e2e) cmd_seed_frontend_e2e ;;
   enable-frontend-e2e-fixtures) cmd_enable_frontend_e2e_fixtures ;;
   assert-seed-survived) cmd_assert_seed_survived ;;
+  assert-backup-restores) cmd_assert_backup_restores ;;
   assert-clip-starred)
     shift
     cmd_assert_clip_starred "$@"
@@ -1419,7 +1475,7 @@ case "${1:-}" in
     cmd_diagnostics "$@"
     ;;
   *)
-    echo "Usage: $0 {prepare-addon-copy|wait-docker|serve-local-image <tar>|wait-core|discover|install|start|restart|assert-clean-log|assert-persisted <value>|assert-version <version>|enable-ingress-panel|set-option <key> <value>|configure-frontend-e2e-options|assert-option-rejected <key> <value>|assert-capabilities|assert-signin|seed-data|seed-frontend-e2e|enable-frontend-e2e-fixtures|assert-seed-survived|assert-clip-starred <clip>|assert-asset-persisted <name>|assert-log-contains <pattern> [description]|diagnostics <dir>}" >&2
+    echo "Usage: $0 {prepare-addon-copy|wait-docker|serve-local-image <tar>|wait-core|discover|install|start|restart|assert-clean-log|assert-persisted <value>|assert-version <version>|enable-ingress-panel|set-option <key> <value>|configure-frontend-e2e-options|assert-option-rejected <key> <value>|assert-capabilities|assert-signin|seed-data|seed-frontend-e2e|enable-frontend-e2e-fixtures|assert-seed-survived|assert-backup-restores|assert-clip-starred <clip>|assert-asset-persisted <name>|assert-log-contains <pattern> [description]|diagnostics <dir>}" >&2
     exit 64
     ;;
 esac

@@ -2778,8 +2778,30 @@ Everything this add-on has learned is kept under `/data`, which Home Assistant
 removes when the add-on is uninstalled. The **Backup & Restore** tab saves it into
 one ZIP and puts it back, so a reinstall — of the add-on, or of Home Assistant
 itself — does not start you from scratch. Home Assistant's own backups cover the
-add-on's data too; this is a smaller, portable copy that you can keep anywhere,
-move to another install, and look inside before restoring.
+add-on's data too (see below); this is a smaller, portable copy that you can keep
+anywhere, move to another install, and look inside before restoring.
+
+### Home Assistant backups
+
+A Home Assistant backup that includes this add-on **stops it while its data is
+copied and starts it again afterwards**, so the database is never copied while it
+is being written to. For that short time the web UI, Live View and alerts are
+unavailable. Clips recorded meanwhile stay in Blink's cloud and are downloaded and
+analysed once the add-on is back. An add-on that was already stopped is backed up
+as it is and stays stopped.
+
+| | Home Assistant backup | Backup & Restore tab |
+|---|---|---|
+| The add-on | Stopped for the copy | Keeps running |
+| Holds | Everything in `/data`: the database itself, settings, sign-ins, the Moondream package | The records and settings listed below, without passwords or sign-ins |
+| Leaves out | Downloaded models and clips unpacked from archive ZIPs, which are fetched or made again when needed | The same, and everything under *Not in a backup* below |
+| Restores | Replaces the add-on's data with the backup's | Only adds what is missing |
+
+Neither holds the clip videos: include the **share** folder in your Home Assistant
+backup to keep those.
+
+Backups made with a version before 6.3.0 copied the database while it was running
+and may not restore to a working library, so make a new one after updating.
 
 ### What a backup holds
 
