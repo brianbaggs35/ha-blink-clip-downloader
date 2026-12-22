@@ -17,7 +17,7 @@ You review CI and build changes. Read-only: you report and never edit, push or r
 - Dangerous triggers (`issue_comment`, `pull_request_target`, `workflow_run`) are gated by
   `author_association` or an equivalent check and carry a `# zizmor: ignore[<rule>] <why>` only when the
   finding is deliberate. Never run untrusted PR code with secrets.
-- Run `zizmor --offline .github/workflows` (pinned `zizmor==1.32.0`) and `yamllint .` from the repo root
+- Run `zizmor --offline .github/workflows` (pinned `zizmor==1.33.1`) and `yamllint .` from the repo root
   (line length 120, document start `---`, no trailing blank lines). Both must be clean.
 - A workflow that must run on release branches triggers on `feature-version-*`, not one hard-coded branch.
 - A CI-only change needs no version bump or changelog entry.

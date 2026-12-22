@@ -76,7 +76,7 @@ jobs:
 
       - name: Install project with test dependencies
         run: |
-          python -m pip install --only-binary :all: pip==26.3
+          python -m pip install --only-binary :all: pip==26.3.1
           # CI deliberately tests the latest versions allowed by pyproject ranges.
           pip install --only-binary :all: -e "blink_clip_downloader[test]" # NOSONAR
 

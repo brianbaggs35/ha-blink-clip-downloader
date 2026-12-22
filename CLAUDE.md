@@ -500,7 +500,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     ultralytics changes what the registration relies on, it logs a warning and
     falls back to plain `bytetrack.yaml`. Re-read against ultralytics 8.4.240 (BCD-118): `byte_tracker.py` and
     `bytetrack.yaml`'s `tracker_type` are unchanged, and the new postprocess still passes `update` only
-    `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session).
+    `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session). Re-read
+    against 8.4.253 (BCD-184): `byte_tracker.py` only gained a `use_byte` flag (true for ByteTrack) and the
+    postprocess still treats our subclass as before; measured with real yolo26n on torch 2.16, the people and ids
+    this stage returns for shifted copies of ultralytics' `bus.jpg` were identical on 8.4.240 and 8.4.253.
     `face_weights.py` (BCD-132, stdlib only until entered) exists because facenet-pytorch's four
     weight files (`pnet`/`rnet`/`onet` in the package, the VGGFace2 checkpoint downloaded from its
     GitHub release) are in torch's pre-1.6 legacy format and it calls a bare `torch.load`: torch
@@ -1622,12 +1625,12 @@ ruff format --check .
 ruff check .
 ```
 
-CI installs `ruff==0.17.7` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
+CI installs `ruff==0.17.8` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
 it used to install unpinned and would periodically drift from whatever
 version was installed locally, causing CI-only lint failures on rules like
 import sorting that changed behavior between ruff releases with no config
 change on our side). Match that version locally
-(`pip install "ruff==0.17.7"`) rather than whatever `pip install ruff` pulls
+(`pip install "ruff==0.17.8"`) rather than whatever `pip install ruff` pulls
 latest — if you do need to bump it (e.g. to pick up a new rule on purpose),
 bump both this pin and the CI workflow's in the same change, not just one.
 
@@ -1742,7 +1745,7 @@ finding**: a new or edited workflow must pin every `uses:` to a full commit SHA
 with the version after it (`@<sha>  # v1.2.3`, two spaces for yamllint), give
 a checkout `persist-credentials: false`, set `permissions:` per job, and never
 put a `${{ }}` expression inside a `run:` script (pass it through `env:`). Run
-`pip install zizmor==1.32.0 && zizmor --offline .github/workflows` before pushing
+`pip install zizmor==1.33.1 && zizmor --offline .github/workflows` before pushing
 a workflow change (CI also runs its online audits, which need a token). A
 finding that is deliberate gets `# zizmor: ignore[<rule>] <why>` on its line,
 as the pinned `npm install -g npm@...` steps do.
