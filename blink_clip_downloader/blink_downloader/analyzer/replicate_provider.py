@@ -461,7 +461,7 @@ class ReplicateAnalyzer(BaseAnalyzer):
             raise
         best = _MostAlarming()
         for text, _, _ in answers:
-            suspicious, confidence, description = self._try_parse_json(text)
+            suspicious, confidence, description = self._read_verdict(text)
             if description:
                 best.offer(suspicious, confidence, text)
             elif text:

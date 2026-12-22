@@ -901,7 +901,26 @@ worth making for a few cents a month.
 | `ai_car_description` | `""` | Description of a vehicle to protect (e.g. `"Silver Kia Forte, parked in the driveway"`). When set, the AI applies strict distance rules and flags anyone within ~2 feet of the vehicle as suspicious. |
 | `ai_car_cameras` | `[]` | Camera names for which car-proximity rules apply. Must match your Blink camera name (capitals are ignored). Leave empty to apply to all cameras. Cameras not listed focus only on their own description, preventing false positives on cameras that cannot see the car. Easier to set via the **Vehicles** tab in the web UI, which lists your actual cameras instead of requiring you to type the name. |
 | `ai_min_confidence` | `0.5` | Minimum confidence threshold (0.0–1.0) for sending suspicious-activity alerts. Clips are still analysed and stored; only alert dispatch is gated. The default matches the confidence floor the AI prompt itself uses for a genuine suspicious verdict, so low-confidence hedges don't spam notifications. Set to `0.0` to send alerts for every result, or higher (e.g. `0.7`) to only alert when the AI is very certain. |
-| `ai_suspicious_keywords` | _(list)_ | Words that trigger a suspicious flag when found in an AI plain-text response (used as fallback when the AI does not return valid JSON). |
+| `ai_suspicious_keywords` | _(list)_ | Words that trigger a suspicious flag when an AI plain-text response uses them (the fallback when the AI does not return valid JSON). See [Answers that are not valid JSON](#answers-that-are-not-valid-json). |
+
+#### Answers that are not valid JSON
+
+Small local models sometimes answer in prose, and any model's answer can be cut
+off by its token limit. The add-on reads such an answer in this order:
+
+1. **The verdict it states.** A `suspicious` value that can still be read in
+   broken JSON, or on a line of its own such as `Suspicious: no`, is used, with
+   the confidence and description if those are there too.
+2. **A failed analysis**, when the answer was meant to be JSON and no verdict can
+   be read from it. The clip is marked failed instead of being given a guessed
+   verdict.
+3. **The suspicious keywords**, for prose. A keyword the answer denies does not
+   count: "not suspicious", "no signs of theft or vandalism" and "nothing
+   suspicious" raise no flag. Only plain denials are recognised, so an unusual
+   wording still counts.
+
+JSON that gives a verdict but no description is accepted, and the clip's summary
+says that the model gave none.
 
 ### Frame Extraction
 
@@ -3411,6 +3430,12 @@ Downloaded clips are saved under the `share` folder, accessible via:
   reply. A model that thinks before it answers can use the whole allowance;
   choose one that answers directly. OpenAI and Anthropic requests give up after
   two minutes, like every other provider.
+
+**Clips fail analysis, and the error says the answer "gave no verdict"**
+- The model started a JSON reply that was cut off, or was malformed, before it
+  said whether the clip was suspicious. See
+  [Answers that are not valid JSON](#answers-that-are-not-valid-json). If it keeps
+  happening, choose a model that answers more briefly.
 
 **AI responses contain technical terms like "bounding box" or "normalized"**
 - Update to v3.0.1 or later. Prior versions did not suppress internal spatial data

@@ -145,6 +145,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     stored queue error (shown in the AI tab's Failed Analyses details) only said "see the
     log". A provider that fails by logging below WARNING would not be captured.
     See **AI provider architecture** below.
+    `verdict_text.py` (BCD-157, stdlib only) reads an answer that is not the clean
+    JSON asked for: `recover_verdict` takes the `suspicious`/`confidence` still stated
+    in broken JSON, and `asserted_keywords` drops a keyword only when every word between
+    it and the denial is on an allow-list, so unfamiliar wording still counts -- keep it
+    that way, a wrong denial is a missed alert. A JSON-looking answer with no readable
+    verdict raises (a failed clip), and `_model_confidence` reads only whole JSON.
   - `assistant.py` (BCD-9) — the Security Assistant's brain, behind the
     Security Assistant tab: `ContextBuilder` writes a **text activity report**
     (system status, library, cameras and sync modules, battery health,

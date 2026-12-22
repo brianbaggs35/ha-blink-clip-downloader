@@ -60,6 +60,12 @@ from ..security import (
 from ..security.tracks import duplicate_person_boxes
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatNotSupportedError, ChatReply
 from .failure_notes import collect_failure_notes, describe_empty_response
+from .verdict_text import (
+    NO_DESCRIPTION,
+    asserted_keywords,
+    looks_like_json,
+    recover_verdict,
+)
 
 if TYPE_CHECKING:
     from ..database import ClipDatabase
@@ -2367,7 +2373,7 @@ class BaseAnalyzer(abc.ABC):
         if not response or self._escalation_analyzer is None:
             return response
 
-        suspicious, _, _ = self._try_parse_json(response)
+        suspicious, _, _ = self._read_verdict(response)
         camera = getattr(self, "_current_camera", "")
         high_recall = self._asset_protection_applies(camera)
         if not suspicious and not high_recall:
@@ -2421,7 +2427,7 @@ class BaseAnalyzer(abc.ABC):
             # suspicious or both clear) keeps tier 1's own response rather
             # than swap in an equivalent one and lose its already-recorded
             # frame/description pairing.
-            tier2_suspicious, _, _ = self._try_parse_json(escalated)
+            tier2_suspicious, _, _ = self._read_verdict(escalated)
             if suspicious == tier2_suspicious:
                 return response
             return escalated if tier2_suspicious else response
@@ -2832,7 +2838,7 @@ class BaseAnalyzer(abc.ABC):
             if not response:
                 unanswered = True
                 continue
-            suspicious, confidence, description = self._try_parse_json(response)
+            suspicious, confidence, description = self._read_verdict(response)
             if description:
                 best.offer(suspicious, confidence, response, frame)
             else:
@@ -3276,12 +3282,15 @@ class BaseAnalyzer(abc.ABC):
     def parse_response(self, response: str) -> tuple[bool, float, str]:
         """Parse AI response into (is_suspicious, confidence, summary).
 
-        Tries JSON parsing first, falls back to keyword matching.
+        Takes the verdict the answer states, as JSON or recovered from broken
+        JSON, and only otherwise judges it by the suspicious keywords it
+        asserts. Raises ``RuntimeError`` for an answer that was meant to be
+        JSON and states no verdict: that is a failed analysis, not a clear one.
         """
         if not response:
             return False, 0.0, ""
 
-        is_suspicious, confidence, summary = self._try_parse_json(response)
+        is_suspicious, confidence, summary = self._read_verdict(response)
         if summary:
             # Small models (e.g. Moondream) often return confidence=0.0 even
             # when marking something suspicious because they don't calibrate
@@ -3293,15 +3302,37 @@ class BaseAnalyzer(abc.ABC):
                 confidence = min(1.0, len(matched) * 0.3) if matched else 0.5
             return is_suspicious, confidence, self._clean_summary(summary)
 
+        if looks_like_json(response) and not self._is_well_formed_json_object(response):
+            raise RuntimeError(
+                f"{self.provider_name}: the model's answer was cut off or "
+                "malformed and gave no verdict"
+            )
+
         # Fallback: keyword matching
-        lower = response.lower()
-        matched = [k for k in self._suspicious_keywords if k in lower]
+        matched = asserted_keywords(response, self._suspicious_keywords)
         is_suspicious = len(matched) > 0
         confidence = min(1.0, len(matched) * 0.3) if matched else 0.1
 
         summary = self._clean_summary(response)
 
         return is_suspicious, confidence, summary
+
+    @classmethod
+    def _read_verdict(cls, response: str) -> tuple[bool, float, str]:
+        """:meth:`_try_parse_json`, falling back to the verdict still readable
+        in an answer that is not valid JSON. The summary is empty when the
+        answer states no verdict.
+        """
+        verdict = cls._try_parse_json(response)
+        if verdict[2]:
+            return verdict
+        recovered = recover_verdict(response)
+        if recovered is None:
+            return verdict
+        suspicious, confidence, description = recovered
+        if not description:
+            description = NO_DESCRIPTION if looks_like_json(response) else response
+        return suspicious, confidence, description
 
     @classmethod
     def _model_confidence(cls, response: str) -> float | None:
@@ -3391,6 +3422,9 @@ class BaseAnalyzer(abc.ABC):
             0.0 if math.isnan(raw_confidence) else max(0.0, min(1.0, raw_confidence))
         )
         description = str(obj.get("description", "") or "")
+        if not description and "suspicious" in obj:
+            # A verdict with nothing to show is still the model's verdict.
+            description = NO_DESCRIPTION
         return suspicious, confidence, description
 
     @staticmethod
