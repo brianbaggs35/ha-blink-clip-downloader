@@ -162,6 +162,35 @@ def _sounds_like_breaking_glass(
     return False, None
 
 
+def _event_for(
+    label: str, score: float, labels: list[tuple[str, float]]
+) -> SecurityEvent | None:
+    """The event *label* raises under the first rule that accepts it, if any."""
+    for keywords, event_type, severity, detail in _RULES:
+        if not matches_any(label, keywords):
+            continue
+        alongside = ""
+        if event_type is SecurityEventType.GLASS_BREAK_HEARD:
+            broke, other = _sounds_like_breaking_glass(label, labels)
+            if not broke:
+                continue
+            if other is not None:
+                alongside = f", and also heard '{other}'"
+        return SecurityEvent(
+            event_type=event_type,
+            severity=severity,
+            confidence=min(1.0, max(0.0, score)),
+            detail=(
+                f"{detail} — a sound classifier matched this clip's audio "
+                f"to '{label}' with {score:.0%} confidence{alongside}. "
+                "Audio only: nothing was seen, and the sound may come from "
+                "outside the camera's view."
+            ),
+            evidence={"sound": label, "sound_confidence": round(score, 4)},
+        )
+    return None
+
+
 def detect_audio_events(
     labels: list[tuple[str, float]] | None,
 ) -> list[SecurityEvent]:
@@ -181,34 +210,10 @@ def detect_audio_events(
     the API and two components for a cosmetic gain; the event's own detail
     text says "Audio only" instead, everywhere the offset is shown.
     """
-    events: list[SecurityEvent] = []
-    for label, score in labels or []:
-        if score < _EVENT_CONFIDENCE:
-            continue
-        for keywords, event_type, severity, detail in _RULES:
-            if not matches_any(label, keywords):
-                continue
-            alongside = ""
-            if event_type is SecurityEventType.GLASS_BREAK_HEARD:
-                broke, other = _sounds_like_breaking_glass(label, labels or [])
-                if not broke:
-                    continue
-                if other is not None:
-                    alongside = f", and also heard '{other}'"
-            events.append(
-                SecurityEvent(
-                    event_type=event_type,
-                    severity=severity,
-                    confidence=min(1.0, max(0.0, score)),
-                    detail=(
-                        f"{detail} — a sound classifier matched this clip's audio "
-                        f"to '{label}' with {score:.0%} confidence{alongside}. "
-                        "Audio only: "
-                        "nothing was seen, and the sound may come from outside "
-                        "the camera's view."
-                    ),
-                    evidence={"sound": label, "sound_confidence": round(score, 4)},
-                )
-            )
-            break
-    return events
+    heard = labels or []
+    raised = (
+        _event_for(label, score, heard)
+        for label, score in heard
+        if score >= _EVENT_CONFIDENCE
+    )
+    return [event for event in raised if event is not None]
