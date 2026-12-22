@@ -3058,12 +3058,14 @@ Notes on the two storage sensors:
 | Event | Fired | Data |
 |---|---|---|
 | `blink_clip_downloaded` | Each clip, as it lands on disk | `clip_id`, `camera`, `path`, `timestamp`, `size_bytes`, `duration`, `source` |
-| `blink_clip_analyzed` | Each finished AI analysis, suspicious or not | `clip_id`, `camera`, `is_suspicious`, `confidence`, `summary`, `risk_score`, `severity`, `event_type`, `evidence_quality`, `face_recognized`, `assets`, `model`, `path` |
+| `blink_clip_analyzed` | Each finished automatic AI analysis, suspicious or not | `clip_id`, `camera`, `is_suspicious`, `confidence`, `summary`, `risk_score`, `severity`, `event_type`, `evidence_quality`, `face_recognized`, `assets`, `model`, `path` |
 | `blink_camera_battery_low` | A camera transitions to low battery | `camera`, `battery_state`, `battery_level`, `battery_voltage` |
 
-`blink_clip_analyzed` fires for every completed analysis, not only the
-suspicious ones — filter on `is_suspicious` (and, if you use the structured
-security layer, `risk_score`) in the automation. The raw model response and
+`blink_clip_analyzed` fires for every analysis the automatic queue completes,
+not only the suspicious ones — filter on `is_suspicious` (and, if you use the
+structured security layer, `risk_score`) in the automation. **Analyze now** and
+**Test Analysis** do not fire it. `path` is where the clip's video is saved, the
+same path `blink_clip_downloaded` carries. The raw model response and
 the full prompt are deliberately left out: every fired event is stored in
 Home Assistant's recorder, and neither belongs there. `assets` lists the
 assets marked on the [Assets tab](#assets-tab--marking-the-things-you-want-protected)

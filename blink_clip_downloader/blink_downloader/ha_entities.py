@@ -211,7 +211,9 @@ def clip_analyzed_event_data(
         "face_recognized": bool(getattr(result, "approved_faces_seen", False)),
         "assets": _marked_asset_names(result),
         "model": str(getattr(result, "model", "") or ""),
-        "path": str(clip.get("path", "") or ""),
+        # The queue passes the library's row, which calls this "file_path";
+        # a freshly downloaded clip's dict calls it "path".
+        "path": str(clip.get("file_path") or clip.get("path") or ""),
     }
 
 
