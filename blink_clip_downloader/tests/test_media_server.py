@@ -4432,6 +4432,91 @@ async def test_ai_analyze_now_clip_not_found(db: ClipDatabase, tmp_path: Path) -
         await tc.close()
 
 
+async def _failed_analysis(db: ClipDatabase, clip_id: str, path: Path) -> None:
+    await db.add_clip(_make_clip(clip_id, path=str(path)))
+    await db.enqueue_for_analysis(clip_id, "Front Door", str(path))
+    await db.update_queue_status(clip_id, "failed", error="Ollama timeout")
+
+
+async def _ai_post(db: ClipDatabase, analyzer: MagicMock | None, url: str, **kwargs):
+    server = MediaServer(db=db, port=0, analyzer=analyzer)
+    async with TestClient(TestServer(server._build_app())) as tc:
+        resp = await tc.post(url, **kwargs)
+        return resp.status, await resp.json()
+
+
+async def test_ai_queue_retry_one_leaves_the_others(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    (tmp_path / "a.mp4").write_bytes(b"v")
+    (tmp_path / "b.mp4").write_bytes(b"v")
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+    await _failed_analysis(db, "b", tmp_path / "b.mp4")
+
+    status, data = await _ai_post(
+        db, _make_analyzer(), "/api/ai/queue/retry", json={"clip_id": "a"}
+    )
+
+    assert (status, data) == (200, {"retried": 1, "missing": 0})
+    assert [r["clip_id"] for r in await db.get_pending_analysis()] == ["a"]
+    assert [r["clip_id"] for r in await db.get_failed_analysis_queue()] == ["b"]
+
+
+async def test_ai_queue_retry_all_keeps_clips_whose_video_is_gone(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    (tmp_path / "here.mp4").write_bytes(b"v")
+    await _failed_analysis(db, "here", tmp_path / "here.mp4")
+    await _failed_analysis(db, "gone", tmp_path / "gone.mp4")
+
+    status, data = await _ai_post(db, _make_analyzer(), "/api/ai/queue/retry")
+
+    assert (status, data) == (200, {"retried": 1, "missing": 1})
+    assert [r["clip_id"] for r in await db.get_failed_analysis_queue()] == ["gone"]
+
+
+async def test_ai_queue_retry_needs_an_analyzer(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    (tmp_path / "a.mp4").write_bytes(b"v")
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+
+    status, data = await _ai_post(db, None, "/api/ai/queue/retry")
+
+    assert status == 400
+    assert data == {"error": "AI analysis not configured"}
+    assert (await db.get_queue_counts())["failed"] == 1
+
+
+@pytest.mark.parametrize("url", ["/api/ai/analyze/a", "/api/ai/test"])
+async def test_analysis_by_hand_clears_the_failed_entry(
+    db: ClipDatabase, tmp_path: Path, url: str
+) -> None:
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+    analyzer = _make_analyzer(analyze_result=_make_analysis_result("a"))
+
+    status, _ = await _ai_post(db, analyzer, url)
+
+    assert status == 200
+    assert await db.get_failed_analysis_queue() == []
+    assert (await db.get_queue_counts())["completed"] == 1
+
+
+async def test_analyze_now_that_saw_no_frames_stays_in_the_failed_list(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+    result = _make_analysis_result("a")
+    result.frame_count = 0
+
+    status, _ = await _ai_post(
+        db, _make_analyzer(analyze_result=result), "/api/ai/analyze/a"
+    )
+
+    assert status == 200
+    assert (await db.get_queue_counts())["failed"] == 1
+
+
 async def test_ai_analyze_now_success(db: ClipDatabase, tmp_path: Path) -> None:
     await db.add_clip(_make_clip("an1", duration=47))
     analyzer = _make_analyzer(analyze_result=_make_analysis_result("an1"))

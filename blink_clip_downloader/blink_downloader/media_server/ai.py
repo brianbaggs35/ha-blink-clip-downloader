@@ -25,6 +25,7 @@ from ..vision import torch_cpu_compatible
 from .core import _MediaServerBase
 from .support import (
     _CLIP_NOT_FOUND,
+    _optional_clip_id,
     _paging,
 )
 
@@ -103,6 +104,7 @@ class AiRoutesMixin(_MediaServerBase):
         app.router.add_get("/api/ai/models", self._handle_ai_models)
         app.router.add_get("/api/ai/queue", self._handle_ai_queue)
         app.router.add_get("/api/ai/queue/failed", self._handle_ai_queue_failed)
+        app.router.add_post("/api/ai/queue/retry", self._handle_ai_queue_retry)
         app.router.add_get("/api/ai/results/{clip_id}", self._handle_ai_clip_result)
         app.router.add_get("/api/ai/suspicious", self._handle_ai_suspicious)
         app.router.add_post("/api/ai/analyze/{clip_id}", self._handle_ai_analyze_now)
@@ -201,6 +203,34 @@ class AiRoutesMixin(_MediaServerBase):
         """
         return web.json_response(await self._db.get_failed_analysis_queue())
 
+    async def _handle_ai_queue_retry(self, request: web.Request) -> web.Response:
+        """Requeue one failed analysis (``{"clip_id": ...}``), or with no body
+        all of them. A clip whose video is no longer on disk (archived or
+        removed) stays failed and is counted in ``missing`` instead, since
+        analyzing it could only report that no frames were found.
+        """
+        if not self._analyzer:
+            return web.json_response(
+                {"error": "AI analysis not configured"}, status=400
+            )
+        rows = await self._db.get_failed_analysis_files(
+            await _optional_clip_id(request)
+        )
+        present = await asyncio.to_thread(
+            lambda: [r["clip_id"] for r in rows if Path(r["file_path"]).is_file()]
+        )
+        retried = await self._db.requeue_failed_analyses(present)
+        return web.json_response(
+            {"retried": retried, "missing": len(rows) - len(present)}
+        )
+
+    async def _resolve_failed_analysis(self, result: Any) -> None:
+        """Drop a clip from the Failed list once a run by hand has analyzed
+        it. A run that found no frames looked at nothing, so it stays listed.
+        """
+        if result.frame_count > 0:
+            await self._db.resolve_failed_analysis(result.clip_id)
+
     async def _handle_ai_clip_result(self, request: web.Request) -> web.Response:
         clip_id = request.match_info["clip_id"]
         result = await self._db.get_analysis_for_clip(clip_id)
@@ -285,6 +315,7 @@ class AiRoutesMixin(_MediaServerBase):
                 **await self._analysis_context(clip),
             )
             await self._db.save_analysis(result)
+            await self._resolve_failed_analysis(result)
             return web.json_response(result.to_dict())
         except Exception as exc:  # noqa: BLE001
             # Mirrors _handle_ai_test's error handling — without this, an
@@ -319,6 +350,7 @@ class AiRoutesMixin(_MediaServerBase):
                 **await self._analysis_context(clip),
             )
             await self._db.save_analysis(result)
+            await self._resolve_failed_analysis(result)
             return web.json_response(
                 {"success": True, "clip_id": clip["id"], **result.to_dict()}
             )

@@ -90,7 +90,7 @@ test('the Failed queue count opens a modal listing why each clip failed to analy
 
   const dialog = page.getByRole('dialog', { name: 'Failed Analyses' })
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('Test Scratch')
+  await expect(dialog.locator('.failure-camera').first()).toHaveText('Test Scratch')
   await expect(dialog).toContainText('Simulated failure for e2e testing')
 
   await dialog.getByRole('button', { name: 'Close' }).click()
@@ -120,7 +120,7 @@ test('a failed analysis lists one line and opens the full error in its own dialo
   const list = await openFailedAnalyses(page)
 
   // The list carries only the first line of the stored error...
-  const row = list.locator('button.failure-message')
+  const row = list.locator('button.failure-message', { hasText: 'Simulated failure' })
   await expect(row).toContainText('Simulated failure for e2e testing')
   await expect(row).not.toContainText('HTTP 404')
 
@@ -141,13 +141,38 @@ test('a failed analysis lists one line and opens the full error in its own dialo
 test('the failure details dialog copies the whole error to the clipboard', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const list = await openFailedAnalyses(page)
-  await list.locator('button.failure-message').click()
+  await list.locator('button.failure-message', { hasText: 'Simulated failure' }).click()
   const detail = page.getByRole('dialog', { name: 'Analysis failed — Test Scratch' })
 
   await detail.getByRole('button', { name: /Copy error/ }).click()
 
   await expect(page.getByText('Error copied')).toBeVisible()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(FULL_FAILURE)
+})
+
+// The two retry tests run after the ones above, which read the seeded
+// failures: retrying takes a row off the list for good. The server has no
+// AnalysisQueue, so a requeued clip just waits as pending.
+test('retrying one failed analysis takes it off the list', async ({ page }) => {
+  const list = await openFailedAnalyses(page)
+  const rows = list.locator('.failure-row')
+  await expect(rows).toHaveCount(2)
+  const retryable = rows.filter({ hasText: 'Provider was offline' })
+
+  await retryable.getByRole('button', { name: /^Retry the analysis/ }).click()
+
+  await expect(page.getByText('Queued 1 clip for analysis')).toBeVisible()
+  await expect(retryable).toHaveCount(0)
+  await expect(rows).toHaveCount(1)
+})
+
+test('Retry All keeps a clip whose video is gone, and says why', async ({ page }) => {
+  const list = await openFailedAnalyses(page)
+
+  await list.getByRole('button', { name: 'Retry All' }).click()
+
+  await expect(page.getByText('could not be retried: the video is no longer on disk')).toBeVisible()
+  await expect(list.locator('.failure-row').filter({ hasText: 'Simulated failure' })).toHaveCount(1)
 })
 
 test('AI Analysis Configuration dialog toggles automatic analysis per camera and persists it', async ({ page }) => {

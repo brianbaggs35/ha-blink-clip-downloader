@@ -560,6 +560,8 @@ async def test_the_token_opens_only_its_endpoints(make_client: Any, via: str) ->
         ("POST", "/api/backup/uploads/x/inspect"),
         ("POST", "/api/backup/uploads/x/restore"),
         ("DELETE", "/api/backup/uploads/x"),
+        # Retrying spends the AI provider's money.
+        ("POST", "/api/ai/queue/retry"),
     ):
         path, extra = kwargs(other)
         resp = await client.request(method, path, **extra)

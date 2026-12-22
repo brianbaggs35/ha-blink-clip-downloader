@@ -243,7 +243,7 @@ async def _optional_clip_id(request: web.Request) -> str | None:
 
     Shared by the retry and clear handlers, whose bodies are entirely
     optional (unlike most POST handlers here): no body, an empty body and
-    invalid JSON all mean "every failed upload", not a 400.
+    invalid JSON all mean "every failed item" (upload or analysis), not a 400.
     """
     try:
         body = await request.json()

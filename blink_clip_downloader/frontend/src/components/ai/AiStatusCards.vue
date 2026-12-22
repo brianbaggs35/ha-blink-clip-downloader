@@ -5,6 +5,7 @@ import type { AiStatus } from '../../api/types'
 import AnalysisFailuresModal from './AnalysisFailuresModal.vue'
 
 const props = defineProps<{ status: AiStatus }>()
+const emit = defineEmits<{ retried: [] }>()
 const showFailures = ref(false)
 
 const scheduleText = computed(() => {
@@ -91,7 +92,7 @@ const lastAnalysis = computed(() => {
     </template>
   </Card>
 
-  <AnalysisFailuresModal v-if="showFailures" @close="showFailures = false" />
+  <AnalysisFailuresModal v-if="showFailures" @close="showFailures = false" @retried="emit('retried')" />
 </template>
 
 <style scoped>

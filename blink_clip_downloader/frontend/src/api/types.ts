@@ -144,6 +144,13 @@ export interface AnalysisFailure {
   retry_count: number
 }
 
+// POST /api/ai/queue/retry: how many failed analyses went back into the queue,
+// and how many could not because their video is no longer on disk.
+export interface AnalysisRetryResult {
+  retried: number
+  missing: number
+}
+
 export interface AiStatus {
   enabled: boolean
   prompt_debug_enabled: boolean
