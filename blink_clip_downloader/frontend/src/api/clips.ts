@@ -6,6 +6,8 @@ export interface ClipFilters {
   camera?: string
   since?: string
   until?: string
+  /** One day, `YYYY-MM-DD`, in the add-on's time zone; replaces `since`/`until`. */
+  date?: string
   starred?: boolean
   source?: string
   tag?: string
@@ -23,7 +25,7 @@ export interface ClipFilters {
 
 // Sent only when actually set (falsy/empty means "no filter"), verbatim
 // string value, same key name as the filter itself.
-const STRING_FILTER_FIELDS = ['camera', 'since', 'until', 'source', 'tag', 'search', 'sort'] as const
+const STRING_FILTER_FIELDS = ['camera', 'since', 'until', 'date', 'source', 'tag', 'search', 'sort'] as const
 
 // Sent only when true (there's no "explicitly false" state for these,
 // unlike `starred` below) as the literal string '1'.

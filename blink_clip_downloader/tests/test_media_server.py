@@ -8,7 +8,7 @@ import json
 import logging
 import sys
 from collections.abc import AsyncGenerator, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -19,7 +19,7 @@ from blinkpy.auth import TokenRefreshFailed
 
 from blink_downloader.analyzer import AnalysisResult
 from blink_downloader.archiver import ClipArchiver
-from blink_downloader.database import ClipDatabase
+from blink_downloader.database import ClipDatabase, local_date_bounds
 from blink_downloader.face_enrollment import CANDIDATE_CAPACITY
 from blink_downloader.gdrive_client import (
     DeviceFlowInfo,
@@ -1063,6 +1063,41 @@ async def test_activity_zero_or_negative_days_clamped_to_one(
     resp_negative = await client.get("/api/activity?days=-5")
     assert resp_negative.status == 200
     assert len(await resp_negative.json()) >= 1
+
+
+async def test_clips_for_one_date_use_the_add_ons_time_zone(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    """`date=` is one local day, the unit the activity chart counts in, and
+    replaces since/until (BCD-170)."""
+    day = date(2024, 3, 10)
+    since, until = local_date_bounds(day)
+    last = datetime.fromisoformat(until)
+    for clip_id, instant in (
+        ("first", datetime.fromisoformat(since)),
+        ("last", last.replace(microsecond=0)),
+        ("before", datetime.fromisoformat(since) - timedelta(seconds=1)),
+        ("after", last + timedelta(microseconds=1)),
+    ):
+        await db.add_clip(_make_clip(clip_id, timestamp=instant.isoformat()))
+
+    resp = await client.get(
+        "/api/clips?date=2024-03-10&since=2030-01-01&sort=oldest&archived=all"
+    )
+    assert resp.status == 200
+    assert [c["id"] for c in await resp.json()] == ["first", "last"]
+
+    page = await client.get("/api/clips?date=2024-03-10&sort=oldest&limit=1&offset=1")
+    assert [c["id"] for c in await page.json()] == ["last"]
+
+
+@pytest.mark.parametrize("value", ["yesterday", "2024-13-01", "9999-12-31"])
+async def test_clips_for_an_impossible_date_are_refused(
+    client: TestClient, value: str
+) -> None:
+    resp = await client.get(f"/api/clips?date={value}")
+    assert resp.status == 400
+    assert await resp.text() == "date must be YYYY-MM-DD"
 
 
 # ---------------------------------------------------------------------------

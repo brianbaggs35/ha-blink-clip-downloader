@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { readLocal, writeLocal } from '../../localStorage'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
+import Chip from 'primevue/chip'
 import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import ProgressBar from 'primevue/progressbar'
@@ -51,6 +52,9 @@ const library = useLibraryStore()
 // Filters
 const search = ref('')
 const dateRange = ref('week')
+// One day picked on the Status tab's activity chart, `YYYY-MM-DD` in the
+// add-on's time zone; '' for none. It and dateRange are never both set.
+const dayFilter = ref('')
 const sourceFilter = ref('')
 const tagFilter = ref('')
 const sortOrder = ref<'newest' | 'oldest' | 'camera' | 'size' | 'duration'>('newest')
@@ -163,9 +167,20 @@ const DATE_RANGE_LABELS: Record<string, string> = {
   month: 'in the last 30 days',
 }
 
+const dayLabel = computed(() =>
+  // Noon, so the label names the same day in every browser time zone.
+  new Date(`${dayFilter.value}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }),
+)
+
 const filtersActive = computed(
   () =>
     !!search.value.trim() ||
+    !!dayFilter.value ||
     !!dateRange.value ||
     !!sourceFilter.value ||
     !!tagFilter.value ||
@@ -188,7 +203,7 @@ const emptyReason = computed(() => {
   const total = libraryClipCount()
   if (!filtersActive.value || total <= 0) return null
   const parts = [`Nothing matches the current filters, but your library holds ${total.toLocaleString()} clips.`]
-  const range = DATE_RANGE_LABELS[dateRange.value]
+  const range = dayFilter.value ? `on ${dayLabel.value}` : DATE_RANGE_LABELS[dateRange.value]
   if (range) parts.push(`There are none ${range}.`)
   const newest = stats.value?.newest_clip_at
   if (newest) {
@@ -202,8 +217,11 @@ const emptyReason = computed(() => {
  *  Library widened itself to all time, so the clips shown are older than the
  *  range the page says it is on (BCD-61). */
 const widenedNotice = ref('')
+// Picking a date range replaces a day picked on the chart.
 watch(dateRange, (range) => {
-  if (range) widenedNotice.value = ''
+  if (!range) return
+  widenedNotice.value = ''
+  dayFilter.value = ''
 })
 
 /** The Library opens on This week. When that is empty but the library is
@@ -226,9 +244,14 @@ function widenEmptyDefaultRange() {
   dateRange.value = ''
 }
 
+function clearDates() {
+  dateRange.value = ''
+  dayFilter.value = ''
+}
+
 function clearFilters() {
   search.value = ''
-  dateRange.value = ''
+  clearDates()
   sourceFilter.value = ''
   tagFilter.value = ''
   starredOnly.value = false
@@ -248,6 +271,9 @@ function buildFilters(page: number): ClipFilters {
   }
   if (library.currentCamera !== 'all') filters.camera = library.currentCamera
   if (search.value.trim()) filters.search = search.value.trim()
+  // A picked day is sent as a date: only the server knows the add-on's time
+  // zone, which the activity chart counted it in.
+  if (dayFilter.value) filters.date = dayFilter.value
   const since = sinceDate(dateRange.value)
   if (since) filters.since = since
   const until = untilDate(dateRange.value)
@@ -261,7 +287,7 @@ function buildFilters(page: number): ClipFilters {
 }
 
 // Multiple independent triggers (debounced filters, the camera watch,
-// refresh.tick, dateFilter.seq) can call loadClips/loadClipsForDate
+// refresh.tick, dateFilter.seq) can call loadClips
 // concurrently with no inherent ordering — whichever request's promise
 // resolves last would otherwise win regardless of which was fired most
 // recently. requestSeq is a monotonically increasing token: each call
@@ -294,26 +320,6 @@ async function loadClips(page: number, silent = false) {
     if (seq === requestSeq && !silent) toast.show('Failed to load clips', true)
   } finally {
     if (seq === requestSeq) loadingInitial.value = false
-  }
-}
-
-async function loadClipsForDate(date: string) {
-  const seq = ++requestSeq
-  currentPage.value = 0
-  try {
-    const result = await listClips({
-      since: `${date}T00:00:00Z`,
-      until: `${date}T23:59:59Z`,
-      limit: PAGE_SIZE,
-      offset: 0,
-      sort: sortOrder.value,
-      includeArchived: true,
-    })
-    if (seq !== requestSeq) return
-    clips.value = result
-    hasMore.value = result.length === PAGE_SIZE
-  } catch {
-    if (seq === requestSeq) toast.show('Failed to load clips', true)
   }
 }
 
@@ -400,10 +406,13 @@ async function refreshLibrary() {
 }
 
 let debounceTimer: ReturnType<typeof setTimeout>
-watch([search, dateRange, sourceFilter, tagFilter, sortOrder, starredOnly, notifiedOnly, recognizedOnly], () => {
-  clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => loadClips(0), 380)
-})
+watch(
+  [search, dateRange, dayFilter, sourceFilter, tagFilter, sortOrder, starredOnly, notifiedOnly, recognizedOnly],
+  () => {
+    clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => loadClips(0), 380)
+  },
+)
 // The Recognized stat/filter above are hidden once face recognition reports
 // itself unavailable (same guard as the Biometrics tab in AppSidebar) - if
 // that happens while the filter is checked, clear it too rather than
@@ -432,10 +441,23 @@ watch(
   () => refresh.tick,
   () => loadAll(true),
 )
+/** Show exactly what one bar of the activity chart counted: every clip of
+ *  that day, so the other filters are cleared. The day then stays through
+ *  Load more, sorting, further filtering and refreshes until it is removed. */
+async function showDay(date: string) {
+  clearFilters()
+  widenedNotice.value = ''
+  dayFilter.value = date
+  // Load now rather than after the filter watcher's debounce, which has
+  // been scheduled by the time nextTick resolves.
+  await nextTick()
+  clearTimeout(debounceTimer)
+  void loadClips(0)
+}
 watch(
   () => dateFilter.seq,
   () => {
-    if (dateFilter.date) void loadClipsForDate(dateFilter.date)
+    if (dateFilter.date) void showDay(dateFilter.date)
   },
 )
 watch(
@@ -800,6 +822,14 @@ onUnmounted(() => {
       </div>
     </Panel>
 
+    <div v-if="dayFilter" class="lib-day-filter">
+      <Chip :label="`Showing ${dayLabel}`" removable>
+        <template #removeicon>
+          <button type="button" class="lib-day-remove" aria-label="Clear date filter" @click="dayFilter = ''">✕</button>
+        </template>
+      </Chip>
+    </div>
+
     <GDriveUploadModal
       v-if="showUploadModal"
       :clip-ids="[...selectedIds]"
@@ -835,7 +865,7 @@ onUnmounted(() => {
             <template v-else>Try adjusting filters or tap Sync to fetch new clips.</template>
           </EmptyState>
           <div v-if="emptyReason" class="empty-actions">
-            <Button v-if="dateRange" size="small" label="Show all time" @click="dateRange = ''" />
+            <Button v-if="dateRange || dayFilter" size="small" label="Show all time" @click="clearDates" />
             <Button outlined size="small" label="Clear all filters" @click="clearFilters" />
           </div>
         </div>

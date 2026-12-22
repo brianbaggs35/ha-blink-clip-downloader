@@ -11,6 +11,7 @@ archive filter, and both read the same columns.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,9 +23,9 @@ from .sql import (
     _WHERE_UNTIL,
     _affected,
     _local_day_bounds,
-    _local_utc_offset_sql,
     _qm,
     _row_to_dict,
+    local_date_bounds,
 )
 
 
@@ -673,32 +674,32 @@ class ClipLibraryMixin(_DatabaseBase):
         return sorted(all_tags)
 
     async def get_activity_data(self, days: int = 7) -> list[dict[str, Any]]:
-        """Return per-hour clip counts for the last *days* days.
+        """Return per-hour clip counts for today and the *days* days before it.
 
         Each row: ``{"date": "YYYY-MM-DD", "hour": 0-23, "count": n}``, both
-        in the household's local calendar day/hour (see
-        :func:`_local_utc_offset_sql`) rather than the UTC ones the
-        pinned-UTC session (see ``init()``) would otherwise read back —
-        without this, evenings in any timezone behind UTC show up as the
-        next day. Useful for rendering an activity heat-map in the UI.
+        in the household's local calendar day/hour, each clip converted with
+        the UTC offset of its own date. The window starts at a local midnight,
+        so every day listed is a whole one and its total is what the Library
+        lists for that date (see :func:`local_date_bounds`).
         """
         if self._pool is None:
             return []
-        cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
-        tz = _local_utc_offset_sql()
+        first_day = datetime.now().date() - timedelta(days=days)
         rows = await self._pool.fetch(
-            _qm(
-                f"""
-                SELECT
-                    to_char(timestamp::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS date,
-                    EXTRACT(HOUR FROM timestamp::timestamptz AT TIME ZONE INTERVAL '{tz}')::int AS hour,
-                    COUNT(*) AS count
-                FROM clips
-                WHERE timestamp >= ?
-                GROUP BY date, hour
-                ORDER BY date, hour
-                """
-            ),
-            cutoff,
+            _qm("SELECT timestamp FROM clips WHERE timestamp >= ?"),
+            local_date_bounds(first_day)[0],
         )
-        return [dict(r) for r in rows]
+        counts: Counter[tuple[str, int]] = Counter()
+        for row in rows:
+            try:
+                recorded = datetime.fromisoformat(row["timestamp"])
+            except ValueError:
+                continue
+            if recorded.tzinfo is None:
+                recorded = recorded.replace(tzinfo=UTC)
+            local = recorded.astimezone()
+            counts[local.date().isoformat(), local.hour] += 1
+        return [
+            {"date": day, "hour": hour, "count": count}
+            for (day, hour), count in sorted(counts.items())
+        ]

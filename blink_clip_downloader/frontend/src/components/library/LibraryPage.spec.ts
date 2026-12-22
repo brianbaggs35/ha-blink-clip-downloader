@@ -1255,95 +1255,154 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
-  it('responds to a cross-tab date filter request from the Status tab', async () => {
+  const dayParams = () => new URL(lastClipsUrl(), 'http://x').searchParams
+  const clipsCalls = () => vi.mocked(fetch).mock.calls.filter((c) => (c[0] as string).startsWith('/api/clips?')).length
+  async function pickDay(date: string) {
+    useDateFilterStore().requestDate(date)
+    await flushPromises()
+  }
+  async function afterDebounce() {
+    await new Promise((resolve) => setTimeout(resolve, 420))
+    await flushPromises()
+  }
+
+  it('shows the day picked on the Status tab, as a date for the server to bound', async () => {
     mockFetch()
     const wrapper = mountLibrary()
     await flushPromises()
-    const callsBefore = vi.mocked(fetch).mock.calls.length
-    useDateFilterStore().requestDate('2026-01-05')
+    const before = clipsCalls()
+    await pickDay('2026-01-05')
+
+    expect(dayParams().get('date')).toBe('2026-01-05')
+    expect(dayParams().has('since')).toBe(false)
+    expect(dayParams().has('until')).toBe(false)
+    expect(dayParams().get('archived')).toBe('all')
+    const chip = wrapper.find('.lib-day-filter')
+    expect(chip.text()).toContain(
+      new Date('2026-01-05T12:00:00').toLocaleDateString(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+    )
+    // One request, not a second one from the filter watcher's debounce.
+    await afterDebounce()
+    expect(clipsCalls()).toBe(before + 1)
+  })
+
+  it('clears the other filters for a picked day, so it lists what the chart counted', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
     await flushPromises()
-    expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBefore)
-    const lastCall = vi.mocked(fetch).mock.calls.at(-1)?.[0] as string
-    expect(lastCall).toContain('since=2026-01-05T00%3A00%3A00Z')
+    useLibraryStore().selectCamera('front')
+    await wrapper.find('#search').setValue('porch')
+    await wrapper.find('#lib-filter-starred').setValue(true)
+    await afterDebounce()
+    expect(dayParams().get('camera')).toBe('front')
+
+    await pickDay('2026-01-05')
+    await afterDebounce()
+
+    expect([...dayParams().keys()].sort()).toEqual(['archived', 'date', 'limit', 'offset', 'sort'])
     wrapper.unmount()
   })
 
-  it('does not let a stale loadClipsForDate response overwrite a newer date request', async () => {
-    const day1Clip = clip({ id: 'day1', camera: 'Day1Cam' })
-    const day2Clip = clip({ id: 'day2', camera: 'Day2Cam' })
-    let resolveDay1: (() => void) | undefined
-    let resolveDay2: (() => void) | undefined
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) => {
-        if (url.startsWith('/api/clips') && url.includes('since=2026-01-05')) {
-          return new Promise((resolve) => {
-            resolveDay1 = () => resolve(jsonResponse([day1Clip]))
-          })
-        }
-        if (url.startsWith('/api/clips') && url.includes('since=2026-01-06')) {
-          return new Promise((resolve) => {
-            resolveDay2 = () => resolve(jsonResponse([day2Clip]))
-          })
-        }
-        if (url.startsWith('/api/clips')) return Promise.resolve(jsonResponse([]))
-        if (url.startsWith('/api/cameras')) return Promise.resolve(jsonResponse(CAMERAS))
-        if (url.startsWith('/api/stats')) return Promise.resolve(jsonResponse(STATS))
-        if (url.startsWith('/api/tags')) return Promise.resolve(jsonResponse(['delivery']))
-        if (url.startsWith('/api/ai/status')) return Promise.resolve(jsonResponse(AI_STATUS))
-        return Promise.reject(new Error(`unexpected fetch ${url}`))
-      }),
-    )
+  it('keeps the picked day through Load more, sorting, filtering and a refresh', async () => {
+    const page = Array.from({ length: 48 }, (_, i) => clip({ id: `p${i}` }))
+    mockFetch({}, page)
     const wrapper = mountLibrary()
     await flushPromises()
-    useDateFilterStore().requestDate('2026-01-05')
-    await flushPromises()
-    useDateFilterStore().requestDate('2026-01-06')
-    await flushPromises()
-    expect(resolveDay1).toBeDefined()
-    expect(resolveDay2).toBeDefined()
+    await pickDay('2026-01-05')
 
-    // Resolve the later-fired (2026-01-06) request first, then the earlier
-    // (2026-01-05) one -- simulating the stale response arriving last.
-    resolveDay2?.()
+    await findByText(wrapper, 'Load more…').trigger('click')
     await flushPromises()
-    resolveDay1?.()
+    expect(dayParams().get('date')).toBe('2026-01-05')
+    expect(dayParams().get('offset')).toBe('48')
+
+    await selectOption(wrapper, 'sort-order', '⬇ Oldest')
+    useLibraryStore().selectCamera('front')
+    await afterDebounce()
+    expect(dayParams().get('date')).toBe('2026-01-05')
+    expect(dayParams().get('sort')).toBe('oldest')
+    expect(dayParams().get('camera')).toBe('front')
+
+    const before = clipsCalls()
+    useRefreshStore().bump()
+    await flushPromises()
+    expect(clipsCalls()).toBeGreaterThan(before)
+    expect(dayParams().get('date')).toBe('2026-01-05')
+  })
+
+  it('returns to all dates when the day chip is removed', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await pickDay('2026-01-05')
+
+    await wrapper.find('button[aria-label="Clear date filter"]').trigger('click')
+    await afterDebounce()
+
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(false)
+    expect(dayParams().has('date')).toBe(false)
+    expect(dayParams().has('since')).toBe(false)
+
+    // Picking the same day again brings the chip back.
+    await pickDay('2026-01-05')
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(true)
+  })
+
+  it('drops the picked day when a date range is chosen instead', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await pickDay('2026-01-05')
+
+    await selectOption(wrapper, 'date-range', 'Today')
+    await afterDebounce()
+
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(false)
+    expect(dayParams().has('date')).toBe(false)
+    expect(dayParams().has('since')).toBe(true)
+  })
+
+  it('names the day when nothing matches on it, and offers all time', async () => {
+    mockFetch({}, [])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await pickDay('2026-01-05')
+
+    expect(wrapper.text()).toMatch(/There are none on .*2026/)
+    await findByText(wrapper, 'Show all time').trigger('click')
+    await afterDebounce()
+
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(false)
+    expect(dayParams().has('date')).toBe(false)
+  })
+
+  it('does not let a stale response for one day overwrite a newer one', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    const answers: Record<string, (body: unknown) => void> = {}
+    const rest = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, opts) => {
+      const date = new URL(input as string, 'http://x').searchParams.get('date')
+      if (!date) return rest(input, opts)
+      return new Promise((resolve) => {
+        answers[date] = (body) => resolve(jsonResponse(body))
+      })
+    })
+    await pickDay('2026-01-05')
+    await pickDay('2026-01-06')
+
+    answers['2026-01-06']([clip({ id: 'day2', camera: 'Day2Cam' })])
+    await flushPromises()
+    answers['2026-01-05']([clip({ id: 'day1', camera: 'Day1Cam' })])
     await flushPromises()
 
     expect(wrapper.text()).toContain('Day2Cam')
     expect(wrapper.text()).not.toContain('Day1Cam')
-    wrapper.unmount()
-  })
-
-  it('suppresses the failure toast for an abandoned (since-superseded) loadClipsForDate request', async () => {
-    let rejectDay1: ((e: Error) => void) | undefined
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) => {
-        if (url.startsWith('/api/clips') && url.includes('since=2026-01-05')) {
-          return new Promise((_resolve, reject) => {
-            rejectDay1 = reject
-          })
-        }
-        if (url.startsWith('/api/clips')) return Promise.resolve(jsonResponse([]))
-        if (url.startsWith('/api/cameras')) return Promise.resolve(jsonResponse(CAMERAS))
-        if (url.startsWith('/api/stats')) return Promise.resolve(jsonResponse(STATS))
-        if (url.startsWith('/api/tags')) return Promise.resolve(jsonResponse(['delivery']))
-        if (url.startsWith('/api/ai/status')) return Promise.resolve(jsonResponse(AI_STATUS))
-        return Promise.reject(new Error(`unexpected fetch ${url}`))
-      }),
-    )
-    const wrapper = mountLibrary()
-    await flushPromises()
-    useDateFilterStore().requestDate('2026-01-05')
-    await flushPromises()
-    useDateFilterStore().requestDate('2026-01-06')
-    await flushPromises()
-    expect(rejectDay1).toBeDefined()
-    rejectDay1?.(new Error('boom'))
-    await flushPromises()
-    expect(wrapper.text()).not.toContain('Failed to load clips')
-    wrapper.unmount()
   })
 
   it('polls stats/cameras every 60s while the modal is closed', async () => {
@@ -1922,9 +1981,9 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
-  it('shows a toast when loading clips for a cross-tab date fails', async () => {
+  it('shows a toast when loading a picked day fails', async () => {
     mockFetch()
-    const wrapper = mountLibrary()
+    mountLibrary()
     await flushPromises()
     vi.stubGlobal(
       'fetch',
@@ -1932,9 +1991,7 @@ describe('LibraryPage', () => {
     )
     useDateFilterStore().requestDate('2026-01-05')
     await flushPromises()
-    // Non-fatal: the page keeps whatever clips it had rather than crashing.
-    expect(wrapper.exists()).toBe(true)
-    wrapper.unmount()
+    expect(useToastStore().message).toBe('Failed to load clips')
   })
 
   it('bulk delete does nothing when the confirmation is declined', async () => {
