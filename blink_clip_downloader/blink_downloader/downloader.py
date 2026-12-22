@@ -296,29 +296,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self.auth_message = "Connecting to Blink…"
         session = self._get_session()
 
-        login_data: dict[str, Any] = {
-            "username": self._config.username,
-            "password": self._config.password,
-        }
-        # Try with cached auth first
-        use_cached = False
-        if AUTH_FILE.exists():
-            try:
-                cached = json.loads(AUTH_FILE.read_text(encoding="utf-8"))
-                login_data.update(cached)
-                # blinkpy's persisted login_attributes include the
-                # username/password that were active when the token was
-                # cached. Always prefer the values currently configured for
-                # the add-on so a credential change (e.g. after Blink forces
-                # a password reset) takes effect immediately instead of being
-                # silently overwritten by the stale cached values.
-                login_data["username"] = self._config.username
-                login_data["password"] = self._config.password
-                use_cached = True
-                _LOGGER.debug("Loaded cached Blink auth credentials")
-            except (KeyError, TypeError, ValueError):
-                # json.JSONDecodeError is a ValueError subclass, already covered.
-                _LOGGER.warning("Cached auth file is corrupt; will re-authenticate")
+        login_data, use_cached = self._login_data()
 
         # blinkpy's OAuth v2 flow identifies this installation to Blink with a
         # per-device "hardware_id" and generates a random one whenever an
@@ -419,6 +397,30 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         issued = getattr(getattr(self._blink, "auth", None), "refresh_token", None)
         if isinstance(issued, str) and issued and issued != cached_refresh_token:
             self._persist_auth()
+
+    def _login_data(self) -> tuple[dict[str, Any], bool]:
+        """Return what to sign in with, and whether cached tokens are in it."""
+        credentials = {
+            "username": self._config.username,
+            "password": self._config.password,
+        }
+        if not AUTH_FILE.exists():
+            return dict(credentials), False
+        login_data: dict[str, Any] = dict(credentials)
+        try:
+            login_data.update(json.loads(AUTH_FILE.read_text(encoding="utf-8")))
+        except (KeyError, TypeError, ValueError):
+            # json.JSONDecodeError is a ValueError subclass, already covered.
+            _LOGGER.warning("Cached auth file is corrupt; will re-authenticate")
+            return dict(credentials), False
+        # blinkpy's persisted login_attributes include the username/password
+        # that were active when the token was cached. Always prefer the values
+        # currently configured for the add-on so a credential change (e.g.
+        # after Blink forces a password reset) takes effect immediately instead
+        # of being silently overwritten by the stale cached values.
+        login_data.update(credentials)
+        _LOGGER.debug("Loaded cached Blink auth credentials")
+        return login_data, True
 
     async def disconnect(self) -> None:
         """Close the local HTTP session on shutdown, without revoking the
