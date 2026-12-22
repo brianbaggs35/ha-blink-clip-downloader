@@ -80,7 +80,9 @@ def watch() -> Iterator[SignInAttempt]:
         _ATTEMPT.reset(token)
 
 
-async def _on_request_end(
+# aiohttp only takes coroutines as trace signal handlers, hence the two
+# ``async`` functions with nothing to await.
+async def _on_request_end(  # NOSONAR
     _session: aiohttp.ClientSession,
     _context: SimpleNamespace,
     params: aiohttp.TraceRequestEndParams,
@@ -90,7 +92,7 @@ async def _on_request_end(
         attempt.note_status(params.method, params.url.path, params.response.status)
 
 
-async def _on_request_exception(
+async def _on_request_exception(  # NOSONAR
     _session: aiohttp.ClientSession,
     _context: SimpleNamespace,
     params: aiohttp.TraceRequestExceptionParams,
