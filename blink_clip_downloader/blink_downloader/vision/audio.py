@@ -41,7 +41,7 @@ import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..security.sounds import matches_any, raises_event
+from ..security.sounds import is_alarming, matches_any
 from . import runtime
 
 _LOGGER = logging.getLogger(__name__)
@@ -307,13 +307,13 @@ def _loudest_window(samples: Any, sample_rate: int = _SAMPLE_RATE) -> Any:
 def _cap_labels(scored: list[tuple[str, float]]) -> list[tuple[str, float]]:
     """The :data:`_MAX_LABELS` sounds worth putting in the prompt.
 
-    *scored* is most confident first. A sound that raises a security event
-    is kept ahead of the rest whatever its rank: a household's own speech,
+    *scored* is most confident first. A sound a security event can be raised
+    from is kept ahead of the rest whatever its rank: a household's own speech,
     footsteps and doors routinely outscore breaking glass, and the cap is
     there to keep the prompt short, not to choose which sounds matter. The
     result is back in confidence order.
     """
-    alarming = [pair for pair in scored if raises_event(*pair)]
+    alarming = [pair for pair in scored if is_alarming(*pair)]
     rest = [pair for pair in scored if pair not in alarming]
     kept = (alarming + rest)[:_MAX_LABELS]
     return sorted(kept, key=lambda pair: pair[1], reverse=True)
