@@ -109,6 +109,7 @@ LEFT_OUT: dict[str, str] = {
     "alert_action_key": "The key that signs the Not a threat button on alerts; made again when needed.",
     "camera_identities.json": "Rebuilt from your Blink account on the next poll.",
     "stats.json": "Rebuilt from the download history on the next poll.",
+    "imported_clip_times_checked": "Only remembers that re-imported clip times were checked once.",
     "last_digest.json": "Only remembers when the last daily digest went out.",
     "arming_schedule_state.json": "Only remembers what each schedule last did, so a restart does not repeat it.",
     "trigger_download": "A one-poll signal, not state.",

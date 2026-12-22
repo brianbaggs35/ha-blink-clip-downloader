@@ -520,6 +520,24 @@ class ClipLibraryMixin(_DatabaseBase):
         )
         return [_row_to_dict(r) for r in rows]
 
+    async def get_clips_by_id_prefix(self, prefix: str) -> list[dict[str, Any]]:
+        """``{id, file_path, timestamp}`` of each clip whose id starts so."""
+        if self._pool is None:
+            return []
+        rows = await self._pool.fetch(
+            _qm("SELECT id, file_path, timestamp FROM clips WHERE starts_with(id, ?)"),
+            prefix,
+        )
+        return [_row_to_dict(r) for r in rows]
+
+    async def set_clip_timestamp(self, clip_id: str, timestamp: str) -> None:
+        """Correct when a clip says it was recorded."""
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm("UPDATE clips SET timestamp=? WHERE id=?"), timestamp, clip_id
+        )
+
     async def get_media_missing_clips(self) -> list[dict[str, Any]]:
         """``{id, file_path, archived, archive_path}`` of every clip a restore
         kept without its video, for startup to see which have since turned up."""
