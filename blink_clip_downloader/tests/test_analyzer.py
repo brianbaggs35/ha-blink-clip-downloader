@@ -30,7 +30,10 @@ from blink_downloader.analyzer import (
     create_analyzer,
 )
 from blink_downloader.analyzer.base import _CACHE_INERT_CALLS
-from blink_downloader.analyzer.moondream_provider import _MOONDREAM_CLOUD_PRICING
+from blink_downloader.analyzer.moondream_provider import (
+    _MOONDREAM_CLOUD_PRICING,
+    _MoondreamRequestFailed,
+)
 from blink_downloader.model_catalog import (
     _ANTHROPIC_FALLBACK_MODELS,
     _OPENAI_FALLBACK_MODELS,
@@ -1490,7 +1493,8 @@ async def test_moondream_cloud_call_model_success() -> None:
     mock_resp.status = 200
     mock_resp.json = AsyncMock(
         return_value={
-            "answer": '{"suspicious": false, "confidence": 0.2, "description": "No suspicious activity"}'
+            "objects": [],
+            "answer": '{"suspicious": false, "confidence": 0.2, "description": "No suspicious activity"}',
         }
     )
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
@@ -1502,7 +1506,7 @@ async def test_moondream_cloud_call_model_success() -> None:
     with patch("asyncio.sleep", new_callable=AsyncMock):
         result = await a._call_model([_FAKE_JPEG, _FAKE_JPEG, _FAKE_JPEG], "Analyze.")
     assert "No suspicious activity" in result or "suspicious" in result.lower()
-    # No "objects" key in the blanket mock response → person/animal/vehicle
+    # An empty "objects" list in the blanket mock response → person/animal/vehicle
     # detect all return [] per frame (3 detect calls each), so 3 frames × 3 = 9
     assert a._session.post.call_count == 9
     # Should have posted to the Cloud API
@@ -1511,8 +1515,7 @@ async def test_moondream_cloud_call_model_success() -> None:
 
 
 async def test_moondream_cloud_call_model_rate_limit() -> None:
-    # When /detect returns 429, _detect_objects returns [] (no person detected).
-    # The fallback "no person" response is used — the query is never called.
+    # A refused /detect is not "no person detected": no verdict at all.
     mock_resp = AsyncMock()
     mock_resp.status = 429
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
@@ -1521,9 +1524,11 @@ async def test_moondream_cloud_call_model_rate_limit() -> None:
     a = MoondreamCloudAnalyzer(api_key="key", prompt="test")
     a._session = _mock_session(post=MagicMock(return_value=mock_resp))
     with patch("asyncio.sleep", new_callable=AsyncMock):
-        result = await a._call_model([_FAKE_JPEG], "test")
-    # With detect-based flow: rate limit on detect → no person → fallback result used
-    assert "No person detected" in result or result == ""
+        result = await a._call_model([_FAKE_JPEG, _FAKE_JPEG], "test")
+    assert result == ""
+    assert a.rate_limited
+    # The other frame would be refused the same way, so it is not sent.
+    assert a._session.post.call_count == 1
 
 
 async def test_moondream_cloud_fetch_models() -> None:
@@ -1624,8 +1629,8 @@ async def test_moondream_local_call_model(monkeypatch: pytest.MonkeyPatch) -> No
 async def test_moondream_local_call_model_skips_empty_and_unparseable_responses() -> (
     None
 ):
-    """An empty inference result is skipped entirely; an unparseable one is
-    kept only as a last-resort fallback if nothing better comes along."""
+    """A frame with an empty inference result was not examined, so the
+    other frame's answer may not clear the clip."""
     mock_model = MagicMock()
     mock_model.detect.return_value = {
         "objects": [{"x_min": 0.2, "y_min": 0.1, "x_max": 0.4, "y_max": 0.9}]
@@ -1643,7 +1648,7 @@ async def test_moondream_local_call_model_skips_empty_and_unparseable_responses(
     with patch("PIL.Image.open", return_value=MagicMock()):
         result = await a._call_model([_FAKE_JPEG, _FAKE_JPEG], "Analyze this scene.")
 
-    assert result == "not valid json"
+    assert result == ""
 
 
 async def test_moondream_local_call_model_later_unparseable_frame_does_not_overwrite_earlier_result() -> (
@@ -1740,13 +1745,14 @@ def test_local_detect_filters_non_dicts() -> None:
     assert result == [{"x_min": 0.1, "y_min": 0.1, "x_max": 0.4, "y_max": 0.9}]
 
 
-def test_local_detect_exception_returns_empty() -> None:
+def test_local_detect_exception_is_not_read_as_empty() -> None:
     mock_model = MagicMock()
     mock_model.detect.side_effect = RuntimeError("inference failed")
     a = MoondreamLocalAnalyzer(prompt="p")
     a._md_model = mock_model
 
-    assert a._local_detect("encoded", "person") == []
+    with pytest.raises(RuntimeError, match="inference failed"):
+        a._local_detect("encoded", "person")
 
 
 def test_local_caption_success() -> None:
@@ -2965,7 +2971,7 @@ async def test_moondream_cloud_tokens_are_zero(monkeypatch: pytest.MonkeyPatch) 
 
     mock_resp = AsyncMock()
     mock_resp.status = 200
-    mock_resp.json = AsyncMock(return_value={"answer": "All clear"})
+    mock_resp.json = AsyncMock(return_value={"objects": [], "answer": "All clear"})
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_resp.__aexit__ = AsyncMock(return_value=False)
 
@@ -8481,8 +8487,8 @@ async def test_detect_objects_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_detect_objects_non_200_returns_empty() -> None:
-    """_detect_objects returns [] when the API returns a non-200 status."""
+async def test_detect_objects_non_200_raises() -> None:
+    """A non-200 status is a failed request, not an empty detection."""
     resp = AsyncMock()
     resp.status = 500
     resp.__aenter__ = AsyncMock(return_value=resp)
@@ -8490,13 +8496,13 @@ async def test_detect_objects_non_200_returns_empty() -> None:
     a = MoondreamCloudAnalyzer(api_key="key", prompt="p")
     a._session = _mock_session(post=MagicMock(return_value=resp))
 
-    result = await a._detect_objects(b"fake", "person")
-    assert result == []
+    with pytest.raises(_MoondreamRequestFailed):
+        await a._detect_objects(b"fake", "person")
 
 
 @pytest.mark.asyncio
-async def test_detect_objects_client_error_returns_empty() -> None:
-    """_detect_objects returns [] on aiohttp.ClientError."""
+async def test_detect_objects_client_error_raises() -> None:
+    """A dropped connection is a failed request, not an empty detection."""
     import aiohttp
 
     a = MoondreamCloudAnalyzer(api_key="key", prompt="p")
@@ -8505,8 +8511,8 @@ async def test_detect_objects_client_error_returns_empty() -> None:
     session.closed = False
     a._session = session
 
-    result = await a._detect_objects(b"fake", "person")
-    assert result == []
+    with pytest.raises(_MoondreamRequestFailed):
+        await a._detect_objects(b"fake", "person")
 
 
 @pytest.mark.asyncio

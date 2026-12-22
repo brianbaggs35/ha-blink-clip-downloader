@@ -568,6 +568,13 @@ counting work the same way.
 Sends frames to the [Moondream Cloud API](https://docs.moondream.ai/api). Billed per
 request; reasoning mode is enabled by default for better spatial analysis.
 
+A request that fails is never read as "nothing there". If Moondream cannot detect or
+answer on a frame (a rejected key, a rate limit, a server error, a timeout or an
+unreadable reply), the clip is not marked as clear: the analysis fails, is retried like
+any other provider failure, and shows the reason under **Failed Analyses** if it keeps
+failing. A suspicious result from another frame of the same clip is still reported.
+The same applies to Moondream Local when the model fails on a frame.
+
 | Option | Default | Description |
 |--------|---------|-------------|
 | `moondream_api_key` | `""` | API key from moondream.ai |

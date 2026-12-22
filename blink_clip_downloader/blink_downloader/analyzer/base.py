@@ -1164,6 +1164,10 @@ class BaseAnalyzer(abc.ABC):
     async def _call_model(self, frames: list[bytes], prompt: str) -> str:
         """Send frames to the AI backend and return the raw response text."""
 
+    #: Under the ``sequential`` strategy, whether a frame that got no answer
+    #: stops the other frames from clearing the clip.
+    _clears_only_with_every_frame: bool = False
+
     #: Whether :meth:`chat` is implemented. Read by the Security Assistant
     #: to explain itself before a question is asked rather than after.
     supports_chat: bool = False
@@ -2822,15 +2826,23 @@ class BaseAnalyzer(abc.ABC):
         matters more than temporal context).
         """
         best = _MostAlarming()
+        unanswered = False
         for frame in frames:
             response = await self._call_model([frame], prompt)
             if not response:
+                unanswered = True
                 continue
             suspicious, confidence, description = self._try_parse_json(response)
             if description:
                 best.offer(suspicious, confidence, response, frame)
             else:
                 best.offer_unranked(response, frame)
+        if (
+            unanswered
+            and self._clears_only_with_every_frame
+            and not self.parse_response(best.response)[0]
+        ):
+            return "", None
         return best.response, best.frame
 
     def base_prompt_for_camera(self, camera: str) -> str:

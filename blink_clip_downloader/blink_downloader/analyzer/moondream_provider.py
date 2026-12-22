@@ -40,6 +40,40 @@ _LOGGER = logging.getLogger(__name__)
 _MOONDREAM_CLOUD_PRICING: tuple[float, float] = (0.30, 2.50)
 
 
+class _MoondreamRequestFailed(Exception):
+    """A request the verdict depends on failed, so the frame was not examined.
+
+    Kept apart from an empty detection: ``[]`` means Moondream looked and
+    found nothing, which is allowed to clear a frame; this is not.
+    ``stop`` marks a refusal (rate limit, wrong key) that every other frame
+    of the clip would get too.
+    """
+
+    def __init__(self, stop: bool = False) -> None:
+        super().__init__("Moondream request failed")
+        self.stop = stop
+
+
+def _verdict_or_nothing(
+    analyzer: BaseAnalyzer, response: str, unexamined: int, total: int
+) -> str:
+    """*response*, unless it would clear a clip that was not all examined.
+
+    ``""`` makes the analysis a failure, which the queue retries. A
+    suspicious verdict from the frames that were examined is kept: a failed
+    request must not hide what another frame showed.
+    """
+    if not unexamined or analyzer.parse_response(response)[0]:
+        return response
+    _LOGGER.warning(
+        "%s: %d of %d frames could not be examined, so the clip is not marked as clear",
+        analyzer.provider_name,
+        unexamined,
+        total,
+    )
+    return ""
+
+
 class _MoondreamDetectionMixin:
     """Shared detect-augmented reasoning helpers for Moondream analyzers.
 
@@ -49,6 +83,10 @@ class _MoondreamDetectionMixin:
     This mixin holds the provider-agnostic pieces: bounding-box math and the
     natural-language hints built from it.
     """
+
+    #: A frame that could not be examined withholds a "not suspicious"
+    #: verdict from the whole clip, under the ``sequential`` strategy too.
+    _clears_only_with_every_frame = True
 
     # Matches a plate/license-plate mention and its adjacent token(s), e.g.
     # "plate ABC1234", "license plate: XYZ-999", "plate # 7GHK123" —
@@ -567,8 +605,10 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         """Call the Moondream /detect endpoint for ``object_name``.
 
         Returns a list of normalised bounding boxes
-        ``[{x_min, y_min, x_max, y_max}]``.  Returns ``[]`` on any error so
-        callers can safely skip detect-based logic when it fails.
+        ``[{x_min, y_min, x_max, y_max}]``, ``[]`` when Moondream found
+        none. Raises :class:`_MoondreamRequestFailed` when there is no such
+        answer: an HTTP error, a timeout, a dropped connection or a reply
+        that is not a list of objects.
         """
         image_b64 = base64.b64encode(frame).decode("ascii")
         payload: dict[str, Any] = {
@@ -589,19 +629,31 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 headers=headers,
                 timeout=_API_TIMEOUT,
             ) as resp:
+                if resp.status == 429:
+                    self._last_rate_limited = True
+                    _LOGGER.warning("Moondream Cloud: rate limit hit")
+                    raise _MoondreamRequestFailed(stop=True)
+                if resp.status == 401:
+                    self._last_transient_error = False
+                    _LOGGER.error("Moondream Cloud: invalid API key (HTTP 401)")
+                    raise _MoondreamRequestFailed(stop=True)
                 if resp.status != 200:
-                    _LOGGER.debug(
-                        "Moondream /detect returned HTTP %d for %r",
-                        resp.status,
-                        object_name,
+                    _LOGGER.warning(
+                        "Moondream Cloud /detect returned HTTP %d", resp.status
                     )
-                    return []
+                    raise _MoondreamRequestFailed
                 data = await resp.json()
-                objects = data.get("objects", [])
-                return [o for o in objects if isinstance(o, dict)]
-        except (aiohttp.ClientError, OSError) as exc:
-            _LOGGER.debug("Moondream /detect failed for %r: %s", object_name, exc)
-            return []
+        except TimeoutError:
+            _LOGGER.warning("Moondream Cloud /detect request timed out")
+            raise _MoondreamRequestFailed from None
+        except (aiohttp.ClientError, OSError, ValueError) as exc:
+            _LOGGER.warning("Moondream Cloud /detect request failed: %s", exc)
+            raise _MoondreamRequestFailed from exc
+        objects = data.get("objects") if isinstance(data, dict) else None
+        if not isinstance(objects, list):
+            _LOGGER.warning("Moondream Cloud /detect reply had no list of objects")
+            raise _MoondreamRequestFailed
+        return [o for o in objects if isinstance(o, dict)]
 
     async def _caption_frame(self, frame: bytes) -> str:
         """Call Moondream Cloud's dedicated ``/caption`` endpoint for a
@@ -645,6 +697,8 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                     _LOGGER.debug("Moondream /caption returned HTTP %d", resp.status)
                     return ""
                 data = await resp.json()
+                if not isinstance(data, dict):
+                    return ""
                 caption = str(data.get("caption", ""))
                 self._last_prompt_tokens += self._IMAGE_TOKENS_PER_FRAME
                 self._last_completion_tokens += max(1, len(caption) // 4)
@@ -652,7 +706,7 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         except TimeoutError:
             _LOGGER.debug("Moondream /caption request timed out")
             return ""
-        except (aiohttp.ClientError, OSError) as exc:
+        except (aiohttp.ClientError, OSError, ValueError) as exc:
             _LOGGER.debug("Moondream /caption request failed: %s", exc)
             return ""
 
@@ -733,7 +787,9 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                     _LOGGER.warning("Moondream Cloud returned HTTP %d", resp.status)
                     return ""
                 data = await resp.json()
-                answer = str(data.get("answer", ""))
+                answer = str(data.get("answer") or "") if isinstance(data, dict) else ""
+                if not answer:
+                    _LOGGER.warning("Moondream Cloud /query reply had no answer")
                 # Accumulate estimated token counts across frames.
                 # Prompt: image encoder tokens + text tokens (4 chars ≈ 1 token).
                 self._last_prompt_tokens += self._IMAGE_TOKENS_PER_FRAME + max(
@@ -745,7 +801,7 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         except TimeoutError:
             _LOGGER.warning("Moondream Cloud request timed out")
             return ""
-        except (aiohttp.ClientError, OSError) as exc:
+        except (aiohttp.ClientError, OSError, ValueError) as exc:
             _LOGGER.warning("Moondream Cloud request failed: %s", exc)
             return ""
 
@@ -778,6 +834,10 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
            pick the most alarming result across all frames.
 
         Respects the 2 req/s rate limit with a 0.55 s delay between requests.
+
+        A frame whose detect or query request failed was not examined: the
+        other frames can still flag the clip, but cannot clear it (see
+        :func:`_verdict_or_nothing`).
         """
         if not frames:
             return ""
@@ -785,11 +845,20 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         camera = getattr(self, "_current_camera", "")
         car_applies = self._car_protection_applies(camera)
         best = _MostAlarming()
+        unexamined = 0
 
         for i, frame in enumerate(frames):
-            kind, resp = await self._analyze_one_moondream_frame(
-                frame, prompt, camera, car_applies
-            )
+            try:
+                kind, resp = await self._analyze_one_moondream_frame(
+                    frame, prompt, camera, car_applies
+                )
+            except _MoondreamRequestFailed as exc:
+                unexamined += 1
+                if exc.stop:
+                    break
+                kind, resp = "failed", ""
+            if kind == "no_response":
+                unexamined += 1
             if kind == "no_subject":
                 best.offer_unranked(self._no_subject_response())
             elif kind == "result":
@@ -798,12 +867,12 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                     best.offer(suspicious, confidence, resp)
                 else:
                     best.offer_unranked(resp)
-            # kind == "no_response": nothing to do, this frame is skipped.
+            # "failed" / "no_response": counted above, nothing to rank.
 
             if i != len(frames) - 1:
                 await asyncio.sleep(0.55)
 
-        return best.response
+        return _verdict_or_nothing(self, best.response, unexamined, len(frames))
 
     async def _analyze_one_moondream_frame(
         self, frame: bytes, prompt: str, camera: str, car_applies: bool
@@ -1144,14 +1213,13 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         """Call the local model's ``detect`` and filter to well-formed boxes.
 
         Mirrors :meth:`MoondreamCloudAnalyzer._detect_objects` for behavioural
-        parity between the two providers. Returns ``[]`` on any error so
-        callers can safely skip detect-based logic when it fails.
+        parity between the two providers: ``[]`` means none was found. A
+        failure raises, so :meth:`_run_frame_inference` drops the frame as
+        unexamined instead of reading it as empty.
         """
-        try:
-            objects = self._md_model.detect(encoded, object_name).get("objects", [])
-        except Exception as exc:  # noqa: BLE001
-            _LOGGER.debug("Moondream local detect failed for %r: %s", object_name, exc)
-            return []
+        objects = self._md_model.detect(encoded, object_name).get("objects")
+        if not isinstance(objects, list):
+            raise TypeError("Moondream detect returned no list of objects")
         return [o for o in objects if isinstance(o, dict)]
 
     def _local_caption(self, encoded: Any) -> str:
@@ -1376,10 +1444,12 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         best_response = ""
         best_is_suspicious = False
         best_confidence = 0.0
+        unexamined = 0
 
         for frame in frames:
             resp = await self._run_frame_inference(frame, prompt, car_applies)
             if not resp:
+                unexamined += 1
                 continue
 
             susp, conf, desc = self._try_parse_json(resp)
@@ -1394,7 +1464,7 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 best_is_suspicious = susp
                 best_confidence = conf
 
-        return best_response
+        return _verdict_or_nothing(self, best_response, unexamined, len(frames))
 
     async def _run_frame_inference(
         self, frame: bytes, prompt: str, car_applies: bool
@@ -1404,8 +1474,9 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
             return await loop.run_in_executor(
                 None, self._analyze_frame_sync, frame, prompt, car_applies
             )
-        except Exception:
-            _LOGGER.exception("Moondream local inference failed")
+        except Exception as exc:
+            reason = f"{type(exc).__name__}: {exc}"
+            _LOGGER.exception("Moondream local inference failed: %s", reason)
             return ""
 
     @staticmethod
