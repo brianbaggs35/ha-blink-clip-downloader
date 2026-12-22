@@ -21,6 +21,7 @@ from .sql import (
     _WHERE_SINCE,
     _WHERE_UNTIL,
     _affected,
+    _like_literal,
     _local_day_bounds,
     _local_utc_offset_sql,
     _qm,
@@ -321,11 +322,16 @@ class ClipLibraryMixin(_DatabaseBase):
             where.append("source = ?")
             params.append(source)
         if tag:
-            where.append("tags LIKE ?")
-            params.append(f'%"{tag}"%')
+            where.append("tags LIKE ? ESCAPE '\\'")
+            # The column holds JSON, so the tag is looked for as it is written
+            # there: a quote, a backslash or a non-ASCII letter is escaped.
+            params.append(f"%{_like_literal(json.dumps(tag))}%")
         if search:
-            where.append("(LOWER(camera) LIKE LOWER(?) OR id LIKE ?)")
-            params += [f"%{search}%", f"%{search}%"]
+            where.append(
+                "(LOWER(camera) LIKE LOWER(?) ESCAPE '\\' OR id LIKE ? ESCAPE '\\')"
+            )
+            pattern = f"%{_like_literal(search)}%"
+            params += [pattern, pattern]
         if notified_only:
             where.append(notified_exists)
             params.append(min_confidence)
@@ -336,10 +342,12 @@ class ClipLibraryMixin(_DatabaseBase):
             "newest": "timestamp DESC",
             "oldest": "timestamp ASC",
             "camera": "LOWER(camera) ASC, timestamp DESC",
-            "size": "size_bytes DESC",
-            "duration": "duration DESC",
+            "size": "size_bytes DESC, timestamp DESC",
+            "duration": "duration DESC, timestamp DESC",
         }
-        order = _sort_map.get(sort, "timestamp DESC")
+        # Ending every sort on the primary key leaves no two clips tied, so
+        # LIMIT/OFFSET pages cannot repeat one clip and skip another.
+        order = f"{_sort_map.get(sort, 'timestamp DESC')}, id"
 
         sql = (
             f"SELECT *, {notified_exists} AS notified, "

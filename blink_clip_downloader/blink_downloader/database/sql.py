@@ -58,6 +58,11 @@ def _affected(status: str) -> int:
         return 0
 
 
+def _like_literal(text: str) -> str:
+    """*text* as a ``LIKE`` pattern that matches only itself (``ESCAPE '\\'``)."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _row_to_dict(row: asyncpg.Record) -> dict[str, Any]:
     d = dict(row)
     try:

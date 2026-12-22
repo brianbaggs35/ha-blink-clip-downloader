@@ -2160,6 +2160,10 @@ counts.
 The built-in web interface lets you browse, search, play, star, tag, and delete clips
 from any browser without leaving Home Assistant.
 
+In the Library, `%` and `_` typed in the search box are ordinary characters, not
+wildcards. Clips that tie on the chosen sort keep one fixed order, so loading more
+pages never shows a clip twice or passes one over.
+
 ### Features
 
 - **Library tab** — scrollable grid with thumbnails (each showing camera, date,
