@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from blink_downloader.config import (
+    MEDIA_SERVER_PORT,
     AppConfig,
     _bounded_int,
     _parse_config,
@@ -251,6 +252,45 @@ def test_fast_poll_duration_clamped_to_upper_bound():
 def test_fast_poll_duration_floor_still_applies():
     cfg = _parse_config({"username": "u", "password": "p", "fast_poll_duration": 1})
     assert cfg.fast_poll_duration == 10
+
+
+@pytest.mark.parametrize("saved", [None, 8099, "8099"])
+def test_media_server_port_is_8099_without_a_warning(caplog, saved):
+    extra = {} if saved is None else {"media_server_port": saved}
+    with caplog.at_level(logging.WARNING):
+        cfg = _parse_config({"username": "u", "password": "p", **extra})
+
+    assert cfg.media_server_port == MEDIA_SERVER_PORT == 8099
+    assert "media_server_port" not in caplog.text
+
+
+@pytest.mark.parametrize("saved", [9000, 80, "not a port\nFORGED"])
+def test_a_saved_media_server_port_is_ignored_with_a_warning(caplog, saved):
+    """Any other port left the sidebar panel with nothing behind it."""
+    with caplog.at_level(logging.WARNING):
+        cfg = _parse_config(
+            {"username": "u", "password": "p", "media_server_port": saved}
+        )
+
+    assert cfg.media_server_port == 8099
+    [record] = [r for r in caplog.records if "media_server_port" in r.getMessage()]
+    message = record.getMessage()
+    assert "deprecated and ignored" in message
+    assert "under Network" in message
+    assert "\n" not in message
+
+
+def test_the_listening_port_is_the_one_supervisor_forwards_to():
+    """Ingress uses ingress_port (8099 when unset) and the port mapping names
+    the same container port; the web server has to be on it."""
+    manifest = yaml.safe_load(
+        (Path(__file__).parent.parent / "config.yaml").read_text(encoding="utf-8")
+    )
+
+    assert manifest.get("ingress_port", 8099) == MEDIA_SERVER_PORT
+    assert f"{MEDIA_SERVER_PORT}/tcp" in manifest["ports"]
+    assert "media_server_port" not in manifest["options"]
+    assert manifest["schema"]["media_server_port"].endswith("?")
 
 
 def test_download_path_as_path_object(tmp_path):

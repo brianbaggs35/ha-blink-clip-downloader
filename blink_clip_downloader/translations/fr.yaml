@@ -119,14 +119,16 @@ configuration:
   enable_media_server:
     name: Activer l'interface Web de la bibliothèque
     description: >-
-      Démarre le serveur Web intégré sur le port configuré afin de
+      Démarre le serveur Web intégré sur le port 8099 afin de
       pouvoir parcourir, rechercher, marquer d'un astérisque et lire les
       clips enregistrés depuis n'importe quel navigateur.
   media_server_port:
-    name: Port de l'interface Web
+    name: Port de l'interface Web (obsolète)
     description: >-
-      Port TCP du serveur Web de la bibliothèque de clips (par défaut
-      8099).
+      Obsolète et ignoré. L'interface Web écoute toujours sur le port 8099,
+      dont le panneau latéral a besoin. Pour l'ouvrir sur un autre port,
+      changez le port de 8099/tcp sous « Réseau » dans ce même onglet, puis
+      supprimez cette option.
   direct_access_login:
     name: Connexion pour l'accès direct
     description: >-

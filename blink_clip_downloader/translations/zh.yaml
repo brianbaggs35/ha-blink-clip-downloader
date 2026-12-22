@@ -94,10 +94,12 @@ configuration:
   enable_media_server:
     name: 启用 Web 片段库界面
     description: >-
-      在配置的端口上启动内置的 Web 服务器，让你可以在任意浏览器中浏览、搜索、标星并播放已保存的片段。
+      在 8099 端口上启动内置的 Web 服务器，让你可以在任意浏览器中浏览、搜索、标星并播放已保存的片段。
   media_server_port:
-    name: Web 界面端口
-    description: 片段库 Web 服务器使用的 TCP 端口（默认 8099）。
+    name: Web 界面端口（已弃用）
+    description: >-
+      已弃用，会被忽略。Web 界面始终监听 8099 端口，侧边栏面板依赖该端口。如需通过其他端口访问，
+      请在本页的“网络”部分修改 8099/tcp 对应的端口，然后删除此选项。
   direct_access_login:
     name: 直接访问登录
     description: >-

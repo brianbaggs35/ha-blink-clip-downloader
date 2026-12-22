@@ -115,12 +115,16 @@ configuration:
   enable_media_server:
     name: Activar la interfaz web de la biblioteca
     description: >-
-      Inicia el servidor web integrado en el puerto configurado para
+      Inicia el servidor web integrado en el puerto 8099 para
       poder explorar, buscar, destacar y reproducir los clips guardados
       desde cualquier navegador.
   media_server_port:
-    name: Puerto de la interfaz web
-    description: Puerto TCP del servidor web de la biblioteca de clips (por defecto 8099).
+    name: Puerto de la interfaz web (obsoleto)
+    description: >-
+      Obsoleto y se ignora. La interfaz web siempre escucha en el puerto 8099,
+      que necesita el panel lateral. Para abrirla en otro puerto, cambie el
+      puerto de 8099/tcp en «Red», en esta misma pestaña, y quite después esta
+      opción.
   direct_access_login:
     name: Inicio de sesión en el acceso directo
     description: >-

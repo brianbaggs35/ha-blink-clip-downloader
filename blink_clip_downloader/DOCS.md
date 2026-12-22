@@ -31,6 +31,23 @@ After starting, the clip library is accessible two ways:
   sign in over an encrypted connection too, see
   [HTTPS on the direct port](#https-on-the-direct-port).
 
+### Changing the direct port
+
+If something else on your Home Assistant host already uses port 8099, or you
+want the direct URL on a different port, open the add-on's **Configuration**
+tab, and under **Network** change the number next to `8099/tcp` (the HTTPS
+port, `8100/tcp`, is changed the same way), then save and restart. The sidebar
+panel is not affected. Clearing the number closes the direct port and leaves
+the sidebar panel working. Anything you pointed at the old port, such as YAML
+copied from the Automations tab, needs the new number.
+
+The `media_server_port` option used to look like a way to do this, but it only
+moved the add-on's own web server, while the sidebar panel and the port
+mapping kept pointing at 8099, so any other value left both with nothing to
+reach. It is deprecated: a saved value is ignored, and a value other than 8099
+logs a warning at start-up. Remove it from the configuration to clear the
+warning. It is still accepted so that an existing install keeps starting.
+
 ### Direct access sign-in
 
 The sidebar panel is protected by Home Assistant itself: nobody reaches it
@@ -384,7 +401,7 @@ The Status tab's Storage card and the Library's storage figure show how much the
 | Option | Default | Description |
 |--------|---------|-------------|
 | `enable_media_server` | `true` | Start the built-in web UI |
-| `media_server_port` | `8099` | TCP port for the web UI (also the ingress port) |
+| `media_server_port` | *(unset)* | **Deprecated and ignored.** The web UI always listens on port 8099, see [Changing the direct port](#changing-the-direct-port) |
 | `direct_access_login` | `true` | Ask for a Home Assistant username and password on the direct port. The sidebar panel never asks. See [Direct access sign-in](#direct-access-sign-in). |
 | `ssl` | `false` | Also serve the web UI over HTTPS on port 8100 and move direct-port sign-in there. Needs a certificate in `/ssl`. See [HTTPS on the direct port](#https-on-the-direct-port). |
 | `certfile` | `fullchain.pem` | Certificate (chain) file name inside `/ssl`. Only used with `ssl` on. |
