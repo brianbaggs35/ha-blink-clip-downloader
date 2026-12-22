@@ -172,6 +172,47 @@ class AnalysisResultsMixin(_DatabaseBase):
         )
         return results
 
+    async def get_digest_counts(
+        self, since: str, until: str, imported_prefix: str
+    ) -> dict[str, Any]:
+        """Return what happened in ``[since, until)`` for the daily digest.
+
+        ``new_by_camera`` (keyed by lower-cased name) counts clips by when they
+        reached the library, not when they were recorded, so a clip downloaded
+        after a digest falls in the next one. A file the library scan imported
+        counts only if it was also recorded since *since*, so re-importing an
+        old library is not news. ``flagged`` counts clips first analyzed in the
+        window whose latest verdict is suspicious.
+        """
+        if self._pool is None:
+            return {"new_by_camera": {}, "flagged": 0}
+        rows = await self._pool.fetch(
+            _qm(
+                "SELECT LOWER(camera) AS camera, COUNT(*) AS new FROM clips "
+                "WHERE downloaded_at >= ? AND downloaded_at < ? "
+                "AND (NOT starts_with(id, ?) OR timestamp >= ?) "
+                "GROUP BY LOWER(camera)"
+            ),
+            since,
+            until,
+            imported_prefix,
+            since,
+        )
+        flagged = await self._pool.fetchval(
+            _qm(
+                "SELECT COUNT(*) FROM (SELECT MIN(analyzed_at) AS first_at, "
+                "(ARRAY_AGG(is_suspicious ORDER BY analyzed_at DESC, id DESC))[1] "
+                "AS suspicious FROM analysis_results GROUP BY clip_id) AS clip "
+                "WHERE suspicious AND first_at >= ? AND first_at < ?"
+            ),
+            since,
+            until,
+        )
+        return {
+            "new_by_camera": {r["camera"]: r["new"] for r in rows},
+            "flagged": flagged or 0,
+        }
+
     async def _get_ai_usage_reset_at(self) -> str:
         """Return the AI Usage "Clear Stats" cutoff timestamp, or '' if never reset."""
         assert self._pool is not None

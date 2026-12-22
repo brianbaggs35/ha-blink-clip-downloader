@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from .database import ClipDatabase
+from .library_scanner import IMPORTED_CLIP_ID_PREFIX
 from .notifier import HANotifier
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +35,8 @@ class DailyDigest:
         # None looks the module default up at call time, so tests can redirect it.
         self._state_file = last_digest_file or _LAST_DIGEST_FILE
         self._last_sent: date | None = self._load_last_sent()
+        # Where the next digest's figures start: where the last one's ended.
+        self._covered_until: datetime | None = self._load_covered_until()
 
     # ------------------------------------------------------------------
     # Public
@@ -60,33 +63,63 @@ class DailyDigest:
         if now.hour * 60 + now.minute < h * 60 + m:
             return  # Not yet time today.
 
-        await self.send()
+        until = datetime.now(UTC)
+        await self.send(until)
         self._last_sent = today
+        self._covered_until = until
         self._save_last_sent()
 
-    async def send(self) -> None:
-        """Build and dispatch the daily digest notification."""
+    async def send(self, until: datetime | None = None) -> None:
+        """Build and dispatch the daily digest notification.
+
+        The daily figures cover the time from the previous digest to *until*
+        (now by default), or the last 24 hours when there is no previous one.
+        """
+        until = until or datetime.now(UTC)
+        since = self._covered_until
+        if since is None or since >= until:
+            since = until - timedelta(days=1)
         stats = await self._db.get_stats()
         camera_stats = await self._db.get_camera_stats()
+        counts = await self._db.get_digest_counts(
+            since.isoformat(), until.isoformat(), IMPORTED_CLIP_ID_PREFIX
+        )
+        new_by_camera: dict[str, int] = counts["new_by_camera"]
 
-        today_count = stats.get("today_count", 0)
-        total_count = stats.get("total_count", 0)
+        today_count = sum(new_by_camera.values())
+        archived = stats.get("archived_count", 0)
+        # The size includes archived clips, so the count beside it does too.
+        total_count = stats.get("total_count", 0) + archived
         total_mb = stats.get("total_size_bytes", 0) / 1024**2
         starred = stats.get("starred_count", 0)
 
+        library = f"  Library total     : {total_count} clips ({total_mb:.0f} MB)"
+        if archived:
+            library += f", {archived} archived"
         lines = [
             f"📅 {date.today().strftime('%A, %B %-d')}",
-            f"  New clips today   : {today_count}",
-            f"  Library total     : {total_count} clips ({total_mb:.0f} MB)",
-            f"  Starred           : {starred}",
+            f"  Since             : {since.astimezone():%a %b %-d, %H:%M}",
+            f"  New clips         : {today_count}",
         ]
+        if counts["flagged"]:
+            lines.append(f"  Flagged suspicious: {counts['flagged']}")
+        lines += [library, f"  Starred           : {starred}"]
 
         if camera_stats:
             lines.append("\nBy camera (top 5):")
-            for cam in camera_stats[:5]:
+            # Busiest since the last digest first, so a quiet camera with a
+            # large library can't push an active one off the list.
+            by_new = sorted(
+                (
+                    (new_by_camera.get(cam["camera"].lower(), 0), cam)
+                    for cam in camera_stats
+                ),
+                key=lambda pair: (pair[0], pair[1]["this_week"]),
+                reverse=True,
+            )
+            for new, cam in by_new[:5]:
                 lines.append(
-                    f"  • {cam['camera']}: {cam['today']} today, "
-                    f"{cam['this_week']} this week"
+                    f"  • {cam['camera']}: {new} new, {cam['this_week']} this week"
                 )
 
         await self._notifier.notify(
@@ -115,6 +148,16 @@ class DailyDigest:
             )
             return None
 
+    def _load_covered_until(self) -> datetime | None:
+        """Where the last digest's figures ended, if the state file says."""
+        try:
+            data = json.loads(self._state_file.read_text(encoding="utf-8"))
+            return datetime.fromisoformat(data["covered_until"]).astimezone(UTC)
+        except (OSError, KeyError, ValueError, TypeError):
+            # Missing, damaged (_load_last_sent warns) or written by an
+            # older version: the next digest covers the last 24 hours.
+            return None
+
     def _save_last_sent(self) -> None:
         """Save last digest send time to state file."""
         try:
@@ -125,7 +168,10 @@ class DailyDigest:
             # os.replace() is atomic on the same filesystem. Mirrors
             # BlinkDownloader._persist_auth() / ClipTracker.save().
             tmp_path = self._state_file.with_suffix(self._state_file.suffix + ".tmp")
-            tmp_path.write_text(json.dumps({"last_sent": self._last_sent.isoformat()}))
+            state = {"last_sent": self._last_sent.isoformat()}
+            if self._covered_until is not None:
+                state["covered_until"] = self._covered_until.isoformat()
+            tmp_path.write_text(json.dumps(state))
             os.replace(tmp_path, self._state_file)
         except OSError as exc:
             _LOGGER.warning("Could not save digest state: %s", exc)

@@ -502,6 +502,12 @@ Assistant notification say so; check that clips appear in the Blink app, then lo
 | `digest_enabled` | `true` | Send a daily HA notification with a download summary |
 | `digest_time` | `"08:00"` | Local time to send the digest (24-hour, e.g. `"08:00"`) |
 
+Each digest covers the time since the previous one (the last 24 hours for the first):
+the clips added to the library in that time, how many of the clips first analyzed then
+are flagged suspicious, and each camera's new clips beside its week. A clip is counted
+when it is downloaded, so one that arrives just after a digest is in the next one. The
+library total includes archived clips.
+
 ### ZIP Archiving
 
 | Option | Default | Description |
