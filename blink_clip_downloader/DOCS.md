@@ -2191,7 +2191,13 @@ from any browser without leaving Home Assistant.
   failure's summary line to open the **whole error** with the camera, clip, time and
   retries, and **Copy error** to put it on the clipboard. For a call the AI provider
   rejected, the error includes what the provider reported (a wrong key, an unknown
-  model, a refused request), not just "returned an empty response".
+  model, a refused request), not just "returned an empty response". After fixing the
+  cause, **Retry** on a row (or **Retry All**) puts the clip back in the analysis queue
+  with its retries unused. It runs like any queued clip: inside the analysis schedule
+  if you set one, and with the usual alert if it is found suspicious. A clip whose
+  video is no longer on disk (archived or deleted) cannot be retried and stays in the
+  list; the tab says how many. Running **Analyze Now** on a failed clip also takes it
+  off the list once it has been analyzed.
 - **Models tab** — reference info on each AI provider's capabilities.
 - **Security Assistant tab** — a chat that answers questions about your cameras, clips,
   events, battery health, arming and face-recognition counts, with several named

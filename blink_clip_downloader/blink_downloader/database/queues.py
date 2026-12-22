@@ -132,6 +132,65 @@ class QueuesMixin(_DatabaseBase):
         )
         return [dict(r) for r in rows]
 
+    async def get_failed_analysis_files(
+        self, clip_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Every failed analysis (or just *clip_id*'s) with its clip's current
+        video path, so a retry can tell which videos are still on disk. Unlike
+        :meth:`get_failed_analysis_queue` it has no limit.
+        """
+        if self._pool is None:
+            return []
+        sql = (
+            "SELECT q.clip_id, c.file_path FROM analysis_queue q "
+            "JOIN clips c ON c.id = q.clip_id WHERE q.status='failed'"
+        )
+        params: list[Any] = []
+        if clip_id is not None:
+            sql += " AND q.clip_id=?"
+            params.append(clip_id)
+        rows = await self._pool.fetch(_qm(sql), *params)
+        return [dict(r) for r in rows]
+
+    async def requeue_failed_analyses(self, clip_ids: list[str]) -> int:
+        """Put failed analyses back to 'pending' with their retries unused and
+        the clip's current video path. Only 'failed' rows change. Returns how
+        many did.
+        """
+        if self._pool is None or not clip_ids:
+            return 0
+        status = await self._pool.execute(
+            """
+            UPDATE analysis_queue q
+            SET status='pending', retry_count=0, queued_at=$1,
+                completed_at='', error_message='', clip_path=c.file_path
+            FROM clips c
+            WHERE c.id = q.clip_id AND q.status='failed'
+              AND q.clip_id = ANY($2::text[])
+            """,
+            datetime.now(UTC).isoformat(),
+            clip_ids,
+        )
+        return _affected(status)
+
+    async def resolve_failed_analysis(self, clip_id: str) -> None:
+        """Mark *clip_id*'s failed analysis completed, for a clip that has
+        since been analyzed by hand. A pending or running row is left alone.
+        """
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                """
+                UPDATE analysis_queue
+                SET status='completed', completed_at=?, error_message=''
+                WHERE clip_id=? AND status='failed'
+                """
+            ),
+            datetime.now(UTC).isoformat(),
+            clip_id,
+        )
+
     async def enqueue_for_gdrive_upload(
         self, clip_id: str, camera: str, clip_path: str, folder_id: str = ""
     ) -> bool:

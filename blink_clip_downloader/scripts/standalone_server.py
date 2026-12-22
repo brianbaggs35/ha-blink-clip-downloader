@@ -446,6 +446,11 @@ _FAILED_ANALYSIS_ERROR = (
     "Provider reported: model 'e2e-model' not found (HTTP 404)"
 )
 
+# A second failed analysis, on the clip whose video really exists: the one the
+# AI tab's retry test can requeue (the first one's file is not on disk, so it
+# shows what retrying a clip with no video says).
+_RETRYABLE_ANALYSIS_ERROR = "Provider was offline for the retry e2e test"
+
 # A real, valid (not just placeholder bytes) short video, on _SCRATCH_CAMERA
 # so it doesn't inflate any real camera's count. Unlocks two things that
 # otherwise fail/404 in this environment: Biometrics' clip scan (the scan
@@ -770,6 +775,13 @@ async def _seed(db: ClipDatabase, archive_source_dir: Path) -> None:
     biometrics_clip["path"] = str(biometrics_source)
     biometrics_clip["duration"] = _BIOMETRICS_CLIP_DURATION
     await db.add_clip(biometrics_clip)
+    # See _RETRYABLE_ANALYSIS_ERROR's comment above.
+    await db.enqueue_for_analysis(
+        _BIOMETRICS_CLIP_ID, _SCRATCH_CAMERA, str(biometrics_source)
+    )
+    await db.update_queue_status(
+        _BIOMETRICS_CLIP_ID, "failed", error=_RETRYABLE_ANALYSIS_ERROR
+    )
 
     # source="snapshot" (not "pir"), same reasoning as the biometrics clip
     # just above: keeps this off library-filters.spec.ts's "pir" source-

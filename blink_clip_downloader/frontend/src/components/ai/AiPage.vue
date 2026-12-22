@@ -73,7 +73,7 @@ watch(
         "
       >
         <AiConnectionCard :status="status" />
-        <AiStatusCards :status="status" />
+        <AiStatusCards :status="status" @retried="load" />
         <EmailAlertsCard :smtp-configured="status.smtp_configured" />
         <AdaptiveLearningCard ref="adaptiveLearningCard" />
         <FineTuneCard v-if="status.provider === 'moondream_cloud'" @activated="load" />

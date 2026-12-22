@@ -15,6 +15,7 @@ import {
   getCameraConfigs,
   getClipAiResult,
   getFailedAnalysisQueue,
+  retryFailedAnalyses,
   getFeedbackForClip,
   getFeedbackStats,
   getFinetune,
@@ -69,6 +70,19 @@ describe('ai api', () => {
     expect(fetch).toHaveBeenCalledWith('/api/ai/models', {})
     await getFailedAnalysisQueue()
     expect(fetch).toHaveBeenCalledWith('/api/ai/queue/failed', {})
+
+    await retryFailedAnalyses('c1')
+    expect(fetch).toHaveBeenLastCalledWith('/api/ai/queue/retry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clip_id: 'c1' }),
+    })
+    await retryFailedAnalyses()
+    expect(fetch).toHaveBeenLastCalledWith('/api/ai/queue/retry', {
+      method: 'POST',
+      headers: undefined,
+      body: undefined,
+    })
   })
 
   it('getClipAiResult() / getSuspiciousClips() / analyzeClipNow()', async () => {

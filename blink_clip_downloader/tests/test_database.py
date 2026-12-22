@@ -2681,6 +2681,65 @@ async def test_get_failed_analysis_queue_returns_error_details(
     assert failed[0]["retry_count"] == 2
 
 
+async def test_requeue_failed_analyses_gives_fresh_attempts(db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip("c1"))
+    await db.add_clip(_make_clip("c2"))
+    await db.add_clip(_make_clip("c3"))
+    for clip_id in ("c1", "c2", "c3"):
+        await db.enqueue_for_analysis(clip_id, "Front Door", f"/old/{clip_id}.mp4")
+    await db.requeue_for_retry("c1", retry_count=3, error="transient")
+    await db.update_queue_status("c1", "failed", error="boom")
+    await db.update_queue_status("c2", "failed", error="boom")
+    await db.update_queue_status("c3", "completed")
+
+    files = {r["clip_id"]: r["file_path"] for r in await db.get_failed_analysis_files()}
+    assert files == {
+        "c1": "/share/blink-clips/c1.mp4",
+        "c2": "/share/blink-clips/c2.mp4",
+    }
+    assert [r["clip_id"] for r in await db.get_failed_analysis_files("c2")] == ["c2"]
+
+    # c3 is not failed, so asking for it changes nothing.
+    assert await db.requeue_failed_analyses(["c1", "c3"]) == 1
+
+    pending = await db.get_pending_analysis()
+    assert [p["clip_id"] for p in pending] == ["c1"]
+    assert pending[0]["retry_count"] == 0
+    assert pending[0]["error_message"] == ""
+    assert pending[0]["completed_at"] == ""
+    # The clip's current path, not the one it was first queued with.
+    assert pending[0]["clip_path"] == "/share/blink-clips/c1.mp4"
+    assert await db.get_queue_counts() == {
+        "pending": 1,
+        "processing": 0,
+        "completed": 1,
+        "failed": 1,
+    }
+
+
+async def test_resolve_failed_analysis_only_touches_a_failed_row(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip("c1"))
+    await db.add_clip(_make_clip("c2"))
+    await db.enqueue_for_analysis("c1", "A", "/c1.mp4")
+    await db.enqueue_for_analysis("c2", "A", "/c2.mp4")
+    await db.update_queue_status("c1", "failed", error="boom")
+
+    await db.resolve_failed_analysis("c1")
+    await db.resolve_failed_analysis("c2")
+
+    counts = await db.get_queue_counts()
+    assert (counts["completed"], counts["failed"], counts["pending"]) == (1, 0, 1)
+
+
+async def test_failed_analysis_retry_without_init_does_nothing() -> None:
+    database = ClipDatabase()
+    assert await database.get_failed_analysis_files() == []
+    assert await database.requeue_failed_analyses(["c1"]) == 0
+    await database.resolve_failed_analysis("c1")
+
+
 async def test_get_failed_analysis_queue_excludes_other_statuses(
     db: ClipDatabase,
 ) -> None:
