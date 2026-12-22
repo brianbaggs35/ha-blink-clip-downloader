@@ -27,6 +27,7 @@ from blink_downloader.database import (
 )
 from blink_downloader.database import cameras as cameras_module
 from blink_downloader.database.cameras import CLIP_HISTORY_TABLES
+from blink_downloader.database.core import relabel_utc_hours
 from blink_downloader.security import (
     SecurityEvent,
     SecurityEventType,
@@ -3786,6 +3787,122 @@ async def test_record_clip_baseline_zero_duration_skips_duration_stats(
     # No duration stats recorded; score should not include duration component
     score = await db.get_anomaly_score("Porch", 9, 0.0)
     assert score == 0.0
+
+
+# A clip is in its camera's baseline before anything scores it, so it must not
+# be evidence that its own hour is normal (BCD-165).
+
+
+async def test_the_first_clip_ever_in_an_hour_gets_the_top_score(
+    db: ClipDatabase,
+) -> None:
+    for _ in range(30):
+        await db.record_clip_baseline("Porch", 8, 5.0)
+    await db.add_clip(_make_clip("night", camera="Porch"))
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="night")
+
+    clip = await db.get_clip("night")
+    assert clip is not None
+    assert clip["arrival_anomaly_score"] == 0.5
+    assert await db.get_anomaly_score("Porch", 3, 5.0, counted=True) == 0.5
+
+
+async def test_later_clips_do_not_change_the_score_a_clip_arrived_with(
+    db: ClipDatabase,
+) -> None:
+    for _ in range(30):
+        await db.record_clip_baseline("Porch", 8, 5.0)
+    await db.add_clip(_make_clip("night", camera="Porch"))
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="night")
+    for _ in range(20):
+        await db.record_clip_baseline("Porch", 3, 5.0)
+    # Recording it again (a reset download tracker) keeps the first answer.
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="night")
+
+    clip = await db.get_clip("night")
+    assert clip is not None
+    assert clip["arrival_anomaly_score"] == 0.5
+
+
+async def test_no_score_is_kept_while_the_history_is_too_short(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip("early", camera="Porch"))
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="early")
+
+    clip = await db.get_clip("early")
+    assert clip is not None
+    assert clip["arrival_anomaly_score"] is None
+
+
+async def test_a_counted_clip_is_not_part_of_the_threshold(db: ClipDatabase) -> None:
+    for _ in range(29):
+        await db.record_clip_baseline("Porch", 8, 5.0)
+    await db.record_clip_baseline("Porch", 3, 5.0)
+
+    assert await db.get_anomaly_score("Porch", 3, 5.0, counted=True) == 0.0
+
+
+async def test_a_counted_clip_is_left_out_of_the_average_length(
+    db: ClipDatabase,
+) -> None:
+    for _ in range(30):
+        await db.record_clip_baseline("Porch", 8, 10.0)
+    await db.record_clip_baseline("Porch", 8, 42.0)
+
+    # Against the others' 10s this is 4.2 times as long; against an average
+    # that includes itself it would only be 3.8.
+    assert await db.get_anomaly_score("Porch", 8, 42.0, counted=True) == 0.25
+    assert await db.get_anomaly_score("Porch", 8, 42.0) == 0.1
+
+
+async def test_a_length_that_was_never_averaged_leaves_the_average_alone(
+    db: ClipDatabase,
+) -> None:
+    for _ in range(31):
+        await db.record_clip_baseline("Porch", 8, 1.0)
+
+    assert await db.get_anomaly_score("Porch", 8, 500.0, counted=True) == 0.25
+
+
+async def test_utc_hour_baselines_are_moved_to_local_hours_once(
+    db: ClipDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert db._pool is not None
+    insert = "INSERT INTO camera_baselines (camera, hour, count) VALUES ($1, $2, $3)"
+    # As an upgrade (or a backup from before it) leaves them: no hour_basis.
+    await db._pool.execute(insert, "Porch", 1, 5)
+    await db._pool.execute(insert, "Porch", 2, 7)
+    monkeypatch.setenv("TZ", "EST5")
+    time.tzset()
+    try:
+        for _ in range(2):
+            d2 = ClipDatabase(TEST_DB_DSN)
+            await d2.init()
+            await d2.close()
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+    rows = await db._pool.fetch(
+        "SELECT hour, count, hour_basis FROM camera_baselines ORDER BY hour"
+    )
+    assert [tuple(r) for r in rows] == [(20, 5, "local"), (21, 7, "local")]
+
+
+async def test_a_moved_utc_row_does_not_add_to_a_local_one(db: ClipDatabase) -> None:
+    assert db._pool is not None
+    await db.record_clip_baseline("Porch", 4, 5.0)
+    await db._pool.execute(
+        "INSERT INTO camera_baselines (camera, hour, count) VALUES ('porch', 4, 9)"
+    )
+    async with db._pool.acquire() as conn:
+        await relabel_utc_hours(conn)
+    await db.rename_camera("Porch", "Door")
+
+    rows = await db._pool.fetch("SELECT camera, hour_basis FROM camera_baselines")
+    assert rows
+    assert {(r["camera"], r["hour_basis"]) for r in rows} == {("Door", "local")}
 
 
 async def test_get_anomaly_score_uninitialised_db() -> None:

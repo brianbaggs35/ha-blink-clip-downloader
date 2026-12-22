@@ -4699,10 +4699,12 @@ async def test_an_analysis_run_by_hand_gets_the_context_the_queue_gives(
     assert kwargs["clip_duration"] == 12.0
     assert kwargs["recent_corrections"] == corrections
     assert score.await_args is not None
-    assert score.await_args.args[1:] == (
-        "Front Door",
+    camera, clip = score.await_args.args[1:]
+    assert camera == "Front Door"
+    assert (clip["id"], clip["timestamp"], clip["duration"]) == (
+        clip_id,
         "2024-06-01T03:30:00+00:00",
-        12.0,
+        12,
     )
 
 

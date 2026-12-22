@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import time as _time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -710,6 +711,29 @@ async def test_on_clips_downloaded_enqueues_for_analysis_when_configured(app):
     app._analysis_queue.enqueue.assert_awaited_once_with(clips[0])
 
 
+async def test_new_clips_join_the_baselines_oldest_first_before_being_queued(app):
+    """Each clip is scored against what came before it, so all of a batch is
+    recorded, in order, before anything is handed to the analysis queue."""
+    calls: list[str] = []
+    app._config.enable_library_db = True
+    app._db.record_clip_baseline = AsyncMock(
+        side_effect=lambda **kw: calls.append(f"baseline {kw['clip_id']}")
+    )
+    app._db.add_clip = AsyncMock()
+    app._analysis_queue = MagicMock()
+    app._analysis_queue.enqueue = AsyncMock(
+        side_effect=lambda clip: calls.append(f"queue {clip['id']}")
+    )
+    clips = [
+        {"id": "new", "camera": "C", "timestamp": "2024-06-01T09:00:00+00:00"},
+        {"id": "old", "camera": "C", "timestamp": "2024-06-01T08:00:00+00:00"},
+    ]
+
+    await app._on_clips_downloaded(clips)
+
+    assert calls == ["baseline old", "baseline new", "queue new", "queue old"]
+
+
 async def test_on_clips_downloaded_skips_disabled_camera_analysis(app):
     """Camera-level automatic analysis exclusions leave the clip available
     for manual Analyze Now requests in the library."""
@@ -1035,8 +1059,9 @@ async def test_on_clips_downloaded_records_baseline_when_library_db_enabled(app)
 
     await app._on_clips_downloaded(clips)
 
+    local = datetime.fromisoformat("2024-06-01T08:30:00+00:00").astimezone()
     app._db.record_clip_baseline.assert_awaited_once_with(
-        camera="Front Door", hour=8, duration=12.0
+        camera="Front Door", hour=local.hour, duration=12.0, clip_id="1"
     )
 
 

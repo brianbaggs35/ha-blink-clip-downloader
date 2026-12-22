@@ -21,7 +21,7 @@ from typing import Any
 import asyncpg
 from asyncpg.pool import PoolConnectionProxy
 
-from .core import _DatabaseBase
+from .core import _DatabaseBase, relabel_utc_hours
 from .sql import (
     _affected,
     _qm,
@@ -182,6 +182,9 @@ class CameraStateMixin(_DatabaseBase):
     async def _migrate_camera_baselines(
         conn: asyncpg.Connection | PoolConnectionProxy, old_name: str, new_name: str
     ) -> bool:
+        # Rows restored from an older backup are still in UTC hours, and must
+        # not be added to local ones below.
+        await relabel_utc_hours(conn)
         rows = await conn.fetch(
             _qm(
                 "SELECT hour, count FROM camera_baselines "
@@ -207,8 +210,8 @@ class CameraStateMixin(_DatabaseBase):
         for hour, count in counts.items():
             await conn.execute(
                 _qm(
-                    "INSERT INTO camera_baselines (camera, hour, count) "
-                    "VALUES (?, ?, ?)"
+                    "INSERT INTO camera_baselines (camera, hour, count, hour_basis) "
+                    "VALUES (?, ?, ?, 'local')"
                 ),
                 new_name,
                 hour,

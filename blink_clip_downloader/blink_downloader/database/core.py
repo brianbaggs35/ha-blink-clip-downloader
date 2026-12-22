@@ -10,8 +10,10 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
+from datetime import datetime, timedelta
 
 import asyncpg
+from asyncpg.pool import PoolConnectionProxy
 
 from .schema import _MIGRATIONS, _SCHEMA
 
@@ -32,6 +34,30 @@ DEFAULT_DSN = os.environ.get(
     "BLINK_DB_DSN",
     "postgresql://blink@/blink_clips?host=/var/run/postgresql",  # NOSONAR
 )
+
+
+async def relabel_utc_hours(conn: asyncpg.Connection | PoolConnectionProxy) -> None:
+    """Move activity-baseline rows still bucketed by UTC hour to local hours.
+
+    Up to 6.2.5 the hour was the clip's UTC one. Such rows (``hour_basis``
+    'utc': from before the upgrade, or from a backup made before it) are moved
+    once by the current UTC offset, so the history is kept. History recorded
+    under the other daylight saving offset lands one hour out, and washes out
+    as new clips arrive. A row already recorded for the same camera and local
+    hour is left as it is.
+    """
+    offset = datetime.now().astimezone().utcoffset() or timedelta()
+    shift = int(offset.total_seconds() // 3600)
+    async with conn.transaction():
+        rows = await conn.fetch(
+            "DELETE FROM camera_baselines WHERE hour_basis <> 'local' "
+            "RETURNING camera, hour, count"
+        )
+        await conn.executemany(
+            "INSERT INTO camera_baselines (camera, hour, count, hour_basis) "
+            "VALUES ($1, $2, $3, 'local') ON CONFLICT (camera, hour) DO NOTHING",
+            [(r["camera"], (r["hour"] + shift) % 24, r["count"]) for r in rows],
+        )
 
 
 class _DatabaseBase:
@@ -91,6 +117,8 @@ class ConnectionMixin(_DatabaseBase):
         )
         await self._pool.execute(_SCHEMA)
         await self._pool.execute(_MIGRATIONS)
+        async with self._pool.acquire() as conn:
+            await relabel_utc_hours(conn)
         await self._reset_stale_processing()
         _LOGGER.debug("Clip database connected (dsn=%s)", self._dsn)
 

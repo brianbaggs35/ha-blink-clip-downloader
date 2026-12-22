@@ -38,24 +38,40 @@ def describe_error(exc: BaseException) -> str:
     return (f"{name}: {text}" if text else name)[:_MAX_ERROR_CHARS]
 
 
+def local_hour(clip_timestamp: str) -> int:
+    """The hour of day, in the add-on's local time, at which a clip was
+    recorded (now, for a clip with no timestamp). Activity baselines are kept
+    in local hours so that a daily routine stays put when the clocks change."""
+    moment = (
+        datetime.fromisoformat(clip_timestamp) if clip_timestamp else datetime.now(UTC)
+    )
+    return moment.astimezone().hour
+
+
 async def compute_anomaly_score(
-    db: ClipDatabase, camera: str, clip_timestamp: str, clip_duration: float
+    db: ClipDatabase, camera: str, clip: dict[str, Any] | None
 ) -> float:
     """Compute anomaly score before analysis so the prompt can reference it.
+
+    The score the clip was given when it arrived is used when there is one.
+    Otherwise it is worked out now, leaving the clip itself out of its
+    camera's history.
 
     Shared by the queue and the on-demand "Re-analyze"/Test routes: the score
     also gates ``ai_routine_door_use_enabled`` (a visit at an hour the camera
     rarely sees stays flagged), so an analysis run by hand must not skip it
     and clear what the queue would have kept.
     """
+    row = clip or {}
+    stored = row.get("arrival_anomaly_score")
+    if stored is not None:
+        return float(stored)
     try:
-        hour = (
-            datetime.fromisoformat(clip_timestamp).hour
-            if clip_timestamp
-            else datetime.now(UTC).hour
-        )
         return await db.get_anomaly_score(
-            camera=camera, hour=hour, duration=clip_duration
+            camera=camera,
+            hour=local_hour(str(row.get("timestamp") or "")),
+            duration=float(row.get("duration") or 0),
+            counted=clip is not None,
         )
     except Exception as exc:  # noqa: BLE001
         _LOGGER.debug("Could not compute anomaly score for camera %s: %s", camera, exc)
@@ -204,9 +220,7 @@ class AnalysisQueue:
             clip = await self._db.get_clip(clip_id)
             clip_timestamp = str(clip.get("timestamp", "")) if clip else ""
             clip_duration = float((clip or {}).get("duration") or 0)
-            anomaly_score = await compute_anomaly_score(
-                self._db, item["camera"], clip_timestamp, clip_duration
-            )
+            anomaly_score = await compute_anomaly_score(self._db, item["camera"], clip)
             recent_corrections = await self._db.get_prompt_corrections(item["camera"])
             # Only a clip's first analysis teaches the camera's learned
             # background. The queue can meet a clip that already has a verdict

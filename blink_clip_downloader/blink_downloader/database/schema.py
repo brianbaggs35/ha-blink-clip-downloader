@@ -268,10 +268,15 @@ CREATE TABLE IF NOT EXISTS gdrive_upload_queue (
 );
 CREATE INDEX IF NOT EXISTS idx_gdrive_queue_status ON gdrive_upload_queue (status);
 
+-- hour is the local hour of day. hour_basis stays 'utc' by default on purpose:
+-- a row restored from a backup made before 6.3.0 carries no value, and those
+-- hours are UTC ones (see learning.py's relabel_utc_hours). Every insert here
+-- names 'local' itself.
 CREATE TABLE IF NOT EXISTS camera_baselines (
-    camera TEXT    NOT NULL,
-    hour   INTEGER NOT NULL,
-    count  INTEGER DEFAULT 0,
+    camera     TEXT    NOT NULL,
+    hour       INTEGER NOT NULL,
+    count      INTEGER DEFAULT 0,
+    hour_basis TEXT    NOT NULL DEFAULT 'utc',
     PRIMARY KEY (camera, hour)
 );
 CREATE TABLE IF NOT EXISTS camera_duration_stats (
@@ -480,4 +485,8 @@ ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS face_outcome TEXT DEFAULT 
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS routine_visit_applied BOOLEAN DEFAULT FALSE;
 -- 6.1.3: a clip restored from a backup without its video is kept, not pruned.
 ALTER TABLE clips ADD COLUMN IF NOT EXISTS media_missing BOOLEAN NOT NULL DEFAULT FALSE;
+-- 6.3.0: the anomaly score a clip had against what came before it, NULL when
+-- there was nothing to score against; and activity baselines in local hours.
+ALTER TABLE clips ADD COLUMN IF NOT EXISTS arrival_anomaly_score DOUBLE PRECISION;
+ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS hour_basis TEXT NOT NULL DEFAULT 'utc';
 """
