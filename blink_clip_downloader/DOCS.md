@@ -2969,7 +2969,10 @@ A restore **only adds**, and running it twice changes nothing the second time.
   doubled. The one exception is the stand-in the library scan creates when it
   finds a video with no record (after a reinstall, for everything still in
   `download_path`): if that record has no analysis, star or tag, the real record
-  replaces it.
+  replaces it. The scan takes a clip's time from its file name, read in your
+  Home Assistant time zone (names dated before 12 August 2026 are read as UTC,
+  which is how they were written then). Clips that 6.2.5 or earlier imported
+  with the wrong time are corrected once, at the first start after updating.
 - Enrolled faces (matched on name and photo), camera baselines, vehicle positions,
   battery readings and the AI Usage reset point are added only where no row with
   the same identity exists. A Security Assistant chat that is already here is left

@@ -14,7 +14,7 @@ import hashlib
 import logging
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,9 @@ async def import_existing_clips(db: ClipDatabase, download_path: Path) -> int:
 
     Returns the number of clips added.
     """
+    # First, so the clips imported below are never looked at again.
+    await correct_imported_times(db)
+
     if not download_path.exists():
         return 0
 
@@ -87,6 +90,49 @@ async def import_existing_clips(db: ClipDatabase, download_path: Path) -> int:
     return added
 
 
+#: Names dated before this day were written in UTC, by releases before 5.4.1.
+_LOCAL_NAMES_SINCE = datetime(2026, 8, 12)
+#: How far this machine's clock may lag Blink's when comparing a file's mtime.
+_CLOCK_SLACK = timedelta(minutes=5)
+
+#: Exists once the times of already imported clips have been checked.
+TIME_FIX_FILE = Path("/data/imported_clip_times_checked")
+
+
+async def correct_imported_times(db: ClipDatabase) -> int:
+    """Once per install, fix the times of clips an earlier scan imported.
+
+    Releases up to 6.2.5 read every file name as UTC, though the name carries
+    local time. Only rows the scan made, still holding exactly that reading,
+    are changed. It runs once so a later change of time zone cannot move a
+    clip that was already right. Returns how many clips were corrected.
+    """
+    if TIME_FIX_FILE.exists():
+        return 0
+    corrected = 0
+    for clip in await db.get_clips_by_id_prefix(IMPORTED_CLIP_ID_PREFIX):
+        file_path = Path(str(clip["file_path"]))
+        name_time = _name_time(file_path.stem)
+        if (
+            name_time is None
+            or clip["timestamp"] != name_time.replace(tzinfo=UTC).isoformat()
+        ):
+            continue
+        timestamp = _local_instant(name_time, file_path).isoformat()
+        if timestamp != clip["timestamp"]:
+            await db.set_clip_timestamp(str(clip["id"]), timestamp)
+            corrected += 1
+    try:
+        TIME_FIX_FILE.touch()
+    except OSError as exc:
+        _LOGGER.warning("Could not record that clip times were checked: %s", exc)
+    if corrected:
+        _LOGGER.info(
+            "Corrected the time of %d clip(s) imported from file names", corrected
+        )
+    return corrected
+
+
 def clip_media_present(clip: Mapping[str, Any]) -> bool:
     """Whether the video behind a library row is on this install.
 
@@ -122,7 +168,7 @@ def _build_clip_record(download_path: Path, file_path: Path) -> dict:
     else:
         camera = _camera_from_filename(file_path.stem)
 
-    timestamp = _timestamp_from_filename(file_path.stem)
+    timestamp = _timestamp_from_filename(file_path.stem, file_path)
     if timestamp is None:
         timestamp = datetime.fromtimestamp(file_path.stat().st_mtime, tz=UTC)
 
@@ -148,14 +194,44 @@ def _build_clip_record(download_path: Path, file_path: Path) -> dict:
     }
 
 
-def _timestamp_from_filename(stem: str) -> datetime | None:
+def _timestamp_from_filename(
+    stem: str, file_path: Path | None = None
+) -> datetime | None:
+    """The UTC instant a clip's file name stands for, if it carries one."""
+    name_time = _name_time(stem)
+    return None if name_time is None else _local_instant(name_time, file_path)
+
+
+def _name_time(stem: str) -> datetime | None:
+    """The wall-clock time written in a file name, with no time zone."""
     match = _TIMESTAMP_RE.search(stem)
     if not match:
         return None
     try:
-        return datetime.strptime(match.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=UTC)
+        return datetime.strptime(match.group(1), "%Y%m%d_%H%M%S")
     except ValueError:
         return None
+
+
+def _local_instant(name_time: datetime, file_path: Path | None) -> datetime:
+    """*name_time* from a file name as a UTC instant.
+
+    The downloader names clips in local time (releases before 5.4.1 used
+    UTC). In the hour the clocks repeat, a name stands for two instants: a
+    file written before the second one can only be the first.
+    """
+    if name_time < _LOCAL_NAMES_SINCE:
+        return name_time.replace(tzinfo=UTC)
+    earlier = name_time.astimezone(UTC)
+    later = name_time.replace(fold=1).astimezone(UTC)
+    if later > earlier and file_path is not None:
+        try:
+            written = datetime.fromtimestamp(file_path.stat().st_mtime, tz=UTC)
+        except OSError:
+            return earlier
+        if written >= later - _CLOCK_SLACK:
+            return later
+    return earlier
 
 
 def _camera_from_filename(stem: str) -> str:
