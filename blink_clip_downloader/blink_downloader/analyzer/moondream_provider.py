@@ -872,7 +872,7 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         if kind == "no_subject":
             best.offer_unranked(self._no_subject_response())
             return True
-        suspicious, confidence, description = self._try_parse_json(resp)
+        suspicious, confidence, description = self._read_verdict(resp)
         if description:
             best.offer(suspicious, confidence, resp)
         else:
@@ -1457,7 +1457,7 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 unexamined += 1
                 continue
 
-            susp, conf, desc = self._try_parse_json(resp)
+            susp, conf, desc = self._read_verdict(resp)
             if not desc:
                 if not best_response:
                     best_response = resp
