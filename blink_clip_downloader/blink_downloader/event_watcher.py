@@ -9,6 +9,15 @@ from collections.abc import Awaitable, Callable
 
 import aiohttp
 
+from .ha_motion_sensors import (
+    MotionSensor,
+    blink_binary_sensors,
+    camera_for_entity,
+    legacy_camera_name,
+    motion_sensors,
+)
+from .log_text import loggable
+
 _LOGGER = logging.getLogger(__name__)
 
 # Internal HA Supervisor API on the isolated `hassio` Docker network — not
@@ -18,13 +27,27 @@ _RECONNECT_DELAY = 30  # seconds before reconnecting after a drop
 # Fired by the companion app when a button on one of its notifications is
 # tapped; the button's ``action`` string rides along in the event data.
 NOTIFICATION_ACTION_EVENT = "mobile_app_notification_action"
+# Either one can change which entities are Blink motion sensors.
+ENTITY_REGISTRY_EVENT = "entity_registry_updated"
+DEVICE_REGISTRY_EVENT = "device_registry_updated"
+# A large home's whole entity registry arrives as one message, well past
+# aiohttp's 4 MiB default, which would drop the connection over and over.
+_MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+_COMMAND_TIMEOUT = 30  # seconds to wait for Home Assistant to answer
+_REFRESH_DELAY = 5  # seconds for a burst of registry changes to settle
+_RETRY_DELAY = 300  # seconds before asking again after a failed read
 
 
 class HAEventWatcher:
     """Subscribes to HA state_changed events and fires callbacks on Blink motion.
 
-    When a ``binary_sensor.blink_*_motion`` entity flips to "on", the supplied
-    *on_motion* callback is called with the human-readable camera name.
+    When a Blink motion sensor flips to "on", the supplied *on_motion* callback
+    is called with the camera's name. Which entities those are comes from Home
+    Assistant's entity registry (see ``ha_motion_sensors.py``), read on every
+    connection and again when it changes; an entity id shaped
+    ``binary_sensor.blink_<camera>_motion`` counts too, whoever made it. Only
+    if the registry cannot be read are *list_camera_names* matched against
+    entity ids instead.
 
     When the same entity flips back to "off" (motion cleared), the optional
     *on_motion_cleared* callback is called, enabling a post-motion delayed
@@ -47,12 +70,26 @@ class HAEventWatcher:
         *,
         watch_motion: bool = True,
         on_notification_action: Callable[[str], Awaitable[object]] | None = None,
+        list_camera_names: Callable[[], list[str]] | None = None,
+        current_camera_name: Callable[[str], str] | None = None,
     ) -> None:
         self._token = supervisor_token
         self._on_motion = on_motion
         self._on_motion_cleared = on_motion_cleared
         self._watch_motion = watch_motion
         self._on_notification_action = on_notification_action
+        self._list_camera_names = list_camera_names
+        # What a camera is called today, for a sensor still carrying the name
+        # its camera had before a rename.
+        self._current_camera_name = current_camera_name
+        # The registry's motion sensors, by entity id.
+        self._sensors: dict[str, MotionSensor] = {}
+        self._registry_unavailable = False
+        # How many sensors were last logged, so a reconnect does not repeat it.
+        self._reported_sensors: int | None = None
+        self._registry_changed = asyncio.Event()
+        # Commands sent and not yet answered, by message id.
+        self._replies: dict[int, asyncio.Future[object]] = {}
         # Handlers still running; held so they are not garbage-collected
         # mid-flight (the event loop keeps only weak references to tasks).
         self._action_tasks: set[asyncio.Task[object]] = set()
@@ -128,6 +165,7 @@ class HAEventWatcher:
         async with self._session.ws_connect(
             _WS_URL,
             heartbeat=30,
+            max_msg_size=_MAX_MESSAGE_BYTES,
         ) as ws:
             _LOGGER.debug("WebSocket connected to %s", _WS_URL)
 
@@ -156,10 +194,23 @@ class HAEventWatcher:
                     }
                 )
 
-            # Step 4: consume events.
-            async for msg in ws:
-                if not self._running or self._handle_ws_message(msg):
-                    break
+            # Step 4: consume events, reading the registry alongside: its
+            # answers arrive on this same stream.
+            registry = (
+                asyncio.create_task(self._keep_sensors_current(ws))
+                if self._watch_motion
+                else None
+            )
+            try:
+                async for msg in ws:
+                    if not self._running or self._handle_ws_message(msg):
+                        break
+            finally:
+                if registry is not None:
+                    registry.cancel()
+                    # wait() rather than await: the task's own cancellation
+                    # must not look like this one's.
+                    await asyncio.wait([registry])
 
     def _handle_ws_message(self, msg: aiohttp.WSMessage) -> bool:
         """Process one WebSocket message. Returns True if the connection should close."""
@@ -168,10 +219,15 @@ class HAEventWatcher:
                 data = json.loads(msg.data)
             except json.JSONDecodeError:
                 return False
-            if data.get("type") == "event":
+            if data.get("type") == "result":
+                self._handle_result(data)
+            elif data.get("type") == "event":
                 event = data.get("event", {})
-                if event.get("event_type") == NOTIFICATION_ACTION_EVENT:
+                event_type = event.get("event_type")
+                if event_type == NOTIFICATION_ACTION_EVENT:
                     self._handle_notification_action(event)
+                elif event_type in (ENTITY_REGISTRY_EVENT, DEVICE_REGISTRY_EVENT):
+                    self._handle_registry_changed(event)
                 else:
                     self._handle_state_changed(event)
             return False
@@ -186,10 +242,126 @@ class HAEventWatcher:
 
     def _event_types(self) -> list[str]:
         """The events this watcher subscribes to, per what it was asked to do."""
-        types = ["state_changed"] if self._watch_motion else []
+        types = (
+            ["state_changed", ENTITY_REGISTRY_EVENT, DEVICE_REGISTRY_EVENT]
+            if self._watch_motion
+            else []
+        )
         if self._on_notification_action is not None:
             types.append(NOTIFICATION_ACTION_EVENT)
         return types
+
+    # ------------------------------------------------------------------
+    # Internal: which entities are Blink motion sensors
+    # ------------------------------------------------------------------
+
+    async def _keep_sensors_current(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Read the registry now, and again after anything relevant changes."""
+        while True:
+            self._registry_changed.clear()
+            retry_after: float | None = None
+            try:
+                await self._load_sensors(ws)
+            except Exception as exc:  # noqa: BLE001
+                # Sensors read earlier are kept. Matching by camera name is
+                # only for when there have never been any to keep.
+                self._registry_unavailable = self._reported_sensors is None
+                retry_after = _RETRY_DELAY
+                _LOGGER.warning(
+                    "Could not read Home Assistant's entity registry (%s); %s",
+                    loggable(exc) or type(exc).__name__,
+                    "matching motion sensors by camera name meanwhile"
+                    if self._registry_unavailable
+                    else "keeping the motion sensors read before",
+                )
+            try:
+                await asyncio.wait_for(self._registry_changed.wait(), retry_after)
+            except TimeoutError:
+                continue
+            await asyncio.sleep(_REFRESH_DELAY)
+
+    async def _load_sensors(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        candidates = blink_binary_sensors(
+            await self._command(ws, "config/entity_registry/list")
+        )
+        sensors: dict[str, MotionSensor] = {}
+        if candidates:
+            details = await self._command(
+                ws, "config/entity_registry/get_entries", entity_ids=list(candidates)
+            )
+            devices = await self._command(ws, "config/device_registry/list")
+            sensors = motion_sensors(candidates, details, devices)
+        self._sensors = sensors
+        self._registry_unavailable = False
+        self._report_sensors()
+
+    def _report_sensors(self) -> None:
+        """Log how many motion sensors are watched, when that changes."""
+        count = len(self._sensors)
+        if count == self._reported_sensors:
+            return
+        self._reported_sensors = count
+        if count == 0:
+            _LOGGER.warning(
+                "No Blink motion sensors found in Home Assistant, so motion will "
+                "not start a fast poll. Add Home Assistant's Blink integration "
+                "and enable its motion sensors, or turn watch_ha_events off"
+            )
+            return
+        cameras = sorted({s.camera_names[0] for s in self._sensors.values()})
+        _LOGGER.info(
+            "Watching %d Blink motion sensor(s) in Home Assistant: %s",
+            count,
+            loggable(", ".join(cameras)),
+        )
+
+    async def _command(
+        self, ws: aiohttp.ClientWebSocketResponse, command: str, **fields: object
+    ) -> object:
+        """Send one WebSocket command and return its result."""
+        self._msg_id += 1
+        msg_id = self._msg_id
+        reply: asyncio.Future[object] = asyncio.get_running_loop().create_future()
+        self._replies[msg_id] = reply
+        try:
+            await ws.send_json({"id": msg_id, "type": command, **fields})
+            return await asyncio.wait_for(reply, _COMMAND_TIMEOUT)
+        finally:
+            self._replies.pop(msg_id, None)
+
+    def _handle_result(self, data: dict) -> None:
+        reply = self._replies.get(data.get("id", 0))
+        if reply is None or reply.done():
+            return  # the answer to a subscription, or too late
+        if data.get("success"):
+            reply.set_result(data.get("result"))
+            return
+        error = data.get("error") or {}
+        reply.set_exception(RuntimeError(error.get("message") or "command failed"))
+
+    def _handle_registry_changed(self, event: dict) -> None:
+        """Read the registry again if this change could matter to us."""
+        data = event.get("data") or {}
+        if event.get("event_type") == DEVICE_REGISTRY_EVENT:
+            watched = {sensor.device_id for sensor in self._sensors.values()}
+            relevant = data.get("device_id") in watched
+        else:
+            relevant = any(
+                str(data.get(key) or "").startswith("binary_sensor.")
+                for key in ("entity_id", "old_entity_id")
+            )
+        if relevant:
+            self._registry_changed.set()
+
+    def _camera_names_for(self, entity_id: str) -> tuple[str, ...]:
+        """The names of the camera *entity_id* senses motion for, if any."""
+        sensor = self._sensors.get(entity_id)
+        if sensor is not None:
+            return sensor.camera_names
+        name = legacy_camera_name(entity_id)
+        if name is None and self._registry_unavailable and self._list_camera_names:
+            name = camera_for_entity(entity_id, self._list_camera_names())
+        return (name,) if name is not None else ()
 
     # ------------------------------------------------------------------
     # Internal: event parsing
@@ -224,11 +396,16 @@ class HAEventWatcher:
         entity_id: str = data.get("entity_id", "")
         new_state: dict = data.get("new_state") or {}
 
-        camera_name = self.extract_blink_camera(entity_id)
-        if camera_name is None:
+        names = self._camera_names_for(entity_id)
+        if not names:
             return
+        if self._current_camera_name is not None:
+            names = (*map(self._current_camera_name, names), *names)
+        camera_name = names[0]
 
-        if self._event_cameras and camera_name.lower() not in self._event_cameras:
+        if self._event_cameras and self._event_cameras.isdisjoint(
+            name.lower() for name in names
+        ):
             _LOGGER.debug(
                 "Ignoring motion on %r (not in event_cameras whitelist)", camera_name
             )
@@ -246,25 +423,3 @@ class HAEventWatcher:
                 camera_name,
             )
             self._on_motion_cleared(camera_name)
-
-    # ------------------------------------------------------------------
-    # Public utility (also used by tests)
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def extract_blink_camera(entity_id: str) -> str | None:
-        """Extract a human-readable camera name from a Blink motion entity_id.
-
-        ``binary_sensor.blink_front_door_motion`` → ``"front door"``
-
-        Returns None if the entity is not a Blink motion sensor.
-        """
-        prefix = "binary_sensor.blink_"
-        suffix = "_motion"
-        if not entity_id.startswith(prefix):
-            return None
-        inner = entity_id[len(prefix) :]
-        if not inner.endswith(suffix):
-            return None
-        slug = inner[: -len(suffix)]
-        return slug.replace("_", " ") if slug else None

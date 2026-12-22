@@ -805,10 +805,18 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `ClipArchiver._lock`. A ZIP that will not open is neither written, moved
     nor pruned (its records are kept and it is reported); new clips go to
     `..._2.zip`.
-  - `event_watcher.py`, `notifier.py`, `notification_channels.py`,
+  - `event_watcher.py` + `ha_motion_sensors.py` (BCD-151) — fast poll on motion. Which
+    Home Assistant entities are Blink motion sensors comes from the entity and device
+    registries over the watcher's own WebSocket (platform `blink`, device class motion),
+    never from the entity id's shape: current Home Assistant names them
+    `binary_sensor.<camera>_motion` and owners rename them. The old
+    `blink_<camera>_motion` shape still counts, and live camera names are matched only
+    if the registry has never been readable (that cannot tell integrations apart). Keep
+    `max_msg_size` raised: a large home's registry is over aiohttp's 4 MiB default.
+  - `notifier.py`, `notification_channels.py`,
     `digest.py`, `battery_monitor.py`, `archiver.py`, `storage.py`,
     `library_scanner.py`, `tracker.py`, `manifest.py` — supporting modules
-    (event-driven fast-poll, HA/mobile/email/Discord notifications, daily
+    (HA/mobile/email/Discord notifications, daily
     digest, per-camera battery tracking/alerts, cold storage archiving,
     storage quota enforcement, filesystem library scan/reconcile,
     download-session tracking, clip manifest export).

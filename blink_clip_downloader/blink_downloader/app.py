@@ -350,6 +350,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             on_motion_cleared=self._on_blink_motion_cleared,
             event_cameras=config.event_cameras,
             watch_motion=config.watch_ha_events,
+            list_camera_names=self._downloader.list_camera_names,
+            current_camera_name=self._current_camera_name,
             # Only a companion-app target ever gets the button (see
             # notification_channels.py), so only then is there a tap to hear.
             on_notification_action=(
