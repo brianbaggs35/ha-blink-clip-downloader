@@ -6,6 +6,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+from blink_downloader.analysis_queue import AnalysisQueue
+from blink_downloader.analyzer import AnalysisResult
+from blink_downloader.database import ClipDatabase
 from blink_downloader.ha_entities import (
     BATTERY_LOW_EVENT,
     CLIP_ANALYZED_EVENT,
@@ -194,6 +197,55 @@ def test_clip_analyzed_event_data_flattens_the_result() -> None:
     # The two big text fields stay out of the recorder.
     assert "response_text" not in data
     assert "prompt_text" not in data
+
+
+async def test_the_queued_analysis_event_carries_the_clips_path(
+    db: ClipDatabase,
+) -> None:
+    """Through a real database row: the queue hands the publisher what the
+    library returns, whose column is ``file_path``, and a hand-built dict is
+    what hid an always-empty ``path``."""
+    path = "/share/blink-clips/Porch/2024-06-15/Porch_20240615_083000.mp4"
+    await db.add_clip(
+        {
+            "id": "c1",
+            "camera": "Porch",
+            "path": path,
+            "timestamp": "2024-06-15T08:30:00+00:00",
+        }
+    )
+    await db.enqueue_for_analysis("c1", "Porch", path)
+    analyzer = MagicMock(rate_limited=False, transient_error=False)
+    analyzer.analyze_clip = AsyncMock(
+        return_value=AnalysisResult(
+            clip_id="c1",
+            camera="Porch",
+            model="llava",
+            response_text="All clear",
+            is_suspicious=False,
+            confidence=0.1,
+            summary="Normal",
+            frame_count=3,
+            analysis_duration=2.0,
+            analyzed_at="2024-06-15T09:00:00+00:00",
+        )
+    )
+    publisher, notifier = _publisher()
+    queue = AnalysisQueue(
+        analyzer=analyzer,
+        db=db,
+        dispatcher=None,
+        on_analyzed=publisher.fire_clip_analyzed,
+    )
+    queue._running = True
+
+    await queue._process_pending()
+
+    notifier.fire_event.assert_awaited_once()
+    event, data = notifier.fire_event.await_args.args
+    assert event == CLIP_ANALYZED_EVENT
+    assert data["clip_id"] == "c1"
+    assert data["path"] == path
 
 
 def test_clip_analyzed_event_data_names_the_marked_assets_involved() -> None:
