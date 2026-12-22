@@ -1182,6 +1182,45 @@ describe('ClipAiPanel', () => {
     expect(useRefreshStore().tick).toBeGreaterThan(tickBefore)
   })
 
+  describe('a closed panel', () => {
+    // Closing only clips the body from view; `inert` is what keeps its buttons
+    // from being pressed (e2e/clip-ai-panel-sparse.spec.ts proves it in a browser).
+    it('keeps its body inert until it is opened, and again once closed', async () => {
+      mockFetch({ '/api/ai/results/c1': RESULT, '/api/ai/feedback/c1': null, '/api/ai/faces': { faces: [] } })
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      const body = wrapper.find('.ai-panel-body')
+      expect(body.attributes('inert')).toBeDefined()
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      await flushPromises()
+      expect(body.attributes('inert')).toBeUndefined()
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      expect(body.attributes('inert')).toBeDefined()
+    })
+
+    it('offers no face report while the enrolled names are still being read', async () => {
+      let answerNames!: (value: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) => {
+          if (url === '/api/ai/results/c1') return Promise.resolve(jsonResponse(RESULT))
+          if (url === '/api/ai/feedback/c1') return Promise.resolve(jsonResponse(null))
+          if (url === '/api/ai/faces') return new Promise<Response>((resolve) => (answerNames = resolve))
+          return Promise.reject(new Error(`unexpected ${url}`))
+        }),
+      )
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Loading')
+      expect(wrapper.text()).not.toContain('Wrong match')
+      answerNames(jsonResponse({ faces: [] }))
+      await flushPromises()
+      expect(wrapper.text()).toContain('Wrong match')
+    })
+  })
+
   describe('face recognition feedback', () => {
     it('offers both "Report a missed face match" and "Wrong match" when no bypass applied on this clip', async () => {
       mockFetch({ '/api/ai/results/c1': RESULT, '/api/ai/feedback/c1': null })

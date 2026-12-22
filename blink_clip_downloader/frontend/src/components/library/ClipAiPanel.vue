@@ -365,7 +365,11 @@ const faceReportNameOptions = computed(() => [
       </span>
       <span class="chevron">▶</span>
     </button>
-    <div class="ai-panel-body" :class="{ open: expanded }">
+    <!-- A closed panel is only clipped from view: without `inert` its buttons can
+         still be reached by Tab or a screen reader, and one pressed there acts
+         before load() has read the enrolled names, so a face report goes out
+         with nobody's name on it. -->
+    <div class="ai-panel-body" :class="{ open: expanded }" :inert="!expanded || undefined">
       <div class="ai-panel-inner">
         <span v-if="loading" class="ai-panel-status">Loading…</span>
         <span v-else-if="loadError" class="ai-panel-status is-error">Failed to load analysis</span>
