@@ -5456,12 +5456,14 @@ async def test_clips_with_one_file_name_are_all_downloaded(
         [_day_clip(1, 8), _day_clip(2, 9), _day_clip(3, 10)]
     )
 
-    names = [Path(r["path"]).name for r in results]
-    assert sorted(names) == [
-        "Front_Door_2024-06-15.mp4",
-        "Front_Door_2024-06-15_id2.mp4",
-        "Front_Door_2024-06-15_id3.mp4",
-    ]
+    # The clips are downloaded side by side, so any one of them may be first
+    # to the plain name; each of the others carries its own ID.
+    plain = "Front_Door_2024-06-15.mp4"
+    names = {r["id"]: Path(r["path"]).name for r in results}
+    assert sorted(names) == ["1", "2", "3"]
+    assert list(names.values()).count(plain) == 1
+    for clip_id, name in names.items():
+        assert name in (plain, f"Front_Door_2024-06-15_id{clip_id}.mp4")
     for result in results:
         assert (
             Path(result["path"]).read_bytes().endswith(f"{result['id']}.mp4".encode())
