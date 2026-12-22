@@ -175,6 +175,28 @@ test('Retry All keeps a clip whose video is gone, and says why', async ({ page }
   await expect(list.locator('.failure-row').filter({ hasText: 'Simulated failure' })).toHaveCount(1)
 })
 
+// The outcomes the seeded rows cannot produce, answered in place of the server
+// so nothing on it changes.
+test('a retry reports a mixed result, an empty one and a failure', async ({ page }) => {
+  const answers = [
+    { status: 200, json: { retried: 1, missing: 1 } },
+    { status: 200, json: { retried: 0, missing: 0 } },
+    { status: 400, json: { error: 'AI analysis not configured' } },
+  ]
+  await page.route('**/api/ai/queue/retry', (route) => route.fulfill(answers.shift()!))
+  const list = await openFailedAnalyses(page)
+  const retryAll = list.getByRole('button', { name: 'Retry All' })
+
+  for (const message of [
+    'Queued 1 clip for analysis. 1 clip could not be retried',
+    'Nothing to retry',
+    'AI analysis not configured',
+  ]) {
+    await retryAll.click()
+    await expect(page.getByText(message)).toBeVisible()
+  }
+})
+
 test('AI Analysis Configuration dialog toggles automatic analysis per camera and persists it', async ({ page }) => {
   await page.goto('/')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()

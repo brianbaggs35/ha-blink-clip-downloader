@@ -24,6 +24,7 @@ from ..log_text import loggable
 from ..vision import torch_cpu_compatible
 from .core import _MediaServerBase
 from .support import (
+    _AI_NOT_CONFIGURED,
     _CLIP_NOT_FOUND,
     _optional_clip_id,
     _paging,
@@ -210,9 +211,7 @@ class AiRoutesMixin(_MediaServerBase):
         analyzing it could only report that no frames were found.
         """
         if not self._analyzer:
-            return web.json_response(
-                {"error": "AI analysis not configured"}, status=400
-            )
+            return web.json_response({"error": _AI_NOT_CONFIGURED}, status=400)
         rows = await self._db.get_failed_analysis_files(
             await _optional_clip_id(request)
         )
@@ -299,9 +298,7 @@ class AiRoutesMixin(_MediaServerBase):
 
     async def _handle_ai_analyze_now(self, request: web.Request) -> web.Response:
         if not self._analyzer:
-            return web.json_response(
-                {"error": "AI analysis not configured"}, status=400
-            )
+            return web.json_response({"error": _AI_NOT_CONFIGURED}, status=400)
         clip_id = request.match_info["clip_id"]
         clip = await self._db.get_clip(clip_id)
         if not clip:
@@ -332,9 +329,7 @@ class AiRoutesMixin(_MediaServerBase):
     async def _handle_ai_test(self, _request: web.Request) -> web.Response:
         """Test AI by analyzing the most recently downloaded clip."""
         if not self._analyzer:
-            return web.json_response(
-                {"error": "AI analysis not configured"}, status=400
-            )
+            return web.json_response({"error": _AI_NOT_CONFIGURED}, status=400)
         clips = await self._db.get_clips(limit=1, sort="newest")
         if not clips:
             return web.json_response(
