@@ -194,17 +194,16 @@ This add-on is **fully compatible** with the built-in Home Assistant Blink integ
 | **Purpose** | Live camera view, motion sensors, arm/disarm | Clip archiving, library & playback |
 | **Auth storage** | HA's own credential storage | `/data/auth_credentials.json` |
 | **API session** | Independent | Independent |
-| **HA entities** | `binary_sensor.blink_*`, `camera.blink_*` | `sensor.blink_downloader_status` |
+| **HA entities** | A motion sensor per camera, such as `binary_sensor.front_door_motion`, and more | `sensor.blink_downloader_status` |
 
 Each authenticates with Blink separately and holds its own session token.
 They do not share state and cannot interfere with each other.
 
 > **Tip:** If you want automations that react to motion *and* archive clips, the
-> recommended setup is: let the HA Blink integration own `binary_sensor.blink_*`
-> entities for motion triggers, and enable `watch_ha_events` in this add-on so that
-> every time a motion sensor fires, the add-on immediately polls Blink for the new
-> clip — combining real-time alerts from the integration with permanent local storage
-> from the add-on.
+> recommended setup is: let the HA Blink integration own the motion sensors and
+> keep `watch_ha_events` on in this add-on, so that when a motion sensor turns on
+> the add-on polls Blink for the new clip without waiting for its next regular
+> poll (see **Event-Driven Instant Download** below).
 
 > **API rate limits:** Both systems make independent API calls to Blink.  With default
 > settings (`poll_interval: 300`) the combined traffic is well within Blink's rate
@@ -500,11 +499,22 @@ Assistant notification say so; check that clips appear in the Blink app, then lo
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `watch_ha_events` | `true` | Subscribe to HA `state_changed` events for instant download |
+| `watch_ha_events` | `true` | Fast-poll when a Blink motion sensor in Home Assistant turns on |
 | `fast_poll_duration` | `120` | Seconds to stay in fast-poll mode after a motion event |
 | `fast_poll_interval` | `15` | Poll interval (seconds) while in fast-poll mode |
 | `post_motion_delay` | `30` | Seconds to wait after motion clears before polling (5–300) |
 | `event_cameras` | `[]` | Only fast-poll for motion from these cameras (empty = all) |
+
+The motion sensors are the ones Home Assistant's own
+[Blink integration](https://www.home-assistant.io/integrations/blink/) creates. The add-on finds
+them in Home Assistant's entity registry, so it does not matter what they are called: a renamed
+sensor still works, and a motion sensor from another integration is ignored. A sensor of your own
+named `binary_sensor.blink_<camera>_motion` (a template sensor, say) counts too. The add-on log says
+how many it found (`Watching 3 Blink motion sensor(s)`), or warns that it found none.
+
+The integration itself only asks Blink for news every few minutes, so its motion sensor turns on no
+sooner than that. To react faster, have an automation refresh the integration's entities more often
+(the `homeassistant.update_entity` action), at the cost of more calls to Blink.
 
 > **Tip:** Blink typically takes 15–60 seconds to encode and upload a clip after
 > motion ends. The default `post_motion_delay` of 30 s is a good starting point;
@@ -3349,7 +3359,8 @@ Downloaded clips are saved under the `share` folder, accessible via:
 
 **Clips are missing after motion events**
 - Increase `post_motion_delay` — Blink can take up to 60 s to upload a clip.
-- Enable `watch_ha_events` and ensure your Blink motion sensors are in HA.
+- Enable `watch_ha_events` and add Home Assistant's Blink integration, whose motion sensors the
+  add-on watches. The add-on log says how many it found, or warns `No Blink motion sensors found`.
 
 **Web UI shows blank / API errors via HA sidebar**
 - The add-on uses HA ingress, which automatically proxies the panel URL. No manual

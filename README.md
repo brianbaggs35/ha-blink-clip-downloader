@@ -69,6 +69,11 @@ A clip that fails to download is asked for again until it arrives, so a network 
 busy burst of motion or a full `max_clips_per_poll` never silently drops footage. Clips waiting on a retry, and the rare clip that is still failing after six hours
 and is given up on, are shown on the web UI's Status tab.
 
+With Home Assistant's own Blink integration set up, the add-on does not wait for its next
+poll: when one of the integration's motion sensors turns on, it fetches the new clip
+(`watch_ha_events`, on by default; see
+[event-driven download](blink_clip_downloader/DOCS.md#event-driven-instant-download)).
+
 ## System Requirements
 
 Runs on any **Home Assistant OS or Supervised** install (not Core-only —
