@@ -2842,15 +2842,23 @@ sign-in and forgets everything, folder included.
 
 ### Failed uploads
 
-An individual clip can fail to upload — a dropped connection, a Drive API
-error, a source file that has since gone — without affecting the rest of
-the queue. When at least one has, a **Failed Uploads** list appears on the
+A network outage or a temporary Google Drive error (a timeout or a server
+error) does not fail a clip. It stays **queued**, behind the other waiting
+clips, and the add-on tries again by itself: after five minutes, then at
+longer and longer gaps up to once an hour, until an upload works. The card
+says it is waiting while it does.
+
+A clip that trying again cannot help — a source file that has since gone,
+or a request Google Drive refuses — is recorded as failed, with the reason,
+without affecting the rest of the queue. A **Google Drive Upload Failed**
+notification is sent for the first one (even if `notify_ha` is off), and not
+again until the list below has been emptied. When at least one has failed, a **Failed Uploads** list appears on the
 Google Drive card showing each one's camera and error message, a page at a
 time, with the full count and a one-line summary of the distinct reasons.
 
 **Retry** (per clip) and **Retry All Failed** reset the clips back to
 pending, so they are picked up by the same upload queue as anything else;
-either also clears a rate-limit hold-off, since pressing Retry usually
+either also clears a hold-off, since pressing Retry usually
 means you believe the problem is gone. **Back Up Existing Clips Now** above
 retries every failed clip as part of its normal sweep.
 

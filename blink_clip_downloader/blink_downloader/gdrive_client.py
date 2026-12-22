@@ -105,6 +105,14 @@ _JSON_ERRORS = (
     json.JSONDecodeError,
 )
 _HTTP_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError, OSError)
+# A request that failed for one of these may well work later: the network, or a
+# reply cut short or replaced on the way. Any other OSError is a local one.
+_TEMPORARY_ERRORS = (
+    aiohttp.ClientError,
+    asyncio.TimeoutError,
+    ConnectionError,
+    json.JSONDecodeError,
+)
 
 PollStatus = Literal["pending", "slow_down", "success", "expired", "denied", "error"]
 
@@ -113,6 +121,11 @@ PollStatus = Literal["pending", "slow_down", "success", "expired", "denied", "er
 # invalid, expired or revoked); ``failed`` is anything that says nothing about
 # the grant itself, such as a network error or a Google outage.
 RefreshOutcome = Literal["ok", "revoked", "failed"]
+
+
+def is_temporary_error(exc: BaseException) -> bool:
+    """Whether *exc* says nothing about the file, so trying later may work."""
+    return isinstance(exc, _TEMPORARY_ERRORS)
 
 
 @dataclass
@@ -180,6 +193,12 @@ class GDriveClient:
         self.needs_reauthorization = False
         self.rate_limited = False
         self.quota_exceeded = False
+        # What the upload queue reads after a failed attempt (see
+        # begin_attempt): whether trying again later may work, and what went
+        # wrong. A temporary failure is never un-noted by a later call, since
+        # one wrongly read as permanent is a clip that is never retried.
+        self.temporary_failure = False
+        self.upload_error = ""
 
         self._access_token = ""  # nosec B105
         self._refresh_token = ""  # nosec B105
@@ -382,6 +401,35 @@ class GDriveClient:
     def folder_name(self) -> str:
         return self._folder_name
 
+    def begin_attempt(self) -> None:
+        """Forget what went wrong last time, before trying an upload."""
+        self.rate_limited = False
+        self.quota_exceeded = False
+        self.temporary_failure = False
+        self.upload_error = ""
+
+    async def _note_refusal(self, resp: aiohttp.ClientResponse, doing: str) -> None:
+        """Note why Drive refused a request on the way to an upload."""
+        self.upload_error = f"Google Drive answered HTTP {resp.status} when {doing}"
+        if resp.status == 429:
+            self.rate_limited = True
+        elif resp.status == 403:
+            try:
+                body = await resp.json()
+            except _JSON_ERRORS:
+                body = {}
+            self._note_quota_or_rate_limit(body)
+        elif resp.status in (401, 408) or resp.status >= 500:
+            self.temporary_failure = True
+            if resp.status == 401:
+                self._expires_at = 0.0  # get a new access token next time
+
+    def _note_error(self, exc: BaseException) -> None:
+        """Note an exception raised on the way to an upload."""
+        if is_temporary_error(exc):
+            self.temporary_failure = True
+        self.upload_error = str(exc)[:500] or type(exc).__name__
+
     # ------------------------------------------------------------------
     # Device flow
     # ------------------------------------------------------------------
@@ -500,14 +548,17 @@ class GDriveClient:
 
     async def _ensure_valid_token(self) -> bool:
         """Refresh the access token if near/past expiry. Returns True if usable."""
-        if not self._refresh_token or self.needs_reauthorization:
-            return False
-        if self._access_token and time.time() < self._expires_at - 60:
-            return True
-        outcome = await self._refresh_access_token()
-        if outcome == "revoked":
-            self._mark_reauthorization_needed()
-        return outcome == "ok"
+        if self._refresh_token and not self.needs_reauthorization:
+            if self._access_token and time.time() < self._expires_at - 60:
+                return True
+            outcome = await self._refresh_access_token()
+            if outcome == "ok":
+                return True
+            if outcome == "revoked":
+                self._mark_reauthorization_needed()
+        # No usable sign-in is nothing to do with the file being uploaded.
+        self.temporary_failure = True
+        return False
 
     async def _refresh_access_token(self) -> RefreshOutcome:
         """Trade the refresh token for a new access token, and keep it."""
@@ -631,13 +682,13 @@ class GDriveClient:
                 headers=self._auth_headers(),
                 timeout=_HTTP_TIMEOUT,
             ) as resp:
-                if resp.status == 429:
-                    self.rate_limited = True
                 if resp.status != 200:
+                    await self._note_refusal(resp, "listing folders")
                     return []
                 data = await resp.json()
         except _JSON_ERRORS as exc:
             _LOGGER.warning("Could not list Google Drive folders: %s", exc)
+            self._note_error(exc)
             return []
 
         return [
@@ -675,9 +726,11 @@ class GDriveClient:
                         loggable(name),
                         resp.status,
                     )
+                    await self._note_refusal(resp, "creating a folder")
                     return None
                 data = await resp.json()
         except _JSON_ERRORS as exc:
+            self._note_error(exc)
             _LOGGER.warning(
                 "Could not create Google Drive folder %r: %s",
                 loggable(name),
@@ -776,6 +829,7 @@ class GDriveClient:
             return None
         target_folder = folder_id or self._folder_id
         if not target_folder:
+            self.upload_error = "No Google Drive folder selected"
             _LOGGER.warning(
                 "Cannot upload %s — no Google Drive folder selected", remote_name
             )
@@ -797,15 +851,8 @@ class GDriveClient:
                 },
                 timeout=_HTTP_TIMEOUT,
             ) as resp:
-                if resp.status == 429:
-                    self.rate_limited = True
-                if resp.status == 403:
-                    try:
-                        body = await resp.json()
-                    except _JSON_ERRORS:
-                        body = {}
-                    self._note_quota_or_rate_limit(body)
                 if resp.status != 200:
+                    await self._note_refusal(resp, "starting the upload")
                     _LOGGER.warning(
                         "Could not start Google Drive upload for %s: HTTP %d",
                         remote_name,
@@ -836,10 +883,15 @@ class GDriveClient:
                         remote_name,
                         put_resp.status,
                     )
+                    await self._note_refusal(put_resp, "sending the file")
+                    # The upload session has gone; a new one will work.
+                    if put_resp.status in (404, 410):
+                        self.temporary_failure = True
                     return None
                 result = await put_resp.json()
         except _JSON_ERRORS as exc:
             _LOGGER.warning("Google Drive upload failed for %s: %s", remote_name, exc)
+            self._note_error(exc)
             return None
 
         return str(result.get("id", "")) or None
