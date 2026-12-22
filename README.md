@@ -137,6 +137,10 @@ listed too (marked **Archived**) and play from there. If the newest clip is olde
 expect, the add-on has not stored a newer one: the Status tab warns, and Home Assistant gets a
 notification, when Blink lists no new clip for 12 hours.
 
+A network drop or a Blink outage doesn't sign you out. The add-on keeps your saved sign-in
+and tries again by itself; see
+[When Blink can't be reached](blink_clip_downloader/DOCS.md#when-blink-cant-be-reached).
+
 ### Updating from 4.0.2 or earlier
 
 Expect this specific update to take roughly **10-20 minutes**, well beyond

@@ -55,6 +55,7 @@ from .notification_channels import NotificationDispatcher
 from .notifier import HANotifier
 from .protected_assets import read_assets
 from .rich_alerts import RichAlertBuilder
+from .sign_in import BlinkUnavailable
 from .sqlite_migration import migrate_legacy_sqlite
 from .storage import StorageManager
 from .tracker import ClipTracker
@@ -357,8 +358,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         self._fast_poll_until: float = 0.0
         self._bg_tasks: list[asyncio.Task] = []
         self._loop: asyncio.AbstractEventLoop | None = None
-        # Seconds between Blink auth retry attempts (override to 0 in unit tests).
+        # Seconds before the first Blink auth retry, doubling after each further
+        # failure up to the cap (override to 0 in unit tests).
         self._reconnect_interval: int = 60
+        self._max_reconnect_interval: int = 600
         # Seconds between checks in startup-error waiting loop (override in tests).
         self._startup_poll_interval: float = 1.0
 
@@ -995,8 +998,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         self._log_startup_config()
 
         # ── Blink authentication with auto-retry ─────────────────────────────
-        # Never exits on auth failure — retries every _reconnect_interval seconds
-        # so a transient network blip or expired token heals itself.
+        # Never exits on auth failure — retries with a growing delay so a
+        # transient network blip or expired token heals itself.
         if not await self._connect_with_retry():
             # _running was cleared by SIGTERM while we were between retries.
             await self._shutdown()
@@ -1195,8 +1198,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         server keeps running) between retries so HA ingress stays green.
         """
         attempt = 0
+        failures = 0
         while self._running:
             attempt += 1
+            delay = self._reconnect_interval
             try:
                 await self._downloader.connect()
                 if attempt > 1:
@@ -1214,19 +1219,40 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             except AuthenticationError as exc:
                 await self._handle_invalid_credentials(exc)
                 return False
+            except BlinkUnavailable as exc:
+                delay = self._backoff_delay(failures)
+                failures += 1
+                _LOGGER.warning(
+                    "Can't reach Blink (attempt %d): %s — keeping the saved "
+                    "sign-in and retrying in %d s",
+                    attempt,
+                    exc,
+                    delay,
+                )
             except Exception:
+                delay = self._backoff_delay(failures)
+                failures += 1
                 _LOGGER.exception(
                     "Failed to connect to Blink (attempt %d) — retrying in %d s",
                     attempt,
-                    self._reconnect_interval,
+                    delay,
                 )
 
             # Interruptible wait: check _running every second so SIGTERM is
             # responded to promptly even during a long retry interval.
-            if not await self._interruptible_wait(self._reconnect_interval):
+            if not await self._interruptible_wait(delay):
                 return False
 
         return False
+
+    def _backoff_delay(self, failures: int) -> int:
+        """Seconds to wait after *failures* earlier failed connection attempts."""
+        # The exponent is capped too: an outage lasting days must not build an
+        # enormous integer.
+        return min(
+            self._reconnect_interval * 2 ** min(failures, 10),
+            self._max_reconnect_interval,
+        )
 
     async def _reconnect_after_auth_failure(self, exc: Exception) -> bool:
         """Reconnect to Blink after a poll cycle raised an AUTH_FATAL_EXCEPTIONS error.

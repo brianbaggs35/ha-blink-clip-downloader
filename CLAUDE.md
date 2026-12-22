@@ -48,6 +48,18 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     add-on options) into typed config. Also defines per-camera config schema
     (`ai_camera_prompts`, `ai_camera_descriptions`, `ai_car_cameras`).
   - `downloader.py` — Blink API polling + clip download/thumbnail generation.
+  - `sign_in.py` (BCD-149) — blinkpy's `start()` returns False for every failure, so
+    this watches the HTTP answers (an aiohttp `TraceConfig` on the Blink session,
+    scoped to one attempt by a `ContextVar`) to tell a **refusal** from "could not
+    be completed". Only a refusal (401 from the REST API, or the password form
+    answering 200/202/400/401) may delete `AUTH_FILE` or raise
+    `AuthenticationError`, which stops retrying until a restart; everything else
+    raises `BlinkUnavailable`, which `app.py` retries with a doubling wait capped
+    at 10 minutes. `SignInAuth` overrides blinkpy's private `_oauth_login_flow` so
+    a token refresh that failed for a passing reason (network, 408/425/429, 5xx)
+    is never followed by a password sign-in; `tests/test_sign_in.py` runs the real
+    blinkpy against a fake Blink server, so a blinkpy bump that renames it fails
+    there.
   - `database/` — clip library (`ClipDatabase`) against a **PostgreSQL 17
     server bundled and supervised inside this same container** (not SQLite —
     that was replaced in 5.0.0; see the Dockerfile and
