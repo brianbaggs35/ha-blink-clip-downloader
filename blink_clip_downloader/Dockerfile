@@ -117,7 +117,7 @@ ENV HF_HOME=/data/model_cache/hf
 # unconditionally, matching the previous Alpine image's behavior.
 # postgresql-17: the add-on's clip library database (see database.py) — a
 # real Postgres server bundled and supervised in this same container (see
-# rootfs/etc/services.d/postgresql), not a user-configured external
+# rootfs/etc/s6-overlay/s6-rc.d/postgresql), not a user-configured external
 # database. Directly available in Debian trixie's own archive (verified at
 # https://packages.debian.org/trixie/postgresql-17), so no extra apt
 # repository is needed to pin this exact major version. Was postgresql-16
@@ -190,7 +190,7 @@ RUN : "apt cache bust: ${APT_CACHE_BUST}" \
 COPY --from=python-runtime /usr/local /usr/local
 # Explicit rather than relying on the base image's default PATH: s6's
 # `with-contenv` hands the services this value, and `exec python3` in
-# rootfs/etc/services.d/blink-downloader/run must find /usr/local/bin first.
+# rootfs/etc/s6-overlay/s6-rc.d/blink-downloader/run must find /usr/local/bin first.
 ENV PATH=/usr/local/bin:${PATH}
 RUN ldconfig \
     && test "$(command -v python3)" = /usr/local/bin/python3 \
@@ -370,14 +370,15 @@ COPY --from=frontend-builder /blink_downloader/static /app/blink_downloader/stat
 RUN pip3 install --no-cache-dir --no-deps /app \
     && rm -rf /app
 
-# Copy rootfs overlay (services.d service definitions + cont-init.d)
+# Copy rootfs overlay (s6-rc service definitions + cont-init.d)
 COPY rootfs /
 
 # Belt-and-suspenders chmod — git already tracks 100755, but some CI/CD
 # pipelines don't preserve git file modes through COPY.
-RUN chmod a+x /etc/services.d/blink-downloader/run \
-    && chmod a+x /etc/services.d/blink-downloader/finish \
-    && chmod a+x /etc/services.d/postgresql/run \
+RUN chmod a+x /etc/s6-overlay/s6-rc.d/blink-downloader/run \
+    && chmod a+x /etc/s6-overlay/s6-rc.d/blink-downloader/finish \
+    && chmod a+x /etc/s6-overlay/s6-rc.d/postgresql/run \
+    && chmod a+x /usr/bin/blink-db-ensure \
     && chmod a+x /etc/cont-init.d/01-postgres-init.sh
 
 # No ENTRYPOINT override — the base image's ENTRYPOINT ["/init"] starts

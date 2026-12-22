@@ -63,7 +63,8 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
   - `database/` — clip library (`ClipDatabase`) against a **PostgreSQL 17
     server bundled and supervised inside this same container** (not SQLite —
     that was replaced in 5.0.0; see the Dockerfile and
-    `rootfs/etc/services.d/postgresql`). New columns on an existing table
+    `rootfs/etc/s6-overlay/s6-rc.d/postgresql`, and **Running the bundled
+    PostgreSQL** below). New columns on an existing table
     need an `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in `schema.py`'s
     `_MIGRATIONS`, not just adding the column to `_SCHEMA`'s `CREATE TABLE
     IF NOT EXISTS` — that statement is a no-op for a table that already
@@ -1228,6 +1229,32 @@ matrix entry) rather than as a separate job. `test:e2e:coverage`
 runs in its own `frontend-e2e` job instead (own Postgres service, not
 matrixed).
 
+## Running the bundled PostgreSQL (BCD-173 — read before touching)
+
+- **Home Assistant backups are `backup: cold`** (`config.yaml`): Supervisor stops
+  the add-on, copies `/data`, and starts it again. Do not switch to a hot backup
+  with a dump in `backup_pre`: Supervisor runs no pre command for a stopped
+  add-on, so a cluster excluded from the backup would be missing from it
+  entirely, and a copy of a running cluster is not guaranteed to open.
+  `backup_exclude` lists only rebuildable caches (never `postgresql`); Supervisor
+  matches it with `PurePath.match` against the **host** path, hence the
+  `*_blink_clip_downloader/` prefix, which also keeps a same-named directory
+  inside `moondream_packages` in the backup.
+- **The services are s6-rc ones, not `/etc/services.d`**, because only s6-rc
+  honours dependencies: the app (`dependencies.d/postgresql`) is stopped before
+  the database, which then gets `SIGINT` (`down-signal`: a fast shutdown;
+  SIGTERM waits for every client). The app has `timeout-kill` 20 s and the
+  container `timeout: 60`, so a stuck app never costs the database its clean
+  shutdown. The bundles are in `s6-overlay/user-bundles.d/` (s6-overlay
+  3.2.3.2+).
+- **A first start may be interrupted anywhere.** `01-postgres-init.sh` builds the
+  cluster in `main.initializing` and renames it into place only when complete;
+  the role and database are made by `rootfs/usr/bin/blink-db-ensure`, run by the
+  app's service on **every** start against the running server, which only ever
+  creates what is missing. A failure there halts the container.
+  `tests/test_db_ensure.py` runs the real script; `tests/test_addon_services.py`
+  holds the rest.
+
 ## Backup & Restore (6.1.3 — read before touching)
 
 A backup is one ZIP: `manifest.json` (a checksum and, for records, a line
@@ -1801,6 +1828,10 @@ pair: the first stars a clip in the real UI, the second reads that row back
 *after* the container is recreated, which is the only assertion anywhere
 that a change **a user made** survives an update (the other two durability
 checks re-read a settings file and rows the job inserted itself).
+`restart` also checks the stop's log (app first, then a completed fast
+PostgreSQL shutdown), and `assert-backup-restores` takes a real Supervisor
+backup, changes the database and restores it — the only checks of
+`config.yaml`'s backup settings and of the services' shutdown order.
 Deliberately separate from `ci.yaml` and
 informational-only (not required/blocking), since it depends on
 Supervisor/devcontainer infrastructure this repo doesn't control — see
@@ -1826,6 +1857,7 @@ the production profile again on circumstantial evidence alone.
 `scripts/ci/ha_integration_setup.sh`'s subcommands (`prepare-addon-copy`/
 `wait-docker`/`serve-local-image`/`wait-core`/`discover`/`install`/`start`/
 `restart`/`assert-clean-log`/`assert-persisted`/`assert-version`/
+`assert-backup-restores`/
 `enable-ingress-panel`/`configure-frontend-e2e-options`/
 `seed-frontend-e2e`/`enable-frontend-e2e-fixtures`/`diagnostics`) can each
 be run independently against an already-running container for local

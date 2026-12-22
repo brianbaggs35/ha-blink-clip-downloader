@@ -444,6 +444,11 @@ jobs:
           "Retention[[:space:]]+: 17 days"
           "the retention option set through Supervisor"
 
+      # config.yaml's `backup:` and `backup_exclude:` are read by Supervisor
+      # alone, so only a real backup and restore shows the database survives.
+      - name: Back the add-on up with Home Assistant and restore it
+        run: scripts/ci/ha_integration_setup.sh assert-backup-restores
+
       # A traceback in the poll loop, the media server or any background task
       # does not stop the container, so without this the job passes green with
       # the add-on quietly broken behind a UI that still renders empty states.

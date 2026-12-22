@@ -11,6 +11,19 @@ arch:
   - aarch64
   - amd64
 init: false
+# A Home Assistant backup stops the add-on while it copies /data, so the
+# bundled PostgreSQL is never copied while it is writing. Nothing is missed:
+# clips stay in Blink's cloud and are fetched once the add-on is back.
+backup: cold
+# Downloaded models and unpacked archive copies are fetched or made again
+# when needed. Matched against the path on the host, whose last directory is
+# the add-on's slug behind a repository prefix.
+backup_exclude:
+  - "*_blink_clip_downloader/model_cache"
+  - "*_blink_clip_downloader/archive_cache"
+# Seconds Home Assistant gives a stop before killing the container. The app
+# goes first (20 at most), then PostgreSQL checkpoints and shuts down.
+timeout: 60
 homeassistant_api: true
 # Lets the direct-access port check a Home Assistant username and password
 # through Supervisor's /auth endpoint (see direct_access_login below).
