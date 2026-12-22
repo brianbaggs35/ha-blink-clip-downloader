@@ -2074,6 +2074,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             return False
         return True
 
+    #: Gives the paths of library clips whose files are not the add-on's (app.py).
+    leave_alone: Callable[[], Awaitable[set[str]]] | None = None
+
     async def backfill_thumbnails(self, limit: int) -> int:
         """Generate missing ``.jpg`` thumbnails for already-downloaded clips.
 
@@ -2082,6 +2085,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         :func:`library_scanner.import_existing_clips` after a reinstall.
         Processes at most *limit* clips per call so a large backlog is
         filled in gradually across poll cycles rather than all at once.
+        Nothing is written beside the paths :attr:`leave_alone` gives.
 
         Returns the number of thumbnails generated.
         """
@@ -2092,8 +2096,12 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # and on a library that is already fully thumbnailed (the steady
         # state) not one of them reaches an await — so the scan itself has
         # to happen off the loop, not just the ffmpeg runs it feeds.
-        paths = sorted(await self._db.get_all_file_paths())
-        pending = await asyncio.to_thread(self._thumbnails_missing, paths, limit)
+        paths = await self._db.get_all_file_paths()
+        if self.leave_alone is not None:
+            paths -= await self.leave_alone()
+        pending = await asyncio.to_thread(
+            self._thumbnails_missing, sorted(paths), limit
+        )
 
         generated = 0
         for video_path in pending:

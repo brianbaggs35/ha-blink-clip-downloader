@@ -396,6 +396,21 @@ A file that cannot be identified is kept. That can happen to a leftover clip
 with no record if `filename_format` has changed since it was saved, or has no
 date and time in it (`{id}` alone, for example). Delete such files yourself.
 
+#### Videos the add-on did not download
+
+After a reinstall, the add-on adds the clips still under `download_path` back to
+the library. It does this at start-up, and again once signed in to Blink, when it
+knows your camera names. It takes only files that pass the test above for a clip
+with no record. Other videos in the folder, including ones you copy there
+yourself, are not listed, archived or given a thumbnail.
+
+Releases up to 6.2.5 added every `.mp4` there. Those entries stay in the
+library, but their files are no longer archived or given thumbnails. Deleting
+one in the Library still deletes the file, and backing up all clips to Google
+Drive still includes it. A video that was archived before is in one of the
+`download_path/archives/blink_archive_YYYY-MM.zip` files, ready to be copied
+back out.
+
 The Status tab's Storage card and the Library's storage figure show how much the clips use in MB while it is under 1 GB and in GB, to two decimals (for example `14.21 GB`), from 1 GB up, the same unit as the Free and Quota figures beside it.
 
 ### Filtering

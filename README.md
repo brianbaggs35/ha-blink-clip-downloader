@@ -134,7 +134,8 @@ by default; use a hostname covered by that certificate. See
 [HTTPS on the direct port](blink_clip_downloader/DOCS.md#https-on-the-direct-port).
 
 After a reinstall, clips still in the download folder are added back to the library, each
-at the time in its file name, read in your Home Assistant time zone.
+at the time in its file name, read in your Home Assistant time zone. Other videos kept in
+that folder are left alone.
 
 The Library tab opens on **This week**. If nothing was recorded in that range, or any
 filter matches nothing, it says how many clips the library holds and when the newest one

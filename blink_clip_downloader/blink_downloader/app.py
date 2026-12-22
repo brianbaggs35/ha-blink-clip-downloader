@@ -11,6 +11,7 @@ import ssl
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,7 @@ from .library_scanner import (
     IMPORTED_CLIP_ID_PREFIX,
     import_existing_clips,
     reconcile_restored_media,
+    unrecognised_imports,
 )
 from .live_view import LiveViewManager
 from .manifest import ClipManifest
@@ -187,7 +189,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             archive_after_days=config.archive_after_days,
             enabled=config.archive_enabled,
             on_damaged=self._announce_damaged_archive,
+            leave_alone=self._not_own_files,
         )
+        self._downloader.leave_alone = self._not_own_files
+        # One library scan at a time: see _reimport_library_in_turn.
+        self._import_lock = asyncio.Lock()
 
         # --- Google Drive backup (optional) ---
         # Constructed unconditionally (no config-level enable flag) — there
@@ -966,7 +972,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 # Production startup retains the existing maintenance path.
                 self._bg_tasks.append(
                     asyncio.create_task(
-                        self._reimport_library(), name="library_reimport"
+                        self._reimport_library_in_turn(), name="library_reimport"
                     )
                 )
                 # Backfill duration for clips stuck at 0/unset (see
@@ -1181,6 +1187,15 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         self._bg_tasks.append(
             asyncio.create_task(self._arming_scheduler.run(), name="arming_schedule")
         )
+
+        # Again now that the camera names are known: a clip that is not in a
+        # camera's own folder can only be told from other videos by them.
+        if self._config.enable_library_db and self._e2e_fixtures is None:
+            self._bg_tasks.append(
+                asyncio.create_task(
+                    self._reimport_library_in_turn(), name="library_reimport_signed_in"
+                )
+            )
 
         if self._analysis_queue:
             _model_by_provider = {
@@ -1718,6 +1733,15 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         except OSError as exc:
             _LOGGER.warning("Could not write stats file: %s", exc)
 
+    async def _reimport_library_in_turn(self) -> None:
+        """Run :meth:`_reimport_library`, one run at a time.
+
+        So the run after sign-in cannot import a clip the first one has yet to
+        migrate.
+        """
+        async with self._import_lock:
+            await self._reimport_library()
+
     async def _reimport_library(self) -> None:
         # Must run before import_existing_clips below: that function
         # reconstructs untracked clip *files* with synthetic IDs and none
@@ -1727,7 +1751,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # known, and correctly skips them instead of creating a lossy
         # duplicate. See sqlite_migration.py for why this exists at all.
         await migrate_legacy_sqlite(self._db)
-        imported = await import_existing_clips(self._db, self._config.download_path)
+        imported = await import_existing_clips(
+            self._db, self._config.download_path, await self._own_file_check()
+        )
         if imported:
             _LOGGER.info("Library re-import: added %d pre-existing clip(s)", imported)
         # After the scan, not before: a restored clip's path is already known
@@ -1738,6 +1764,19 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 "Library re-import: %d restored clip(s) have their video again",
                 reunited,
             )
+
+    async def _own_file_check(self) -> Callable[[Path], bool]:
+        """Tells a clip file this add-on wrote from anyone else's video."""
+        records = await self._db.get_recorded_clip_times(IMPORTED_CLIP_ID_PREFIX)
+        # Old names too: a renamed camera's earlier clips carry them.
+        cameras = {str(r["camera"]) for r in records}.union(
+            self._downloader.list_camera_names(), self._camera_name_aliases
+        )
+        return partial(self._storage.wrote, cameras=cameras)
+
+    async def _not_own_files(self) -> set[str]:
+        """Library entries whose files must be left where they are."""
+        return await unrecognised_imports(self._db, await self._own_file_check())
 
     async def _backfill_clip_durations(self) -> None:
         """One-time-per-clip catch-up for duration=0 rows already in the DB.
