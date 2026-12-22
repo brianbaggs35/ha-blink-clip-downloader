@@ -1,5 +1,7 @@
 # Changelog
 
+## 6.3.0
+
 ## 6.2.5
 
 ### Bug fixes
