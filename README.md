@@ -136,7 +136,9 @@ is from, and offers **Show all time** and **Clear all filters**. Clicking a day 
 Status tab's activity chart opens that day's clips here, marked by a date chip you can
 remove. The camera counts in the
 sidebar always count every clip, whatever the filters are. Clips moved into a monthly ZIP are
-listed too (marked **Archived**) and play from there. If the newest clip is older than you
+listed too (marked **Archived**) and play from there. Archiving is safe to interrupt, and a ZIP
+that will not open is reported and kept rather than deleted (see
+[ZIP Archiving](blink_clip_downloader/DOCS.md#zip-archiving)). If the newest clip is older than you
 expect, the add-on has not stored a newer one: the Status tab warns, and Home Assistant gets a
 notification, when Blink lists no new clip for 12 hours.
 

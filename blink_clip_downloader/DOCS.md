@@ -516,6 +516,21 @@ it to trickle in over the rest of the poll cycle's schedule, use **Run
 Archiving Now** on the Storage tab's Archived Clips section, which sweeps
 the full current backlog on demand.
 
+**Stopping the add-on while it is archiving is safe.** A power cut, an update
+or a restart part way through costs no clip: the month's ZIP is put back as
+it was at the next start, and the clip that was being added is archived again.
+For this, a small `.journal` file sits beside a ZIP while a clip is being
+added to it (and a `.part` file while a new ZIP is being made). Leave them
+there; the add-on removes them.
+
+**A damaged archive is reported, never deleted.** If a ZIP cannot be opened
+(a failing disk, an incomplete copy), Home Assistant shows a notification
+naming it. The file and the Library records of its clips are kept, but those
+clips will not play until you restore the file from a backup, or repair it
+with `zip -FF`, under the same name. Meanwhile, new clips from that month go
+into a numbered ZIP beside it (`blink_archive_2026-09_2.zip`). Deleting the
+archive on the Storage tab still removes it and its records.
+
 ### Google Drive Backup
 
 Everything about connecting an account, choosing a backup folder, and picking a

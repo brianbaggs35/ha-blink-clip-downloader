@@ -186,6 +186,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             archive_dir=config.download_path / "archives",
             archive_after_days=config.archive_after_days,
             enabled=config.archive_enabled,
+            on_damaged=self._announce_damaged_archive,
         )
 
         # --- Google Drive backup (optional) ---
@@ -1030,6 +1031,19 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             "the add-on's Configuration tab.",
             title="Blink Clips: direct-port sign-in is on",
             notification_id="blink_direct_access_login",
+        )
+
+    async def _announce_damaged_archive(self, zip_path: Path) -> bool:
+        """Say that a monthly ZIP will not open. Sent even with ``notify_ha``
+        off: only the person can repair or restore it."""
+        return await self._notifier.announce(
+            f"The clip archive {zip_path.name} in {zip_path.parent} is damaged "
+            "and cannot be opened, so its clips will not play. Nothing was "
+            "deleted: the file and the clips' Library records are kept. Restore "
+            "the file from a backup, or repair it with `zip -FF`, and keep the "
+            "same name.",
+            title="Blink Clips: damaged clip archive",
+            notification_id=f"blink_damaged_archive_{zip_path.stem}",
         )
 
     async def _announce_quiet_feed(self, quiet_hours: int | None) -> None:
