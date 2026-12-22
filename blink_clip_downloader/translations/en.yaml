@@ -38,7 +38,8 @@ configuration:
     name: Storage Quota (GB)
     description: >-
       Stop downloading when the download folder exceeds this size. Set to 0
-      for unlimited.
+      for unlimited. Monthly archives count toward it. Only downloading
+      pauses, and nothing is deleted to make room.
   camera_filter:
     name: Camera Whitelist
     description: >-
@@ -76,7 +77,7 @@ configuration:
     description: >-
       Send a persistent Home Assistant notification every time new clips
       arrive, plus the daily digest and system events (2FA required, auth
-      failures, storage full). This shows in the HA notification panel, not
+      failures). This shows in the HA notification panel, not
       as a phone push — for suspicious-clip alerts specifically (without the
       per-download noise), use Enable Home Assistant Alerts below instead.
       Sign-in and 2FA problems are reported even when this is off.

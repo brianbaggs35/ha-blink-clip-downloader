@@ -186,6 +186,21 @@ def test_quota_zero_never_exceeded(tmp_path):
     assert not s.is_over_quota()
 
 
+def test_is_below_quota_share(tmp_path):
+    s = make_storage(tmp_path, max_storage_gb=1000 / 1024**3)
+    s.ensure_directory()
+    (tmp_path / "clips" / "f.mp4").write_bytes(b"x" * 900)
+    assert s.quota_bytes == 1000
+    assert s.is_below_quota_share(0.95)
+    assert not s.is_below_quota_share(0.9)
+
+
+def test_is_below_quota_share_without_a_quota(tmp_path):
+    s = make_storage(tmp_path, max_storage_gb=0)
+    assert s.quota_bytes == 0
+    assert s.is_below_quota_share(0.95)
+
+
 # ---------------------------------------------------------------------------
 # Retention
 # ---------------------------------------------------------------------------

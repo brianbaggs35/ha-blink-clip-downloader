@@ -60,7 +60,9 @@ fixed.
 Periodically polls the Blink API for new clips and saves them to `/share/blink-clips`
 (or a path you configure). Supports per-camera organisation, retention policies, storage
 quotas, Home Assistant notifications, per-camera battery monitoring with low-battery
-alerts (and each camera's temperature on the Status tab), and much more.
+alerts (and each camera's temperature on the Status tab), and much more. When the storage
+quota fills up, only downloading pauses, and Home Assistant gets one notice saying how much
+of the folder is clips and how much is archives.
 
 Retention only ever deletes the clips and thumbnails the add-on downloaded, so other videos
 and photos kept in the same folder are safe.
