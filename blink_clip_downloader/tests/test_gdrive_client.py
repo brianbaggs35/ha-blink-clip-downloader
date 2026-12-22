@@ -1683,3 +1683,116 @@ def test_saved_settings_and_credentials_are_owner_only(client: GDriveClient) -> 
 
     assert stat.S_IMODE(SETTINGS_FILE.stat().st_mode) == 0o600
     assert stat.S_IMODE(CREDENTIALS_FILE.stat().st_mode) == 0o600
+
+
+# ------------------------------------------------------------------
+# What a failed upload was: temporary or not
+# ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "temporary"),
+    [(400, False), (401, True), (404, False), (408, True), (500, True), (503, True)],
+)
+async def test_upload_refused_at_the_start_says_whether_to_retry(
+    client: GDriveClient, tmp_path: Path, status: int, temporary: bool
+) -> None:
+    _connect(client)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"data")
+    client._session = _mock_session(post=_mock_response(status))
+
+    assert await client.upload_file(src, "clip.mp4", folder_id="f1") is None
+
+    assert client.temporary_failure is temporary
+    assert f"HTTP {status}" in client.upload_error
+    # A rejected access token is thrown away, so the retry gets a new one.
+    assert (client._expires_at == 0.0) is (status == 401)
+
+
+@pytest.mark.parametrize(
+    ("status", "temporary"), [(400, False), (404, True), (410, True), (502, True)]
+)
+async def test_upload_refused_while_sending_says_whether_to_retry(
+    client: GDriveClient, tmp_path: Path, status: int, temporary: bool
+) -> None:
+    _connect(client)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"data")
+    client._session = _mock_session(
+        post=_mock_response(200, headers={"Location": "https://upload.example/s"}),
+        put=_mock_response(status),
+    )
+
+    assert await client.upload_file(src, "clip.mp4", folder_id="f1") is None
+
+    assert client.temporary_failure is temporary
+
+
+@pytest.mark.parametrize(
+    ("error", "temporary"),
+    [
+        (aiohttp.ClientConnectionError("down"), True),
+        (TimeoutError(), True),
+        (PermissionError("unreadable"), False),
+    ],
+)
+async def test_upload_exception_says_whether_to_retry(
+    client: GDriveClient, tmp_path: Path, error: Exception, temporary: bool
+) -> None:
+    _connect(client)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"data")
+    client._session = _mock_session(post=_RaiseOnCall(error))
+
+    assert await client.upload_file(src, "clip.mp4", folder_id="f1") is None
+
+    assert client.temporary_failure is temporary
+    assert client.upload_error
+
+
+async def test_a_folder_refused_for_a_rate_limit_is_noted(
+    client: GDriveClient,
+) -> None:
+    _connect(client)
+    body = {"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}
+    client._session = _mock_session(post=_mock_response(403, body))
+
+    assert await client.create_folder("x") is None
+    assert client.rate_limited is True
+
+
+async def test_an_unreadable_403_body_is_a_permanent_refusal(
+    client: GDriveClient,
+) -> None:
+    _connect(client)
+    resp = _mock_response(403)
+    resp.json = AsyncMock(side_effect=json.JSONDecodeError("bad", "", 0))
+    client._session = _mock_session(get=resp)
+
+    assert await client.list_folders() == []
+    assert client.temporary_failure is False
+    assert client.rate_limited is False
+
+
+async def test_network_errors_while_finding_a_folder_are_temporary(
+    client: GDriveClient,
+) -> None:
+    _connect(client)
+    error = _RaiseOnCall(aiohttp.ClientConnectionError("down"))
+    client._session = _mock_session(get=error, post=error)
+
+    assert await client.get_or_create_folder_path(["day"], root_id="r") is None
+    assert client.temporary_failure is True
+
+
+async def test_no_usable_sign_in_is_temporary_until_the_next_attempt(
+    client: GDriveClient,
+) -> None:
+    assert await client.create_folder("x") is None
+    assert client.temporary_failure is True
+
+    client.begin_attempt()
+
+    assert client.temporary_failure is False
+    assert client.upload_error == ""

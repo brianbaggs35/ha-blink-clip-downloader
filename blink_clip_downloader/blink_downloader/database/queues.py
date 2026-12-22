@@ -209,6 +209,27 @@ class QueuesMixin(_DatabaseBase):
             clip_id,
         )
 
+    async def defer_gdrive_upload(self, clip_id: str, error: str = "") -> None:
+        """Put a clip back to 'pending', behind the other waiting uploads.
+
+        For a failure that says nothing about the clip (see
+        GDriveUploadQueue._keep_for_later).
+        """
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                """
+                UPDATE gdrive_upload_queue
+                SET status='pending', queued_at=?, error_message=?
+                WHERE clip_id=?
+                """
+            ),
+            datetime.now(UTC).isoformat(),
+            error,
+            clip_id,
+        )
+
     async def get_failed_gdrive_uploads(
         self, limit: int = 25, offset: int = 0
     ) -> list[dict[str, Any]]:

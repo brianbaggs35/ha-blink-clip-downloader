@@ -10,9 +10,11 @@ import time
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from blink_downloader.database import ClipDatabase
@@ -48,6 +50,8 @@ def _make_client_mock(**kwargs: Any) -> MagicMock:
     # test_analysis_queue.py's identical concern for ClipAnalyzer.rate_limited.
     m.rate_limited = kwargs.get("rate_limited", False)
     m.quota_exceeded = kwargs.get("quota_exceeded", False)
+    m.temporary_failure = kwargs.get("temporary_failure", False)
+    m.upload_error = kwargs.get("upload_error", "")
     # Same reason as the two above: a truthy child Mock here would read as
     # "the user paused uploads" and stop the queue in every single test.
     m.uploads_paused = kwargs.get("uploads_paused", False)
@@ -84,7 +88,7 @@ def _make_client_mock(**kwargs: Any) -> MagicMock:
 
 
 def _make_queue(
-    client: MagicMock,
+    client: MagicMock | GDriveClient,
     db: ClipDatabase,
     notifier: MagicMock | None = None,
     **kwargs: Any,
@@ -1527,3 +1531,246 @@ async def test_start_watches_the_connection_each_cycle(db: ClipDatabase) -> None
         await queue.start()
 
     notifier.announce.assert_awaited_once()
+
+
+# ------------------------------------------------------------------
+# Temporary failures (network outage, Drive errors)
+# ------------------------------------------------------------------
+
+
+async def _queue_clips(
+    db: ClipDatabase, queue: GDriveUploadQueue, tmp_path: Path, *clip_ids: str
+) -> None:
+    for clip_id in clip_ids:
+        src = tmp_path / f"{clip_id}.mp4"
+        src.write_bytes(b"data")
+        clip = _add_clip(clip_id)
+        clip["path"] = str(src)
+        await db.add_clip(clip)
+        await queue.enqueue(clip)
+
+
+def _real_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, network: dict[str, bool]
+) -> GDriveClient:
+    """A real, signed-in client whose requests fail while network["up"] is False."""
+    monkeypatch.setattr(
+        "blink_downloader.gdrive_client.CREDENTIALS_FILE", tmp_path / "creds.json"
+    )
+    monkeypatch.setattr(
+        "blink_downloader.gdrive_client.SETTINGS_FILE", tmp_path / "settings.json"
+    )
+
+    def _answer(body: dict[str, Any]) -> MagicMock:
+        def _request(*_args: Any, **_kwargs: Any) -> Any:
+            if not network["up"]:
+                raise aiohttp.ClientConnectionError("Network is unreachable")
+            resp = AsyncMock()
+            resp.status = 200
+            resp.json = AsyncMock(return_value=body)
+            resp.headers = {"Location": "https://upload.example/session"}
+            resp.__aenter__ = AsyncMock(return_value=resp)
+            resp.__aexit__ = AsyncMock(return_value=False)
+            return resp
+
+        return MagicMock(side_effect=_request)
+
+    session = MagicMock()
+    session.closed = False
+    session.get = _answer({"files": []})
+    session.post = _answer({"id": "folder-1", "access_token": "new-token"})
+    session.put = _answer({"id": "file-1"})
+
+    client = GDriveClient()
+    client._refresh_token = "refresh"
+    client._access_token = "access"
+    client._expires_at = time.time() + 7200
+    client.connected = True
+    client.select_folder("root-folder", "Blink Clips")
+    client._session = session
+    return client
+
+
+@pytest.mark.parametrize("token_expires_during_outage", [False, True])
+async def test_an_hour_long_outage_fails_nothing_and_all_upload_afterwards(
+    db: ClipDatabase,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    token_expires_during_outage: bool,
+) -> None:
+    network = {"up": False}
+    client = _real_client(tmp_path, monkeypatch, network)
+    if token_expires_during_outage:
+        client._expires_at = 0.0
+    notifier = _notifier()
+    queue = _make_queue(client, db, notifier=notifier, check_interval=300)
+    await _queue_clips(db, queue, tmp_path, "c1", "c2", "c3")
+
+    clock = {"now": 0.0}
+    monkeypatch.setattr(
+        "blink_downloader.gdrive_queue.time",
+        SimpleNamespace(monotonic=lambda: clock["now"]),
+    )
+    during_outage: dict[str, int] = {}
+
+    async def fake_sleep(_delay: float) -> None:
+        clock["now"] += 1
+        if clock["now"] == 3600:
+            during_outage.update(await db.get_gdrive_queue_counts())
+            network["up"] = True
+        if clock["now"] >= 3 * 3600:
+            queue.stop()
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+    await queue.start()
+
+    assert during_outage["pending"] == 3
+    assert during_outage["failed"] == 0
+    counts = await db.get_gdrive_queue_counts()
+    assert counts["completed"] == 3
+    assert counts["failed"] == 0
+    notifier.announce.assert_not_awaited()
+
+
+async def test_the_wait_after_a_temporary_failure_doubles_up_to_an_hour(
+    db: ClipDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _make_client_mock(
+        file_id=None, temporary_failure=True, upload_error="HTTP 503"
+    )
+    queue = _make_queue(client, db)
+    queue._running = True
+    await _queue_clips(db, queue, tmp_path, "c1")
+    monkeypatch.setattr(
+        "blink_downloader.gdrive_queue.time", SimpleNamespace(monotonic=lambda: 0.0)
+    )
+
+    waits = []
+    for _ in range(6):
+        await queue._process_pending()
+        waits.append(queue.hold_off_seconds)
+
+    assert waits == [300, 600, 1200, 2400, 3600, 3600]
+    pending = await db.get_pending_gdrive_uploads()
+    assert pending[0]["error_message"] == "HTTP 503"
+
+    # Retry/Resume on the Storage tab, and an upload that works, start over.
+    queue.resume()
+    await queue._process_pending()
+    assert queue.hold_off_seconds == 300
+    client.temporary_failure = False
+    client.upload_file.return_value = "file-1"
+    await queue._process_pending()
+    assert queue._temporary_failures == 0
+
+
+async def test_a_clip_with_a_temporary_failure_goes_behind_the_others(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    client = _make_client_mock(file_id=None, temporary_failure=True)
+    queue = _make_queue(client, db)
+    queue._running = True
+    await _queue_clips(db, queue, tmp_path, "c1", "c2")
+
+    await queue._process_pending()
+
+    client.upload_file.assert_awaited_once()
+    pending = await db.get_pending_gdrive_uploads()
+    assert [row["clip_id"] for row in pending] == ["c2", "c1"]
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (aiohttp.ClientConnectionError("down"), "pending"),
+        (TimeoutError(), "pending"),
+        (ConnectionResetError("reset"), "pending"),
+        (PermissionError("unreadable"), "failed"),
+    ],
+)
+async def test_an_exception_is_retried_only_when_it_is_temporary(
+    db: ClipDatabase, tmp_path: Path, error: Exception, status: str
+) -> None:
+    client = _make_client_mock()
+    client.upload_file = AsyncMock(side_effect=error)
+    queue = _make_queue(client, db)
+    queue._running = True
+    await _queue_clips(db, queue, tmp_path, "c1")
+
+    await queue._process_pending()
+
+    assert (await db.get_gdrive_queue_counts())[status] == 1
+
+
+async def test_a_folder_that_cannot_be_reached_right_now_is_retried(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    client = _make_client_mock(
+        folder_id="root", dest_folder_id=None, temporary_failure=True
+    )
+    queue = _make_queue(client, db)
+    queue._running = True
+    await _queue_clips(db, queue, tmp_path, "c1")
+
+    await queue._process_pending()
+
+    assert (await db.get_gdrive_queue_counts())["pending"] == 1
+
+
+async def test_a_lost_sign_in_leaves_clips_queued_without_a_hold_off(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    client = _make_client_mock(file_id=None)
+
+    async def _rejected(*_args: Any, **_kwargs: Any) -> None:
+        client.connected = False
+
+    client.upload_file = AsyncMock(side_effect=_rejected)
+    queue = _make_queue(client, db)
+    queue._running = True
+    await _queue_clips(db, queue, tmp_path, "c1", "c2")
+
+    await queue._process_pending()
+
+    client.upload_file.assert_awaited_once()
+    assert (await db.get_gdrive_queue_counts())["pending"] == 2
+    assert not queue.holding_off
+
+
+async def test_a_permanent_failure_keeps_its_reason_and_is_announced_once(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    client = _make_client_mock(
+        file_id=None, upload_error="Google Drive answered HTTP 400"
+    )
+    notifier = _notifier()
+    queue = _make_queue(client, db, notifier=notifier)
+    queue._running = True
+    await _queue_clips(db, queue, tmp_path, "c1", "c2")
+
+    await queue._process_pending()
+
+    failed = await db.get_failed_gdrive_uploads()
+    assert [row["error_message"] for row in failed] == [
+        "Google Drive answered HTTP 400"
+    ] * 2
+    notifier.announce.assert_awaited_once()
+    assert "HTTP 400" in notifier.announce.await_args.args[0]
+
+    # Cleared on the Storage tab, so the next failure is news again.
+    await db.clear_failed_gdrive_uploads()
+
+    async def fake_sleep(_delay: float) -> None:
+        queue.stop()
+
+    with patch("asyncio.sleep", fake_sleep):
+        await queue.start()
+    queue._running = True
+    await _queue_clips(db, queue, tmp_path, "c3")
+    await queue._process_pending()
+
+    assert notifier.announce.await_count == 2
+
+
+async def test_defer_without_a_database_connection_does_nothing() -> None:
+    await ClipDatabase().defer_gdrive_upload("c1", "error")
