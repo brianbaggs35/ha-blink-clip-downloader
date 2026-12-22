@@ -37,10 +37,9 @@ _CONFIDENCE_FIELD_RE = re.compile(
 _DESCRIPTION_FIELD_RE = re.compile(
     r"[\"']description[\"']\s*:\s*\"((?:[^\"\\]|\\.)*)", re.IGNORECASE
 )
-# An answer that opens a brace, or holds a quoted key after one.
-_JSON_OBJECT_RE = re.compile(
-    r"(?:^\s*(?:```(?:json)?\s*)?\{)|(?:\{\s*[\"']\w+[\"']\s*:)"
-)
+# An answer that opens a brace, and one that holds a quoted key after one.
+_OPENS_BRACE_RE = re.compile(r"^\s*(?:```(?:json)?\s*)?\{")
+_QUOTED_KEY_RE = re.compile(r"\{\s*[\"']\w+[\"']\s*:")
 
 # Where one statement ends and a denial in it stops applying.
 _CLAUSE_BREAK_RE = re.compile(
@@ -164,7 +163,7 @@ _NOT_OBSERVED_RE = re.compile(
 
 def looks_like_json(response: str) -> bool:
     """Whether *response* was meant to be a JSON object, whole or not."""
-    return _JSON_OBJECT_RE.search(response) is not None
+    return bool(_OPENS_BRACE_RE.search(response) or _QUOTED_KEY_RE.search(response))
 
 
 def recover_verdict(response: str) -> tuple[bool, float, str] | None:
