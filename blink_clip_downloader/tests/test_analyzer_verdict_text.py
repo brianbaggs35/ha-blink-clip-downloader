@@ -122,6 +122,7 @@ def test_custom_and_empty_keywords() -> None:
     assert asserted_keywords("No person in view.", ["person"]) == []
     assert asserted_keywords("A person is at the car.", ["person"]) == ["person"]
     assert asserted_keywords("Anything at all", []) == []
+    assert asserted_keywords("Anything at all", [""]) == []
     assert asserted_keywords("No forced entry.", ["forced entry"]) == []
 
 
