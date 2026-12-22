@@ -833,6 +833,15 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `blink_<camera>_motion` shape still counts, and live camera names are matched only
     if the registry has never been readable (that cannot tell integrations apart). Keep
     `max_msg_size` raised: a large home's registry is over aiohttp's 4 MiB default.
+  - `alert_outbox.py` + `delivery.py` (BCD-178) — suspicious-activity alerts
+    are saved one row per channel (`alert_deliveries`, `database/alerts.py`)
+    before they are sent, and retried (30 s, 2 min, then every 10 min, up to
+    2 h). Each channel has its own loop; `delivery.py` says which failures are
+    permanent (never retried) and words them from exception class and status
+    only, so no webhook URL or password is stored. A Home Assistant **400 is
+    retried**: Core answers it for a notify service that is not loaded yet.
+    A row left `sending` by a restart is sent again (at-least-once). Battery
+    alerts and test sends do not use it.
   - `notifier.py`, `notification_channels.py`,
     `digest.py`, `battery_monitor.py`, `archiver.py`, `storage.py`,
     `library_scanner.py`, `tracker.py`, `manifest.py` — supporting modules

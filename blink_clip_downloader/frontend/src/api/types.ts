@@ -1239,3 +1239,13 @@ export interface AssistantAnswer {
   title: string
   messages: AssistantMessage[]
 }
+
+export type NotificationChannel = 'email' | 'discord' | 'mobile' | 'ha'
+
+// How real suspicious-activity alerts have fared on one channel.
+export interface ChannelDelivery {
+  pending: number
+  last_delivered_at: string
+  last_error: string
+  last_error_at: string
+}

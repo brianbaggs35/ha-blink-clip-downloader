@@ -146,6 +146,11 @@ class ConnectionMixin(_DatabaseBase):
                 _LOGGER.info(
                     "Reset %d stale processing item(s) to pending in %s", count, table
                 )
+        # An alert still marked as being sent was cut off with the add-on:
+        # sending it again is better than losing it.
+        await self._pool.execute(
+            "UPDATE alert_deliveries SET status='pending' WHERE status='sending'"
+        )
 
     async def close(self) -> None:
         if self._pool:

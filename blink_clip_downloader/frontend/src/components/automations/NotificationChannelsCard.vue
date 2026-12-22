@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Message from 'primevue/message'
 import { testDiscord, testEmail, testHaNotification, testMobile } from '../../api/ai'
+import { getNotificationStatus } from '../../api/notifications'
+import type { ChannelDelivery, NotificationChannel } from '../../api/types'
 import { useToastStore } from '../../stores/toast'
+import ChannelDeliveryStatus from './ChannelDeliveryStatus.vue'
 
 type ChannelResult = { success: boolean; message: string } | null
 
@@ -18,6 +21,17 @@ const emailResult = ref<ChannelResult>(null)
 const discordResult = ref<ChannelResult>(null)
 const mobileResult = ref<ChannelResult>(null)
 const haResult = ref<ChannelResult>(null)
+const delivery = ref<Partial<Record<NotificationChannel, ChannelDelivery>>>({})
+
+// How real alerts have fared. The test buttons work without it, so a failure
+// to load it is not worth a toast.
+onMounted(async () => {
+  try {
+    delivery.value = (await getNotificationStatus()).channels ?? {}
+  } catch {
+    // Keep the empty status: nothing is shown under the channels.
+  }
+})
 
 async function runTest(
   label: string,
@@ -71,6 +85,7 @@ const sendHa = () => runTest('Test HA notification', sendingHa, haResult, testHa
       >
         {{ emailResult.message }}
       </Message>
+      <ChannelDeliveryStatus :delivery="delivery.email" />
 
       <div class="channel-row">
         <div class="channel-row-main">
@@ -90,6 +105,7 @@ const sendHa = () => runTest('Test HA notification', sendingHa, haResult, testHa
       >
         {{ discordResult.message }}
       </Message>
+      <ChannelDeliveryStatus :delivery="delivery.discord" />
 
       <div class="channel-row">
         <div class="channel-row-main">
@@ -109,6 +125,7 @@ const sendHa = () => runTest('Test HA notification', sendingHa, haResult, testHa
       >
         {{ mobileResult.message }}
       </Message>
+      <ChannelDeliveryStatus :delivery="delivery.mobile" />
 
       <div class="channel-row">
         <div class="channel-row-main">
@@ -130,6 +147,7 @@ const sendHa = () => runTest('Test HA notification', sendingHa, haResult, testHa
       >
         {{ haResult.message }}
       </Message>
+      <ChannelDeliveryStatus :delivery="delivery.ha" />
     </template>
   </Card>
 </template>

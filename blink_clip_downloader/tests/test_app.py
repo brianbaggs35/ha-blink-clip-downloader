@@ -1558,12 +1558,19 @@ async def test_run_e2e_mode_skips_library_maintenance(app):
     app._reimport_library = AsyncMock()
     app._backfill_clip_durations = AsyncMock()
     app._archiver.prune_orphaned_archives = AsyncMock()
+    app._alert_outbox.run = AsyncMock()
 
     await app.run()
 
     app._reimport_library.assert_not_awaited()
     app._backfill_clip_durations.assert_not_awaited()
     app._archiver.prune_orphaned_archives.assert_not_awaited()
+    # Alerts saved before a restart are retried without waiting for Blink.
+    app._alert_outbox.run.assert_called_once()
+
+
+def test_alerts_are_saved_and_retried_through_the_outbox(app):
+    assert app._alert_dispatcher._outbox is app._alert_outbox
 
 
 async def test_run_invalid_credentials_marks_disconnected(app):

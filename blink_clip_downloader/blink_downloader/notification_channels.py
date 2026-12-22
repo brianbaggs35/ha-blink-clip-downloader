@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
@@ -13,9 +14,21 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
+from .alert_outbox import AlertMessage
+from .delivery import (
+    DELIVERED,
+    SWITCHED_OFF,
+    Delivery,
+    home_assistant_status,
+    not_set_up,
+    request_failure,
+    smtp_failure,
+    webhook_status,
+)
 from .rich_alerts import AlertExtras, format_local_time, parse_instant
 
 if TYPE_CHECKING:
+    from .alert_outbox import AlertOutbox
     from .analyzer import AnalysisResult
     from .rich_alerts import RichAlertBuilder
 
@@ -105,11 +118,18 @@ class NotificationDispatcher:
         # Builds each alert's picture, clip link and "Not a threat" button
         # (see rich_alerts.py). None sends the plain text alerts alone.
         self._rich: RichAlertBuilder | None = None
+        # Saves and retries suspicious-activity alerts (see alert_outbox.py).
+        # None gives each channel one attempt.
+        self._outbox: AlertOutbox | None = None
         self._session: aiohttp.ClientSession | None = None
 
     def attach_rich_alerts(self, builder: RichAlertBuilder) -> None:
         """Send each alert with the extras *builder* gathers (rich_alerts.py)."""
         self._rich = builder
+
+    def attach_outbox(self, outbox: AlertOutbox) -> None:
+        """Save each alert until it is delivered, retrying through *outbox*."""
+        self._outbox = outbox
 
     @property
     def smtp_configured(self) -> bool:
@@ -165,23 +185,105 @@ class NotificationDispatcher:
             f"{self._time_line(result, extras)}"
         )
 
-        if self._mobile_enabled:
-            await self.send_mobile(title, body, extras=extras)
-        if self._smtp_enabled:
-            await self.send_email(title, body, extras=extras)
-        if self._discord_enabled:
-            await self.send_discord(
-                title,
-                result.summary,
-                camera,
-                result.confidence,
-                risk=result.risk_score if result.risk_score > 0 else None,
-                severity=result.severity,
-                risk_override=result.risk_override_applied,
-                extras=extras,
+        message = AlertMessage(
+            title=title,
+            body=body,
+            camera=camera,
+            summary=result.summary,
+            confidence=result.confidence,
+            risk=result.risk_score if result.risk_score > 0 else None,
+            severity=result.severity,
+            risk_override=result.risk_override_applied,
+            extras=extras,
+        )
+        channels = [
+            channel
+            for channel, enabled in (
+                ("mobile", self._mobile_enabled),
+                ("email", self._smtp_enabled),
+                ("discord", self._discord_enabled),
+                ("ha", self._ha_notify_enabled),
             )
-        if self._ha_notify_enabled:
-            await self.send_ha_notification(title, body)
+            if enabled
+        ]
+        if self._outbox is not None:
+            await self._outbox.submit(channels, message)
+        else:
+            # All at once, so a channel that is slow to fail delays no other.
+            await asyncio.gather(*(self._send_once(c, message) for c in channels))
+
+    async def _send_once(self, channel: str, message: AlertMessage) -> None:
+        if channel == "mobile":
+            await self.send_mobile(message.title, message.body, extras=message.extras)
+        elif channel == "email":
+            await self.send_email(message.title, message.body, extras=message.extras)
+        elif channel == "discord":
+            await self.send_discord(
+                message.title,
+                message.summary,
+                message.camera,
+                message.confidence,
+                risk=message.risk,
+                severity=message.severity,
+                risk_override=message.risk_override,
+                extras=message.extras,
+            )
+        else:
+            await self.send_ha_notification(message.title, message.body)
+
+    async def deliver(self, channel: str, message: AlertMessage) -> Delivery:
+        """One attempt to send *message* on *channel*, and what came of it."""
+        unsendable = self._unsendable(channel)
+        if unsendable is not None:
+            return unsendable
+        if channel == "mobile":
+            return await self._deliver_mobile(
+                message.title, message.body, message.extras
+            )
+        if channel == "email":
+            return await self._deliver_email(
+                message.title, message.body, message.extras
+            )
+        if channel == "discord":
+            return await self._deliver_discord(
+                message.title,
+                message.summary,
+                message.camera,
+                message.confidence,
+                message.risk,
+                message.severity,
+                message.risk_override,
+                extras=message.extras,
+            )
+        return await self._deliver_ha_notification(message.title, message.body)
+
+    def _unsendable(self, channel: str) -> Delivery | None:
+        """Why *channel* cannot be tried at all, or None when it can."""
+        enabled, ready, missing = {
+            "mobile": (
+                self._mobile_enabled,
+                bool(self._mobile_target and self._token),
+                "no mobile app target or Home Assistant token",
+            ),
+            "email": (
+                self._smtp_enabled,
+                self.smtp_configured,
+                "no mail server or recipients",
+            ),
+            "discord": (
+                self._discord_enabled,
+                bool(self._discord_url),
+                "no webhook URL",
+            ),
+            "ha": (
+                self._ha_notify_enabled,
+                bool(self._token),
+                "no Home Assistant token",
+            ),
+        }[channel]
+        if not enabled:
+            return SWITCHED_OFF
+        return None if ready else not_set_up(missing)
 
     @property
     def _phone_is_companion_app(self) -> bool:
@@ -290,19 +392,21 @@ class NotificationDispatcher:
         """
         if not self._mobile_enabled or not self._mobile_target or not self._token:
             return False
+        return (await self._deliver_mobile(title, message, extras)).ok
+
+    async def _deliver_mobile(
+        self, title: str, message: str, extras: AlertExtras | None
+    ) -> Delivery:
         data = self._companion_app_data(extras)
         if data:
-            status = await self._post_mobile(title, message, data)
-            if status in (200, 201):
-                return True
-            if status is not None:
-                _LOGGER.warning(
-                    "Mobile notify rejected the alert's picture/actions "
-                    "(HTTP %d); resending it as plain text",
-                    status,
-                )
-                return await self._send_mobile_now(title, message)
-            return False
+            outcome = await self._post_mobile(title, message, data)
+            if outcome.ok or outcome.status is None:
+                return outcome
+            _LOGGER.warning(
+                "Mobile notify rejected the alert's picture/actions "
+                "(HTTP %d); resending it as plain text",
+                outcome.status,
+            )
         return await self._send_mobile_now(title, message)
 
     def _companion_app_data(self, extras: AlertExtras | None) -> dict[str, Any]:
@@ -346,31 +450,29 @@ class NotificationDispatcher:
             return False, "Mobile app target is not configured."
         if not self._token:
             return False, "No Supervisor token available."
-        ok = await self._send_mobile_now(
+        outcome = await self._send_mobile_now(
             _TEST_NOTIFICATION_TITLE,
             "This is a test push notification from the Blink Clip Downloader "
             "add-on. If you received this, your mobile_app target is working "
             "correctly.",
         )
-        if ok:
+        if outcome.ok:
             return True, f"Test notification sent to {self._mobile_target}."
         return (
             False,
             "Failed to send test notification — check the add-on logs for details.",
         )
 
-    async def _send_mobile_now(self, title: str, message: str) -> bool:
-        status = await self._post_mobile(title, message)
-        if status in (200, 201):
-            return True
-        if status is not None:
-            _LOGGER.warning("Mobile notify returned HTTP %d", status)
-        return False
+    async def _send_mobile_now(self, title: str, message: str) -> Delivery:
+        outcome = await self._post_mobile(title, message)
+        if not outcome.ok and outcome.status is not None:
+            _LOGGER.warning("Mobile notify returned HTTP %d", outcome.status)
+        return outcome
 
     async def _post_mobile(
         self, title: str, message: str, data: dict[str, Any] | None = None
-    ) -> int | None:
-        """POST one push; the HTTP status, or None when the request failed."""
+    ) -> Delivery:
+        """POST one push and say what Home Assistant made of it."""
         payload: dict[str, Any] = {"title": title, "message": message}
         if data:
             payload["data"] = data
@@ -384,10 +486,10 @@ class NotificationDispatcher:
             ) as resp:
                 if resp.status in (200, 201):
                     _LOGGER.info("Mobile notification sent to %s", self._mobile_target)
-                return resp.status
+                return home_assistant_status(resp.status)
         except (aiohttp.ClientError, OSError) as exc:
             _LOGGER.warning("Mobile notification failed: %s", exc)
-            return None
+            return request_failure(exc)
 
     # ------------------------------------------------------------------
     # Email (SMTP)
@@ -404,7 +506,7 @@ class NotificationDispatcher:
         """
         if not self._smtp_enabled or not self._smtp_host or not self._smtp_recipients:
             return False
-        return await self._send_email_now(subject, body, extras)
+        return (await self._deliver_email(subject, body, extras)).ok
 
     async def send_test_email(self) -> tuple[bool, str]:
         """Send a one-off test email, ignoring smtp_enabled.
@@ -417,18 +519,18 @@ class NotificationDispatcher:
             return False, "SMTP host is not configured."
         if not self._smtp_recipients:
             return False, "No SMTP recipients configured."
-        ok = await self._send_email_now(
+        outcome = await self._deliver_email(
             "Blink Clip Downloader — Test Email",
             "This is a test email from the Blink Clip Downloader add-on. "
             "If you received this, your SMTP settings are working correctly.",
         )
-        if ok:
+        if outcome.ok:
             return True, f"Test email sent to {', '.join(self._smtp_recipients)}."
         return False, "Failed to send test email — check the add-on logs for details."
 
-    async def _send_email_now(
+    async def _deliver_email(
         self, subject: str, body: str, extras: AlertExtras | None = None
-    ) -> bool:
+    ) -> Delivery:
         try:
             import aiosmtplib
 
@@ -455,10 +557,10 @@ class NotificationDispatcher:
             _LOGGER.info(
                 "Email sent to %s via %s", self._smtp_recipients, self._smtp_host
             )
-            return True
+            return DELIVERED
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Email notification failed: %s", exc)
-            return False
+            return smtp_failure(exc)
 
     @staticmethod
     def _email_message(
@@ -526,7 +628,7 @@ class NotificationDispatcher:
         """
         if not self._discord_enabled or not self._discord_url:
             return False
-        return await self._send_discord_now(
+        outcome = await self._deliver_discord(
             title,
             description,
             camera,
@@ -536,6 +638,7 @@ class NotificationDispatcher:
             risk_override,
             extras=extras,
         )
+        return outcome.ok
 
     async def send_test_discord(self) -> tuple[bool, str]:
         """Post a one-off test embed, ignoring discord_enabled.
@@ -545,18 +648,18 @@ class NotificationDispatcher:
         """
         if not self._discord_url:
             return False, "Discord webhook URL is not configured."
-        ok = await self._send_discord_now(
+        outcome = await self._deliver_discord(
             _TEST_NOTIFICATION_TITLE,
             "This is a test message from the Blink Clip Downloader add-on. "
             "If you received this, your Discord webhook is working correctly.",
             camera="Test",
             confidence=0.0,
         )
-        if ok:
+        if outcome.ok:
             return True, "Test message sent to Discord."
         return False, "Failed to send test message — check the add-on logs for details."
 
-    async def _send_discord_now(
+    async def _deliver_discord(
         self,
         title: str,
         description: str,
@@ -567,7 +670,7 @@ class NotificationDispatcher:
         risk_override: bool = False,
         *,
         extras: AlertExtras | None = None,
-    ) -> bool:
+    ) -> Delivery:
         # confidence=None (battery alerts — see dispatch_battery_alert) skips
         # the Confidence field entirely rather than showing a meaningless
         # "Confidence: 0%"/"100%" on an event that isn't a probabilistic AI
@@ -586,18 +689,16 @@ class NotificationDispatcher:
         if extras is not None and extras.open_url:
             embed["url"] = extras.open_url
         image = extras.image if extras is not None else None
-        status = await self._post_discord_embed(embed, image)
-        if status is None:
-            return False
-        if status < 400:
+        outcome = await self._post_discord_embed(embed, image)
+        if outcome.ok:
             _LOGGER.info("Discord notification sent")
-            return True
-        _LOGGER.warning("Discord webhook returned HTTP %d", status)
-        return False
+        elif outcome.status is not None:
+            _LOGGER.warning("Discord webhook returned HTTP %d", outcome.status)
+        return outcome
 
     async def _post_discord_embed(
         self, embed: dict[str, Any], image: bytes | None
-    ) -> int | None:
+    ) -> Delivery:
         """Post *embed*, with *image* as its picture when there is one.
 
         Whatever Discord dislikes about an upload, the alert itself still
@@ -607,20 +708,20 @@ class NotificationDispatcher:
         if image is None:
             return await self._post_discord(payload)
         embed["image"] = {"url": f"attachment://{_KEY_FRAME_FILENAME}"}
-        status = await self._post_discord(payload, image)
-        if status is None or status < 400:
-            return status
+        outcome = await self._post_discord(payload, image)
+        if outcome.ok or outcome.status is None:
+            return outcome
         _LOGGER.warning(
             "Discord rejected the alert's picture (HTTP %d); resending without it",
-            status,
+            outcome.status,
         )
         del embed["image"]
         return await self._post_discord(payload)
 
     async def _post_discord(
         self, payload: dict[str, Any], image: bytes | None = None
-    ) -> int | None:
-        """POST one webhook message; the HTTP status, or None if it failed.
+    ) -> Delivery:
+        """POST one webhook message and say what came of it.
 
         With *image*, the message goes as multipart with the picture as its
         one file, which the embed refers to as ``attachment://``.
@@ -645,10 +746,13 @@ class NotificationDispatcher:
             async with session.post(
                 self._discord_url, timeout=_TIMEOUT, **body
             ) as resp:
-                return resp.status
-        except (aiohttp.ClientError, OSError) as exc:
-            _LOGGER.warning("Discord notification failed: %s", exc)
-            return None
+                return webhook_status(resp.status)
+        # ValueError too: aiohttp raises it for a webhook URL it cannot parse.
+        except (aiohttp.ClientError, OSError, ValueError) as exc:
+            # Not the exception's text, which can hold the webhook URL.
+            outcome = request_failure(exc)
+            _LOGGER.warning("Discord notification failed: %s", outcome.error)
+            return outcome
 
     # ------------------------------------------------------------------
     # Home Assistant persistent notification (suspicious activity only —
@@ -662,7 +766,7 @@ class NotificationDispatcher:
         """Create a persistent notification in Home Assistant."""
         if not self._ha_notify_enabled or not self._token:
             return False
-        return await self._send_ha_notification_now(title, message)
+        return (await self._deliver_ha_notification(title, message)).ok
 
     async def send_test_ha_notification(self) -> tuple[bool, str]:
         """Send a one-off test persistent notification, ignoring ha_notify_enabled.
@@ -672,20 +776,20 @@ class NotificationDispatcher:
         """
         if not self._token:
             return False, "No Supervisor token available."
-        ok = await self._send_ha_notification_now(
+        outcome = await self._deliver_ha_notification(
             _TEST_NOTIFICATION_TITLE,
             "This is a test notification from the Blink Clip Downloader "
             "add-on. If you received this, Home Assistant suspicious-activity "
             "notifications are working correctly.",
         )
-        if ok:
+        if outcome.ok:
             return True, "Test notification sent to Home Assistant."
         return (
             False,
             "Failed to send test notification — check the add-on logs for details.",
         )
 
-    async def _send_ha_notification_now(self, title: str, message: str) -> bool:
+    async def _deliver_ha_notification(self, title: str, message: str) -> Delivery:
         try:
             session = self._get_session()
             async with session.post(
@@ -696,9 +800,9 @@ class NotificationDispatcher:
             ) as resp:
                 if resp.status in (200, 201):
                     _LOGGER.info("HA persistent notification sent")
-                    return True
-                _LOGGER.warning("HA notify returned HTTP %d", resp.status)
-                return False
+                else:
+                    _LOGGER.warning("HA notify returned HTTP %d", resp.status)
+                return home_assistant_status(resp.status)
         except (aiohttp.ClientError, OSError) as exc:
             _LOGGER.warning("HA persistent notification failed: %s", exc)
-            return False
+            return request_failure(exc)

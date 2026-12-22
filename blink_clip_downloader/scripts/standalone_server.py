@@ -333,7 +333,8 @@ _ALL_TABLES = (
     "gdrive_upload_queue, "
     "camera_baselines, camera_duration_stats, camera_scene_baselines, "
     "analysis_feedback, face_enrollments, battery_history, "
-    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage"
+    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage, "
+    "alert_deliveries"
 )
 
 
@@ -966,6 +967,26 @@ async def _seed(db: ClipDatabase, archive_source_dir: Path) -> None:
     await db.add_battery_reading("Backyard", "low", 0, 108)
     await db.add_battery_reading("Backyard", "ok", 3, 172)
     await db.add_battery_reading("Backyard", "low", 0, 104)
+
+    await _seed_alert_history(db, now)
+
+
+async def _seed_alert_history(db: ClipDatabase, now: datetime) -> None:
+    """Past alerts for the Notification Channels card: one that never arrived
+    on Discord and one email that got through on a retry. Both are finished,
+    so an add-on running on this database never tries to send either."""
+    earlier = (now - timedelta(hours=2)).isoformat()
+    later = (now - timedelta(hours=1)).isoformat()
+    for channel, status, error in (
+        ("discord", "failed", "The server answered HTTP 404"),
+        ("email", "delivered", "Timed out waiting for an answer"),
+    ):
+        row = await db.add_alert_delivery(
+            f"e2e-alert-{channel}", channel, "{}", None, earlier
+        )
+        assert row is not None
+        await db.reschedule_alert_delivery(row, 1, later, error, earlier)
+        await db.finish_alert_delivery(row, status, 2, later)
 
 
 #: The asset the Assets tab starts with, on a camera whose clips have no
