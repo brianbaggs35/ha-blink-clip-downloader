@@ -36,8 +36,9 @@ configuration:
   retention_days:
     name: Conservation (jours)
     description: >-
-      Supprime les clips plus anciens que ce nombre de jours. Mettre à 0
-      pour conserver tous les clips indéfiniment.
+      Supprime les clips du module enregistrés il y a plus de ce nombre
+      de jours. Les autres fichiers du dossier ne sont pas touchés. Mettre
+      à 0 pour conserver tous les clips indéfiniment.
   max_storage_gb:
     name: Quota de stockage (Go)
     description: >-

@@ -5,13 +5,13 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from blink_downloader.storage import StorageManager, _cleanup_empty_dirs, _safe_name
+from blink_downloader.storage import StorageManager, _safe_name
 
 
 def make_storage(
@@ -196,85 +196,187 @@ def _age_file(path: Path, days_old: float) -> None:
     os.utime(path, (old_ts, old_ts))
 
 
-def test_retention_deletes_old_clips(tmp_path):
-    s = make_storage(tmp_path, retention_days=7)
-    s.ensure_directory()
-    old = tmp_path / "clips" / "old.mp4"
-    old.write_bytes(b"data")
-    _age_file(old, 10)
+def _write(path: Path, days_old: int = 0) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"data")
+    if days_old:
+        _age_file(path, days_old)
+    return path
 
-    deleted = s.apply_retention_policy_paths()
-    assert deleted == [old]
-    assert not old.exists()
+
+def _clip(s: StorageManager, camera: str = "Front Door", days_old: int = 10) -> Path:
+    """A clip written where, and named as, the add-on would have *days_old* ago."""
+    taken = (datetime.now(UTC) - timedelta(days=days_old)).astimezone()
+    return _write(s.resolve_path(camera, taken, "123"))
+
+
+def test_retention_deletes_old_clips_and_their_thumbnails(tmp_path):
+    s = make_storage(tmp_path, retention_days=7)
+    clip = _clip(s)
+    thumb = _write(clip.with_suffix(".jpg"))
+
+    assert s.apply_retention_policy_paths() == [clip]
+    assert not clip.exists()
+    assert not thumb.exists()
 
 
 def test_retention_keeps_recent_clips(tmp_path):
     s = make_storage(tmp_path, retention_days=30)
-    s.ensure_directory()
-    recent = tmp_path / "clips" / "recent.mp4"
-    recent.write_bytes(b"data")
+    clip = _clip(s)
 
-    deleted = s.apply_retention_policy_paths()
-    assert deleted == []
-    assert recent.exists()
+    assert s.apply_retention_policy_paths() == []
+    assert clip.exists()
 
 
 def test_retention_zero_keeps_all(tmp_path):
     s = make_storage(tmp_path, retention_days=0)
-    s.ensure_directory()
-    old = tmp_path / "clips" / "ancient.mp4"
-    old.write_bytes(b"data")
-    _age_file(old, 400)
+    clip = _clip(s, days_old=400)
 
-    deleted = s.apply_retention_policy_paths()
-    assert deleted == []
-    assert old.exists()
+    assert s.apply_retention_policy_paths() == []
+    assert clip.exists()
 
 
-def test_retention_removes_thumbnails_too(tmp_path):
+@pytest.mark.parametrize(
+    ("organize_by_camera", "organize_by_date"),
+    [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_retention_never_touches_files_the_add_on_did_not_write(
+    tmp_path, organize_by_camera, organize_by_date
+):
+    """download_path may be a whole share: other people's media lives there."""
+    s = make_storage(
+        tmp_path,
+        retention_days=7,
+        organize_by_camera=organize_by_camera,
+        organize_by_date=organize_by_date,
+    )
+    base = tmp_path / "clips"
+    others = [
+        _write(base / name, days_old=400)
+        for name in (
+            "holiday.mp4",
+            "holiday.jpg",
+            "IMG_20200101_120000.jpg",
+            "VID_20200101_120000.mp4",
+            "Photos/2020-01-01/IMG_20200101_120000.jpg",
+            "Phone/IMG_20200101_120000.jpg",
+            "2020-01-01/IMG_20200101_120000.mp4",
+            "a/b/c/Front_Door_20200101_120000.mp4",
+            "Front_Door/2020-02-02/Front_Door_20200101_120000.mp4",
+            "Back_Yard/Front_Door_20200101_120000.mp4",
+        )
+    ]
+    empty = base / "My Albums" / "Empty"
+    empty.mkdir(parents=True)
+    ours = _clip(s)
+
+    assert s.apply_retention_policy_paths(cameras=["Front Door"]) == [ours]
+    assert all(f.exists() for f in others)
+    assert empty.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("organize_by_camera", "organize_by_date"),
+    [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_retention_recognises_every_layout_it_writes(
+    tmp_path, organize_by_camera, organize_by_date
+):
+    s = make_storage(
+        tmp_path,
+        retention_days=7,
+        organize_by_camera=organize_by_camera,
+        organize_by_date=organize_by_date,
+    )
+    clip = _clip(s)
+
+    assert s.apply_retention_policy_paths(cameras=["Front Door"]) == [clip]
+
+
+def test_retention_needs_a_known_camera_without_a_camera_folder(tmp_path):
+    s = make_storage(tmp_path, retention_days=7, organize_by_camera=False)
+    clip = _clip(s)
+
+    assert s.apply_retention_policy_paths() == []
+    assert s.apply_retention_policy_paths(cameras=["Front Door"]) == [clip]
+
+
+@pytest.mark.parametrize(
+    "filename_format",
+    ["{date}_{time}", "_{camera}-{date}-{time} {id}_", "{camera}_{timestamp}_{camera}"],
+)
+def test_retention_recognises_a_custom_filename_format(tmp_path, filename_format):
+    s = make_storage(tmp_path, retention_days=7, filename_format=filename_format)
+    clip = _clip(s)
+
+    assert s.apply_retention_policy_paths(cameras=["Front Door"]) == [clip]
+
+
+@pytest.mark.parametrize(
+    "filename_format",
+    ["{id}", "{camera}_{timestamp!r}", "{date:>12}_{time}", "{cam}", "{camera"],
+)
+def test_retention_keeps_unrecorded_files_it_cannot_identify(tmp_path, filename_format):
+    """Without a date and time in the name, only the clip's record can say
+    the add-on wrote it."""
+    s = make_storage(tmp_path, retention_days=7, filename_format=filename_format)
+    stray = _write(tmp_path / "clips" / "Front_Door" / "123.mp4", days_old=400)
+    recorded = {str(stray): "2020-01-01T00:00:00+00:00"}
+
+    assert s.apply_retention_policy_paths(cameras=["Front Door"]) == []
+    assert s.apply_retention_policy_paths(recorded) == [stray]
+
+
+def test_retention_uses_the_recorded_time_not_the_files(tmp_path):
     s = make_storage(tmp_path, retention_days=7)
-    s.ensure_directory()
-    clip = tmp_path / "clips" / "old.mp4"
-    thumb = tmp_path / "clips" / "old.jpg"
-    clip.write_bytes(b"c")
-    thumb.write_bytes(b"t")
-    _age_file(clip, 10)
-    _age_file(thumb, 10)
+    base = tmp_path / "clips"
+    now = datetime.now(UTC)
+    copied = _write(base / "copied.mp4")  # new file, old recording
+    thumb = _write(base / "copied.jpg")
+    fresh = _write(base / "fresh.mp4", days_old=400)  # old mtime, new recording
+    naive = _write(base / "naive.mp4")
+    unreadable = _write(base / "unreadable.mp4", days_old=400)
+    recorded = {
+        str(copied): (now - timedelta(days=30)).isoformat(),
+        str(fresh): now.isoformat(),
+        str(naive): (now - timedelta(days=30)).replace(tzinfo=None).isoformat(),
+        str(unreadable): "",
+    }
 
-    s.apply_retention_policy_paths()
-    assert not clip.exists()
+    deleted = s.apply_retention_policy_paths(recorded)
+
+    assert sorted(deleted) == [copied, naive, unreadable]
     assert not thumb.exists()
+    assert fresh.exists()
 
 
-def test_retention_paths_returns_only_clip_files(tmp_path):
-    """apply_retention_policy_paths() must return the .mp4 paths (for DB
-    cleanup) and not the .jpg thumbnails, which have no DB row of their own."""
+def test_retention_falls_back_to_mtime_for_an_impossible_date(tmp_path):
     s = make_storage(tmp_path, retention_days=7)
-    s.ensure_directory()
-    clip = tmp_path / "clips" / "old.mp4"
-    thumb = tmp_path / "clips" / "old.jpg"
-    clip.write_bytes(b"c")
-    thumb.write_bytes(b"t")
-    _age_file(clip, 10)
-    _age_file(thumb, 10)
+    name = "Front_Door/Front_Door_20209999_990000.mp4"
+    clip = _write(tmp_path / "clips" / name, days_old=10)
 
-    deleted_paths = s.apply_retention_policy_paths()
-
-    assert deleted_paths == [clip]
-    assert not clip.exists()
-    assert not thumb.exists()
+    assert s.apply_retention_policy_paths() == [clip]
 
 
-def test_retention_cleans_empty_dirs(tmp_path):
+def test_retention_removes_only_the_folders_it_emptied(tmp_path):
     s = make_storage(tmp_path, retention_days=7)
-    subdir = tmp_path / "clips" / "2024-01-01"
-    subdir.mkdir(parents=True)
-    only_file = subdir / "clip.mp4"
-    only_file.write_bytes(b"x")
-    _age_file(only_file, 10)
+    base = tmp_path / "clips"
+    clip = _clip(s)
+    # The archiver already removed this expired clip and left its folders.
+    archived = base / "Back_Yard" / "2020-01-01" / "Back_Yard_20200101_000000.mp4"
+    archived.parent.mkdir(parents=True)
+    elsewhere = tmp_path / "old-download-path" / "cam" / "a.mp4"
+    elsewhere.parent.mkdir(parents=True)
+    recorded = {
+        str(archived): "2020-01-01T00:00:00+00:00",
+        str(elsewhere): "2020-01-01T00:00:00+00:00",
+    }
 
-    s.apply_retention_policy_paths()
-    assert not subdir.exists()
+    assert s.apply_retention_policy_paths(recorded) == [clip]
+    assert not clip.parent.parent.exists()
+    assert not (base / "Back_Yard").exists()
+    assert elsewhere.parent.is_dir()
+    assert base.is_dir()
 
 
 # ---------------------------------------------------------------------------
@@ -316,26 +418,6 @@ def test_safe_name_dot_only_becomes_unknown():
     assert _safe_name("..") == "unknown"
     assert _safe_name(".") == "unknown"
     assert _safe_name("...") == "unknown"
-
-
-# ---------------------------------------------------------------------------
-# _cleanup_empty_dirs
-# ---------------------------------------------------------------------------
-
-
-def test_cleanup_empty_dirs_removes_empties(tmp_path):
-    empty = tmp_path / "a" / "b"
-    empty.mkdir(parents=True)
-    _cleanup_empty_dirs(tmp_path)
-    assert not (tmp_path / "a").exists()
-
-
-def test_cleanup_empty_dirs_keeps_non_empty(tmp_path):
-    d = tmp_path / "a"
-    d.mkdir()
-    (d / "file.mp4").write_bytes(b"x")
-    _cleanup_empty_dirs(tmp_path)
-    assert d.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -386,9 +468,7 @@ def test_apply_retention_oserror_on_delete(tmp_path):
     """When unlink raises OSError the error is logged and the loop continues (lines 132-133)."""
     s = make_storage(tmp_path, retention_days=7)
     s.ensure_directory()
-    old = tmp_path / "clips" / "old.mp4"
-    old.write_bytes(b"data")
-    _age_file(old, 10)
+    _clip(s)
 
     with patch.object(Path, "unlink", side_effect=OSError("permission denied")):
         deleted = s.apply_retention_policy_paths()

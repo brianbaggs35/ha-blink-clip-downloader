@@ -334,6 +334,24 @@ async def test_delete_clip_by_path_nonexistent_returns_false(db: ClipDatabase) -
     assert await db.delete_clip_by_path("/no/such/file.mp4") is False
 
 
+async def test_get_recorded_clip_times_leaves_out_library_scan_rows(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip())
+    await db.add_clip(_make_clip("import-abc123"))
+
+    rows = await db.get_recorded_clip_times("import-")
+
+    assert [(r["camera"], r["file_path"]) for r in rows] == [
+        (_make_clip()["camera"], _make_clip()["path"])
+    ]
+    assert rows[0]["timestamp"] == _make_clip()["timestamp"]
+
+
+async def test_get_recorded_clip_times_without_a_database() -> None:
+    assert await ClipDatabase().get_recorded_clip_times("import-") == []
+
+
 async def test_delete_clip_cascades_to_analysis_tables(db: ClipDatabase) -> None:
     """PRAGMA foreign_keys must be ON or ON DELETE CASCADE is a silent no-op."""
     await db.add_clip(_make_clip())

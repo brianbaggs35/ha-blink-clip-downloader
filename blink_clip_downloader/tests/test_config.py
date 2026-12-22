@@ -260,6 +260,37 @@ def test_download_path_as_path_object(tmp_path):
     assert isinstance(cfg.download_path, Path)
 
 
+def _download_path(value: str) -> Path:
+    data = {"username": "u", "password": "p", "download_path": value}
+    return _parse_config(data).download_path
+
+
+@pytest.mark.parametrize(
+    "value", ["/share", "/share/", "/media", "/config", "//share", "/share/x/.."]
+)
+def test_download_path_that_is_a_share_root_warns(value, caplog):
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.config"):
+        assert _download_path(value) == Path(value)
+    assert "is the whole" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "clips", "/", "//", "/data", "/etc", "/usr/share/x", "/share/../etc", "/ssl"],
+)
+def test_download_path_refuses_system_folders(value, caplog):
+    with caplog.at_level(logging.ERROR, logger="blink_downloader.config"):
+        assert _download_path(value) == Path("/share/blink-clips")
+    assert "using /share/blink-clips instead" in caplog.text
+
+
+@pytest.mark.parametrize("value", ["/share/blink-clips", "/media/blink", "/etcetera"])
+def test_download_path_ordinary_folder_is_used_quietly(value, caplog):
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.config"):
+        assert _download_path(value) == Path(value)
+    assert "download_path" not in caplog.text
+
+
 # ---------------------------------------------------------------------------
 # load_config
 # ---------------------------------------------------------------------------

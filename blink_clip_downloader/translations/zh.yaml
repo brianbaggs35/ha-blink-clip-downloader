@@ -31,7 +31,8 @@ configuration:
   retention_days:
     name: 保留天数
     description: >-
-      删除超过此天数的片段。设为 0 表示永久保留所有片段。
+      删除录制时间超过此天数的本加载项片段。文件夹中的其他文件不受影响。
+      设为 0 表示永久保留所有片段。
   max_storage_gb:
     name: 存储配额（GB）
     description: >-

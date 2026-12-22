@@ -277,17 +277,24 @@ account isn't locked, and asks you to fix them and restart.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `download_path` | `/share/blink-clips` | Absolute path for saved clips (must be under `/share/`) |
+| `download_path` | `/share/blink-clips` | Absolute path for saved clips, normally a sub-folder under `/share/` (see below) |
 | `organize_by_camera` | `true` | Create a sub-folder per camera name |
 | `organize_by_date` | `true` | Create a sub-folder per recording date (`YYYY-MM-DD`) |
 | `filename_format` | `{camera}_{timestamp}` | Clip filename template (see tokens below) |
+
+Give the add-on its own sub-folder, such as `/share/blink-clips`. Pointing
+`download_path` at a whole Home Assistant folder (`/share`, `/media`,
+`/config`, ...) works and logs a warning at start-up: everything in that folder
+then counts towards `max_storage_gb`. A system folder (`/`, `/data`, `/etc`,
+`/usr`, `/var`, `/ssl` and the like) or a relative path is refused with an error
+in the log, and `/share/blink-clips` is used instead.
 
 #### Filename format tokens
 
 | Token | Example | Meaning |
 |-------|---------|---------|
 | `{camera}` | `Front_Door` | Camera name (special chars replaced with `_`) |
-| `{timestamp}` | `20240615_083000` | `YYYYMMDD_HHMMSS` in UTC |
+| `{timestamp}` | `20240615_083000` | `YYYYMMDD_HHMMSS` in local time |
 | `{date}` | `2024-06-15` | Date part only |
 | `{time}` | `083000` | Time part only |
 | `{id}` | `99001` | Blink clip ID |
@@ -349,6 +356,28 @@ above zero.
 |--------|---------|-------------|
 | `retention_days` | `30` | Auto-delete clips older than N days (0 = keep forever) |
 | `max_storage_gb` | `10.0` | Stop downloading when the folder exceeds N GB (0 = unlimited) |
+
+#### What retention deletes
+
+Retention only deletes clips this add-on downloaded, and their thumbnails.
+Other videos and photos under `download_path` are left alone, as are your own
+folders, including empty ones. A file counts as the add-on's when:
+
+- the clip library has a record of downloading it, or
+- it has no record (`enable_library_db` off, or files left over from an earlier
+  install) but sits where the add-on puts clips and is named the way it names
+  them: `filename_format` (or the default) with a date and time, a camera on your
+  account in the name or the folder (the two must match when there are both),
+  and a date folder that matches the name.
+
+A clip's age is counted from **when it was recorded**, not from when the file
+was written, so copying or restoring a clip does not restart its time. A clip
+that is already older than `retention_days` when it is downloaded (for example
+from a Sync Module's local storage) is deleted at the next check.
+
+A file that cannot be identified is kept. That can happen to a leftover clip
+with no record if `filename_format` has changed since it was saved, or has no
+date and time in it (`{id}` alone, for example). Delete such files yourself.
 
 The Status tab's Storage card and the Library's storage figure show how much the clips use in MB while it is under 1 GB and in GB, to two decimals (for example `14.21 GB`), from 1 GB up, the same unit as the Free and Quota figures beside it.
 
