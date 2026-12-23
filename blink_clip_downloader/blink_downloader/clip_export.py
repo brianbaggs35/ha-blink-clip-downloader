@@ -90,8 +90,8 @@ def _add_clip(
     extracted: Path | None = None
     try:
         if source.is_file():
-            with source.open("rb"):
-                pass
+            # Opened first so an unreadable clip is left out, not a failed export.
+            source.open("rb").close()
         else:
             member = _archive_member(clip)
             if member is None:
@@ -103,8 +103,7 @@ def _add_clip(
         zlib.error,
         KeyError,
         OSError,
-        RuntimeError,
-        NotImplementedError,
+        RuntimeError,  # including NotImplementedError, for an unknown compression
     ) as exc:
         _LOGGER.warning(
             "Could not read clip %s for a ZIP export: %s",
