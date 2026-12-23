@@ -793,6 +793,136 @@ describe('ArchivedClipsSection', () => {
     expect(archiveCalls.at(-1)).toContain('offset=50')
   })
 
+  function archiveUrls(fetchMock: ReturnType<typeof routedFetch>): string[] {
+    return fetchMock.mock.calls
+      .map((call) => call[0] as string)
+      .filter((url) => url.startsWith('/api/storage/archive-clips'))
+  }
+
+  async function choosePageSize(wrapper: VueWrapper, size: number, index = 0) {
+    const paginators = wrapper.findAllComponents(Paginator).filter((p) => p.classes('archive-clips-paginator'))
+    paginators[index].findComponent(Select).vm.$emit('update:modelValue', size)
+    await flushPromises()
+  }
+
+  function deleteButtons(wrapper: VueWrapper) {
+    return wrapper.findAll('button').filter((button) => button.text() === 'Delete')
+  }
+
+  function clipsNamed(count: number, prefix = 'clip') {
+    return Array.from({ length: count }, (_, i) => makeClip({ id: `${prefix}-${i}` }))
+  }
+
+  it('offers 50, 100 and 200 clips per page and reloads the archive at the chosen size', async () => {
+    const group = makeGroup({ clip_count: 120 })
+    const fetchMock = routedFetch({ groups: [group], clips: { [group.archive_path]: clipsNamed(120) } })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountSection()
+    await flushPromises()
+    await expandFirstArchive(wrapper)
+
+    const paginator = wrapper.findAllComponents(Paginator).find((p) => p.classes('archive-clips-paginator'))!
+    expect(paginator.props('rowsPerPageOptions')).toEqual([50, 100, 200])
+
+    await choosePageSize(wrapper, 100)
+    expect(archiveUrls(fetchMock).at(-1)).toContain('limit=100&offset=0')
+    expect(deleteButtons(wrapper)).toHaveLength(100)
+
+    await wrapper.find('.archive-clips-paginator .p-paginator-next').trigger('click')
+    await flushPromises()
+    expect(archiveUrls(fetchMock).at(-1)).toContain('limit=100&offset=100')
+    expect(deleteButtons(wrapper)).toHaveLength(20)
+
+    // Everything fits on one page of 200, and the list stays so a smaller
+    // size can still be picked.
+    await choosePageSize(wrapper, 200)
+    expect(archiveUrls(fetchMock).at(-1)).toContain('limit=200&offset=0')
+    expect(deleteButtons(wrapper)).toHaveLength(120)
+    expect(wrapper.find('.archive-clips-paginator .p-select').exists()).toBe(true)
+  })
+
+  it('uses the chosen page size for the other archives too', async () => {
+    const june = makeGroup({ clip_count: 120 })
+    const may = makeGroup({ archive_path: '/data/archives/2026-05.zip', clip_count: 150 })
+    const fetchMock = routedFetch({
+      groups: [june, may],
+      clips: { [june.archive_path]: clipsNamed(120), [may.archive_path]: clipsNamed(150, 'may') },
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountSection()
+    await flushPromises()
+    const headers = wrapper.findAll('.archive-panel-header')
+    await headers[0].trigger('click')
+    await headers[1].trigger('click')
+    await flushPromises()
+    // Third page of the second archive, then close it.
+    const paginators = wrapper.findAll('.archive-clips-paginator')
+    await paginators[1].find('.p-paginator-last').trigger('click')
+    await flushPromises()
+    await headers[1].trigger('click')
+
+    await choosePageSize(wrapper, 100)
+    await headers[1].trigger('click')
+    await flushPromises()
+
+    // Its third page of 50 started at clip 101, which is on page two of 100.
+    expect(archiveUrls(fetchMock).at(-1)).toContain('2026-05.zip')
+    expect(archiveUrls(fetchMock).at(-1)).toContain('limit=100&offset=100')
+  })
+
+  it('ignores an archive page still on its way at the old page size', async () => {
+    const june = makeGroup({ clip_count: 120 })
+    const may = makeGroup({ archive_path: '/data/archives/2026-05.zip', clip_count: 120 })
+    const routes = routedFetch({
+      groups: [june, may],
+      clips: { [june.archive_path]: clipsNamed(120), [may.archive_path]: clipsNamed(120, 'may') },
+    })
+    let answerLate: () => void = () => {}
+    let held = false
+    const fetchMock = vi.fn((url: string, opts?: RequestInit) => {
+      if (!held && url.includes('2026-05.zip')) {
+        held = true
+        return new Promise<Response>((resolve) => {
+          answerLate = () => resolve(jsonResponse({ items: [makeClip({ id: 'stale' })], total: 1 }))
+        })
+      }
+      return routes(url, opts)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountSection()
+    await flushPromises()
+    const headers = wrapper.findAll('.archive-panel-header')
+    await headers[0].trigger('click')
+    await flushPromises()
+    await headers[1].trigger('click')
+
+    await choosePageSize(wrapper, 100)
+    answerLate()
+    await flushPromises()
+
+    expect(deleteButtons(wrapper)).toHaveLength(200)
+  })
+
+  it('counts pages at the chosen size when deleting the last clip on one', async () => {
+    const group = makeGroup({ clip_count: 101 })
+    const fetchMock = routedFetch({ groups: [group], clips: { [group.archive_path]: clipsNamed(101) } })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountSection()
+    await flushPromises()
+    await expandFirstArchive(wrapper)
+    await choosePageSize(wrapper, 100)
+    await wrapper.find('.archive-clips-paginator .p-paginator-next').trigger('click')
+    await flushPromises()
+
+    const clickPromise = deleteButtons(wrapper)[0].trigger('click')
+    await flushPromises()
+    useConfirmStore().settle(true)
+    await clickPromise
+    await flushPromises()
+
+    expect(archiveUrls(fetchMock).at(-1)).toContain('limit=100&offset=0')
+  })
+
   it('moves back to the previous clip page after deleting its last clip', async () => {
     const group = makeGroup({ clip_count: 51 })
     const clips = Array.from({ length: 51 }, (_, i) => makeClip({ id: `clip-${i}` }))

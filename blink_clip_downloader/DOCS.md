@@ -2918,9 +2918,11 @@ expanded archive. The camera and from/to date filters at the top of the
 Archived Clips section apply to both the archive list and the clips inside an
 expanded archive, including archives containing multiple cameras. Selecting
 only the left date includes that entire calendar day; selecting both dates
-includes the full inclusive range. Expanded archives load 50 clips per page and
-keep a fixed-height scroll area so moving between pages does not shift the
-surrounding Storage page.
+includes the full inclusive range. Expanded archives load 50 clips per page. An
+archive holding more than 50 also has a list beside its page numbers to show
+100 or 200 per page instead; that choice applies to every archive until you
+reload the page. Each expanded archive keeps a fixed-height scroll area, so
+moving between pages does not shift the surrounding Storage page.
 
 Deleting an archive also removes its clips' Google Drive backups, moving
 each to Drive's own trash (recoverable there for ~30 days) rather than
