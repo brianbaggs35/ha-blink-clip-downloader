@@ -57,7 +57,6 @@ from ..security import (
     summarize_assessment,
     visits_learned,
 )
-from ..security.tracks import duplicate_person_boxes
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatNotSupportedError, ChatReply
 from .failure_notes import (
     FFMPEG_LOGGER,
@@ -66,6 +65,7 @@ from .failure_notes import (
     describe_empty_response,
     describe_no_frames,
 )
+from .people_check import unaccounted_people
 from .verdict_text import (
     NO_DESCRIPTION,
     asserted_keywords,
@@ -75,6 +75,7 @@ from .verdict_text import (
 
 if TYPE_CHECKING:
     from ..database import ClipDatabase
+    from ..detection_settings import DetectionSettings
     from ..vision import (
         DetectedObject,
         FaceRecognitionResult,
@@ -212,13 +213,6 @@ def _audio_labels_json(vision_hints: VisionHints | None) -> str:
     )
 
 
-#: A person box counts toward "people seen at once" only this confident...
-_PERSON_COUNT_MIN_CONFIDENCE = 0.5
-#: (Which of those is the same person boxed twice is decided by
-#: ``security.tracks.duplicate_person_boxes``, shared with the clip modal's
-#: people count and the multiple-people event.)
-
-
 #: Events meaning object tracking measured a subject at an asset itself —
 #: within reach, touching, or striking it — rather than merely in the frame
 #: or the zone. Which asset is the event's own ``asset_type``: see
@@ -248,49 +242,12 @@ def _subject_at_vehicle(security: SecurityOutcome | None) -> bool:
     )
 
 
-def _people_in_one_frame(vision_hints: VisionHints) -> int:
-    """Most people object detection confidently saw together in any one
-    sampled frame; 0 when detection did not run.
-
-    Gates the face bypass, so a lone resident miscounted as two loses a
-    bypass they should have had, and the rules here are what keep that
-    rare. Measured with the real detector on 100 real one-person scenes
-    through H.264: counting every kept box saw a second "person" in 10 by
-    day and 7 at night — mostly the same person boxed twice, the rest
-    low-confidence shapes (an elephant's trunk). Counting only confident,
-    un-nested boxes left 2 by day (one a man printed on a bus advert) and
-    none at night, while still catching the second person in 66 of 100
-    real two-person scenes by day and 50 at night. The per-frame peak, not
-    track ids: tracking across frames sampled seconds apart can split one
-    person into two ids.
-    """
-    confident = [
-        d
-        for d in vision_hints.detections or ()
-        if d.label == "person" and d.confidence >= _PERSON_COUNT_MIN_CONFIDENCE
-    ]
-    duplicates = duplicate_person_boxes(
-        [(d.frame_index, d.box, d.confidence) for d in confident]
-    )
-    per_frame: dict[int, int] = {}
-    for index, d in enumerate(confident):
-        if index not in duplicates:
-            per_frame[d.frame_index] = per_frame.get(d.frame_index, 0) + 1
-    return max(per_frame.values(), default=0)
-
-
-def _unaccounted_people(vision_hints: VisionHints, faces: FaceRecognitionResult) -> int:
-    """People seen together beyond the approved members recognized.
-
-    Faces alone cannot see a stranger who never shows one — back to the
-    camera, hood up, too far away — so an approved face beside them read as
-    "only approved people here". When object detection saw more people in
-    one frame than there are approved members recognized anywhere in the
-    clip, the difference is someone unaccounted for. 0 when detection did
-    not run: recognition then vouches only for the faces it saw, as it
-    always has.
-    """
-    return max(0, _people_in_one_frame(vision_hints) - len(faces.approved_names))
+def _unaccounted_people(
+    vision_hints: VisionHints, faces: FaceRecognitionResult, *, strict: bool = True
+) -> int | None:
+    """People seen beyond the approved members recognized, or ``None`` when
+    that could not be checked (see :mod:`.people_check`)."""
+    return unaccounted_people(vision_hints, faces, faces.approved_names, strict=strict)
 
 
 @dataclass
@@ -659,6 +616,13 @@ class BaseAnalyzer(abc.ABC):
         # recognition). Unset (None) disables all of them — set via
         # attach_vision_pipeline() once the app has built one from config.
         self._vision_pipeline: VisionPipeline | None = None
+        # What a recognized face may do, set from the Biometrics page's
+        # detection settings (see apply_detection_settings). The check of who
+        # else was in view is the strict one unless that page turns it off.
+        self._face_bypass_enabled = True
+        self._strict_stranger_check = True
+        self._min_face_sightings = 1
+        self._name_people = True
         # analyze_clip() stashes per-call state (_current_camera,
         # _last_prompt_tokens/_last_completion_tokens) on self across many
         # awaited I/O calls, so two calls interleaving on the same analyzer
@@ -903,7 +867,9 @@ class BaseAnalyzer(abc.ABC):
         )
 
     @classmethod
-    def _face_match_is_unambiguous(cls, vision_hints: VisionHints | None) -> bool:
+    def _face_match_is_unambiguous(
+        cls, vision_hints: VisionHints | None, *, strict: bool = True
+    ) -> bool:
         """True when everyone seen in this clip is an approved member: every
         face (:meth:`_faces_all_approved`) and every person object detection
         found (:func:`_unaccounted_people`). Only ever stricter than faces
@@ -911,8 +877,9 @@ class BaseAnalyzer(abc.ABC):
         if vision_hints is None or vision_hints.face_recognition is None:
             return False
         faces = vision_hints.face_recognition
-        return cls._faces_all_approved(faces) and not _unaccounted_people(
-            vision_hints, faces
+        return (
+            cls._faces_all_approved(faces)
+            and _unaccounted_people(vision_hints, faces, strict=strict) == 0
         )
 
     @classmethod
@@ -920,6 +887,9 @@ class BaseAnalyzer(abc.ABC):
         cls,
         vision_hints: VisionHints | None,
         events: list[SecurityEvent] | None = None,
+        *,
+        strict: bool = True,
+        min_sightings: int = 1,
     ) -> bool:
         """True if the clip should have its suspicious flag auto-cleared
         because every face detected across the clip belongs to an approved,
@@ -927,7 +897,9 @@ class BaseAnalyzer(abc.ABC):
         household member's identity cannot explain.
 
         The identity condition is :meth:`_face_match_is_unambiguous`: every
-        face approved, and nobody seen whose face was not. The second
+        face approved, and nobody seen whose face was not. With
+        *min_sightings* above one, an approved face must also have been
+        matched in that many sampled frames. The second
         condition is narrow: an event in
         :data:`~blink_downloader.security.BYPASS_BLOCKING_EVENTS` blocks the
         bypass outright, because some things a familiar face simply cannot
@@ -944,13 +916,31 @@ class BaseAnalyzer(abc.ABC):
         faces = vision_hints.face_recognition
         if not cls._faces_all_approved(faces):
             return False
-        unaccounted = _unaccounted_people(vision_hints, faces)
+        unaccounted = _unaccounted_people(vision_hints, faces, strict=strict)
+        if unaccounted is None:
+            _LOGGER.info(
+                "Face-recognition bypass withheld despite an approved match: "
+                "object detection could not check who else was in view"
+            )
+            return False
         if unaccounted:
             _LOGGER.info(
                 "Face-recognition bypass withheld despite an approved match: "
                 "%d more %s seen at once than approved faces recognized",
                 unaccounted,
                 "person" if unaccounted == 1 else "people",
+            )
+            return False
+        sightings = sum(
+            bool(names.intersection(faces.approved_names))
+            for names in faces.frame_names or ()
+        )
+        if min_sightings > 1 and sightings < min_sightings:
+            _LOGGER.info(
+                "Face-recognition bypass withheld despite an approved match: "
+                "it was seen in %d frame(s), fewer than the %d asked for",
+                sightings,
+                min_sightings,
             )
             return False
         blocking = [e for e in (events or []) if e.event_type in BYPASS_BLOCKING_EVENTS]
@@ -964,7 +954,7 @@ class BaseAnalyzer(abc.ABC):
 
     @staticmethod
     def _face_stats(
-        vision_hints: VisionHints | None, recognized: bool
+        vision_hints: VisionHints | None, recognized: bool, *, strict: bool = True
     ) -> tuple[int, int, int, str]:
         """What face recognition counted in this clip and why it did or did not
         count as recognized: ``(seen, matched, unclear, outcome)``, or zeros
@@ -976,15 +966,19 @@ class BaseAnalyzer(abc.ABC):
         if vision_hints is None or faces is None or faces.tally is None:
             return 0, 0, 0, ""
         tally = faces.tally
+        unaccounted = _unaccounted_people(vision_hints, faces, strict=strict)
         outcome = classify_face_outcome(
             faces,
             recognized=recognized,
-            extra_people=bool(_unaccounted_people(vision_hints, faces)),
+            extra_people=bool(unaccounted),
+            people_unchecked=unaccounted is None,
         )
         return tally.seen, tally.matched, tally.unclear, outcome
 
     @staticmethod
-    def _personalization_names(vision_hints: VisionHints | None) -> list[str]:
+    def _personalization_names(
+        vision_hints: VisionHints | None, *, strict: bool = True
+    ) -> list[str]:
         """Names to use when personalizing the AI's summary text — a purely
         cosmetic rewrite, safe regardless of ``is_suspicious`` (see
         ``_personalize_summary``'s docstring), and deliberately **not** the
@@ -1004,8 +998,8 @@ class BaseAnalyzer(abc.ABC):
         (``unrecognized_present``) also appears — an unidentified stranger
         sharing the frame means it's not safe to attribute the AI's summary
         to the person(s) who *were* identified. Likewise when object
-        detection saw more people at once than there are names: the one
-        whose face never showed may be the one the summary describes.
+        detection saw more people than there are names (or could not check):
+        the one whose face never showed may be the one the summary describes.
         """
         if vision_hints is None or vision_hints.face_recognition is None:
             return []
@@ -1013,7 +1007,7 @@ class BaseAnalyzer(abc.ABC):
         if fr.unrecognized_present:
             return []
         names = sorted({*fr.approved_names, *fr.other_names})
-        if _people_in_one_frame(vision_hints) > len(names):
+        if unaccounted_people(vision_hints, fr, names, strict=strict) != 0:
             return []
         return names
 
@@ -1167,6 +1161,23 @@ class BaseAnalyzer(abc.ABC):
         pipeline does not by itself enable anything.
         """
         self._vision_pipeline = pipeline
+
+    def apply_detection_settings(self, settings: DetectionSettings) -> None:
+        """Use the Biometrics page's detection settings from now on.
+
+        ``alert_min_confidence`` is not the analyzer's: the analysis queue
+        decides what is alerted.
+        """
+        self._face_bypass_enabled = settings.face_bypass_enabled
+        self._strict_stranger_check = settings.strict_stranger_check
+        self._min_face_sightings = settings.min_face_sightings
+        self._name_people = settings.name_people_in_summaries
+        self._routine_door_use = settings.routine_door_use
+        self._risk_alert_threshold = settings.risk_alert_threshold
+        if self._vision_pipeline is not None:
+            self._vision_pipeline.set_ignore_unclear_faces(
+                settings.ignore_unclear_faces
+            )
 
     def vision_stage_health(self) -> list[StageHealth]:
         """Which optional vision stages' models loaded, and why not if they did not.
@@ -1455,10 +1466,19 @@ class BaseAnalyzer(abc.ABC):
         # recognized-but-not-bypass-approved person (e.g. a nanny) still
         # gets named in the summary even though they can never clear a
         # suspicious flag.
-        bypass_condition_met = self._face_bypass_applies(
-            vision_hints, security.events if security else None
+        bypass_condition_met = self._face_bypass_enabled and self._face_bypass_applies(
+            vision_hints,
+            security.events if security else None,
+            strict=self._strict_stranger_check,
+            min_sightings=self._min_face_sightings,
         )
-        personalization_names = self._personalization_names(vision_hints)
+        personalization_names = (
+            self._personalization_names(
+                vision_hints, strict=self._strict_stranger_check
+            )
+            if self._name_people
+            else []
+        )
         # Computed before the bypass below so the two can't contradict each
         # other: a clip the deterministic layer rates high enough to force an
         # alert must not also be reported as having had its flag cleared.
@@ -1495,9 +1515,11 @@ class BaseAnalyzer(abc.ABC):
             clip_id, camera, frames, vision_hints, security, is_suspicious
         )
 
-        recognized = self._face_match_is_unambiguous(vision_hints)
+        recognized = self._face_match_is_unambiguous(
+            vision_hints, strict=self._strict_stranger_check
+        )
         faces_seen, faces_matched, faces_unclear, face_outcome = self._face_stats(
-            vision_hints, recognized
+            vision_hints, recognized, strict=self._strict_stranger_check
         )
 
         return AnalysisResult(
@@ -1701,9 +1723,8 @@ class BaseAnalyzer(abc.ABC):
                 camera,
             )
             return False
-        confirmed = (
+        confirmed = self._identity_confirmed(
             face_evidence(getattr(vision_hints, "face_recognition", None))
-            is FaceEvidence.CONFIRMS
         )
         if not flag_can_be_cleared(
             confidence, identity_confirmed=confirmed, learned=learned
@@ -2012,6 +2033,10 @@ class BaseAnalyzer(abc.ABC):
         )
         if vision_hints.enhanced_frames is not None:
             frames = vision_hints.enhanced_frames
+        if not self._face_bypass_enabled:
+            # A recognized face changes nothing then, the model's verdict
+            # included.
+            vision_hints.recognized_resident_hint = None
         return frames, vision_hints
 
     async def _load_vehicle_signature(self, camera: str) -> Any:
@@ -2139,8 +2164,11 @@ class BaseAnalyzer(abc.ABC):
                 unavailable_sources=vision_hints.unavailable_sources,
                 not_applicable_sources=vision_hints.not_applicable_sources,
                 is_night=self._is_night(clip_timestamp),
-                approved_person_recognized=self._face_match_is_unambiguous(
-                    vision_hints
+                approved_person_recognized=(
+                    self._face_bypass_enabled
+                    and self._face_match_is_unambiguous(
+                        vision_hints, strict=self._strict_stranger_check
+                    )
                 ),
                 audio_labels=(
                     vision_hints.audio_tags.heard if vision_hints.audio_tags else None
@@ -2184,7 +2212,7 @@ class BaseAnalyzer(abc.ABC):
         if faces is FaceEvidence.CONTRADICTS:
             reason = "a face in the clip does not match an approved household member"
         elif not door_use_allowed(
-            anomaly_score, identity_confirmed=faces is FaceEvidence.CONFIRMS
+            anomaly_score, identity_confirmed=self._identity_confirmed(faces)
         ):
             reason = (
                 f"this camera's history makes the clip unusual (anomaly "
@@ -2198,6 +2226,11 @@ class BaseAnalyzer(abc.ABC):
                 "Routine door use stands down for camera=%r: %s", camera, reason
             )
         return False
+
+    def _identity_confirmed(self, faces: FaceEvidence) -> bool:
+        """Whether a recognized face may speak for a clip: a matched household
+        member, and the detection settings letting a face do so."""
+        return self._face_bypass_enabled and faces is FaceEvidence.CONFIRMS
 
     @staticmethod
     def _is_night(clip_timestamp: str) -> bool:

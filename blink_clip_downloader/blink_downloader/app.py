@@ -34,6 +34,12 @@ from .camera_names import current_camera_name
 from .clip_protection import ClipProtection
 from .config import DELETE_OLDEST, AppConfig
 from .database import ClipDatabase
+from .detection_settings import (
+    DetectionControls,
+    DetectionSettings,
+    effective,
+    read_overrides,
+)
 from .digest import DailyDigest
 from .downloader import (
     AUTH_FATAL_EXCEPTIONS,
@@ -161,6 +167,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # log agree on whether frames leave the device.
         self._remote_vision = self._remote_vision_active(config)
         self._warn_deprecated_yolo(config)
+        # The Biometrics page's detection settings, over what the options say.
+        self._detection_defaults = DetectionSettings.from_config(config)
+        self._detection_settings = effective(self._detection_defaults, read_overrides())
+        self._routine_door_blockers = self._routine_door_use_missing(config)
 
         self._storage = StorageManager(
             base_path=config.download_path,
@@ -382,6 +392,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             prompt_debug_enabled=config.ai_prompt_debug_enabled,
             face_recognition_enabled=config.ai_face_recognition_enabled,
             face_ignore_unclear=config.ai_face_recognition_ignore_unclear_faces,
+            detection=DetectionControls(
+                self._detection_defaults,
+                self._apply_detection_settings,
+                self._routine_door_blockers,
+                config.ai_enhanced_detection_enabled,
+            ),
             face_frame_width=FACE_RESOLUTION_WIDTHS[
                 config.ai_face_recognition_resolution
             ],
@@ -787,19 +803,15 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         await self._db.reset_camera_baselines(camera_name)
 
     @staticmethod
-    def _routine_door_use_active(config: AppConfig) -> bool:
-        """Whether ``ai_routine_door_use_enabled`` can do anything, saying so
-        in the log when it is on and cannot.
+    def _routine_door_use_missing(config: AppConfig) -> list[str]:
+        """What routine door use needs that the options do not give it.
 
         It reads people's tracks off the temporal scan, so it needs object
         detection, the security layer that builds the tracks, and a scan
         that is evenly spaced -- ``ai_temporal_scan_frames`` of 0 reports
-        durations that are not real, which this rule's whole test is. Left
-        silently inert, turning it on would look like it had not worked.
+        durations that are not real, which this rule's whole test is.
         """
-        if not config.ai_routine_door_use_enabled:
-            return False
-        missing = [
+        return [
             name
             for name, on in (
                 ("ai_enhanced_detection_enabled", config.ai_enhanced_detection_enabled),
@@ -811,6 +823,40 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             )
             if not on
         ]
+
+    def _gate_detection_settings(
+        self, settings: DetectionSettings
+    ) -> DetectionSettings:
+        """*settings* with routine door use off where it cannot work."""
+        if not (settings.routine_door_use and self._routine_door_blockers):
+            return settings
+        if not self._config.ai_routine_door_use_enabled:
+            _LOGGER.warning(
+                "Routine door use is switched on from the Biometrics page but "
+                "will do nothing until %s is set.",
+                ", ".join(self._routine_door_blockers),
+            )
+        return settings.without_routine_door_use()
+
+    def _apply_detection_settings(self, settings: DetectionSettings) -> None:
+        """Hand the Biometrics page's settings to everything that acts on them."""
+        settings = self._gate_detection_settings(settings)
+        if self._analyzer is not None:
+            self._analyzer.apply_detection_settings(settings)
+        if self._analysis_queue is not None:
+            self._analysis_queue.min_confidence = settings.alert_min_confidence
+        self._camera_entities.set_min_confidence(settings.alert_min_confidence)
+
+    @staticmethod
+    def _routine_door_use_active(config: AppConfig) -> bool:
+        """Whether ``ai_routine_door_use_enabled`` can do anything, saying so
+        in the log when it is on and cannot.
+
+        Left silently inert, turning it on would look like it had not worked.
+        """
+        if not config.ai_routine_door_use_enabled:
+            return False
+        missing = BlinkClipDownloaderApp._routine_door_use_missing(config)
         if missing:
             _LOGGER.warning(
                 "ai_routine_door_use_enabled is on but will do nothing until "
@@ -991,6 +1037,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 db=self._db,
             )
         )
+        self._analyzer.apply_detection_settings(
+            self._gate_detection_settings(self._detection_settings)
+        )
         self._analysis_queue = AnalysisQueue(
             analyzer=self._analyzer,
             db=self._db,
@@ -999,7 +1048,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             schedule_end=config.ai_schedule_end,
             batch_size=config.ai_batch_size,
             check_interval=config.ai_check_interval,
-            min_confidence=config.ai_min_confidence,
+            min_confidence=self._detection_settings.alert_min_confidence,
             on_analyzed=self._on_clip_analyzed,
         )
 
@@ -1034,7 +1083,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             ai_enabled=self._analysis_queue is not None and config.enable_library_db,
             suspicious_minutes=config.ha_suspicious_minutes,
             include_names=config.ha_entity_names,
-            min_confidence=config.ai_min_confidence,
+            min_confidence=self._detection_settings.alert_min_confidence,
         )
         return CameraEntities(HACoreClient(config.supervisor_token), sources, options)
 

@@ -40,7 +40,7 @@ from ..ffmpeg_output import extract_jpeg_frames
 from ..vision import is_face_recognition_available
 from ..vision.faces import DetectedFace, match_enrollment
 from ..vision.runtime import STAGE_FACE_RECOGNITION
-from .core import _MediaServerBase
+from .detection_settings import DetectionSettingsRoutesMixin
 from .support import _CLIP_NOT_FOUND, _json_object
 
 # How far back the Recognition results panel looks.
@@ -154,7 +154,7 @@ def _data_url(jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
 
 
-class FaceRoutesMixin(_MediaServerBase):
+class FaceRoutesMixin(DetectionSettingsRoutesMixin):
     """Finding faces, enrolling them, managing people, and bypass auditing."""
 
     _FACE_FEEDBACK_TYPES = frozenset({"false_positive", "false_negative"})
@@ -163,6 +163,7 @@ class FaceRoutesMixin(_MediaServerBase):
         """Register this area's routes on *app*."""
 
         # Local-only face-recognition enrollment (see vision/faces.py)
+        self._add_detection_settings_routes(app)
         app.router.add_get("/api/ai/faces", self._handle_faces_list)
         app.router.add_post("/api/ai/faces", self._handle_faces_enroll)
         app.router.add_delete("/api/ai/faces/{id}", self._handle_faces_delete)
@@ -586,7 +587,9 @@ class FaceRoutesMixin(_MediaServerBase):
             {
                 "days": _RECOGNITION_RESULTS_DAYS,
                 "recognition_enabled": self._face_recognition_enabled,
-                "ignore_unclear_faces": self._face_ignore_unclear,
+                "ignore_unclear_faces": (
+                    self._current_detection_settings().ignore_unclear_faces
+                ),
                 **summarize_face_outcomes(rows),
             }
         )

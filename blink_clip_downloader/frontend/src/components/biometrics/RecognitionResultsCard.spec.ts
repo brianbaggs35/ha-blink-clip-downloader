@@ -189,7 +189,7 @@ describe('RecognitionResultsCard', () => {
       expect(text).toContain("Someone enrolled isn't approved")
       expect(text).toContain('Approve them on their card above')
       expect(text).toContain('More people than faces recognized')
-      expect(text).toContain("A frame couldn't be examined")
+      expect(text).toContain("The clip couldn't be fully checked")
       expect(text).toContain('The add-on log says why')
       expect(wrapper.find('[data-reason="unfamiliar"] .reason-count').text()).toBe('9')
     })

@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH, extract_jpeg_frames
@@ -227,6 +227,13 @@ class VisionHints:
     #: between them — the security layer's whole sense of time.
     scan_frame_count: int = 0
     scan_interval: float = 0.0
+    #: Where each scan frame sits among the frames faces are matched in, so a
+    #: person seen and a face recognized can be put to the same moment.
+    #: ``None`` when that cannot be told.
+    scan_positions: list[int] | None = None
+    #: Object detection was on and could not examine the clip, so nothing is
+    #: known about who was in view.
+    detection_failed: bool = False
     #: Which track the depth/contact stages examined, so their verdicts are
     #: attributed to the right subject rather than to whoever else was in
     #: frame.
@@ -265,6 +272,18 @@ class VisionHints:
     #: How much each marked asset's own region changed between the first and
     #: last scan frames, by key, for assets nobody stood in front of in either.
     marked_asset_changes: dict[str, float] = field(default_factory=dict)
+
+
+def _positions_in(selected: list[bytes], pool: list[bytes]) -> list[int] | None:
+    """Where each of *selected* sits in *pool*, or ``None`` if one is not there.
+
+    By identity: every selection made from the pool keeps the frame objects
+    themselves, and two identical pictures of an empty driveway must not be
+    mistaken for each other.
+    """
+    index = {id(frame): position for position, frame in enumerate(pool)}
+    positions = [index.get(id(frame)) for frame in selected]
+    return None if None in positions else [p for p in positions if p is not None]
 
 
 class VisionPipeline:
@@ -313,6 +332,11 @@ class VisionPipeline:
             # request, and `detect()` already reports that as "unavailable".
             reports.insert(0, self._detector.health())
         return [report for report in reports if report is not None]
+
+    def set_ignore_unclear_faces(self, value: bool) -> None:
+        """Apply the Biometrics page's "ignore unclear faces" setting from the
+        next clip on."""
+        self._config = replace(self._config, face_ignore_unclear=value)
 
     @property
     def tracks_subjects(self) -> bool:
@@ -536,6 +560,7 @@ class VisionPipeline:
         selected, scan_interval = imaging._select_scan_frames(
             raw_pool if cap > 0 else frames, cap, frame_interval
         )
+        hints.scan_positions = _positions_in(selected, raw_pool)
         # Every stage below is a *model*, and every one of them gets the raw
         # frames — the same rule process_clip already applies to face
         # recognition, and for the same underlying reason: these models were
@@ -559,6 +584,7 @@ class VisionPipeline:
 
         detections = await self._detector.detect(scan_frames)
         hints.detections = detections
+        hints.detection_failed = detections is None
         if not detections:
             if detections is None:
                 hints.unavailable_sources.append(SOURCE_OBJECT_DETECTION)

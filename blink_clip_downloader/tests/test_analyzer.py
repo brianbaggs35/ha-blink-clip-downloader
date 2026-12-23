@@ -6332,6 +6332,22 @@ def test_face_bypass_does_not_apply_no_vision_hints() -> None:
     assert ClipAnalyzer._face_bypass_applies(None) is False
 
 
+def _witnessed(faces: Any, detections: list) -> Any:
+    """Hints for a clip whose sampled frames were all examined for faces too,
+    each matching everyone in *faces*."""
+    from blink_downloader.vision import VisionHints
+
+    frames = max((d.frame_index for d in detections), default=-1) + 1
+    faces.frame_names = [
+        frozenset({*faces.approved_names, *faces.other_names})
+    ] * frames
+    return VisionHints(
+        face_recognition=faces,
+        detections=detections,
+        scan_positions=list(range(frames)),
+    )
+
+
 def _people(*per_frame: int) -> list:
     """Person detections: *per_frame[i]* people standing apart in sampled
     frame *i*, each its own track, plus a car in every frame that must not
@@ -6358,9 +6374,8 @@ def test_face_bypass_does_not_apply_beside_someone_whose_face_never_showed(
     to be unrecognized, so faces alone read "only Brian here". Object
     detection saw two people at once, and only one approved face — someone
     is unaccounted for, which must keep the clip flagged."""
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=_people(1, 2, 1),
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]), _people(1, 2, 1)
     )
     with caplog.at_level(logging.INFO):
         assert ClipAnalyzer._face_bypass_applies(hints) is False
@@ -6410,14 +6425,12 @@ def test_set_aside_faces_do_not_excuse_a_stranger_who_was_counted() -> None:
 
 
 def test_face_bypass_counts_everyone_recognized_against_everyone_seen() -> None:
-    both = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Amy", "Brian"]),
-        detections=_people(2, 2),
+    both = _witnessed(
+        FaceRecognitionResult(approved_names=["Amy", "Brian"]), _people(2, 2)
     )
     assert ClipAnalyzer._face_bypass_applies(both) is True
-    three = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Amy", "Brian"]),
-        detections=_people(1, 3),
+    three = _witnessed(
+        FaceRecognitionResult(approved_names=["Amy", "Brian"]), _people(1, 3)
     )
     assert ClipAnalyzer._face_bypass_applies(three) is False
 
@@ -6426,9 +6439,8 @@ def test_face_bypass_is_not_withheld_for_one_person_tracked_as_several() -> None
     """Tracking across frames sampled seconds apart can give one person a
     new id each frame. Counting ids would call a lone resident three people
     and withhold their bypass; the per-frame peak does not."""
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=_people(1, 1, 1),
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]), _people(1, 1, 1)
     )
     assert ClipAnalyzer._face_bypass_applies(hints) is True
     assert ClipAnalyzer._personalization_names(hints) == ["Brian"]
@@ -6440,9 +6452,9 @@ def test_face_bypass_is_not_withheld_for_one_person_boxed_twice() -> None:
     whole). Measured, most of the lone residents it miscounted were this."""
     from blink_downloader.vision import DetectedObject
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=[
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]),
+        [
             DetectedObject("person", 0.79, (128, 108, 181, 223), 2, 0),
             DetectedObject("person", 0.6, (144, 109, 181, 223), 3, 0),
         ],
@@ -6455,9 +6467,9 @@ def test_face_bypass_is_not_withheld_for_a_low_confidence_shape() -> None:
     trunk, a patch of shadow) far more often than a person."""
     from blink_downloader.vision import DetectedObject
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=[
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]),
+        [
             DetectedObject("person", 0.73, (367, 264, 465, 358), 2, 0),
             DetectedObject("person", 0.49, (67, 256, 120, 360), 3, 0),
         ],
@@ -6470,9 +6482,9 @@ def test_face_bypass_is_withheld_for_someone_standing_close_but_apart() -> None:
     which is not the same person boxed twice."""
     from blink_downloader.vision import DetectedObject
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=[
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]),
+        [
             DetectedObject("person", 0.8, (100, 0, 160, 200), 1, 0),
             DetectedObject("person", 0.7, (145, 0, 205, 200), 2, 0),
         ],
@@ -6492,11 +6504,9 @@ def test_face_bypass_without_object_detection_rests_on_faces_alone() -> None:
 def test_personalization_names_count_unapproved_names_as_accounted_for() -> None:
     """Naming is cosmetic, so a recognized nanny counts as someone seen and
     named — two people, two names — even though she could never bypass."""
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(
-            approved_names=["Brian"], other_names=["Nanny"]
-        ),
-        detections=_people(2),
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"], other_names=["Nanny"]),
+        _people(2),
     )
     assert ClipAnalyzer._personalization_names(hints) == ["Brian", "Nanny"]
     assert ClipAnalyzer._face_bypass_applies(hints) is False
@@ -6834,13 +6844,13 @@ def test_the_people_count_is_the_reason_when_every_face_checks_out() -> None:
     thing left that can hold it back is object detection seeing more people
     than faces were recognized."""
     from blink_downloader.face_outcomes import FaceTally
-    from blink_downloader.vision import FaceRecognitionResult, VisionHints
+    from blink_downloader.vision import FaceRecognitionResult
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(
+    hints = _witnessed(
+        FaceRecognitionResult(
             approved_names=["Brian"], tally=FaceTally(seen=3, matched=3)
         ),
-        detections=_people(1, 2, 1),
+        _people(1, 2, 1),
     )
     recognized = ClipAnalyzer._face_match_is_unambiguous(hints)
     assert recognized is False

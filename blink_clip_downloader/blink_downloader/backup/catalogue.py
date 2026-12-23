@@ -72,6 +72,7 @@ DATA_FILES: tuple[DataFile, ...] = (
     DataFile("camera_name_aliases.json", "Camera rename history", _SETTINGS),
     DataFile("vehicle_settings.json", "Protected vehicle description", _SETTINGS),
     DataFile("assistant_settings.json", "Security Assistant settings", _SETTINGS),
+    DataFile("detection_settings.json", "Detection and alert settings", _SETTINGS),
     DataFile("protected_assets.json", "Protected assets", _SETTINGS),
     DataFile("security_feed_settings.json", "Security Feed layout", _SETTINGS),
     DataFile("arming_schedules.json", "Arm and disarm schedules", _SETTINGS),

@@ -181,6 +181,10 @@ class AnalysisQueue:
         """
         return self._min_confidence
 
+    @min_confidence.setter
+    def min_confidence(self, value: float) -> None:
+        self._min_confidence = value
+
     # ------------------------------------------------------------------
     # Enqueue
     # ------------------------------------------------------------------

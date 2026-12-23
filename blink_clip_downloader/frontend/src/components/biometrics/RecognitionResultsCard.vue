@@ -40,7 +40,7 @@ const REASONS: Reason[] = [
     hint: (ignoring) =>
       ignoring
         ? 'Analyzed before Ignore Unclear Faces was turned on — newer clips like these now count as recognized.'
-        : "Blurred, cut off or small, with a household member right beside them. Turn on Ignore Unclear Faces in the add-on's Configuration tab to count these as recognized.",
+        : "Blurred, cut off or small, with a household member right beside them. Turn on Ignore Unclear Faces, under this page's settings button, to count these as recognized.",
   },
   {
     key: 'unclear',
@@ -57,12 +57,12 @@ const REASONS: Reason[] = [
     key: 'extra_people',
     label: 'More people than faces recognized',
     hint: () =>
-      "Object detection saw more people at once than household members were recognized — someone's face never showed.",
+      "Object detection saw somebody no household member's face was matched for at that moment — someone's face never showed.",
   },
   {
     key: 'unexamined',
-    label: "A frame couldn't be examined",
-    hint: () => "The face models couldn't run on part of the clip. The add-on log says why.",
+    label: "The clip couldn't be fully checked",
+    hint: () => "The face models or object detection couldn't run on part of the clip. The add-on log says why.",
   },
 ]
 
