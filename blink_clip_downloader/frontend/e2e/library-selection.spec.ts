@@ -141,6 +141,24 @@ test('bulk ZIP export downloads the selected clips', async ({ page }) => {
   await expect(page.getByText('Downloaded 1 clip(s) as ZIP')).toBeVisible()
 })
 
+test('a ZIP that cannot hold every selected clip says how many were left out, and why', async ({ page }) => {
+  // One clip with a real file and one without, against the real server.
+  await page.locator('.clip-card[data-id="e2e-biometrics-source"]').locator('.sel-check').click()
+  await page.locator('.clip-card[data-id="e2e-clip-007"]').locator('.sel-check').click()
+
+  const downloadPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: '⬇ ZIP' }).click()
+  const download = await downloadPromise
+  await expect(
+    page.getByText(
+      'Downloaded 1 of 2 clip(s) as ZIP. Left out: 1 with no video file. See not-included.txt in the ZIP.',
+    ),
+  ).toBeVisible()
+
+  const { readFileSync } = await import('node:fs')
+  expect(readFileSync(await download.path()).includes(Buffer.from('not-included.txt'))).toBe(true)
+})
+
 test('bulk ZIP export reports failure when none of the selected clips have a file on disk', async ({ page }) => {
   await page.locator('.clip-card[data-id="e2e-clip-007"]').locator('.sel-check').click()
   await page.getByRole('button', { name: '⬇ ZIP' }).click()

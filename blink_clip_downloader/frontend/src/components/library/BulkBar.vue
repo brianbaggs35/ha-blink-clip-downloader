@@ -5,6 +5,7 @@ defineProps<{
   count: number
   total: number
   zipping: boolean
+  deleting?: boolean
   analyzing: boolean
   aiEnabled: boolean
   gdriveEnabled: boolean
@@ -22,7 +23,9 @@ defineEmits<{ star: []; delete: []; zip: []; analyze: []; upload: []; cancel: []
          currently loaded in the grid (i.e. matching the active filters). -->
     <Button v-if="count < total" size="small" @click="$emit('selectAll')"> Select all {{ total }} </Button>
     <Button size="small" @click="$emit('star')">★ Star selected</Button>
-    <Button size="small" @click="$emit('delete')">🗑 Delete selected</Button>
+    <Button size="small" :disabled="deleting" @click="$emit('delete')">
+      {{ deleting ? '⏳ Deleting…' : '🗑 Delete selected' }}
+    </Button>
     <Button size="small" :disabled="zipping" @click="$emit('zip')">
       {{ zipping ? '⏳ Zipping…' : '⬇ ZIP' }}
     </Button>

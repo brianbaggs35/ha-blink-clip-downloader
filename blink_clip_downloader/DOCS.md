@@ -2515,6 +2515,12 @@ pages never shows a clip twice or passes one over.
   batch and processed one at a time rather than all in parallel), or **upload**
   them to Google Drive (once connected — see the Storage tab) via a folder
   picker that lets you choose an existing folder or create a new one.
+  A ZIP holds up to **100** clips; select more and you are told before anything
+  is made. Archived clips are taken out of their monthly ZIP, and clips that
+  share a file name get the camera and time put in front of it. A clip that
+  cannot be included is counted in the message and listed in `not-included.txt`
+  inside the ZIP. A bulk delete reports how many clips were really deleted; one
+  whose video file cannot be removed stays in the library and stays selected.
 - **Tag management** — add/remove freeform tags per clip; filter the library by tag.
 - **Browser notifications** — opt-in desktop notifications when new clips arrive.
 - **Dark/Light theme** — automatically follows the OS/browser preference; a ☀/🌙

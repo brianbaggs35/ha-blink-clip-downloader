@@ -9,6 +9,7 @@ this container.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import tempfile
@@ -16,17 +17,21 @@ import zipfile
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import aiofiles
 from aiohttp import web
 
+from .. import clip_export
 from ..archiver import extract_archive_member, find_archive_member
 from ..database import ClipFilters, local_date_bounds
+from ..log_text import loggable
 from .storage import StorageRoutesMixin
 from .support import (
     _CLIP_NOT_FOUND,
     _INVALID_JSON_BODY,
     _INVALID_REQUEST_BODY,
+    _json_object,
     _paging,
 )
 
@@ -41,6 +46,18 @@ _TRIGGER_FILE = Path("/data/trigger_download")
 # folder is recreated by opening a clip again.
 ARCHIVE_CACHE_DIR = Path("/data/archive_cache")
 _ARCHIVE_CACHE_KEEP = 20
+
+
+class _FileNotRemoved(Exception):
+    """A clip's video is still on disk, so its record was left in place."""
+
+
+def _selected_ids(body: Mapping[str, Any]) -> list[str]:
+    """The clip ids a bulk request names, each once, in the order given."""
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not ids:
+        raise web.HTTPBadRequest(text="No clip IDs provided")
+    return list(dict.fromkeys(str(c) for c in ids))
 
 
 def _time_window(q: Mapping[str, str]) -> tuple[str | None, str | None]:
@@ -78,6 +95,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         app.router.add_get("/api/clips/{id}/stream", self._handle_stream)
         app.router.add_get("/api/clips/{id}/thumb", self._handle_thumbnail)
         app.router.add_post("/api/clips/export-zip", self._handle_export_zip)
+        app.router.add_post("/api/clips/bulk-delete", self._handle_bulk_delete)
         app.router.add_post("/api/download-now", self._handle_download_now)
 
     async def _handle_list_clips(self, request: web.Request) -> web.Response:
@@ -137,22 +155,75 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         if not clip:
             raise web.HTTPNotFound(text=_CLIP_NOT_FOUND)
 
-        # Trash the Drive copy first — a Drive failure here must not block
-        # the local/DB delete below, which proceeds regardless of whether
-        # this succeeded.
-        gdrive_deleted = await self._delete_gdrive_backup(clip)
-
-        file_path = Path(clip["file_path"])
-        if file_path.exists():
-            try:
-                file_path.unlink()
-                thumb = file_path.with_suffix(".jpg")
-                if thumb.exists():
-                    thumb.unlink()
-            except OSError as exc:
-                _LOGGER.warning("Could not delete file %s: %s", file_path, exc)
-        await self._db.delete_clip(clip_id)
+        try:
+            gdrive_deleted = await self._remove_clip(clip)
+        except _FileNotRemoved as exc:
+            raise web.HTTPInternalServerError(
+                text="Could not delete the video file"
+            ) from exc
         return web.json_response({"deleted": True, "gdrive_deleted": gdrive_deleted})
+
+    async def _handle_bulk_delete(self, request: web.Request) -> web.Response:
+        """Delete several clips, and say what happened to each one."""
+        body = await _json_object(request, _INVALID_REQUEST_BODY)
+        deleted: list[str] = []
+        missing: list[str] = []
+        failed: list[dict[str, str]] = []
+        drive_failed = 0
+        for clip_id in _selected_ids(body):
+            try:
+                clip = await self._db.get_clip(clip_id)
+                if not clip:
+                    missing.append(clip_id)
+                    continue
+                if await self._remove_clip(clip) is False:
+                    drive_failed += 1
+                deleted.append(clip_id)
+            except _FileNotRemoved:
+                failed.append({"id": clip_id, "reason": "file"})
+            except Exception:  # one clip must not lose the report
+                _LOGGER.exception("Could not delete clip %s", loggable(clip_id))
+                failed.append({"id": clip_id, "reason": "error"})
+        return web.json_response(
+            {
+                "deleted": deleted,
+                "missing": missing,
+                "failed": failed,
+                "drive_failed": drive_failed,
+            }
+        )
+
+    async def _remove_clip(self, clip: dict[str, Any]) -> bool | None:
+        """Delete one clip's files, Drive copy and record.
+
+        Returns what became of the Drive copy (see ``_delete_gdrive_backup``).
+        Raises :class:`_FileNotRemoved`, having changed nothing, when the video
+        is still on disk: dropping the record then would report footage as
+        deleted that is not.
+        """
+        file_path = Path(clip["file_path"])
+        try:
+            file_path.unlink()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            # Nothing to remove: archived, already gone, or no path recorded.
+            pass
+        except OSError as exc:
+            _LOGGER.warning("Could not delete file %s: %s", file_path, exc)
+            raise _FileNotRemoved from exc
+        # The thumbnail, and the copy taken out of a ZIP to play it.
+        extras = [ARCHIVE_CACHE_DIR / f"{clip['id']}{file_path.suffix or '.mp4'}"]
+        if file_path.name:
+            extras.append(file_path.with_suffix(".jpg"))
+        for extra in extras:
+            try:
+                extra.unlink(missing_ok=True)
+            except OSError as exc:
+                _LOGGER.warning("Could not delete file %s: %s", extra, exc)
+
+        # A Drive failure must not block the record's delete: it is reported.
+        gdrive_deleted = await self._delete_gdrive_backup(clip)
+        await self._db.delete_clip(clip["id"])
+        return gdrive_deleted
 
     async def _handle_star_clip(self, request: web.Request) -> web.Response:
         clip_id = request.match_info["id"]
@@ -269,43 +340,46 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         raise web.HTTPNotFound(text="Thumbnail not available")
 
     async def _handle_export_zip(self, request: web.Request) -> web.StreamResponse:
-        """Package up to 25 selected clips into a ZIP and return it."""
-        try:
-            body = await request.json()
-            clip_ids = [str(c) for c in body.get("ids", [])][:25]
-        except Exception:  # noqa: BLE001
-            raise web.HTTPBadRequest(text=_INVALID_REQUEST_BODY)
+        """Package the selected clips into a ZIP and return it.
 
-        if not clip_ids:
-            raise web.HTTPBadRequest(text="No clip IDs provided")
+        ``X-Export-Clips`` says how many clips it holds and
+        ``X-Export-Left-Out`` how many it could not, for each reason.
+        """
+        clip_ids = _selected_ids(await _json_object(request, _INVALID_REQUEST_BODY))
+        if len(clip_ids) > clip_export.MAX_CLIPS:
+            raise web.HTTPBadRequest(
+                text=f"A ZIP holds at most {clip_export.MAX_CLIPS} clips and "
+                f"{len(clip_ids)} are selected. Select fewer and try again."
+            )
+        clips = [(cid, await self._db.get_clip(cid)) for cid in clip_ids]
 
-        paths: list[Path] = []
-        for cid in clip_ids:
-            clip = await self._db.get_clip(cid)
-            if not clip:
-                continue
-            fp = Path(clip["file_path"])
-            if fp.exists():
-                paths.append(fp)
-
-        if not paths:
-            raise web.HTTPNotFound(text="No clip files found on disk")
-
-        # Built into a scratch file in a worker thread, then streamed.
-        # Twenty-five clips is tens of megabytes; assembling that in a
-        # BytesIO and then copying it again into the response body held two
-        # full copies in memory at once, on a box where the add-on may only
+        # Built into a scratch file in a worker thread, then streamed. A
+        # hundred clips can be hundreds of megabytes; assembling that in a
+        # BytesIO and then copying it again into the response body would hold
+        # two full copies in memory at once, on a box where the add-on may only
         # have a few hundred megabytes to itself — and deflating them inline
-        # blocked the event loop (and so the whole web UI) for the duration.
+        # would block the event loop (and so the whole web UI) for the duration.
         fd, tmp_name = tempfile.mkstemp(prefix="blink-export-", suffix=".zip")
         os.close(fd)
         tmp_path = Path(tmp_name)
         try:
-            await asyncio.to_thread(self._write_export_zip, tmp_path, paths)
+            try:
+                result = await asyncio.to_thread(
+                    clip_export.write_export_zip, tmp_path, clips
+                )
+            except OSError as exc:
+                _LOGGER.warning("Could not write a ZIP export: %s", exc)
+                raise web.HTTPInternalServerError(
+                    text="Could not write the ZIP — check the add-on logs"
+                ) from exc
+            if not result.included:
+                raise web.HTTPNotFound(text="No clip files found on disk")
             response = web.StreamResponse(
                 headers={
                     "Content-Disposition": 'attachment; filename="blink-clips.zip"',
                     "Content-Length": str(tmp_path.stat().st_size),
+                    "X-Export-Clips": str(result.included),
+                    "X-Export-Left-Out": json.dumps(result.left_out),
                 }
             )
             response.content_type = "application/zip"
@@ -317,13 +391,6 @@ class LibraryRoutesMixin(StorageRoutesMixin):
             return response
         finally:
             tmp_path.unlink(missing_ok=True)
-
-    @staticmethod
-    def _write_export_zip(zip_path: Path, paths: list[Path]) -> None:
-        """Compress *paths* into *zip_path*. Runs in a worker thread."""
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for fp in paths:
-                zf.write(fp, fp.name)
 
     async def _handle_download_now(  # NOSONAR
         self, _request: web.Request
