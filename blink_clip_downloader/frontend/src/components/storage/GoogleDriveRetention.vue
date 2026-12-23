@@ -150,10 +150,13 @@ defineExpose({ reload: load })
           :max-fraction-digits="2"
           fluid
         />
-        <label class="field-label" for="gdrive-limit-action">When the size limit is reached</label>
+        <label id="gdrive-limit-action-label" class="field-label" for="gdrive-limit-action">
+          When the size limit is reached
+        </label>
         <Select
           v-model="limitAction"
           input-id="gdrive-limit-action"
+          aria-labelledby="gdrive-limit-action-label"
           class="retention-input"
           :options="LIMIT_ACTION_OPTIONS"
           option-label="label"

@@ -318,6 +318,8 @@ def test_size_rule_deletes_the_oldest_recordings_until_it_fits() -> None:
     rules = CleanupRules(max_size_gb=1.5 * _KB, limit_action=DELETE_OLDEST)
 
     assert _planned(backups, rules) == ["a", "b"]
+    # A limit smaller than any one file takes every backup.
+    assert _planned(backups, replace(rules, max_size_gb=0.5 * _KB)) == ["a", "b", "c"]
     assert _planned(backups, replace(rules, max_size_gb=3 * _KB)) == []
     assert _planned(backups, replace(rules, limit_action=STOP_UPLOADING)) == []
 
@@ -431,11 +433,19 @@ async def test_run_trashes_old_backups_and_leaves_everything_else(
     assert old["gdrive_file_id"] == ""
     assert old["gdrive_uploaded_at"]
     starred = await db.get_clip("c-star")
-    assert starred is not None and starred["gdrive_file_id"] == "starred"
+    assert starred is not None
+    assert starred["gdrive_file_id"] == "starred"
     assert await _queue_statuses(db) == {
         "c-old": "expired",
         "c-star": "completed",
         "c-new": "completed",
+    }
+    # The expired marker is not counted as anything waiting or done.
+    assert await db.get_gdrive_queue_counts() == {
+        "pending": 0,
+        "processing": 0,
+        "completed": 2,
+        "failed": 0,
     }
     assert retention.last_cleanup is not None
     assert retention.last_cleanup["files"] == 2
