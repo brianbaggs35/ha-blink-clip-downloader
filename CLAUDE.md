@@ -759,7 +759,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     files are trashed, never deleted outright; empty folders are left (under
     `drive.file` a folder holding the user's own files looks empty). The size
     limit's default only stops uploads. A trashed backup's queue row becomes
-    `expired` so a bulk backup does not upload it again.
+    `expired` so a bulk backup does not upload it again. The two limits
+    themselves (`CleanupRules`) are in the leaf module `gdrive_rules.py`, because
+    the Drive client saves them and `gdrive_retention` imports the client (CodeQL
+    fails a cycle, even one behind `TYPE_CHECKING`).
   - A full Sync Module USB drive (BCD-209): the homescreen then says `memory_full` (a
     third party's observation of a real module, not Blink documentation), which blinkpy
     reads as "local storage off" and skips. `_usb_drive_full` reads the homescreen, and

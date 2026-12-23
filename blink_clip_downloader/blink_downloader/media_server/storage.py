@@ -17,7 +17,7 @@ from typing import Any
 
 from aiohttp import web
 
-from ..gdrive_retention import CleanupRules
+from ..gdrive_rules import CleanupRules
 from ..log_text import loggable
 from .core import _MediaServerBase
 from .support import (

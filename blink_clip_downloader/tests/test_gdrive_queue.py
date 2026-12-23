@@ -20,7 +20,7 @@ import pytest
 from blink_downloader.database import ClipDatabase
 from blink_downloader.gdrive_client import GDriveClient
 from blink_downloader.gdrive_queue import GDriveUploadQueue, _local_date_str
-from blink_downloader.gdrive_retention import CleanupRules
+from blink_downloader.gdrive_rules import CleanupRules
 from blink_downloader.problem_notices import DRIVE_FULL_ID, ProblemNotices
 
 

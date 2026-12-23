@@ -29,7 +29,7 @@ from typing import Any, Literal
 import aiofiles
 import aiohttp
 
-from .gdrive_retention import CleanupRules
+from .gdrive_rules import CleanupRules
 from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
