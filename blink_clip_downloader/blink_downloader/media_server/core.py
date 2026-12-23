@@ -23,6 +23,7 @@ from aiohttp import web
 from ..arming_schedule import ArmingScheduler
 from ..backup import RestoreStaging
 from ..database import ClipDatabase
+from ..detection_settings import DetectionControls
 from ..face_enrollment import FaceCandidateStore
 from ..vision import FaceEmbedder, FaceModel
 from .access_control import AccessControl
@@ -60,6 +61,7 @@ class _MediaServerBase:
     _prompt_debug_enabled: bool
     _face_recognition_enabled: bool
     _face_ignore_unclear: bool
+    _detection: DetectionControls
     _face_frame_width: int
     _face_backend: str
     _face_model: FaceModel

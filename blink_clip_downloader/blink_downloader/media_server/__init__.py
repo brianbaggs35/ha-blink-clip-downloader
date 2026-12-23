@@ -50,6 +50,7 @@ from aiohttp import web
 from ..arming_schedule import ArmingScheduler
 from ..backup import RestoreStaging
 from ..database import ClipDatabase
+from ..detection_settings import DetectionControls, DetectionSettings
 from ..face_enrollment import FaceCandidateStore
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH
 from ..vision import create_face_embedder
@@ -154,6 +155,7 @@ class MediaServer(
         prompt_debug_enabled: bool = False,
         face_recognition_enabled: bool = False,
         face_ignore_unclear: bool = False,
+        detection: DetectionControls | None = None,
         face_frame_width: int = ANALYSIS_FRAME_WIDTH,
         face_backend: str = "facenet",
         remote_vision: bool = False,
@@ -232,6 +234,10 @@ class MediaServer(
         # Likewise only reported: the Recognition results panel words its advice
         # about unclear faces differently once the option is already on.
         self._face_ignore_unclear = face_ignore_unclear
+        # The Biometrics page's detection settings (media_server/detection_settings.py).
+        self._detection = detection or DetectionControls(
+            DetectionSettings(ignore_unclear_faces=face_ignore_unclear)
+        )
         # The width recognition matches faces at, which enrollment scans
         # must use too (see vision/faces.py's FACE_RESOLUTION_WIDTHS).
         self._face_frame_width = face_frame_width

@@ -331,7 +331,9 @@ it, so that call is left to the AI model. Face recognition on the
 **Biometrics** tab can clear the routine clips of household members you
 enroll, such as getting in or out of their own car. It never clears a
 possible impact, a clip with someone it doesn't recognize, or evidence
-strong enough to raise an alert on its own. If the recognition models can't
+strong enough to raise an alert on its own. The settings button on that tab
+sets whether a recognized face clears clips at all, how strict that is, and when
+alerts are sent. If the recognition models can't
 be loaded, the Biometrics tab says why and that nothing is being recognized
 until it's fixed; the AI tab does the same for any optional vision model (object
 detection, depth, pose, contact segmentation, audio) that couldn't be loaded.

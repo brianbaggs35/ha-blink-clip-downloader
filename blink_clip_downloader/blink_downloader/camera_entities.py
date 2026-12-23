@@ -300,6 +300,10 @@ class CameraEntities:
         )
         return result.confidence >= threshold
 
+    def set_min_confidence(self, value: float) -> None:
+        """Use a new alert threshold for the suspicious sensors."""
+        self._options.min_confidence = value
+
     async def record_analysis(
         self, result: Any, clip: dict[str, Any] | None = None
     ) -> None:

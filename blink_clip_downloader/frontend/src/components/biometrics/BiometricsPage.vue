@@ -12,6 +12,7 @@ import { retryWording } from '../../api/stageHealth'
 import { useConfirm } from '../../composables/useConfirm'
 import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
+import DetectionSettingsDialog from './DetectionSettingsDialog.vue'
 import FaceBypassActivityCard from './FaceBypassActivityCard.vue'
 import FaceFinder from './FaceFinder.vue'
 import { groupPeople, isResolutionMismatch, type Person } from './people'
@@ -43,6 +44,7 @@ const legacyCount = computed(() => people.value.filter((p) => p.onlyLegacy).leng
 
 // Whose photos the dialog shows. Held by name, so it follows a reload.
 const managingName = ref<string | null>(null)
+const showSettings = ref(false)
 const managing = computed(() => people.value.find((p) => p.name === managingName.value) ?? null)
 const busy = ref(false)
 
@@ -148,6 +150,16 @@ function scanReportedClip(clipId: string) {
     <div class="page-title-row">
       <h2>Biometrics</h2>
       <Tag severity="info" value="🧪 Advanced feature" />
+      <Button
+        icon="pi pi-cog"
+        text
+        rounded
+        severity="secondary"
+        class="settings-button"
+        aria-label="Detection settings"
+        title="Detection settings"
+        @click="showSettings = true"
+      />
     </div>
     <p class="page-intro">
       Enroll household members so clips of them can be recognized as routine. An approved, recognized person can
@@ -281,6 +293,8 @@ function scanReportedClip(clipId: string) {
 
     <RecognitionResultsCard />
 
+    <DetectionSettingsDialog v-model:visible="showSettings" @saved="refresh.bump()" />
+
     <PersonPhotosDialog
       :visible="managing !== null"
       :person="managing"
@@ -311,6 +325,10 @@ function scanReportedClip(clipId: string) {
   align-items: center;
   gap: 0.6rem;
   margin-bottom: 0.3rem;
+}
+
+.settings-button {
+  margin-left: auto;
 }
 
 .page-intro {

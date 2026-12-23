@@ -78,9 +78,7 @@ test('shows how many clips and faces were recognized, and why the others were no
   // Only the reasons that happened, each with what to do about it.
   await expect(panel.locator('[data-reason]')).toHaveCount(2)
   await expect(panel.locator('[data-reason="unfamiliar"] .reason-count')).toHaveText('9')
-  await expect(panel.locator('[data-reason="unclear_ignorable"]')).toContainText(
-    'Turn on Ignore Unclear Faces in the add-on',
-  )
+  await expect(panel.locator('[data-reason="unclear_ignorable"]')).toContainText('Turn on Ignore Unclear Faces')
   await expect(panel.locator('.set-aside')).toHaveCount(0)
 })
 

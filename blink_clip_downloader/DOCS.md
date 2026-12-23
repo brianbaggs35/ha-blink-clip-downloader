@@ -992,7 +992,7 @@ worth making for a few cents a month.
 | `ai_prompt` | _(see config.yaml)_ | Global prompt sent to the AI for each clip. Must request a JSON response with `"suspicious"`, `"confidence"`, and `"description"` keys. |
 | `ai_car_description` | `""` | Description of a vehicle to protect (e.g. `"Silver Kia Forte, parked in the driveway"`). When set, the AI applies strict distance rules and flags anyone within ~2 feet of the vehicle as suspicious. |
 | `ai_car_cameras` | `[]` | Camera names for which car-proximity rules apply. Must match your Blink camera name (capitals are ignored). Leave empty to apply to all cameras. Cameras not listed focus only on their own description, preventing false positives on cameras that cannot see the car. Easier to set via the **Vehicles** tab in the web UI, which lists your actual cameras instead of requiring you to type the name. |
-| `ai_min_confidence` | `0.5` | Minimum confidence threshold (0.0–1.0) for sending suspicious-activity alerts. Clips are still analysed and stored; only alert dispatch is gated. The default matches the confidence floor the AI prompt itself uses for a genuine suspicious verdict, so low-confidence hedges don't spam notifications. Set to `0.0` to send alerts for every result, or higher (e.g. `0.7`) to only alert when the AI is very certain. |
+| `ai_min_confidence` | `0.5` | Minimum confidence threshold (0.0–1.0) for sending suspicious-activity alerts. Clips are still analysed and stored; only alert dispatch is gated. The default matches the confidence floor the AI prompt itself uses for a genuine suspicious verdict, so low-confidence hedges don't spam notifications. Set to `0.0` to send alerts for every result, or higher (e.g. `0.7`) to only alert when the AI is very certain. It can also be changed in the Biometrics tab's [Detection settings](#detection-settings) window, which then wins over this option. |
 | `ai_suspicious_keywords` | _(list)_ | Words that trigger a suspicious flag when an AI plain-text response uses them (the fallback when the AI does not return valid JSON). See [Answers that are not valid JSON](#answers-that-are-not-valid-json). |
 
 #### Answers that are not valid JSON
@@ -1355,7 +1355,7 @@ you'll see them report unavailable there.
 | `ai_object_detection_model` | `yolo26n.pt` | Which Ultralytics model the detection stage above runs. YOLO26 (`yolo26n/s/m/l/x.pt`) is the current generation — end-to-end inference, lighter and more accurate than YOLO11 at every size — and is the default; `yolo11n/s/m/l/x.pt` are **deprecated**: they still work, so an existing configuration keeps running and still starts, but they will be removed in a later release and a warning naming the option is logged at start-up while one is selected (the add-on never switches your model for you, because a different model detects differently). YOLO27 will be added when Ultralytics publishes weights for it — as of ultralytics 8.4.216 it is announced but not released. "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; "s"/"m"/"l"/"x" trade speed for accuracy, with "x" (extra-large) the most accurate and much slower. Small subjects are where the sizes differ most: measured on 75 real dogs rendered into camera clips, a dog about 100px tall in a 1080p frame was found at night 2 times with `yolo26n`, 16 with `yolo26s` and 21 with `yolo26m` (13, 29 and 39 by day), at roughly 2× and 5× nano's detection time, with no more phantom animals in scenes that had none. If a pet or other small animal keeps going unnoticed, try `yolo26s` first. |
 | `ai_depth_estimation_model` | `depth-anything/Depth-Anything-V2-Small-hf` | Which Depth Anything V2 checkpoint the depth-estimation stage above runs. "Small" (default) is fastest/lightest and Apache-2.0 licensed; "Base"/"Large" are more accurate but slower/heavier, and are licensed CC-BY-NC-4.0 (**non-commercial use only**) by their publisher, unlike Small's Apache-2.0 — fine for this add-on's typical personal home-security use, but confirm that licensing fits your own situation before choosing either. |
 | `ai_face_recognition_enabled` | `false` | Local-only face recognition (facenet-pytorch by default; an experimental OpenCV backend is selectable, see `ai_face_recognition_backend`) to suppress alerts for enrolled household members — see below. Kept as its own toggle since it's privacy-sensitive rather than just heavier compute. |
-| `ai_face_recognition_ignore_unclear_faces` | `false` | Whether a face too poor to identify still counts as a possible stranger. Off keeps the suspicious-flag bypass exactly as strict as it has always been: every face that matches nobody blocks it, so one blurred frame of a household member can stop a whole clip being marked recognized. On, such a face is set aside instead — only when it is a poor look or a clear likeness of someone recognized in the clip, and a different recognized person nearby can account for each one. See **Unclear faces** under the Biometrics tab below for exactly when, what it measured, and what it costs, and the **Recognition results** panel for how many of your own clips it would change. It needs enough pixels on a face, so raise `ai_face_recognition_resolution` to `high` or `very_high` with it. Face data stays on the device either way, and the hint sent to the AI provider stays nameless. |
+| `ai_face_recognition_ignore_unclear_faces` | `false` | Whether a face too poor to identify still counts as a possible stranger. Off keeps the suspicious-flag bypass exactly as strict as it has always been: every face that matches nobody blocks it, so one blurred frame of a household member can stop a whole clip being marked recognized. On, such a face is set aside instead — only when it is a poor look or a clear likeness of someone recognized in the clip, and a different recognized person nearby can account for each one. See **Unclear faces** under the Biometrics tab below for exactly when, what it measured, and what it costs, and the **Recognition results** panel for how many of your own clips it would change. It needs enough pixels on a face, so raise `ai_face_recognition_resolution` to `high` or `very_high` with it. Face data stays on the device either way, and the hint sent to the AI provider stays nameless. It can also be changed in the Biometrics tab's [Detection settings](#detection-settings) window, which then wins over this option. |
 | `ai_face_recognition_backend` | `facenet` | Which models find and compare faces. `facenet` (the default) is facenet-pytorch's MTCNN + InceptionResnetV1, what every enrollment so far was made with and the only backend whose thresholds were measured. `opencv` is an **experimental, opt-in** alternative: YuNet (detection) and SFace (recognition), both run by `opencv-python-headless`, which is actively maintained and needs no PyTorch. The two cannot be compared with each other, so after switching everyone must be enrolled again — see **Switching the face-recognition backend** under the Biometrics tab below before changing it. |
 | `ai_face_recognition_resolution` | `standard` | How much detail faces are matched with — face recognition's equivalent of the other stages' model size, since it has one recognition network and what there is to trade is pixels per face. `standard` uses the 640px-wide frames analysis already extracts; `high` (960px) and `very_high` (1280px) look again at the same moments in more detail. Measured on a face about 60px wide in a 1080p frame (someone a few metres from the camera), standard recognized it 11 times in 30, high 27 and very high 30, with no wrong-person match at any setting, at roughly 1.2× and 1.7× the face stage's CPU time. The Biometrics tab's clip scans use the same resolution, and a face matches best against photos enrolled at the same one — after changing it, scan a clip of each person again (the tab points out which photos were captured at the old one). Photos you upload are shrunk to at most 1280px on the long side before faces are looked for; a JPEG, including the multi-picture HDR photos newer phones take, is decoded at a reduced size straight away (a 108-megapixel phone photo needs about a tenth of the memory), and any other format over 50 million pixels is refused rather than risk running a small device out of memory. |
 | `ai_pose_estimation_enabled` | `false` | Body-keypoint (pose) estimation for whoever is nearest the protected vehicle, on the one frame the depth and contact stages already examine. Adds three facts a bounding box cannot give: an arm extended toward the vehicle (trying a handle, reaching through a window), an arm raised above shoulder height, and a crouched or bent-over posture. Its own small model, downloaded on first use. |
@@ -1606,6 +1606,10 @@ detection off, it simply produces nothing.
 | `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
 | `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. `0` disables the override and leaves the model's verdict final. |
 | `ai_routine_door_use_enabled` | `false` | Lets a clip the model flagged *while unsure of itself* be cleared when the whole clip is one person's brief trip through a door marked on the Assets tab. Aimed at a front door whose owner unlocks it with their back to the camera. Learns from your *Not a threat* verdicts on that camera's door visits. **Off by default** — unlike the face bypass it does not know who the person was. Needs `ai_enhanced_detection_enabled`, `ai_security_events_enabled` and `ai_temporal_scan_frames` above `0`. See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). |
+
+`ai_risk_alert_threshold` and `ai_routine_door_use_enabled` can also be changed in
+the Biometrics tab's [Detection settings](#detection-settings) window, which then
+wins over the option.
 
 #### Why the frames it scans are different from the frames the AI sees
 
@@ -2115,11 +2119,18 @@ deliberately all-or-nothing: a single stranger, or someone recognized but
 not (or no longer) approved, standing next to an approved family member
 still gets the clip flagged normally (the one optional exception is **Unclear faces**, below). With object detection on
 (`ai_enhanced_detection_enabled`), that
-includes a stranger whose face never shows (back to the camera, hood up):
-if more people are confidently seen together in one frame than approved
-people were recognized, the flag stays. That catches most such strangers,
-not all — one who never stands beside the resident, or is too far away or
-dark to detect, still isn't counted. Turn a person's approval off (without
+includes a stranger whose face never shows (back to the camera, hood up).
+The clip's sampled frames are split into stretches, each starting when
+somebody is in view and ending at a frame with nobody, and every stretch
+needs as many approved people recognized in it as are confidently seen
+together in one of its frames. So a resident's face at the start of a clip
+does not clear somebody who turns up alone later, and if object detection
+failed for the clip, it is not cleared at all. Somebody who takes a
+resident's place between two sampled frames, with no empty frame between
+them, is still not told apart, and one who is too far away or dark to detect
+still isn't counted. With `ai_temporal_scan_frames` at `0` only the frames
+sent to the AI are checked. This check can be turned off in
+[Detection settings](#detection-settings). Turn a person's approval off (without
 deleting them) to keep recognizing/labeling someone — e.g. a regular visitor
 — without granting them bypass trust. Enrolled photos and the approved flag
 can be managed per person (rename, approve/un-approve, or remove every photo
@@ -2128,6 +2139,35 @@ A person counts as approved only when every photo enrolled under their name is,
 which is how the Biometrics tab shows them. (If a restored backup brought back an
 approved photo of someone whose approval you had switched off, they stay unapproved
 until you switch them on again.)
+
+<a id="detection-settings"></a>**Detection settings.** The button in the
+top corner of the Biometrics tab opens a window that sets how clips are cleared
+and when alerts are sent. **Save** applies it to clips analyzed from then on,
+without a restart; clips already analyzed keep their verdict.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Clear a clip when an approved face is recognized | on | Off: no flag is cleared by a face, the security score is not lowered for a known person and the AI is not told one is there. The Library badge and names still work. |
+| Check who is there at each moment | on | Every stretch of the clip needs its own recognized people (see **Approved for bypass** above). Off: the earlier rule, which only compares the most people seen in any one frame with the number of approved people recognized anywhere in the clip, and clears on faces alone if detection failed. |
+| An approved face must be seen in at least | 1 frame | Up to 5 sampled frames. A higher number stops one lucky match from clearing a clip, and also keeps a brief, genuine visit flagged. |
+| Ignore unclear faces | the add-on option (off) | See **Unclear faces** below. |
+| Clear a brief, uncertain trip through a marked door | the add-on option (off) | See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). The window says what else it needs when something is missing. |
+| Name recognized people in summaries | on | Off: notifications say "A person". |
+| Send an alert when the AI is at least this sure | the add-on option (50%) | `ai_min_confidence`. Your Correct / Incorrect answers still adjust it for each camera. |
+| Flag a clip anyway at this security score | the add-on option (75) | `ai_risk_alert_threshold`; 0 turns it off. |
+
+The four settings that also have an add-on option follow that option until you
+change them here. A changed one says so, with a button that goes back to the
+configuration. **Use defaults** goes back for all of them. The settings are kept
+in the add-on's data and are part of a backup. If that file is ever damaged,
+clearing is switched off until you turn it back on in the window and save, and
+the log says so.
+
+Turning on **Check who is there at each moment** (the default, also for
+existing installs) can leave more of your own household's clips flagged than
+before: a person seen while their face is turned away in every frame of a
+stretch is now counted, where one good view anywhere in the clip used to be
+enough. How often has not been measured on real camera footage.
 
 **Unclear faces** (`ai_face_recognition_ignore_unclear_faces`, off by
 default). The bypass counts every face that matches nobody as a possible
@@ -2230,8 +2270,9 @@ a clip did not count as recognized without reading logs:
   recognition needs to judge one, which at the default `standard` resolution is
   most faces: raise `ai_face_recognition_resolution`); only unclear faces matched
   nobody; unclear faces with no recognized person to put them down to; someone
-  enrolled who is not approved; more people seen at once than faces recognized
-  (needs object detection); a frame that could not be examined.
+  enrolled who is not approved; somebody seen who no recognized face accounts
+  for at that moment (needs object detection); a clip that could not be fully
+  checked, because a frame or object detection failed.
 - **What Ignore Unclear Faces would change.** With the setting off, the panel
   says how many clips it would count as recognized; with it on, how many it
   has. That is the quickest way to tell whether it is worth turning on for your
@@ -3126,7 +3167,7 @@ and may not restore to a working library, so make a new one after updating.
 | Security Assistant | Your chats and the tokens they used (what the AI Usage tab shows for the assistant) |
 | Enrolled faces | Photos and face data for the people on the Biometrics tab (optional, see below) |
 | What each camera has learned | Where the protected vehicle parks, hourly activity baselines, clip-length statistics, scene backgrounds, battery history, the AI Usage reset point |
-| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window |
+| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window, the Biometrics tab's detection and alert settings |
 | Reference pictures | The frames vehicle zones and protected assets were drawn on |
 | Download history | The list of clips already fetched from Blink, so a restored install does not fetch and analyse them again; and the clip manifest (`clip_manifest.json`) |
 

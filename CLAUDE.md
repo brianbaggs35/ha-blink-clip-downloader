@@ -1514,6 +1514,21 @@ and the known-person risk discount follow it too, and
 whoever the summary describes). With detection off it counts 0 and the old
 faces-only rule stands.
 
+Since 6.3.0 (BCD-224) that count is **per stretch of the clip** by default
+(`analyzer/people_check.py`): a run of sampled frames with somebody in view,
+ended by a frame with nobody, needs its own allowed names, and a failed
+detector (or one whose frames cannot be placed) means nothing is cleared. It is
+never looser than the old whole-clip count (property-tested), which the
+`strict_stranger_check` setting restores. Somebody swapping places with a
+resident between two sampled frames is still not caught, and how many more
+family-only clips stay flagged has not been measured. The same work added the
+Biometrics tab's Detection settings window (`detection_settings.py`): the four
+settings with an add-on option follow it until changed there
+(`/data/detection_settings.json` holds only differences), and an unreadable
+file turns clearing off until someone turns it back on there. With `face_bypass_enabled` off a recognized face may
+change **no** verdict: no clear, no AI hint, no risk discount, no door
+identity. Anything new that lets identity lower a verdict must respect it.
+
 Since 6.0.0 there is a **second** condition: an event in
 `security.BYPASS_BLOCKING_EVENTS` withholds the bypass even on a clean
 identity match — a recognized person denting the car is still a dented car.
