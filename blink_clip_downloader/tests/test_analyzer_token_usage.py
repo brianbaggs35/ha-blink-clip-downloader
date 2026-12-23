@@ -177,8 +177,9 @@ async def _analyze(analyzer: BaseAnalyzer) -> Any:
 )
 async def test_a_sequential_clip_counts_every_frames_call(build: Any) -> None:
     result = await _analyze(build())
+    used = (result.tokens_prompt, result.tokens_completion)
 
-    assert (result.tokens_prompt, result.tokens_completion) == _TOTAL
+    assert used == _TOTAL
 
 
 @pytest.mark.parametrize("build", [_ollama, _replicate], ids=["ollama", "replicate"])
@@ -193,8 +194,11 @@ async def test_one_clips_tokens_never_carry_into_the_next(build: Any) -> None:
         )
     second = await _analyze(analyzer)
 
-    assert (first.tokens_prompt, first.tokens_completion) == _TOTAL
-    assert (second.tokens_prompt, second.tokens_completion) == (3, 3)
+    used_first = (first.tokens_prompt, first.tokens_completion)
+    used_second = (second.tokens_prompt, second.tokens_completion)
+
+    assert used_first == _TOTAL
+    assert used_second == (3, 3)
 
 
 async def test_moondream_cloud_estimates_add_up_over_every_frame() -> None:
