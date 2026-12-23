@@ -164,10 +164,9 @@ test('bulk-analyzing selected clips runs a real analysis on each and reports how
   ).toBeVisible()
   await page.getByRole('button', { name: 'Confirm' }).click()
 
-  // Neither clip has a real file on disk, so the real (not mocked)
-  // analyze_clip code path genuinely completes for both rather than
-  // throwing — same deterministic "no frames" result library-modal.spec.ts's
-  // AI panel test already exercises from a different entry point.
+  // Neither clip has a real file on disk, so the backend stands in for their
+  // frames and the provider's reply (e2e_fixtures.py's stand_in_analysis), as
+  // for library-modal.spec.ts's AI panel test.
   await expect(page.getByText('Analyzed 2/2 clip(s)')).toBeVisible()
   await expect(page.locator('#bulk-bar')).toHaveCount(0)
 })

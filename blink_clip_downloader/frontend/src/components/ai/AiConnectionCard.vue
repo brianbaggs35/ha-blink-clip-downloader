@@ -10,6 +10,7 @@ import {
   startMoondreamInstall,
   analyzeClipNow,
 } from '../../api/ai'
+import { describeApiError } from '../../api/client'
 import { listClips } from '../../api/clips'
 import { PROVIDER_LABELS, providerLabel } from '../../api/constants'
 import { capitalize, failedStages, retryWording } from '../../api/stageHealth'
@@ -247,8 +248,12 @@ async function runTest() {
     const r = await analyzeClipNow(clip.id)
     testResult.value = { ok: true, message: '', detail: { ...r, camera: r.camera || clip.camera } }
     toast.show('Test complete — AI is working')
-  } catch {
-    testResult.value = { ok: false, message: 'Test failed — check AI provider settings and connection' }
+  } catch (error) {
+    const reason = describeApiError(error, '')
+    testResult.value = {
+      ok: false,
+      message: reason ? `Test failed: ${reason}` : 'Test failed — check AI provider settings and connection',
+    }
     toast.show('AI test failed', true)
   } finally {
     testing.value = false

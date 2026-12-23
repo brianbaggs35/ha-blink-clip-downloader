@@ -2443,6 +2443,11 @@ pages never shows a clip twice or passes one over.
   video is no longer on disk (archived or deleted) cannot be retried and stays in the
   list; the tab says how many. Running **Analyze Now** on a failed clip also takes it
   off the list once it has been analyzed.
+  A clip that no picture can be read from (an empty, damaged or partly downloaded
+  video, or a failing ffmpeg) is never marked as clear: its analysis fails with the
+  reason, the queue retries it, and **Analyze Now** and **Test Analysis** show the same
+  reason. Versions before 6.3.0 saved such a clip as clear, with the summary "No frames
+  could be extracted"; analyze it again to replace that.
 - **Models tab** — reference info on each AI provider's capabilities.
 - **Security Assistant tab** — a chat that answers questions about your cameras, clips,
   events, battery health, arming and face-recognition counts, with several named

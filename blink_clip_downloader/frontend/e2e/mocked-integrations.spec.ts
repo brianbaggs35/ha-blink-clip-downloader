@@ -568,7 +568,7 @@ test('shows the escalation model as online, and a failed Test Analysis attempt',
   await expect(page.getByText('🟢 online')).toBeVisible()
 
   await page.getByRole('button', { name: 'Test Analysis' }).click()
-  await expect(page.getByText('Test failed — check AI provider settings and connection')).toBeVisible()
+  await expect(page.getByText('Test failed: mocked analysis failure')).toBeVisible()
 })
 
 test('shows "(escalated)" next to a mocked escalated model row in the AI Usage breakdown', async ({ page }) => {

@@ -24,6 +24,7 @@ from blink_downloader.analyzer import (
     ClipAnalyzer,
     MoondreamCloudAnalyzer,
     MoondreamLocalAnalyzer,
+    NoFramesError,
     OllamaCloudAnalyzer,
     OpenAIAnalyzer,
     ProviderCredentials,
@@ -992,16 +993,16 @@ async def test_analyze_clip_full_pipeline(analyzer: ClipAnalyzer) -> None:
 
 
 async def test_analyze_clip_no_frames(analyzer: ClipAnalyzer) -> None:
+    """Nothing was looked at, so there is no verdict to give (BCD-155)."""
     mock_proc = AsyncMock()
     mock_proc.communicate = AsyncMock(return_value=(b"", b"error"))
     mock_proc.returncode = 1
 
-    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
-        result = await analyzer.analyze_clip("/clips/bad.mp4", "clip2", "Backyard")
-
-    assert result.is_suspicious is False
-    assert result.frame_count == 0
-    assert "No frames" in result.summary
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=mock_proc),
+        pytest.raises(NoFramesError, match="No frames could be extracted"),
+    ):
+        await analyzer.analyze_clip("/clips/bad.mp4", "clip2", "Backyard")
 
 
 async def test_analyze_clip_raises_when_call_model_returns_empty(
@@ -8264,26 +8265,6 @@ async def test_analyze_clip_stores_anomaly_score() -> None:
 
     assert result.anomaly_score == pytest.approx(0.72)
     assert result.to_dict()["anomaly_score"] == pytest.approx(0.72)
-
-
-@pytest.mark.asyncio
-async def test_analyze_clip_anomaly_score_in_no_frames_result() -> None:
-    analyzer = ClipAnalyzer(
-        ollama_url="http://localhost:11434",
-        model="llava",
-        prompt="p",
-        frame_strategy="uniform",
-    )
-    mock_proc = AsyncMock()
-    mock_proc.communicate = AsyncMock(return_value=(b"", b""))
-    mock_proc.returncode = 0
-
-    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
-        result = await analyzer.analyze_clip(
-            "/clips/empty.mp4", "c1", "Cam", anomaly_score=0.8
-        )
-    assert result.anomaly_score == pytest.approx(0.8)
-    assert result.frame_count == 0
 
 
 # ---------------------------------------------------------------------------

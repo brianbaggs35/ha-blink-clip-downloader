@@ -432,11 +432,9 @@ test('copying the file path shows a confirmation toast', async ({ page, context 
 })
 
 test('expanding the AI panel and clicking Analyze Now shows a real analysis result', async ({ page }) => {
-  // The real (but unreachable-provider) ClipAnalyzer wired into
-  // standalone_server.py still runs its own local frame-extraction step
-  // before ever reaching the network — since this clip has no real file on
-  // disk, that step genuinely fails, producing a deterministic result from
-  // the actual analyze_clip code path rather than a mocked stand-in.
+  // This clip has no real file on disk, so the backend stands in for its frame
+  // and the provider's reply (see e2e_fixtures.py's stand_in_analysis); the
+  // rest of the analyze_clip code path is real.
   // e2e-clip-001, not -000: ai.spec.ts's "Test Analysis" test always
   // analyzes the single most-recent clip (e2e-clip-000, 0h old) — using a
   // different clip here avoids depending on cross-file run order for which
@@ -447,7 +445,7 @@ test('expanding the AI panel and clicking Analyze Now shows a real analysis resu
   await expect(modal.getByText('Not analyzed yet')).toBeVisible()
 
   await modal.getByRole('button', { name: 'Analyze Now' }).click()
-  await expect(modal.getByText('No frames could be extracted')).toBeVisible()
+  await expect(modal.getByText('E2E stand-in analysis: nothing suspicious.')).toBeVisible()
   await expect(modal.locator('.ai-badge-clean')).toHaveText('✓ Clear')
 
   await modal.getByRole('button', { name: 'Full response' }).click()
@@ -486,6 +484,18 @@ test('expanding the AI panel and clicking Analyze Now shows a real analysis resu
   await expect(modal.getByText('✓ Reported — thanks')).toBeVisible()
 })
 
+test('Analyze Now on a clip that cannot be read says why and records no verdict', async ({ page }) => {
+  // The real frame extraction, against a clip with no video on disk. Nothing is
+  // stored, so this leaves the clip as every other spec expects it.
+  await page.locator('.clip-card[data-id="e2e-clip-002"]').click()
+  const modal = openModal(page)
+  await modal.locator('.ai-panel-hdr').click()
+  await modal.getByRole('button', { name: 'Analyze Now' }).click()
+  await expect(page.getByText(/Analysis failed: No frames could be extracted.*missing/)).toBeVisible()
+  await expect(modal.getByText('Not analyzed yet')).toBeVisible()
+  await expect(modal.locator('.ai-badge-clean')).toHaveCount(0)
+})
+
 test('shows an error when the AI analysis result fails to load', async ({ page }) => {
   await page.route('**/api/ai/results/*', (route) =>
     route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'mocked' }) }),
@@ -497,10 +507,9 @@ test('shows an error when the AI analysis result fails to load', async ({ page }
 })
 
 test('shows a compact object-detection chip summary when the backend reports detections', async ({ page }) => {
-  // The seeded e2e clips have no real video file on disk, so a genuine
-  // Analyze Now always fails frame extraction before the vision pipeline
-  // (and its heavy, not-installed-here torch/ultralytics stack) ever runs
-  // — see the "shows a real analysis result" test above. Mocking the
+  // The seeded e2e clips have no real video file on disk, and the vision
+  // pipeline (with its heavy, not-installed-here torch/ultralytics stack) is
+  // not attached, so no analysis here ever detects anything. Mocking the
   // /api/ai/results response instead follows the same "mock the API
   // layer, not the application" approach live-view.spec.ts and
   // mocked-integrations.spec.ts use for equally hard-to-reach real state,

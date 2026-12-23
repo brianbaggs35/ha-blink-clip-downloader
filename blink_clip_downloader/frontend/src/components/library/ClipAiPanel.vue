@@ -6,6 +6,7 @@ import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import { analyzeClipNow, deleteFeedback, getClipAiResult, getFeedbackForClip, submitFeedback } from '../../api/ai'
+import { describeApiError } from '../../api/client'
 import { listFaces, submitFaceRecognitionFeedback } from '../../api/faces'
 import type {
   AnalysisResultDict,
@@ -125,15 +126,17 @@ async function analyzeNow() {
     loaded.value = false
     await load()
     toast.show('AI analysis complete')
-  } catch {
-    // Deliberately not setting loadError here: the analyze request itself
-    // never reached the server, so whatever was already on screen (the
-    // previous result, or the "Not analyzed yet" prompt) is still accurate
-    // and still lets the user retry. Setting loadError would replace that
+  } catch (error) {
+    // Deliberately not setting loadError here: no new result was stored, so
+    // whatever was already on screen (the previous result, or the "Not
+    // analyzed yet" prompt) is still accurate and still lets the user retry.
+    // Setting loadError would replace that
     // with a dead-end "Failed to load analysis" message — loaded stays
     // true from the earlier successful load, so toggle() never calls
     // load() again, and the panel would be stuck until fully remounted.
-    toast.show('Analysis failed', true)
+    const reason = describeApiError(error, '')
+    // Long enough to read why, when the server says why.
+    toast.show(reason ? `Analysis failed: ${reason}` : 'Analysis failed', true, reason ? 8000 : undefined)
   } finally {
     analyzing.value = false
   }

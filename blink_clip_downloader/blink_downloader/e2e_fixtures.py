@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -12,6 +14,7 @@ from .live_view import LiveViewManager
 from .vision import DetectedFace, FaceEmbedder
 
 if TYPE_CHECKING:
+    from .analyzer import BaseAnalyzer
     from .media_server import MediaServer
 
 CAMERAS = ("Front Door", "Backyard", "Garage")
@@ -29,6 +32,38 @@ E2E_FACES = (
     ([0.5, -0.5, 0.5, -0.5], 0.5, (90, 150, 214)),
     ([-0.5, 0.5, -0.5, 0.5], 0.1, (130, 130, 130)),
 )
+
+
+#: Seeded clips the specs analyze by hand. None of them has a video on disk, so
+#: :func:`stand_in_analysis` answers for them.
+ANALYZABLE_CLIPS = frozenset(f"e2e-clip-{i:03d}" for i in (0, 1, 8, 9, 10, 11))
+STAND_IN_SUMMARY = "E2E stand-in analysis: nothing suspicious."
+
+
+def stand_in_analysis(analyzer: BaseAnalyzer) -> None:
+    """Stand in for ffmpeg and the provider on the seeded clips that have no
+    video: one solid frame and a fixed reply, with the rest of the analysis
+    real. Every other clip is analyzed, and can fail, as it would anyway.
+    """
+    frame = _solid_jpeg((40, 60, 80), size=(64, 36))
+    reply = json.dumps(
+        {"suspicious": False, "confidence": 0.2, "description": STAND_IN_SUMMARY}
+    )
+    real_extract = analyzer.extract_frames
+    real_call = analyzer._call_model
+
+    async def extract_frames(clip_path: str, clip_duration: float = 0.0) -> list[bytes]:
+        if Path(clip_path).stem in ANALYZABLE_CLIPS:
+            return [frame]
+        return await real_extract(clip_path, clip_duration)
+
+    async def call_model(frames: list[bytes], prompt: str) -> str:
+        if frames == [frame]:
+            return reply
+        return await real_call(frames, prompt)
+
+    analyzer.extract_frames = extract_frames  # type: ignore[method-assign]
+    analyzer._call_model = call_model  # type: ignore[method-assign]
 
 
 def _solid_jpeg(
