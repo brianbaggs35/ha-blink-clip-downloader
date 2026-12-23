@@ -113,6 +113,18 @@ function jsonResponse(body: unknown, ok = true) {
   } as Response
 }
 
+function allDeleted(ids: string[]) {
+  return { deleted: ids, missing: [], failed: [], drive_failed: 0 }
+}
+
+/** A bulk delete answer in which only *id* stayed, its file being stuck. */
+function allBut(id: string) {
+  return (_url: string, opts?: RequestInit) => {
+    const ids = JSON.parse(opts?.body as string).ids as string[]
+    return { ...allDeleted(ids.filter((i) => i !== id)), failed: [{ id, reason: 'file' }] }
+  }
+}
+
 function mockFetch(overrides: Record<string, unknown> = {}, clips = [clip()]) {
   vi.stubGlobal(
     'fetch',
@@ -124,6 +136,8 @@ function mockFetch(overrides: Record<string, unknown> = {}, clips = [clip()]) {
           return Promise.resolve(jsonResponse(body))
         }
       }
+      if (url === '/api/clips/bulk-delete')
+        return Promise.resolve(jsonResponse(allDeleted(JSON.parse(opts?.body as string).ids)))
       if (url.startsWith('/api/clips/') && url.includes('/star'))
         return Promise.resolve(jsonResponse({ id: 'c1', starred: true }))
       if (url.startsWith('/api/clips/')) return Promise.resolve(jsonResponse(clips[0]))
@@ -487,47 +501,118 @@ describe('LibraryPage', () => {
     confirm.settle(true)
     await clickPromise
     await flushPromises()
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/clips/c1', expect.objectContaining({ method: 'DELETE' }))
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+      '/api/clips/bulk-delete',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ ids: ['c1'] }) }),
+    )
+    expect(useToastStore().message).toBe('Deleted 1 clip(s)')
+    expect(wrapper.find('#bulk-bar').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('bulk delete continues deleting the rest even if one clip fails to delete', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string, opts?: RequestInit) => {
-        if (url === '/api/clips/c1' && opts?.method === 'DELETE') return Promise.reject(new Error('boom'))
-        if (url === '/api/clips/c2' && opts?.method === 'DELETE')
-          return Promise.resolve(jsonResponse({ deleted: true, gdrive_deleted: null }))
-        if (url.startsWith('/api/clips/')) return Promise.resolve(jsonResponse(clip()))
-        if (url.startsWith('/api/clips')) return Promise.resolve(jsonResponse([clip({ id: 'c1' }), clip({ id: 'c2' })]))
-        if (url.startsWith('/api/cameras')) return Promise.resolve(jsonResponse(CAMERAS))
-        if (url.startsWith('/api/stats')) return Promise.resolve(jsonResponse(STATS))
-        if (url.startsWith('/api/tags')) return Promise.resolve(jsonResponse(['delivery']))
-        if (url.startsWith('/api/ai/status')) return Promise.resolve(jsonResponse(AI_STATUS))
-        if (url.startsWith('/api/storage/gdrive/status'))
-          return Promise.resolve(
-            jsonResponse({ configured: false, connected: false, account_email: '', folder_id: '', folder_name: '' }),
-          )
-        return Promise.reject(new Error(`unexpected fetch ${url} ${opts?.method}`))
-      }),
+  async function deleteSelected(wrapper: ReturnType<typeof mountLibrary>) {
+    const clickPromise = findByText(wrapper, 'Delete selected').trigger('click')
+    await flushPromises()
+    useConfirmStore().settle(true)
+    await clickPromise
+    await flushPromises()
+  }
+
+  async function selectAll(wrapper: ReturnType<typeof mountLibrary>) {
+    await findByText(wrapper, 'Select').trigger('click')
+    await findByText(wrapper, 'Select all').trigger('click')
+  }
+
+  it('bulk delete says which clips stayed, and keeps them selected', async () => {
+    mockFetch({ '/api/clips/bulk-delete': allBut('c2') }, [clip({ id: 'c1' }), clip({ id: 'c2' })])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await selectAll(wrapper)
+    await deleteSelected(wrapper)
+    expect(useToastStore().message).toBe(
+      'Deleted 1 of 2 clip(s). 1 not deleted and still selected (the video file could not be removed)',
+    )
+    expect(useToastStore().isError).toBe(true)
+    expect(wrapper.find('#sel-count').text()).toBe('1 selected')
+    wrapper.unmount()
+  })
+
+  it('reloads every page that was showing when a clip stays selected', async () => {
+    const full = Array.from({ length: 48 }, (_, i) => clip({ id: `p${i}` }))
+    mockFetch({
+      '/api/clips?': (url: string) => (url.includes('offset=48') ? [clip({ id: 'last' })] : full),
+      '/api/clips/bulk-delete': allBut('last'),
+    })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+    await selectAll(wrapper)
+    vi.mocked(fetch).mockClear()
+    await deleteSelected(wrapper)
+    const pages = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => c[0] as string)
+      .filter((u) => u.startsWith('/api/clips?'))
+    expect(pages.map((u) => u.includes('offset=48'))).toEqual([false, true])
+    expect(wrapper.find('.clip-card[data-id="last"]').classes()).toContain('selected')
+    wrapper.unmount()
+  })
+
+  it('stops reloading pages once something else asks for the list', async () => {
+    const full = Array.from({ length: 48 }, (_, i) => clip({ id: `p${i}` }))
+    mockFetch({ '/api/clips?': full, '/api/clips/bulk-delete': allBut('p0') })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+    await selectAll(wrapper)
+    // Hold the reload's first page back while another refresh comes in.
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    let release = () => {}
+    let held = false
+    vi.mocked(fetch).mockImplementation((url, opts) => {
+      if (!held && String(url).startsWith('/api/clips?')) {
+        held = true
+        return new Promise((resolve) => (release = () => resolve(answer(url, opts))))
+      }
+      return answer(url, opts)
+    })
+    vi.mocked(fetch).mockClear()
+    await deleteSelected(wrapper)
+    useRefreshStore().bump()
+    await flushPromises()
+    release()
+    await flushPromises()
+    const pages = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => c[0] as string)
+      .filter((u) => u.startsWith('/api/clips?'))
+    expect(pages.some((u) => u.includes('offset=48'))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not start a second bulk delete while one is running', async () => {
+    let release = () => {}
+    mockFetch()
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((url, opts) =>
+      url === '/api/clips/bulk-delete'
+        ? new Promise((resolve) => (release = () => resolve(answer(url, opts))))
+        : answer(url, opts),
     )
     const wrapper = mountLibrary()
     await flushPromises()
-    await findByText(wrapper, 'Select').trigger('click')
-    const selectAllBtn = wrapper.findAll('button').find((b) => b.text().includes('Select all'))!
-    await selectAllBtn.trigger('click')
-    const confirm = useConfirmStore()
-    const deleteBtn = wrapper.findAll('button').find((b) => b.text().includes('Delete selected'))!
-    const clickPromise = deleteBtn.trigger('click')
+    await selectAll(wrapper)
+    await deleteSelected(wrapper)
+    const button = findByText(wrapper, 'Deleting')
+    expect(button.attributes('disabled')).toBeDefined()
+    wrapper.findComponent({ name: 'BulkBar' }).vm.$emit('delete')
     await flushPromises()
-    confirm.settle(true)
-    await clickPromise
+    expect(useConfirmStore().open).toBe(false)
+    release()
     await flushPromises()
-    // Both deletes were attempted (Promise.all didn't short-circuit on c1's
-    // rejection) and the flow completed normally rather than throwing.
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/clips/c2', expect.objectContaining({ method: 'DELETE' }))
-    const toast = useToastStore()
-    expect(toast.message).toBe('Deleted 2 clip(s)')
+    expect(vi.mocked(fetch).mock.calls.filter((c) => c[0] === '/api/clips/bulk-delete')).toHaveLength(1)
     wrapper.unmount()
   })
 
@@ -1443,7 +1528,12 @@ describe('LibraryPage', () => {
       'fetch',
       vi.fn((url: string) => {
         if (url === '/api/clips/export-zip')
-          return Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(blob) } as unknown as Response)
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'X-Export-Clips': '1', 'X-Export-Left-Out': '{}' }),
+            blob: () => Promise.resolve(blob),
+          } as unknown as Response)
         return Promise.reject(new Error(`unexpected ${url}`))
       }),
     )
@@ -1461,19 +1551,25 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
-  it('shows a toast when ZIP export fails', async () => {
+  it.each([
+    [
+      'the server gives a reason',
+      () => Promise.resolve(new Response('No clip files found on disk', { status: 404 })),
+      'ZIP export failed: No clip files found on disk',
+    ],
+    ['the request never gets an answer', () => Promise.reject(new TypeError('offline')), 'ZIP export failed'],
+  ])('says the ZIP export failed when %s', async (_case, answer, message) => {
     mockFetch()
     const wrapper = mountLibrary()
     await flushPromises()
     await findByText(wrapper, 'Select').trigger('click')
     await wrapper.find('.clip-open').trigger('click')
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.resolve({ ok: false, status: 500 } as Response)),
-    )
+    vi.stubGlobal('fetch', vi.fn(answer))
+    const show = vi.spyOn(useToastStore(), 'show')
     const zipBtn = wrapper.findAll('button').find((b) => b.text().includes('ZIP'))!
     await zipBtn.trigger('click')
     await flushPromises()
+    expect(show).toHaveBeenCalledWith(message, true, 8000)
     expect(wrapper.text()).not.toContain('Zipping')
     wrapper.unmount()
   })

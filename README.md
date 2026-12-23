@@ -149,6 +149,10 @@ that will not open is reported and kept rather than deleted (see
 expect, the add-on has not stored a newer one: the Status tab warns, and Home Assistant gets a
 notification, when Blink lists no new clip for 12 hours.
 
+**Select** lets you star, delete, analyze or download several clips at once. A ZIP holds up to
+100 of them, archived ones included, and a bulk download or delete says how many worked and
+why any did not.
+
 A network drop or a Blink outage doesn't sign you out. The add-on keeps your saved sign-in
 and tries again by itself; see
 [When Blink can't be reached](blink_clip_downloader/DOCS.md#when-blink-cant-be-reached).

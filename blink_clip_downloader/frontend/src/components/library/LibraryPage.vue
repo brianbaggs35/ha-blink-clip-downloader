@@ -9,6 +9,7 @@ import ProgressBar from 'primevue/progressbar'
 import ScrollTop from 'primevue/scrolltop'
 import {
   deleteClip,
+  deleteClips,
   exportZip,
   getCameras,
   getStats,
@@ -19,8 +20,10 @@ import {
 } from '../../api/clips'
 import { analyzeClipNow, getAiStatus } from '../../api/ai'
 import { fmtUsedStorage } from '../../api/constants'
+import { describeApiError } from '../../api/client'
 import { getGDriveStatus } from '../../api/gdrive'
 import type { ClipListItem, LibraryStats } from '../../api/types'
+import { deleteMessage, zipMessage, type BulkMessage } from '../../composables/bulkResults'
 import { useConfirm } from '../../composables/useConfirm'
 import { useCapabilitiesStore } from '../../stores/capabilities'
 import { useClipViewerStore } from '../../stores/clipViewer'
@@ -87,16 +90,17 @@ const loadingInitial = ref(false)
 const selectMode = ref(false)
 const selectedIds = ref<Set<string>>(new Set())
 const zipping = ref(false)
+const deleting = ref(false)
 const bulkAnalyzing = ref(false)
 const gdriveConnected = ref(false)
 const showUploadModal = ref(false)
 // Bulk-analyze runs each clip through the same synchronous analyze-now
 // endpoint the per-clip "Analyze Now"/"Re-analyze" buttons use, one at a
-// time — not in parallel like bulkStar/bulkDelete/bulkZip. Firing many of
+// time — not in parallel like bulkStar. Firing many of
 // these concurrently would send that many simultaneous requests to the AI
 // provider at once with no rate-limit/concurrency protection (unlike the
 // background analysis queue, which already throttles). Capped for the same
-// reason ZIP export caps at 25: a very large selection would otherwise tie
+// reason ZIP export has a cap: a very large selection would otherwise tie
 // up the browser tab (and spend real API tokens) for a long time with no
 // way to stop partway through.
 const BULK_ANALYZE_MAX = 25
@@ -506,8 +510,7 @@ async function bulkStar() {
   // Per-clip, not Promise.all's all-or-nothing: one failed request used to
   // reject the whole batch, so the clips that *were* starred showed no
   // toast, the selection stayed open and the grid never reloaded — leaving
-  // the successful half invisible until a manual refresh. Same handling
-  // bulkDelete beside this already uses.
+  // the successful half invisible until a manual refresh.
   const results = await Promise.all(
     ids.map((id) =>
       starClip(id, true).then(
@@ -525,30 +528,60 @@ async function bulkStar() {
   void loadClips(0)
   void loadStats()
 }
+// Long enough to read a message that says what was left out, and why.
+const PARTIAL_TOAST_MS = 8000
+
+function showBulkMessage({ text, isError }: BulkMessage) {
+  toast.show(text, isError, isError ? PARTIAL_TOAST_MS : undefined)
+}
+
+/** Reload every page that was showing, so a clip that stays selected is still there. */
+async function reloadShownPages() {
+  const lastPage = currentPage.value
+  for (let page = 0; page <= lastPage; page++) {
+    const expected = requestSeq + 1
+    await loadClips(page)
+    // Something else (a filter, another camera) asked for the list meanwhile.
+    if (requestSeq !== expected) return
+  }
+}
+
 async function bulkDelete() {
-  if (!selectedIds.value.size) return
+  if (!selectedIds.value.size || deleting.value) return
   if (!(await confirm(`Delete ${selectedIds.value.size} clip(s) permanently?`))) return
-  const ids = [...selectedIds.value]
-  await Promise.all(ids.map((id) => deleteClip(id).catch(() => {})))
-  toast.show(`Deleted ${ids.length} clip(s)`)
-  toggleSelectMode(false)
-  void loadClips(0)
-  void loadStats()
+  deleting.value = true
+  try {
+    const result = await deleteClips([...selectedIds.value])
+    showBulkMessage(deleteMessage(result))
+    // Whatever could not be deleted stays selected, ready to try again.
+    const gone = new Set([...result.deleted, ...result.missing])
+    selectedIds.value = new Set([...selectedIds.value].filter((id) => !gone.has(id)))
+    if (selectedIds.value.size) {
+      void reloadShownPages()
+    } else {
+      toggleSelectMode(false)
+      void loadClips(0)
+    }
+    void loadStats()
+  } finally {
+    deleting.value = false
+  }
 }
 async function bulkZip() {
   if (!selectedIds.value.size) return
   zipping.value = true
   try {
-    const blob = await exportZip([...selectedIds.value])
-    const url = URL.createObjectURL(blob)
+    const result = await exportZip([...selectedIds.value])
+    const url = URL.createObjectURL(result.blob)
     const a = document.createElement('a')
     a.href = url
     a.download = 'blink-clips.zip'
     a.click()
     URL.revokeObjectURL(url)
-    toast.show(`Downloaded ${selectedIds.value.size} clip(s) as ZIP`)
-  } catch {
-    toast.show('ZIP export failed', true)
+    showBulkMessage(zipMessage(result))
+  } catch (error) {
+    const reason = describeApiError(error, '')
+    toast.show(reason ? `ZIP export failed: ${reason}` : 'ZIP export failed', true, PARTIAL_TOAST_MS)
   } finally {
     zipping.value = false
   }
@@ -575,7 +608,7 @@ async function bulkAnalyze() {
           })
           .catch(() => {
             // One clip failing (e.g. a transient provider error) must not abort
-            // the rest of the batch — matches bulkDelete's per-item .catch().
+            // the rest of the batch.
           }),
       Promise.resolve(),
     )
@@ -842,6 +875,7 @@ onUnmounted(() => {
       :count="selectedIds.size"
       :total="clips.length"
       :zipping="zipping"
+      :deleting="deleting"
       :analyzing="bulkAnalyzing"
       :ai-enabled="aiEnabled"
       :gdrive-enabled="gdriveConnected"

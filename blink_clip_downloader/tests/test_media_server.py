@@ -3705,7 +3705,7 @@ async def test_delete_clip_with_file_and_thumb(
     assert not thumb.exists()
 
 
-async def test_delete_clip_unlink_oserror_is_logged(
+async def test_delete_clip_keeps_the_record_when_the_file_will_not_go(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
     fp = tmp_path / "del4.mp4"
@@ -3713,8 +3713,9 @@ async def test_delete_clip_unlink_oserror_is_logged(
     await db.add_clip(_make_clip("del4", path=str(fp)))
     with patch.object(Path, "unlink", side_effect=OSError("permission denied")):
         resp = await client.delete("/api/clips/del4")
-    assert resp.status == 200
-    assert await db.get_clip("del4") is None
+    assert resp.status == 500
+    assert await resp.text() == "Could not delete the video file"
+    assert await db.get_clip("del4") is not None
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import {
   clipStreamUrl,
   clipThumbUrl,
   deleteClip,
+  deleteClips,
   downloadNow,
   exportZip,
   getActivity,
@@ -164,15 +165,21 @@ describe('clips api', () => {
     })
   })
 
-  it('exportZip(): POSTs ids and resolves the response blob', async () => {
-    const blob = new Blob(['zip'])
-    vi.mocked(fetch).mockResolvedValue({
+  function zipResponse(headers: Record<string, string>) {
+    return {
       ok: true,
       status: 200,
-      blob: () => Promise.resolve(blob),
-    } as unknown as Response)
+      headers: new Headers(headers),
+      blob: () => Promise.resolve(new Blob(['zip'])),
+    } as unknown as Response
+  }
+
+  it('exportZip(): POSTs ids and resolves the ZIP with what it holds', async () => {
+    vi.mocked(fetch).mockResolvedValue(zipResponse({ 'X-Export-Clips': '1', 'X-Export-Left-Out': '{"no_file":1}' }))
     const result = await exportZip(['a', 'b'])
-    expect(result).toBe(blob)
+    expect(result.included).toBe(1)
+    expect(result.leftOut).toEqual({ no_file: 1 })
+    expect(await result.blob.text()).toBe('zip')
     expect(fetch).toHaveBeenCalledWith('/api/clips/export-zip', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -180,8 +187,40 @@ describe('clips api', () => {
     })
   })
 
-  it('exportZip(): throws on failure', async () => {
-    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 404 } as Response)
-    await expect(exportZip(['a'])).rejects.toThrow('Export failed: 404')
+  it('exportZip(): counts every id when the answer carries no counts', async () => {
+    vi.mocked(fetch).mockResolvedValue(zipResponse({}))
+    await expect(exportZip(['a', 'b'])).resolves.toMatchObject({ included: 2, leftOut: {} })
+  })
+
+  it('exportZip(): throws with the reason the server gave', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: () => Promise.resolve('Too many clips'),
+    } as unknown as Response)
+    await expect(exportZip(['a'])).rejects.toThrow('400: Too many clips')
+  })
+
+  it('deleteClips(): sends batches of 50 and adds the answers up', async () => {
+    const ids = Array.from({ length: 120 }, (_, i) => `c${i}`)
+    vi.mocked(fetch).mockImplementation((_url, opts) => {
+      const batch = JSON.parse(opts?.body as string).ids as string[]
+      if (batch.includes('c50')) return Promise.reject(new Error('offline'))
+      return Promise.resolve(
+        jsonResponse({
+          deleted: batch.slice(2),
+          missing: [batch[0]],
+          failed: [{ id: batch[1], reason: 'file' }],
+          drive_failed: 1,
+        }),
+      )
+    })
+    const result = await deleteClips(ids)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(result.deleted).toHaveLength(48 + 18)
+    expect(result.missing).toEqual(['c0', 'c100'])
+    expect(result.failed.filter((f) => f.reason === 'request')).toHaveLength(50)
+    expect(result.failed).toContainEqual({ id: 'c101', reason: 'file' })
+    expect(result.drive_failed).toBe(2)
   })
 })
