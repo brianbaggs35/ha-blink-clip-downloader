@@ -251,7 +251,9 @@ test('Test Analysis runs a real analysis against the most recent clip', async ({
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
   await page.getByRole('button', { name: 'Test Analysis' }).click()
-  await expect(page.getByText('✓ AI is working!')).toBeVisible()
+  // The first real analysis of an HA run can take longer than the default 5 s.
+  // Giving up early retries it, and the usage test below then counts two.
+  await expect(page.getByText('✓ AI is working!')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText('E2E stand-in analysis: nothing suspicious.')).toBeVisible()
 })
 
