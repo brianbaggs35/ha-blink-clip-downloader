@@ -1099,6 +1099,28 @@ export interface BatteryStatus extends BatteryHistoryEntry {
 }
 
 // ---------------------------------------------------------------------------
+// Camera health (camera_health.py)
+// ---------------------------------------------------------------------------
+
+export type CameraHealthStatus = 'healthy' | 'offline' | 'weak_wifi' | 'module_offline' | 'unknown'
+
+export interface CameraHealthDevice {
+  kind: 'camera' | 'sync_module'
+  name: string
+  status: CameraHealthStatus
+  /** When a problem was first seen (ISO time), or null. */
+  since: string | null
+  /** The signal as Blink reported it, such as "-61 dBm", or null. */
+  wifi: string | null
+}
+
+export interface CameraHealth {
+  alerts_enabled: boolean
+  wait_minutes: number
+  devices: CameraHealthDevice[]
+}
+
+// ---------------------------------------------------------------------------
 // Direct-port access (media_server/access.py)
 // ---------------------------------------------------------------------------
 

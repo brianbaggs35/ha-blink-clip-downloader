@@ -142,6 +142,26 @@ async def test_poll_cycle_checks_battery_monitor(app):
     app._battery_monitor.check_and_alert.assert_awaited_once_with()
 
 
+@pytest.mark.parametrize(("refreshed", "checks"), [(True, 1), (False, 0)])
+async def test_poll_cycle_checks_camera_health_only_on_fresh_readings(
+    app, refreshed, checks
+):
+    app._downloader.refresh_camera_state = AsyncMock(return_value=refreshed)
+    app._camera_health.check = AsyncMock()
+
+    await app._poll_cycle()
+
+    assert app._camera_health.check.await_count == checks
+
+
+async def test_camera_health_follows_the_current_camera_filter(app):
+    app._downloader.get_health_snapshot = MagicMock(return_value=[])
+    app._camera_health._snapshot = app._downloader.get_health_snapshot
+    app._config.camera_filter = ["Porch"]
+
+    assert app._camera_health._camera_filter() == ["Porch"]
+
+
 async def test_poll_cycle_checks_battery_when_the_library_is_full(app):
     """Battery monitoring has nothing to do with download quota — a full
     library must not silently stop battery checks every cycle."""

@@ -538,6 +538,12 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # without the other, so this gates battery alerts independently.
     battery_alerts_enabled: bool = False
 
+    # Alerts when a camera or Sync Module goes offline, or a camera has weak
+    # Wi-Fi, and how long that has to last first. The sensor and the Status
+    # tab card work whether or not alerts are on.
+    camera_health_alerts_enabled: bool = False
+    camera_health_alert_minutes: int = 15
+
     # --- Logging ---
     log_level: str = "info"
 
@@ -1134,6 +1140,12 @@ def _parse_extended_notification_kwargs(data: dict) -> dict[str, Any]:
         "alert_include_image": bool(data.get("alert_include_image", True)),
         "notify_ha_suspicious": bool(data.get("notify_ha_suspicious", False)),
         "battery_alerts_enabled": bool(data.get("battery_alerts_enabled", False)),
+        "camera_health_alerts_enabled": bool(
+            data.get("camera_health_alerts_enabled", False)
+        ),
+        "camera_health_alert_minutes": min(
+            1440, max(5, int(data.get("camera_health_alert_minutes", 15)))
+        ),
     }
 
 

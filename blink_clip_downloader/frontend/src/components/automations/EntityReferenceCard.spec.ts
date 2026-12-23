@@ -16,6 +16,7 @@ describe('EntityReferenceCard', () => {
       'binary_sensor.blink_<camera>_suspicious',
       'sensor.blink_<camera>_last_verdict',
       'image.blink_<camera>_last_frame',
+      'sensor.blink_camera_health',
       'blink_clip_downloaded',
       'blink_clip_analyzed',
       'blink_camera_battery_low',

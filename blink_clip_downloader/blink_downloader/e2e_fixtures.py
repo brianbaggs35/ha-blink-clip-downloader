@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 
+from .camera_health import CAMERA, SYNC_MODULE, DeviceReading
 from .live_view import LiveViewManager
 from .vision import DetectedFace, FaceEmbedder
 
@@ -249,6 +250,26 @@ class E2EFixtures:
                 ),
             }
             for camera, temperature_f in E2E_TEMPERATURES_F.items()
+        ]
+
+    @staticmethod
+    def health_snapshot() -> list[DeviceReading]:
+        """One healthy, one weak and one offline camera under one module."""
+        network = str(_FakeSyncModule.NETWORK_ID)
+        return [
+            DeviceReading(SYNC_MODULE, network, "Home", network, True),
+            *(
+                DeviceReading(
+                    CAMERA,
+                    _camera_id(camera),
+                    camera,
+                    network,
+                    camera != SECURITY_FEED_NO_SNAPSHOT_CAMERA,
+                    -80.0 if camera == "Backyard" else -60.0,
+                    via_module=True,
+                )
+                for camera in CAMERAS
+            ),
         ]
 
     def _get_live_view_camera(self, name: str) -> Any:

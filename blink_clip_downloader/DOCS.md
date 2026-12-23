@@ -2553,6 +2553,46 @@ for the first time never alerts retroactively for a camera that's already
 low when you turn it on — only a genuine transition observed after that
 counts.
 
+### Camera Health Alerts
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `camera_health_alerts_enabled` | `false` | Alert when a camera or Sync Module goes offline, or a camera has weak Wi-Fi |
+| `camera_health_alert_minutes` | `15` | How long the problem has to last first (5 to 1440) |
+
+A camera that stops recording is easy to miss. Each poll cycle the add-on reads
+what Blink last reported about every Sync Module and camera:
+
+- **Offline:** Blink says the device is offline.
+- **Weak Wi-Fi:** a camera's signal is -75 dBm or worse, or 1 bar or less of 5.
+  It counts as good again at -70 dBm, or 2 bars.
+
+A problem has to last `camera_health_alert_minutes` before anything is said, so a
+brief Wi-Fi drop does not nag. A device then gets one alert: a Home Assistant
+persistent notification of its own, plus the mobile push, email and Discord
+channels above. Once it has been well for as long, the notification is dismissed
+and the other channels are told it recovered. A camera that stays offline is not
+announced again, including after a restart.
+
+The **Camera Health** card on the Status tab and `sensor.blink_camera_health`
+work whether or not alerts are on. The sensor's state is the number of confirmed
+problems, with the device names in `offline`, `weak_wifi` and
+`sync_modules_offline`. With `camera_filter` set, only those cameras are watched.
+
+Good to know:
+
+- Blink does not report every reading for every model. A missing one shows as
+  **Not reported** and never raises an alert. So does a Mini or doorbell that
+  Blink lists as offline with no firmware version, which is how some newer models
+  appear while working.
+- While a Sync Module is offline, the cameras that connect through it are not
+  alerted one by one. The module's alert names them. A Mini or doorbell connects
+  to your Wi-Fi by itself and is judged on its own.
+- A check only happens when the add-on could refresh from Blink, so during a
+  Blink outage or while signed out nothing new is raised.
+- The Wi-Fi limits are a judgement call, not a measurement. They have not been
+  tested against every camera model.
+
 ---
 
 ## Web Library UI
@@ -3486,6 +3526,7 @@ The add-on writes three sensors, once at startup and once per poll cycle:
 | `sensor.blink_downloader_status` | Total clips downloaded (lifetime) | `total_downloaded`, `session_downloads`, `used_mb`, `free_gb`, `last_download` |
 | `sensor.blink_local_storage` | Percent of the local clip library in use | `basis`, `percent_used`, `clips_used_gb`, `clips_used_mb`, `quota_gb`, `disk_free_gb`, `disk_total_gb` |
 | `sensor.blink_cloud_storage` | Percent of the cloud backup account in use | `provider`, `configured`, `connected`, `unlimited`, `used_gb`, `drive_files_gb`, `total_gb`, `free_gb`, `pending_uploads`, `failed_uploads`, `uploaded_clips`, `uploads_paused`, `pause_reason` |
+| `sensor.blink_camera_health` | Number of cameras and Sync Modules offline or with weak Wi-Fi (see [Camera Health Alerts](#camera-health-alerts)) | `offline`, `weak_wifi`, `sync_modules_offline` |
 
 A fourth, `sensor.blink_usb_storage`, appears only once a Sync Module reports how full its
 USB drive is (see [Sync Module Local Storage](#sync-module-local-storage)). Its state is

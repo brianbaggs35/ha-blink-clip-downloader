@@ -699,6 +699,10 @@ options:
   # battery goes low. Independent of notify_ha_suspicious — reuses the same
   # channels, but is its own on/off switch.
   battery_alerts_enabled: false
+  # Alert over the same channels when a camera or Sync Module goes offline, or
+  # a camera has weak Wi-Fi, for this many minutes.
+  camera_health_alerts_enabled: false
+  camera_health_alert_minutes: 15
 
   # --- Logging ---
   # Log verbosity level. Use "debug" to troubleshoot connection issues.
@@ -839,4 +843,6 @@ schema:
   alert_include_image: "bool"
   notify_ha_suspicious: "bool"
   battery_alerts_enabled: "bool"
+  camera_health_alerts_enabled: "bool"
+  camera_health_alert_minutes: "int(5,1440)"
   log_level: "list(debug|info|warning|error)"

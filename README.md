@@ -77,6 +77,10 @@ alert channels. Turn on the add-on's Watchdog switch to have a stuck
 add-on restarted. If Blink drops out just after accepting your 2FA code, the new
 sign-in is kept and no second code is needed.
 
+The Status tab shows which cameras and Sync Modules are offline or have weak Wi-Fi, a
+`sensor.blink_camera_health` sensor counts them, and an alert can be turned on for a problem
+that lasts.
+
 A clip that fails to download is asked for again until it arrives, so a network blip, a
 busy burst of motion or a full `max_clips_per_poll` never silently drops footage. Clips waiting on a retry, and the rare clip that is still failing after six hours
 and is given up on, are shown on the web UI's Status tab.

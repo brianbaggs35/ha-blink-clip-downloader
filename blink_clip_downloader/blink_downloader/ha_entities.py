@@ -44,6 +44,8 @@ USB_STORAGE_SENSOR = "sensor.blink_usb_storage"
 CLIP_ANALYZED_EVENT = "blink_clip_analyzed"
 #: Fired when a camera transitions into a low-battery state.
 BATTERY_LOW_EVENT = "blink_camera_battery_low"
+#: How many cameras and Sync Modules have a problem (see camera_health.py).
+CAMERA_HEALTH_SENSOR = "sensor.blink_camera_health"
 
 #: HA's own string for "this sensor has no value right now". Used rather
 #: than a misleading 0 when a percentage genuinely cannot be computed — a
@@ -312,4 +314,11 @@ class HAEntityPublisher:
                 "battery_level": reading.get("battery_level"),
                 "battery_voltage": reading.get("battery_voltage"),
             },
+        )
+
+    async def publish_camera_health(
+        self, state: str, attributes: dict[str, Any]
+    ) -> bool:
+        return await self._notifier.update_sensor(
+            CAMERA_HEALTH_SENSOR, state, attributes
         )
