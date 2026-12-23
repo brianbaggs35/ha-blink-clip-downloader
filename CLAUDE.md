@@ -2146,6 +2146,9 @@ work).
   first, before anything is queued. `hour_basis` defaults to `'utc'` on purpose:
   rows from before 6.3.0 (an upgrade, or an older backup) are shifted once by
   `database/core.py`'s `relabel_utc_hours`, and every insert names `'local'`.
+  An hour is ordinary only once seen on three different local days (BCD-198,
+  `day_count`/`last_day`, `learning._HABIT_DAYS`), since one visit is several
+  clips; `day_count` is NULL on older rows and falls back to `count`.
 - Two coordinate spaces exist and must not be mixed: **normalized** (0-1, how
   user-drawn zones and learned vehicle signatures are stored, so they survive a
   resolution change) and **pixel** (what the detector returns).

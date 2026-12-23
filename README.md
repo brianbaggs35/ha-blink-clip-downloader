@@ -388,6 +388,8 @@ that were nothing but someone going through the door have been marked
 **Not a threat**, a somewhat surer flag on another such clip is cleared too, and
 one door-visit clip you confirm as suspicious switches that off again (see
 [routine door use](blink_clip_downloader/DOCS.md#routine-door-use--coming-and-going-through-a-marked-door)).
+An hour a camera has only seen activity on one or two days still counts as unusual
+for it, so one night's visit does not make 3 a.m. ordinary.
 Home Assistant's own persistent notifications stay text only.
 Turn the pictures off with `alert_include_image`. Details are in
 [the docs](blink_clip_downloader/DOCS.md#what-a-suspicious-activity-alert-carries).

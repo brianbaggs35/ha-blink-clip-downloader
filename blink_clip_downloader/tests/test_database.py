@@ -10,6 +10,7 @@ import re
 import time as time_module
 from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock
 
@@ -34,6 +35,7 @@ from blink_downloader.security import (
     Severity,
     VehicleSignature,
 )
+from blink_downloader.security.routine import ROUTINE_VISIT_MAX_ANOMALY
 from blink_downloader.vision import DetectedObject
 from tests.conftest import TEST_DB_DSN
 
@@ -3754,8 +3756,7 @@ async def test_get_anomaly_score_returns_zero_below_threshold(db: ClipDatabase) 
 
 
 async def test_get_anomaly_score_activates_at_threshold(db: ClipDatabase) -> None:
-    for _ in range(30):
-        await db.record_clip_baseline("Backyard", 14, 5.0)
+    await _habit(db, "Backyard", 14, 5.0, events=30)
     # All events are at hour 14; querying hour 14 should score 0.0 (common hour)
     score = await db.get_anomaly_score("Backyard", 14, 5.0)
     assert score == 0.0
@@ -3782,15 +3783,147 @@ async def test_get_anomaly_score_capped_at_one(db: ClipDatabase) -> None:
 async def test_record_clip_baseline_zero_duration_skips_duration_stats(
     db: ClipDatabase,
 ) -> None:
-    for _ in range(30):
-        await db.record_clip_baseline("Porch", 9, 0.0)
-    # No duration stats recorded; score should not include duration component
+    await _habit(db, "Porch", 9, 0.0, events=30)
     score = await db.get_anomaly_score("Porch", 9, 0.0)
     assert score == 0.0
 
 
 # A clip is in its camera's baseline before anything scores it, so it must not
 # be evidence that its own hour is normal (BCD-165).
+
+
+async def _habit(
+    db: ClipDatabase, camera: str, hour: int, duration: float, *, events: int
+) -> None:
+    """Record *events* clips at *hour*, spread over up to five earlier days."""
+    days = min(5, events)
+    for n in range(events):
+        await db.record_clip_baseline(
+            camera, hour, duration, day=f"2026-01-{1 + n * days // events:02d}"
+        )
+
+
+async def _baseline_row(db: ClipDatabase, camera: str, hour: int) -> dict[str, Any]:
+    assert db._pool is not None
+    row = await db._pool.fetchrow(
+        "SELECT count, day_count, last_day FROM camera_baselines "
+        "WHERE camera=$1 AND hour=$2",
+        camera,
+        hour,
+    )
+    assert row is not None
+    return dict(row)
+
+
+async def test_every_clip_of_a_first_visit_at_an_hour_is_unusual(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Porch", 8, 5.0, events=30)
+    scores = []
+    for n in range(6):
+        await db.add_clip(_make_clip(f"night-{n}", camera="Porch"))
+        await db.record_clip_baseline(
+            "Porch", 3, 5.0, clip_id=f"night-{n}", day="2026-02-01"
+        )
+        clip = await db.get_clip(f"night-{n}")
+        assert clip is not None
+        scores.append(clip["arrival_anomaly_score"])
+
+    assert scores == [0.5] + [0.35] * 5
+    assert min(scores) >= ROUTINE_VISIT_MAX_ANOMALY
+
+
+async def test_an_hour_becomes_ordinary_after_three_different_days(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Porch", 8, 5.0, events=30)
+    scores = []
+    for day in ("2026-02-01", "2026-02-02", "2026-02-03", "2026-02-04"):
+        scores.append(await db.get_anomaly_score("Porch", 3, 5.0))
+        await db.record_clip_baseline("Porch", 3, 5.0, day=day)
+
+    assert scores == [0.5, 0.35, 0.35, 0.0]
+    assert await _baseline_row(db, "Porch", 3) == {
+        "count": 4,
+        "day_count": 4,
+        "last_day": "2026-02-04",
+    }
+
+
+async def test_a_counted_clip_cannot_supply_the_third_day(db: ClipDatabase) -> None:
+    await _habit(db, "Porch", 8, 5.0, events=30)
+    await _habit(db, "Porch", 3, 5.0, events=3)
+
+    assert await db.get_anomaly_score("Porch", 3, 5.0) == 0.0
+    assert await db.get_anomaly_score("Porch", 3, 5.0, counted=True) == 0.35
+
+
+async def test_an_older_clip_that_arrives_late_does_not_count_a_day(
+    db: ClipDatabase,
+) -> None:
+    for day in ("2026-02-02", "2026-02-02", "2026-02-01"):
+        await db.record_clip_baseline("Porch", 3, 5.0, day=day)
+
+    assert await _baseline_row(db, "Porch", 3) == {
+        "count": 3,
+        "day_count": 1,
+        "last_day": "2026-02-02",
+    }
+
+
+async def test_a_clip_recorded_without_a_day_counts_as_today(
+    db: ClipDatabase,
+) -> None:
+    await db.record_clip_baseline("Porch", 3, 5.0)
+
+    row = await _baseline_row(db, "Porch", 3)
+    assert row["last_day"] == datetime.now().astimezone().date().isoformat()
+
+
+async def test_history_from_before_days_were_counted_is_kept(
+    db: ClipDatabase,
+) -> None:
+    assert db._pool is not None
+    await db._pool.execute(
+        "INSERT INTO camera_baselines (camera, hour, count, hour_basis) VALUES "
+        "('Porch', 8, 30, 'local'), ('Porch', 3, 5, 'local'), "
+        "('Porch', 4, 1, 'local')"
+    )
+
+    assert await db.get_anomaly_score("Porch", 3, 5.0) == 0.0
+    assert await db.get_anomaly_score("Porch", 4, 5.0) == 0.35
+
+    await db.record_clip_baseline("Porch", 4, 5.0, day="2026-02-01")
+    assert await _baseline_row(db, "Porch", 4) == {
+        "count": 2,
+        "day_count": 2,
+        "last_day": "2026-02-01",
+    }
+
+
+async def test_a_rename_keeps_the_days_of_the_longer_history(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Old", 3, 5.0, events=3)
+    await db.record_clip_baseline("New", 3, 5.0, day="2026-02-01")
+    assert db._pool is not None
+    await db._pool.execute(
+        "INSERT INTO camera_baselines (camera, hour, count, hour_basis) "
+        "VALUES ('Old', 4, 7, 'local')"
+    )
+
+    await db.rename_camera("Old", "New")
+
+    assert await _baseline_row(db, "New", 3) == {
+        "count": 4,
+        "day_count": 3,
+        "last_day": "2026-02-01",
+    }
+    assert await _baseline_row(db, "New", 4) == {
+        "count": 7,
+        "day_count": 7,
+        "last_day": None,
+    }
 
 
 async def test_the_first_clip_ever_in_an_hour_gets_the_top_score(
@@ -3846,8 +3979,7 @@ async def test_a_counted_clip_is_not_part_of_the_threshold(db: ClipDatabase) -> 
 async def test_a_counted_clip_is_left_out_of_the_average_length(
     db: ClipDatabase,
 ) -> None:
-    for _ in range(30):
-        await db.record_clip_baseline("Porch", 8, 10.0)
+    await _habit(db, "Porch", 8, 10.0, events=30)
     await db.record_clip_baseline("Porch", 8, 42.0)
 
     # Against the others' 10s this is 4.2 times as long; against an average
@@ -3859,8 +3991,7 @@ async def test_a_counted_clip_is_left_out_of_the_average_length(
 async def test_a_length_that_was_never_averaged_leaves_the_average_alone(
     db: ClipDatabase,
 ) -> None:
-    for _ in range(31):
-        await db.record_clip_baseline("Porch", 8, 1.0)
+    await _habit(db, "Porch", 8, 1.0, events=31)
 
     assert await db.get_anomaly_score("Porch", 8, 500.0, counted=True) == 0.25
 
@@ -3923,9 +4054,9 @@ async def test_total_camera_events_uninitialised_db() -> None:
     assert await d._total_camera_events("Camera") == 0
 
 
-async def test_hour_event_count_uninitialised_db() -> None:
+async def test_hour_history_uninitialised_db() -> None:
     d = ClipDatabase()
-    assert await d._hour_event_count("Camera", 8) == 0
+    assert await d._hour_history("Camera", 8) == (0, 0)
 
 
 async def test_score_duration_anomaly_uninitialised_db() -> None:
@@ -3983,41 +4114,34 @@ async def test_record_clip_baseline_uninitialised_db() -> None:
 
 async def test_get_anomaly_score_very_rare_hour(db: ClipDatabase) -> None:
     """hour_count < expected * 0.15 → score += 0.35 (line 642)."""
-    # 200 events at hour 8 → expected_per_hour = 200/24 ≈ 8.33
-    # 0.15 threshold ≈ 1.25 → hour_count=1 qualifies as very rare
-    for _ in range(200):
-        await db.record_clip_baseline("Patio", 8, 5.0)
-    # Add exactly 1 event at hour 6 so it is very rare but not zero
-    await db.record_clip_baseline("Patio", 6, 5.0)
+    # 500 events at hour 8 → expected_per_hour = 503/24 ≈ 21
+    # 0.15 threshold ≈ 3.1 → hour_count=3 qualifies as very rare
+    await _habit(db, "Patio", 8, 5.0, events=500)
+    # Three days at hour 6, so only the count makes it very rare
+    await _habit(db, "Patio", 6, 5.0, events=3)
     score = await db.get_anomaly_score("Patio", 6, 0.0)
-    assert score >= 0.35
+    assert score == 0.35
 
 
 async def test_get_anomaly_score_uncommon_hour(db: ClipDatabase) -> None:
     """hour_count in [0.15, 0.35) of expected → score += 0.15 (line 644)."""
-    # 200 events at hour 8 → expected ≈ 8.33; 0.15 threshold ≈ 1.25, 0.35 ≈ 2.9
-    # hour_count=2 is in [1.25, 2.9) → uncommon
-    for _ in range(200):
-        await db.record_clip_baseline("Pool", 8, 5.0)
-    await db.record_clip_baseline("Pool", 10, 5.0)
-    await db.record_clip_baseline("Pool", 10, 5.0)
+    # 300 events at hour 8 → expected ≈ 12.6; 0.15 threshold ≈ 1.9, 0.35 ≈ 4.4
+    # hour_count=3 is in [1.9, 4.4) → uncommon
+    await _habit(db, "Pool", 8, 5.0, events=300)
+    await _habit(db, "Pool", 10, 5.0, events=3)
     score = await db.get_anomaly_score("Pool", 10, 0.0)
-    assert score >= 0.15
-    assert score < 0.5  # not in the very-rare or zero-seen range
+    assert score == 0.15
 
 
 async def test_get_anomaly_score_slight_duration_anomaly(db: ClipDatabase) -> None:
     """duration ratio in (2.5, 4.0) → score += 0.1 (line 660)."""
     # Need at least 10 duration samples and a known average
     # Record 10 clips with duration=5.0 → avg_duration=5.0
-    for _ in range(30):
-        await db.record_clip_baseline("Gate", 12, 5.0)
-    for _ in range(10):
-        await db.record_clip_baseline("Gate", 12, 5.0)
+    await _habit(db, "Gate", 12, 5.0, events=40)
     # A clip at a normal hour (hour 12 has many events → hour_count not zero)
     # Duration 15.0 → ratio = 15/5 = 3.0, which is in (2.5, 4.0) → slight anomaly
     score = await db.get_anomaly_score("Gate", 12, 15.0)
-    assert score >= 0.1
+    assert score == 0.1
 
 
 # ------------------------------------------------------------------

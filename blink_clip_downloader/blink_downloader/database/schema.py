@@ -293,11 +293,15 @@ CREATE INDEX IF NOT EXISTS idx_gdrive_queue_status ON gdrive_upload_queue (statu
 -- a row restored from a backup made before 6.3.0 carries no value, and those
 -- hours are UTC ones (see learning.py's relabel_utc_hours). Every insert here
 -- names 'local' itself.
+-- day_count is how many different days the hour has been seen on and last_day
+-- the latest of them; both NULL on a row from before they were kept.
 CREATE TABLE IF NOT EXISTS camera_baselines (
     camera     TEXT    NOT NULL,
     hour       INTEGER NOT NULL,
     count      INTEGER DEFAULT 0,
     hour_basis TEXT    NOT NULL DEFAULT 'utc',
+    day_count  INTEGER,
+    last_day   TEXT,
     PRIMARY KEY (camera, hour)
 );
 CREATE TABLE IF NOT EXISTS camera_duration_stats (
@@ -510,4 +514,6 @@ ALTER TABLE clips ADD COLUMN IF NOT EXISTS media_missing BOOLEAN NOT NULL DEFAUL
 -- there was nothing to score against; and activity baselines in local hours.
 ALTER TABLE clips ADD COLUMN IF NOT EXISTS arrival_anomaly_score DOUBLE PRECISION;
 ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS hour_basis TEXT NOT NULL DEFAULT 'utc';
+ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS day_count INTEGER;
+ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS last_day TEXT;
 """

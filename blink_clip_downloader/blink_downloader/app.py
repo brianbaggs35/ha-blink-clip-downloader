@@ -18,7 +18,7 @@ from typing import Any
 from .alert_actions import AlertActionHandler, AlertActionSigner
 from .alert_media import AlertImageStore
 from .alert_outbox import AlertOutbox
-from .analysis_queue import AnalysisQueue, local_hour
+from .analysis_queue import AnalysisQueue, local_day, local_hour
 from .analyzer import (
     AnalyzerSettings,
     BaseAnalyzer,
@@ -1706,6 +1706,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                     hour=local_hour(str(clip.get("timestamp") or "")),
                     duration=float(clip.get("duration") or 0),
                     clip_id=str(clip.get("id") or ""),
+                    day=local_day(str(clip.get("timestamp") or "")),
                 )
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.debug(

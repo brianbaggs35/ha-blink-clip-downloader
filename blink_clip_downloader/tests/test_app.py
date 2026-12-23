@@ -1184,7 +1184,11 @@ async def test_on_clips_downloaded_records_baseline_when_library_db_enabled(app)
 
     local = datetime.fromisoformat("2024-06-01T08:30:00+00:00").astimezone()
     app._db.record_clip_baseline.assert_awaited_once_with(
-        camera="Front Door", hour=local.hour, duration=12.0, clip_id="1"
+        camera="Front Door",
+        hour=local.hour,
+        duration=12.0,
+        clip_id="1",
+        day=local.date().isoformat(),
     )
 
 

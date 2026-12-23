@@ -187,7 +187,8 @@ class CameraStateMixin(_DatabaseBase):
         await relabel_utc_hours(conn)
         rows = await conn.fetch(
             _qm(
-                "SELECT hour, count FROM camera_baselines "
+                "SELECT hour, count, COALESCE(day_count, count) AS days, last_day "
+                "FROM camera_baselines "
                 "WHERE LOWER(camera) = LOWER(?) OR LOWER(camera) = LOWER(?)"
             ),
             old_name,
@@ -203,19 +204,29 @@ class CameraStateMixin(_DatabaseBase):
             old_name,
             new_name,
         )
-        counts: dict[int, int] = {}
+        # (events, days, last day) per hour. Two spellings may have seen the
+        # same days, so the longer history counts rather than the sum.
+        merged: dict[int, tuple[int, int, str]] = {}
         for row in rows:
             hour = int(row["hour"])
-            counts[hour] = counts.get(hour, 0) + int(row["count"] or 0)
-        for hour, count in counts.items():
+            count, days, last_day = merged.get(hour, (0, 0, ""))
+            merged[hour] = (
+                count + int(row["count"] or 0),
+                max(days, int(row["days"] or 0)),
+                max(last_day, row["last_day"] or ""),
+            )
+        for hour, (count, days, last_day) in merged.items():
             await conn.execute(
                 _qm(
-                    "INSERT INTO camera_baselines (camera, hour, count, hour_basis) "
-                    "VALUES (?, ?, ?, 'local')"
+                    "INSERT INTO camera_baselines "
+                    "(camera, hour, count, hour_basis, day_count, last_day) "
+                    "VALUES (?, ?, ?, 'local', ?, ?)"
                 ),
                 new_name,
                 hour,
                 count,
+                days,
+                last_day or None,
             )
         return True
 

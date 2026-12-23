@@ -38,14 +38,25 @@ def describe_error(exc: BaseException) -> str:
     return (f"{name}: {text}" if text else name)[:_MAX_ERROR_CHARS]
 
 
-def local_hour(clip_timestamp: str) -> int:
-    """The hour of day, in the add-on's local time, at which a clip was
-    recorded (now, for a clip with no timestamp). Activity baselines are kept
-    in local hours so that a daily routine stays put when the clocks change."""
+def _local_time(clip_timestamp: str) -> datetime:
+    """When a clip was recorded, in the add-on's local time (now, for a clip
+    with no timestamp)."""
     moment = (
         datetime.fromisoformat(clip_timestamp) if clip_timestamp else datetime.now(UTC)
     )
-    return moment.astimezone().hour
+    return moment.astimezone()
+
+
+def local_hour(clip_timestamp: str) -> int:
+    """The local hour of day at which a clip was recorded. Activity baselines
+    are kept in local hours so that a daily routine stays put when the clocks
+    change."""
+    return _local_time(clip_timestamp).hour
+
+
+def local_day(clip_timestamp: str) -> str:
+    """The local date (``YYYY-MM-DD``) on which a clip was recorded."""
+    return _local_time(clip_timestamp).date().isoformat()
 
 
 async def compute_anomaly_score(
