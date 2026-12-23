@@ -215,9 +215,7 @@ class StorageManager:
 
         for pattern in (_CLIP_GLOB, _THUMB_GLOB):
             for f in self._base.rglob(pattern):
-                if str(f.with_suffix(".mp4")) in keep:
-                    continue
-                if not self._delete_if_expired(f, cutoff, recorded, known):
+                if not self._delete_if_expired(f, cutoff, recorded, known, keep):
                     continue
                 deleted.append(f)
                 if pattern == _CLIP_GLOB:
@@ -243,12 +241,15 @@ class StorageManager:
         cutoff: datetime,
         recorded: Mapping[str, str],
         known: set[str],
+        keep: AbstractSet[str],
     ) -> bool:
-        """Delete *f* if it is the add-on's and predates *cutoff*.
+        """Delete *f* if it is the add-on's, predates *cutoff* and is not in *keep*.
 
         Returns whether it was deleted.
         """
         clip_path = f.with_suffix(".mp4")
+        if str(clip_path) in keep:
+            return False
         when = recorded.get(str(clip_path))
         if when is None:
             ours, taken = self._match_layout(clip_path, known)

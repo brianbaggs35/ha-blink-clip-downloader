@@ -149,8 +149,10 @@ async def test_the_oldest_unprotected_clips_go_until_under_the_limit(db, tmp_pat
 
     assert await protection.is_full() is False
 
-    assert starred.exists() and newest.exists()
-    assert not oldest.exists() and not middle.exists()
+    assert starred.exists()
+    assert newest.exists()
+    assert not oldest.exists()
+    assert not middle.exists()
     assert not oldest.with_suffix(".jpg").exists()
     assert await _ids(db) == {"starred", "newest"}
 
@@ -162,7 +164,8 @@ async def test_nothing_is_deleted_when_protected_clips_fill_the_folder(db, tmp_p
 
     assert await protection.is_full() is True
 
-    assert starred.exists() and plain.exists()
+    assert starred.exists()
+    assert plain.exists()
     assert await _ids(db) == {"starred", "plain"}
 
 
@@ -173,7 +176,8 @@ async def test_held_clips_are_not_deleted_to_make_room(db, tmp_path):
 
     assert await protection.is_full() is False
 
-    assert held.exists() and not other.exists()
+    assert held.exists()
+    assert not other.exists()
 
 
 async def test_the_default_deletes_nothing_at_the_limit(db, tmp_path):

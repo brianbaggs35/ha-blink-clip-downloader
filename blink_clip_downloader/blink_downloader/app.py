@@ -204,23 +204,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             on_two_fa_required=self._report_two_fa_required,
             on_progress=self._note_poll_progress,
         )
-        # What retention and the storage limit must not delete.
-        self._protection = ClipProtection(
-            self._db,
-            self._storage,
-            keep_suspicious=config.retention_keep_suspicious,
-            delete_oldest=config.storage_full_action == DELETE_OLDEST,
-            library=config.enable_library_db,
-            upload_waiting=self._drive_upload_possible,
-            held_paths=self._held_paths,
-            cameras=self._downloader.list_camera_names,
-        )
+        self._protection = self._build_protection(config)
         self._downloader.storage_full = self._protection.is_full
-        if config.storage_full_action == DELETE_OLDEST and not config.enable_library_db:
-            _LOGGER.warning(
-                "storage_full_action: delete_oldest needs the clip library "
-                "(enable_library_db), so nothing is deleted at the storage limit"
-            )
         self._health = PollHealth()
         # The /health-only listener, when the web UI is turned off (see
         # serve_health).
@@ -1637,6 +1622,25 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             {str(r["camera"]) for r in records}
             | set(self._downloader.list_camera_names()),
             keep,
+        )
+
+    def _build_protection(self, config: AppConfig) -> ClipProtection:
+        """What retention and the storage limit must not delete."""
+        delete_oldest = config.storage_full_action == DELETE_OLDEST
+        if delete_oldest and not config.enable_library_db:
+            _LOGGER.warning(
+                "storage_full_action: delete_oldest needs the clip library "
+                "(enable_library_db), so nothing is deleted at the storage limit"
+            )
+        return ClipProtection(
+            self._db,
+            self._storage,
+            keep_suspicious=config.retention_keep_suspicious,
+            delete_oldest=delete_oldest,
+            library=config.enable_library_db,
+            upload_waiting=self._drive_upload_possible,
+            held_paths=self._held_paths,
+            cameras=self._downloader.list_camera_names,
         )
 
     def _drive_upload_possible(self) -> bool:
