@@ -147,11 +147,12 @@ def test_the_entity_settings_are_read(
 ) -> None:
     config = _parse_config({"username": "u", "password": "p", **data})
 
-    assert (
+    actual = (
         config.ha_camera_entities,
         config.ha_suspicious_minutes,
         config.ha_entity_names,
-    ) == expected
+    )
+    assert actual == expected
 
 
 @pytest.mark.parametrize("answers", [True, False])

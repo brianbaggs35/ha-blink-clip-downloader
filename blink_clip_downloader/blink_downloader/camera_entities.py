@@ -239,13 +239,18 @@ class CameraEntities:
             self._record(name)
         present = {name.lower() for name in live}
         now = time.monotonic()
-        for key in list(self._cameras):
-            if key in present:
-                self._missing_since.pop(key, None)
-            elif now - self._missing_since.setdefault(key, now) >= _CAMERA_GONE_SECONDS:
-                del self._cameras[key]
-                self._frames.pop(key, None)
-                del self._missing_since[key]
+        for key in present:
+            self._missing_since.pop(key, None)
+        gone = [
+            key
+            for key in self._cameras
+            if key not in present
+            and now - self._missing_since.setdefault(key, now) >= _CAMERA_GONE_SECONDS
+        ]
+        for key in gone:
+            del self._cameras[key]
+            self._frames.pop(key, None)
+            del self._missing_since[key]
 
     async def rename_camera(self, old_name: str, new_name: str) -> None:
         """Carry a camera's verdicts to its new name; the old ids are removed
