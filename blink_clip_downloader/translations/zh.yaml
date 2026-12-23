@@ -607,3 +607,11 @@ configuration:
   battery_alerts_enabled:
     name: 启用电池提醒
     description: 当摄像头电量不足时发送提醒。
+  camera_health_alerts_enabled:
+    name: 启用摄像头状态提醒
+    description: >-
+      当摄像头或 Sync Module 离线，或摄像头 Wi-Fi 信号弱时发送提醒。
+  camera_health_alert_minutes:
+    name: 状态提醒延迟（分钟）
+    description: >-
+      摄像头或 Sync Module 离线，或摄像头 Wi-Fi 信号弱持续多长时间后才发送提醒。

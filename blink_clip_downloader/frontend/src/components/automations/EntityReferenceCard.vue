@@ -58,6 +58,11 @@ const SENSORS = [
     state: 'The key frame of that camera’s latest analyzed clip (only with MQTT set up in Home Assistant)',
     attributes: '—',
   },
+  {
+    entity: 'sensor.blink_camera_health',
+    state: 'Cameras and Sync Modules that are offline or have weak Wi-Fi, once that has lasted',
+    attributes: 'offline, weak_wifi, sync_modules_offline',
+  },
 ]
 
 const EVENTS = [

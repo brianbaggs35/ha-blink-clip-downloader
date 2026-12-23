@@ -30,6 +30,7 @@ from .archiver import ClipArchiver
 from .arming_schedule import ArmingScheduler
 from .battery_monitor import BatteryMonitor
 from .camera_entities import CameraEntities, EntityOptions, EntitySources
+from .camera_health import CameraHealthMonitor
 from .camera_names import current_camera_name
 from .clip_protection import ClipProtection
 from .config import DELETE_OLDEST, AppConfig
@@ -335,6 +336,21 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             alerts_enabled=config.battery_alerts_enabled,
             on_low_battery=self._ha_entities.fire_battery_low,
         )
+        # Offline and weak Wi-Fi alerts, and their sensor (camera_health.py).
+        self._camera_health = CameraHealthMonitor(
+            snapshot=(
+                self._e2e_fixtures.health_snapshot
+                if self._e2e_fixtures is not None
+                else self._downloader.get_health_snapshot
+            ),
+            announce=self._notifier.announce,
+            dismiss=self._notifier.dismiss,
+            send_to_channels=self._alert_dispatcher.dispatch_system_alert,
+            publish=self._ha_entities.publish_camera_health,
+            camera_filter=lambda: self._config.camera_filter,
+            alerts_enabled=config.camera_health_alerts_enabled,
+            wait_minutes=config.camera_health_alert_minutes,
+        )
 
         if config.ai_analysis_enabled:
             self._setup_ai_analysis(config)
@@ -416,6 +432,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 else self._downloader.get_camera_snapshot
             ),
             get_battery_snapshot=self._battery_snapshot_source(),
+            get_camera_health=self._camera_health.report,
             update_auto_analysis_cameras=self._set_auto_analysis_disabled_cameras,
             get_sync_module_snapshot=get_sync_module_snapshot,
             arm_sync_module=arm_sync_module,
@@ -1579,8 +1596,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         _LOGGER.debug("Poll cycle started")
         await self._finish_held_clips()
 
-        await self._downloader.refresh_camera_state()
+        refreshed = await self._downloader.refresh_camera_state()
         await self._battery_monitor.check_and_alert()
+        # Only on fresh readings: stale ones say nothing about a camera now.
+        if refreshed:
+            await self._camera_health.check()
 
         # Archiver runs BEFORE retention, not after: both are independent,
         # uncoordinated age cutoffs racing over the same clip, and retention

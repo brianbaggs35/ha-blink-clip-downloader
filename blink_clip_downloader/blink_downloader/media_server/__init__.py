@@ -9,6 +9,7 @@ module to open is the one named after the tab you are changing:
     access           direct-port sign-in, the login page, the access token
     library          clips: list, stream, thumbnail, star, tag, export
     status           cameras, statistics, activity, battery
+    camera_health    which cameras are offline or have weak Wi-Fi
     liveview         one live session at a time, and its HLS output
     security_feed    the grid of near-live snapshot tiles
     ai               analyzer status, models, queue, results
@@ -64,6 +65,7 @@ from .assistant import AssistantRoutesMixin
 from .automations import AutomationRoutesMixin
 from .backup import BackupRoutesMixin
 from .camera_configs import CameraConfigsRoutesMixin
+from .camera_health import CameraHealthRoutesMixin
 from .faces import FaceRoutesMixin
 from .feedback import FeedbackRoutesMixin
 from .finetune import FineTuneRoutesMixin
@@ -99,6 +101,7 @@ class MediaServer(
     AccessRoutesMixin,
     LibraryRoutesMixin,
     StatusRoutesMixin,
+    CameraHealthRoutesMixin,
     LiveViewRoutesMixin,
     SecurityFeedRoutesMixin,
     AiRoutesMixin,
@@ -166,6 +169,7 @@ class MediaServer(
         list_camera_names: Callable[[], list[str]] | None = None,
         get_camera_snapshot: Callable[[str], Awaitable[bytes | None]] | None = None,
         get_battery_snapshot: Callable[[], list[dict[str, Any]]] | None = None,
+        get_camera_health: Callable[[], dict[str, Any]] | None = None,
         update_auto_analysis_cameras: Callable[[set[str]], None] | None = None,
         get_sync_module_snapshot: Callable[[], list[dict[str, Any]]] | None = None,
         arm_sync_module: Callable[..., Awaitable[bool | None]] | None = None,
@@ -210,6 +214,7 @@ class MediaServer(
         self._get_camera_snapshot = get_camera_snapshot
         # The live battery/temperature readings for the Status tab's strip.
         self._get_battery_snapshot = get_battery_snapshot
+        self._get_camera_health = get_camera_health
         self._update_auto_analysis_cameras = update_auto_analysis_cameras
         # Same narrow-callable DI idiom, for the Sync Module tab.
         self._get_sync_module_snapshot = get_sync_module_snapshot
@@ -384,6 +389,7 @@ class MediaServer(
         self._register_access_routes(app)
         self._register_library_routes(app)
         self._register_status_routes(app)
+        self._register_camerahealth_routes(app)
         self._register_liveview_routes(app)
         self._register_securityfeed_routes(app)
         self._register_ai_routes(app)

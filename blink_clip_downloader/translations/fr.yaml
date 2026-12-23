@@ -858,3 +858,12 @@ configuration:
   battery_alerts_enabled:
     name: Activer les alertes de batterie
     description: Envoie une alerte lorsque la batterie d'une caméra est faible.
+  camera_health_alerts_enabled:
+    name: Activer les alertes d'état des caméras
+    description: >-
+      Envoie une alerte lorsqu'une caméra ou un Sync Module est hors ligne, ou qu'une caméra a un Wi-Fi faible.
+  camera_health_alert_minutes:
+    name: Délai de l'alerte d'état (minutes)
+    description: >-
+      Durée pendant laquelle une caméra ou un Sync Module doit être hors ligne, ou le Wi-Fi d'une caméra
+      faible, avant l'envoi de l'alerte.

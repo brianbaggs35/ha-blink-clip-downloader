@@ -27,6 +27,7 @@ from blinkpy.camera import BlinkCamera
 from blinkpy.sync_module import BlinkLotus, BlinkOwl
 
 from . import clip_list, sign_in
+from .camera_health import CAMERA, SYNC_MODULE, DeviceReading
 from .clip_paths import ClipDestinations, Recording
 from .clock_time import parse_hhmm
 from .config import AppConfig
@@ -197,6 +198,42 @@ def _camera_temperature_f(camera: Any) -> float | None:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return round(float(value), 1)
     return None
+
+
+def _reported_online(status: Any) -> bool | None:
+    """Blink's status word as online or not; ``None`` when it does not say.
+
+    Read from the raw word because ``camera.online`` is False for a camera
+    Blink reports no status for.
+    """
+    if not isinstance(status, str):
+        return None
+    return {"online": True, "done": True, "offline": False}.get(status.strip().lower())
+
+
+def _camera_reading(name: str, camera: Any, network_id: str) -> DeviceReading:
+    """What blinkpy holds about one camera, for the health watch."""
+    online = _reported_online(camera.status)
+    wifi = camera.wifi_strength
+    # A Mini or doorbell joins the Wi-Fi by itself.
+    via_module = camera.camera_type == ""
+    # Blink's older home screen lists some newer models as offline, with no
+    # firmware version, while they work (reported for the Mini Pan-Tilt 2K+).
+    if online is False and not via_module and not camera.version:
+        online = wifi = None
+    return DeviceReading(
+        CAMERA,
+        str(camera.camera_id or name),
+        name,
+        network_id,
+        online,
+        (
+            float(wifi)
+            if isinstance(wifi, int | float) and not isinstance(wifi, bool)
+            else None
+        ),
+        via_module,
+    )
 
 
 def _fahrenheit_to_celsius(temperature_f: float | None) -> float | None:
@@ -570,6 +607,54 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 }
             )
         return snapshot
+
+    def get_health_snapshot(self) -> list[DeviceReading]:
+        """What Blink last reported about each Sync Module and camera.
+
+        A read of state refresh_camera_state() already fetched. A Mini or
+        doorbell with no Sync Module is listed only as a camera: blinkpy gives
+        its stand-in module no real status. Returns [] before the first
+        successful connect().
+        """
+        if self._blink is None:
+            return []
+        statuses = self._homescreen_module_statuses()
+        readings: list[DeviceReading] = []
+        for name, sync in self._sync_modules().items():
+            network_id = str(sync.network_id)
+            if not isinstance(sync, BlinkOwl | BlinkLotus):
+                readings.append(
+                    DeviceReading(
+                        SYNC_MODULE,
+                        network_id,
+                        name,
+                        network_id,
+                        _reported_online(statuses.get(network_id) or sync.status),
+                    )
+                )
+            readings.extend(
+                _camera_reading(name, camera, network_id)
+                for name, camera in sync.cameras.items()
+            )
+        return readings
+
+    def _homescreen_module_statuses(self) -> dict[str, Any]:
+        """Each Sync Module's status by network id, from the home screen.
+
+        blinkpy sets a module's own ``status`` only when it is first set up,
+        but fetches the home screen on every refresh.
+        """
+        homescreen = getattr(self._blink, "homescreen", None)
+        if not isinstance(homescreen, Mapping):
+            return {}
+        modules = homescreen.get("sync_modules")
+        if not isinstance(modules, list):
+            return {}
+        return {
+            str(module.get("network_id")): module.get("status")
+            for module in modules
+            if isinstance(module, Mapping)
+        }
 
     def _sync_modules(self) -> Mapping[str, Any]:
         """The sync modules to read right now.

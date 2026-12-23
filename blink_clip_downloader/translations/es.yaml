@@ -843,3 +843,12 @@ configuration:
   battery_alerts_enabled:
     name: Activar alertas de batería
     description: Envía una alerta cuando la batería de una cámara está baja.
+  camera_health_alerts_enabled:
+    name: Activar alertas de estado de las cámaras
+    description: >-
+      Envía una alerta cuando una cámara o un Sync Module se desconecta, o una cámara tiene Wi-Fi débil.
+  camera_health_alert_minutes:
+    name: Espera de la alerta de estado (minutos)
+    description: >-
+      Cuánto tiempo debe estar desconectada una cámara o un Sync Module, o ser débil el Wi-Fi de una
+      cámara, antes de enviar la alerta.

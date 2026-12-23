@@ -896,6 +896,30 @@ def test_battery_alerts_disabled_by_default():
     assert cfg.battery_alerts_enabled is False
 
 
+def test_camera_health_alert_options():
+    base = {"username": "u", "password": "p"}
+    cfg = _parse_config(base)
+    assert cfg.camera_health_alerts_enabled is False
+    assert cfg.camera_health_alert_minutes == 15
+    cfg = _parse_config(
+        base | {"camera_health_alerts_enabled": True, "camera_health_alert_minutes": 30}
+    )
+    assert cfg.camera_health_alerts_enabled is True
+    assert cfg.camera_health_alert_minutes == 30
+    assert (
+        _parse_config(
+            base | {"camera_health_alert_minutes": 1}
+        ).camera_health_alert_minutes
+        == 5
+    )
+    assert (
+        _parse_config(
+            base | {"camera_health_alert_minutes": 9999}
+        ).camera_health_alert_minutes
+        == 1440
+    )
+
+
 def test_battery_alerts_enabled():
     """Independent of notify_ha_suspicious — see battery_monitor.py."""
     cfg = _parse_config(

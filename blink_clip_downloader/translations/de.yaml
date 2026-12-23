@@ -857,3 +857,12 @@ configuration:
   battery_alerts_enabled:
     name: Batteriewarnungen aktivieren
     description: Sendet eine Warnung, wenn der Akku einer Kamera schwach ist.
+  camera_health_alerts_enabled:
+    name: Warnungen zum Kamerazustand aktivieren
+    description: >-
+      Sendet eine Warnung, wenn eine Kamera oder ein Sync-Modul offline ist oder eine Kamera schwaches WLAN hat.
+  camera_health_alert_minutes:
+    name: Verzögerung der Kamerazustandswarnung (Minuten)
+    description: >-
+      Wie lange eine Kamera oder ein Sync-Modul offline bzw. das WLAN einer Kamera schwach sein muss,
+      bevor gewarnt wird.

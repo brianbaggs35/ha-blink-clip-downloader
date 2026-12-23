@@ -53,9 +53,10 @@ from blink_downloader.analyzer import ClipAnalyzer
 from blink_downloader.analyzer.chat import ChatReply
 from blink_downloader.archiver import ClipArchiver
 from blink_downloader.arming_schedule import ArmingScheduler
+from blink_downloader.camera_health import CameraHealthMonitor
 from blink_downloader.clip_protection import ClipProtection
 from blink_downloader.database import ClipDatabase
-from blink_downloader.e2e_fixtures import stand_in_analysis
+from blink_downloader.e2e_fixtures import E2EFixtures, stand_in_analysis
 from blink_downloader.gdrive_client import GDriveClient
 from blink_downloader.live_view import LiveViewManager
 from blink_downloader.media_server import MediaServer
@@ -551,6 +552,30 @@ def _battery_snapshot() -> list[dict[str, Any]]:
         }
         for camera, temperature_f in _TEMPERATURES_F.items()
     ]
+
+
+# Status tab camera health card: the real watcher over fixed readings (the ones
+# CI's HA run uses), checked twice with a clock set back so each problem has
+# lasted long enough to be confirmed. Alerts are off, as they are by default.
+async def _camera_health() -> CameraHealthMonitor:
+    async def accept(*_args: str) -> bool:  # NOSONAR
+        return True
+
+    async def nothing(*_args: str) -> None:  # NOSONAR
+        return None
+
+    now = datetime.now(UTC)
+    times = iter((now - timedelta(hours=1), now - timedelta(minutes=30)))
+    monitor = CameraHealthMonitor(
+        snapshot=E2EFixtures.health_snapshot,
+        announce=accept,
+        dismiss=accept,
+        send_to_channels=nothing,
+        clock=lambda: next(times),
+    )
+    await monitor.check()
+    await monitor.check()
+    return monitor
 
 
 def _fake_snapshot_jpeg() -> bytes:
@@ -1138,6 +1163,7 @@ async def _main() -> None:
         list_camera_names=_list_camera_names,
         get_camera_snapshot=_camera_snapshot,
         get_battery_snapshot=_battery_snapshot,
+        get_camera_health=(await _camera_health()).report,
         live_view=live_view,
         gdrive_client=gdrive,
         merge_downloaded_clip_ids=tracker.merge_downloaded,

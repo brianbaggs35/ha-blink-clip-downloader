@@ -122,3 +122,13 @@ def test_fixture_battery_snapshot_reports_a_temperature_for_two_cameras() -> Non
     # A camera without the sensor reports nothing in either unit.
     assert by_camera["Garage"]["temperature_f"] is None
     assert by_camera["Garage"]["temperature_c"] is None
+
+
+def test_fixture_health_snapshot_has_a_healthy_a_weak_and_an_offline_camera() -> None:
+    by_name = {r.name: r for r in E2EFixtures.health_snapshot()}
+
+    assert by_name["Home"].online is True
+    assert by_name["Front Door"].online is True
+    assert by_name["Front Door"].wifi == pytest.approx(-60)
+    assert by_name["Backyard"].wifi == pytest.approx(-80)
+    assert by_name["Garage"].online is False

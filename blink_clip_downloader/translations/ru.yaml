@@ -840,3 +840,12 @@ configuration:
   battery_alerts_enabled:
     name: Включить оповещения о батарее
     description: Отправляет оповещение, когда заряд батареи камеры низкий.
+  camera_health_alerts_enabled:
+    name: Включить оповещения о состоянии камер
+    description: >-
+      Отправляет оповещение, когда камера или Sync Module не в сети или у камеры слабый Wi-Fi.
+  camera_health_alert_minutes:
+    name: Задержка оповещения о состоянии (минуты)
+    description: >-
+      Сколько времени камера или Sync Module должны быть не в сети, а Wi-Fi камеры слабым, прежде чем
+      будет отправлено оповещение.

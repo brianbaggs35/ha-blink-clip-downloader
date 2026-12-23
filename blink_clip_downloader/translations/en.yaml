@@ -758,3 +758,11 @@ configuration:
     name: Enable Battery Alerts
     description: >-
       Send an alert when a camera's battery is low.
+  camera_health_alerts_enabled:
+    name: Enable Camera Health Alerts
+    description: >-
+      Send an alert when a camera or Sync Module goes offline, or a camera has weak Wi-Fi.
+  camera_health_alert_minutes:
+    name: Camera Health Alert Delay (Minutes)
+    description: >-
+      How long a camera or Sync Module has to be offline, or a camera's Wi-Fi weak, before an alert is sent.

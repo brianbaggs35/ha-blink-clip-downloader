@@ -11,6 +11,7 @@ import type { ActivityRow, AiStatus, BatteryStatus, CameraStat, LibraryStats } f
 import ActivityChart from './ActivityChart.vue'
 import BatteryHistoryModal from './BatteryHistoryModal.vue'
 import BatteryStatusStrip from './BatteryStatusStrip.vue'
+import CameraHealthCard from './CameraHealthCard.vue'
 import { useConnectionStore } from '../../stores/connection'
 import { useDateFilterStore } from '../../stores/dateFilter'
 import { useRefreshStore } from '../../stores/refresh'
@@ -240,6 +241,8 @@ watch(() => refresh.tick, load)
             </div>
           </template>
         </Card>
+
+        <CameraHealthCard />
 
         <Card v-if="aiStatus?.enabled">
           <template #title><h3 style="margin: 0; font: inherit; color: inherit">🤖 AI Analysis</h3></template>
