@@ -41,7 +41,7 @@ from .downloader import (
     TwoFARequired,
     probe_clip_duration,
 )
-from .e2e_fixtures import E2EFixtures
+from .e2e_fixtures import E2EFixtures, stand_in_analysis
 from .event_watcher import HAEventWatcher
 from .gdrive_client import GDriveClient
 from .gdrive_queue import GDriveUploadQueue
@@ -935,6 +935,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         )
         if self._analyzer is None:
             return
+        if self._e2e_fixtures is not None:
+            stand_in_analysis(self._analyzer)
 
         self._analyzer.attach_database(self._db)
         # Assets marked on the Assets tab. Handed over here rather than

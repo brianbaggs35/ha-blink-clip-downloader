@@ -1027,4 +1027,20 @@ describe('AiConnectionCard', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Test failed')
   })
+
+  it('test analysis: shows the reason the server gives for a failure', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.startsWith('/api/clips')) return Promise.resolve(jsonResponse([{ id: 'c1', camera: 'front' }]))
+        const body = JSON.stringify({ error: 'No frames could be extracted: the video file is empty' })
+        return Promise.resolve(new Response(body, { status: 500 }))
+      }),
+    )
+    const wrapper = mount(AiConnectionCard, { props: { status: baseStatus() } })
+    const testBtn = wrapper.findAll('button').find((b) => b.text().includes('Test Analysis'))!
+    await testBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Test failed: No frames could be extracted: the video file is empty')
+  })
 })

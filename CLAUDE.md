@@ -143,7 +143,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `describe_empty_response` puts them in the `RuntimeError` for an empty provider reply:
     every provider's `_call_model` logs its real cause and returns `""`, so without this the
     stored queue error (shown in the AI tab's Failed Analyses details) only said "see the
-    log". A provider that fails by logging below WARNING would not be captured.
+    log". A provider that fails by logging below WARNING would not be captured. The same
+    collector, pointed at `blink_downloader.ffmpeg_output`, carries ffmpeg's reason into
+    `NoFramesError` (BCD-155): a clip no frame came out of **raises**, never returns a
+    result, because a stored "not suspicious" for a clip nobody looked at is an all clear.
+    The e2e specs' hand-run analyses of seeded clips with no video go through
+    `e2e_fixtures.stand_in_analysis` (frames and provider reply only, listed clip ids only).
     See **AI provider architecture** below.
     `verdict_text.py` (BCD-157, stdlib only) reads an answer that is not the clean
     JSON asked for: `recover_verdict` takes the `suspicious`/`confidence` still stated

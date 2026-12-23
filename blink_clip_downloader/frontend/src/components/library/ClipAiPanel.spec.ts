@@ -704,6 +704,29 @@ describe('ClipAiPanel', () => {
     expect(wrapper.findAll('button').find((b) => b.text().includes('Analyze Now'))).toBeTruthy()
   })
 
+  it('says why the server could not analyze the clip', async () => {
+    const reason = 'No frames could be extracted: the video file is empty'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/ai/analyze/c1')
+          return Promise.resolve(new Response(JSON.stringify({ error: reason }), { status: 500 }))
+        return Promise.resolve(jsonResponse(null))
+      }),
+    )
+    const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+    await wrapper.find('.ai-panel-hdr').trigger('click')
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Analyze Now'))!
+      .trigger('click')
+    await flushPromises()
+    expect(useToastStore().message).toBe(`Analysis failed: ${reason}`)
+    expect(useToastStore().isError).toBe(true)
+    expect(wrapper.text()).toContain('Not analyzed yet')
+  })
+
   it('keeps showing the existing result if a re-analyze attempt fails', async () => {
     // Regression test: a transient re-analyze failure must not hide the
     // still-valid previous result behind a blanket "Failed to load

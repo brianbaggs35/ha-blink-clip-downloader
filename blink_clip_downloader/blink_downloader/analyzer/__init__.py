@@ -55,6 +55,7 @@ from ..model_catalog import (
 from .anthropic_provider import AnthropicAnalyzer
 from .base import AnalysisResult, BaseAnalyzer, SecurityLayerSettings
 from .factory import AnalyzerSettings, ProviderCredentials, create_analyzer
+from .failure_notes import NoFramesError
 from .huggingface_provider import HuggingFaceAnalyzer
 from .moondream_provider import MoondreamCloudAnalyzer, MoondreamLocalAnalyzer
 from .ollama_provider import ClipAnalyzer, OllamaCloudAnalyzer
@@ -75,6 +76,7 @@ __all__ = [
     "HuggingFaceAnalyzer",
     "MoondreamCloudAnalyzer",
     "MoondreamLocalAnalyzer",
+    "NoFramesError",
     "OllamaCloudAnalyzer",
     "OpenAIAnalyzer",
     "ProviderCredentials",

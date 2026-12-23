@@ -59,7 +59,13 @@ from ..security import (
 )
 from ..security.tracks import duplicate_person_boxes
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatNotSupportedError, ChatReply
-from .failure_notes import collect_failure_notes, describe_empty_response
+from .failure_notes import (
+    FFMPEG_LOGGER,
+    NoFramesError,
+    collect_failure_notes,
+    describe_empty_response,
+    describe_no_frames,
+)
 from .verdict_text import (
     NO_DESCRIPTION,
     asserted_keywords,
@@ -1263,6 +1269,10 @@ class BaseAnalyzer(abc.ABC):
         — folded into the prompt as bounded few-shot guidance, see
         :meth:`_build_prompt`.
 
+        Raises :class:`NoFramesError` when not one frame can be read from the
+        clip, and ``RuntimeError`` when the provider gives no answer: neither
+        is a verdict.
+
         Serialized via ``_analyze_lock`` — see the comment in ``__init__`` for
         why concurrent calls on the same instance are unsafe.
         """
@@ -1301,22 +1311,13 @@ class BaseAnalyzer(abc.ABC):
         self._reset_analysis_state(camera)
         start = time.monotonic()
         self._current_frame_interval = self._extraction_interval(clip_duration)
-        frames = await self.extract_frames(clip_path, clip_duration)
+        with collect_failure_notes(FFMPEG_LOGGER) as ffmpeg_notes:
+            frames = await self.extract_frames(clip_path, clip_duration)
 
         if not frames:
-            return AnalysisResult(
-                clip_id=clip_id,
-                camera=camera,
-                model=self.model_name(),
-                response_text="",
-                is_suspicious=False,
-                confidence=0.0,
-                summary="No frames could be extracted",
-                frame_count=0,
-                analysis_duration=time.monotonic() - start,
-                analyzed_at=datetime.now(UTC).isoformat(),
-                anomaly_score=anomaly_score,
-            )
+            # Raised rather than returned as a result: a stored "not
+            # suspicious" for a clip nobody looked at reads as an all clear.
+            raise NoFramesError(describe_no_frames(clip_path, ffmpeg_notes))
 
         (
             scene_thumbnail,

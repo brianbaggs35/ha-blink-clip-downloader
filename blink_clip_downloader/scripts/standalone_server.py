@@ -54,6 +54,7 @@ from blink_downloader.analyzer.chat import ChatReply
 from blink_downloader.archiver import ClipArchiver
 from blink_downloader.arming_schedule import ArmingScheduler
 from blink_downloader.database import ClipDatabase
+from blink_downloader.e2e_fixtures import stand_in_analysis
 from blink_downloader.gdrive_client import GDriveClient
 from blink_downloader.live_view import LiveViewManager
 from blink_downloader.media_server import MediaServer
@@ -1084,6 +1085,8 @@ async def _main() -> None:
     # picker shows (the unreachable server above has neither).
     analyzer.chat = _e2e_chat  # type: ignore[method-assign]
     analyzer.fetch_models = _e2e_chat_models  # type: ignore[method-assign]
+    # And the frames and verdict of the seeded clips the specs analyze.
+    stand_in_analysis(analyzer)
     # As app.py does at startup, so the seeded asset is live from the start.
     analyzer.update_protected_assets(read_assets(MediaServer._PROTECTED_ASSETS_FILE))
     fake_auth = _FakeBlinkAuth()

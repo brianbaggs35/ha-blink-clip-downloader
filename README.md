@@ -336,7 +336,8 @@ be loaded, the Biometrics tab says why and that nothing is being recognized
 until it's fixed; the AI tab does the same for any optional vision model (object
 detection, depth, pose, contact segmentation, audio) that couldn't be loaded.
 Clips whose analysis failed, during a provider outage say, can be retried one
-at a time or all at once from the AI tab.
+at a time or all at once from the AI tab. A clip that no picture can be read from
+is reported as a failed analysis with the reason, never as clear.
 Recognition uses facenet-pytorch by default; an experimental, opt-in OpenCV
 backend (`ai_face_recognition_backend: opencv`, YuNet + SFace, no PyTorch)
 is available for installs that would rather not depend on it. The two cannot
