@@ -189,8 +189,9 @@ async def test_a_backup_upload_that_could_not_be_queued_is_queued_later(app, db)
 
 async def test_clips_of_a_poll_that_stopped_early_are_announced_by_the_next(app, db):
     stops = AsyncMock(side_effect=OSError("boom"))
+    listed = _listed(1, 2)
     with patch.object(app, "_announce_quiet_feed", stops), pytest.raises(OSError):
-        await _poll(app, _listed(1, 2))
+        await _poll(app, listed)
     assert _announced(app) == []
 
     await _poll(app)
@@ -319,9 +320,10 @@ async def test_a_tracker_that_cannot_be_saved_does_not_stop_the_hand_over(
     app, db, caplog
 ):
     full = MagicMock(side_effect=OSError("full"))
+    listed = _listed(1)
     with patch.object(app._tracker, "save", full), caplog.at_level(logging.WARNING):
         with pytest.raises(OSError):
-            await _poll(app, _listed(1))
+            await _poll(app, listed)
         await _poll(app)
 
     assert "Could not save the download tracker" in caplog.text
