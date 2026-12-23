@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 
 from blink_downloader.analyzer import AnalysisResult
+from blink_downloader.delivery import DELIVERED
 from blink_downloader.notification_channels import NotificationDispatcher
 from blink_downloader.rich_alerts import AlertExtras
 
@@ -1347,7 +1348,7 @@ async def test_system_alert_discord_embed_has_no_empty_field() -> None:
     dispatcher = NotificationDispatcher(
         discord_enabled=True, discord_webhook_url="https://discord.test/hook"
     )
-    post = AsyncMock(return_value=204)
+    post = AsyncMock(return_value=DELIVERED)
     with patch.object(dispatcher, "_post_discord", post):
         await dispatcher.dispatch_system_alert("Title", "Body")
 
