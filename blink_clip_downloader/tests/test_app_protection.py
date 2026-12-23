@@ -113,3 +113,15 @@ def test_delete_oldest_without_the_library_is_warned_about(base_config, caplog):
 
     assert "needs the clip library" in caplog.text
     assert app._protection.deletes_oldest is False
+
+
+async def test_retention_off_does_not_ask_what_to_keep(app):
+    app._config.retention_days = 0
+    app._protection.protected_paths = AsyncMock()
+    app._db.get_recorded_clip_times = AsyncMock()
+
+    await app._apply_retention()
+
+    app._protection.protected_paths.assert_not_awaited()
+    app._db.get_recorded_clip_times.assert_not_awaited()
+    app._storage.apply_retention_policy_paths.assert_called_once_with({}, set(), set())
