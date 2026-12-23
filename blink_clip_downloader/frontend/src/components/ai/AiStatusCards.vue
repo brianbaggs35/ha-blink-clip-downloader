@@ -72,6 +72,11 @@ const lastAnalysis = computed(() => {
           </button>
         </div>
       </div>
+      <p v-if="status.queue?.skipped" class="skipped-note">
+        <strong>{{ status.queue.skipped }}</strong>
+        older {{ status.queue.skipped === 1 ? 'clip was' : 'clips were' }} not analyzed automatically. Open a clip in
+        the Library and click Analyze Now to analyze it.
+      </p>
     </template>
   </Card>
 
@@ -96,6 +101,16 @@ const lastAnalysis = computed(() => {
 </template>
 
 <style scoped>
+.skipped-note {
+  margin: 0.6rem 0 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.skipped-note strong {
+  color: var(--text);
+}
+
 .failed-stat-btn {
   width: 100%;
   background: none;

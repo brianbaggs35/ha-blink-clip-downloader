@@ -337,14 +337,21 @@ copy is removed when they are identical.
 On a first-ever poll (fresh install, or reconnecting the Blink account after
 `/data` was wiped — e.g. an uninstall/reinstall), the initial download window
 looks back **6 hours**, not further — a normal restart or upgrade always
-resumes from wherever the last real poll left off instead. If AI analysis is
-enabled, only the **5 most recent** clips from any single download batch are
-queued for automatic analysis, regardless of how many clips that batch
-contains; the rest still download and appear in the library normally, just
-without auto-analysis, so a fresh reconnect can't silently burn through a
-large batch of API tokens re-analyzing a backlog. Any clip is always
-analyzable on demand via **Analyze Now** (or **Bulk select → 🔬 Analyze
-selected** for several at once) regardless of this cap.
+resumes from wherever the last real poll left off instead. Which of the
+downloaded clips are analysed by AI is described next.
+
+#### Which clips are analysed automatically
+
+With AI analysis enabled, **every clip recorded in the last hour (plus one
+`poll_interval`) is queued**, however many arrive together. Older clips are a
+backlog, for example on a first run or after the add-on or Blink was down: of
+those, only the **5 most recent** of each download batch are queued, so a
+reconnect can't silently spend API tokens on hours of old footage. The others
+download and appear in the library as usual. The AI tab's Queue Status card says
+how many clips were left out this way, and any of them can be analysed with
+**Analyze Now** (or **Bulk select → 🔬 Analyze selected** for several at once).
+Cameras with automatic analysis switched off, and Live View recordings, are never
+queued and are not counted.
 
 #### How a clip is never skipped
 
@@ -2470,7 +2477,9 @@ pages never shows a clip twice or passes one over.
   Camera Configurations panel (descriptions/custom prompts), AI Usage statistics,
   and a **Test Analysis** button that runs a full analysis on the most recently
   downloaded clip to confirm the AI backend is working end-to-end. The Queue Status
-  card's **Failed** count opens the list of clips whose analysis failed; click a
+  card also says how many older clips were
+  [left out of automatic analysis](#which-clips-are-analysed-automatically). Its
+  **Failed** count opens the list of clips whose analysis failed; click a
   failure's summary line to open the **whole error** with the camera, clip, time and
   retries, and **Copy error** to put it on the clipboard. For a call the AI provider
   rejected, the error includes what the provider reported (a wrong key, an unknown

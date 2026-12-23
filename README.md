@@ -75,6 +75,7 @@ add-on restarted.
 A clip that fails to download is asked for again until it arrives, so a network blip, a
 busy burst of motion or a full `max_clips_per_poll` never silently drops footage. Clips waiting on a retry, and the rare clip that is still failing after six hours
 and is given up on, are shown on the web UI's Status tab.
+With AI analysis on, every recent clip is analyzed, however many arrive at once. Only an older backlog (a first run, or catching up after downtime) is limited, and the AI tab says how many clips that left out.
 A downloaded clip that could not be recorded or queued for analysis, for example while
 the database was restarting, is finished on the next poll.
 

@@ -119,6 +119,8 @@ export interface QueueStatus {
   processing: number
   completed: number
   failed: number
+  /** Older clips the backlog limit left out of automatic analysis. */
+  skipped?: number
 }
 
 export interface AnalysisStats {

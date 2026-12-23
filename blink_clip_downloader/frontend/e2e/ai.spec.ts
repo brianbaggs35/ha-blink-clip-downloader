@@ -548,3 +548,17 @@ test('the AI tab survives a backend that returns nothing for its queue', async (
   await expect(page.getByText('AI Connection')).toBeVisible()
   await expect(page.getByText('Queue Status')).toBeVisible()
 })
+
+test('the AI tab says how many clips were left unanalyzed', async ({ page }) => {
+  // The standalone server runs no analysis queue, so the count is added to its answer.
+  await page.route('**/api/ai/status', async (route) => {
+    const response = await route.fetch()
+    const status = (await response.json()) as Record<string, unknown>
+    await route.fulfill({ response, json: { ...status, queue: { skipped: 7 } } })
+  })
+  await page.goto('/')
+  await page.locator('.app-nav-tab[data-tab="ai"]').click()
+  await expect(page.getByText('7 older clips were not analyzed automatically.')).toBeVisible()
+  // A status poll may still be in flight when the test ends.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})

@@ -235,4 +235,31 @@ describe('AiStatusCards', () => {
     wrapper.findComponent(AnalysisFailuresModal).vm.$emit('retried')
     expect(wrapper.emitted('retried')).toHaveLength(1)
   })
+
+  it.each([
+    [0, null],
+    [1, '1 older clip was not analyzed automatically.'],
+    [7, '7 older clips were not analyzed automatically.'],
+  ])('says how many clips the backlog limit left unanalyzed (%i)', (skipped, text) => {
+    const wrapper = mount(AiStatusCards, {
+      props: {
+        status: baseStatus({
+          queue: {
+            pending: 0,
+            processing: 0,
+            completed: 0,
+            failed: 0,
+            skipped,
+            in_schedule: true,
+            min_confidence: 0.5,
+            schedule_start: null,
+            schedule_end: null,
+          },
+        }),
+      },
+    })
+
+    const note = wrapper.find('.skipped-note')
+    expect(note.exists() ? note.text().replace(/\s+/g, ' ').split(' Open ')[0] : null).toBe(text)
+  })
 })

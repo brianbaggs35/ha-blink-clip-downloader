@@ -224,8 +224,9 @@ class AiRoutesMixin(_MediaServerBase):
         )
 
     async def _resolve_failed_analysis(self, result: Any) -> None:
-        """Drop a clip from the Failed list once a run by hand has analyzed
-        it. A run that found no frames looked at nothing, so it stays listed.
+        """Drop a clip from the Failed list, or the skipped count, once a run
+        by hand has analyzed it. A run that found no frames looked at nothing,
+        so it stays.
         """
         if result.frame_count > 0:
             await self._db.resolve_failed_analysis(result.clip_id)

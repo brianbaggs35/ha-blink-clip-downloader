@@ -193,6 +193,17 @@ class AnalysisQueue:
         await self._db.enqueue_for_analysis(clip_id, camera, clip_path)
         _LOGGER.debug("Enqueued clip %s for analysis", clip_id)
 
+    async def skip(self, clip: dict[str, Any]) -> None:
+        """Record a clip that is deliberately not being analyzed, so that the
+        AI tab can say how many there are.
+        """
+        clip_id = str(clip.get("id") or "")
+        camera = str(clip.get("camera") or "")
+        clip_path = str(clip.get("path") or "")
+        if not clip_id or not clip_path:
+            return
+        await self._db.record_skipped_analysis(clip_id, camera, clip_path)
+
     # ------------------------------------------------------------------
     # Processing
     # ------------------------------------------------------------------
