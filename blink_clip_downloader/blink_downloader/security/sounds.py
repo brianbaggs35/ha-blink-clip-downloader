@@ -98,6 +98,14 @@ GUNSHOT_KEYWORDS: frozenset[str] = frozenset({"gunshot", "gunfire", "explosion"}
 #: and cannot force an alert on its own.
 ALARM_KEYWORDS: frozenset[str] = frozenset({"alarm", "siren", "smoke detector"})
 
+#: AudioSet's one alarm class that an ordinary household produces daily. It
+#: stays a hint and raises nothing.
+_ALARM_CLOCK: frozenset[str] = frozenset({"alarm clock"})
+
+#: The class AudioSet files an alarm clock under, so a ringing clock is
+#: normally heard as both.
+_GENERAL_ALARM_LABEL = "alarm"
+
 _RULES: tuple[tuple[frozenset[str], SecurityEventType, Severity, str], ...] = (
     (
         GLASS_KEYWORDS,
@@ -128,8 +136,30 @@ def is_alarming(label: str, score: float) -> bool:
     general sound such as "Glass", which raises nothing without a second
     breaking sound but is still worth telling the model about.
     """
-    return score >= _EVENT_CONFIDENCE and any(
-        matches_any(label, rule[0]) for rule in _RULES
+    return (
+        score >= _EVENT_CONFIDENCE
+        and not _is_alarm_clock(label)
+        and any(matches_any(label, rule[0]) for rule in _RULES)
+    )
+
+
+def _is_alarm_clock(label: str) -> bool:
+    """True for an alarm clock, however the checkpoint spells it."""
+    return matches_any(label.replace("_", " "), _ALARM_CLOCK)
+
+
+def _sounds_like_an_alarm_clock(label: str, labels: list[tuple[str, float]]) -> bool:
+    """Whether *label*, an alarm sound, is only an alarm clock.
+
+    An alarm clock is one, and so is the general "Alarm" when *labels* also
+    hold an alarm clock at :data:`_EVENT_CONFIDENCE`: the model is naming the
+    same sound twice. The confidence is a judgement call, not a measurement.
+    A car alarm, fire alarm, smoke detector or siren is never explained away.
+    """
+    if _is_alarm_clock(label):
+        return True
+    return label.lower() == _GENERAL_ALARM_LABEL and any(
+        score >= _EVENT_CONFIDENCE and _is_alarm_clock(other) for other, score in labels
     )
 
 
@@ -168,6 +198,10 @@ def _event_for(
     """The event *label* raises under the first rule that accepts it, if any."""
     for keywords, event_type, severity, detail in _RULES:
         if not matches_any(label, keywords):
+            continue
+        if event_type is SecurityEventType.ALARM_HEARD and _sounds_like_an_alarm_clock(
+            label, labels
+        ):
             continue
         alongside = ""
         if event_type is SecurityEventType.GLASS_BREAK_HEARD:

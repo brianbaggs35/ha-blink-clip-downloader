@@ -369,8 +369,9 @@ Breaking glass, gunfire and alarms go further than a hint: they become real
 security events, scored and shown on the Security Events tab, and glass or gunfire
 alone is enough to flag a clip **even when nothing at all was visible** — which is
 the point, since a camera cannot see round a corner or in the dark. Everyday sounds
-(speech, footsteps, a dog, a door, a power tool) stay hints and raise nothing, and so
-does glass that only clinks: the classifier has to hear it shatter or break.
+(speech, footsteps, a dog, a door, a power tool, an alarm clock) stay hints and raise
+nothing, and so does glass that only clinks: the classifier has to hear it shatter or
+break.
 
 Nothing is uploaded, so it costs almost nothing. The frames a clip already sends run
 350-425 tokens each; the audio line is 96 tokens of text, and absent entirely when
