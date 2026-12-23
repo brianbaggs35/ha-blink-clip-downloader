@@ -49,6 +49,7 @@ from typing import Any
 from PIL import Image
 
 import blink_downloader
+from blink_downloader.ai_budget import AIBudget
 from blink_downloader.analyzer import ClipAnalyzer
 from blink_downloader.analyzer.chat import ChatReply
 from blink_downloader.archiver import ClipArchiver
@@ -336,7 +337,7 @@ _ALL_TABLES = (
     "gdrive_upload_queue, "
     "camera_baselines, camera_duration_stats, camera_scene_baselines, "
     "analysis_feedback, face_enrollments, battery_history, "
-    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage, "
+    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage, ai_spend, "
     "alert_deliveries"
 )
 
@@ -1131,6 +1132,7 @@ async def _main() -> None:
         two_fa_callback=fake_auth.submit_two_fa,
         auth_state_getter=fake_auth.status,
         analyzer=analyzer,
+        ai_budget=AIBudget(db, analyzer),
         archiver=archiver,
         # On, as it would be for anyone using the Biometrics tab; the
         # "switched off" notice is covered by the page's Vitest spec.

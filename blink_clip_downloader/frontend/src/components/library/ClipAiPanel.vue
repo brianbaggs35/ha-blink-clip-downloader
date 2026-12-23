@@ -5,6 +5,7 @@ import Chip from 'primevue/chip'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
+import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
 import { analyzeClipNow, deleteFeedback, getClipAiResult, getFeedbackForClip, submitFeedback } from '../../api/ai'
 import { describeApiError } from '../../api/client'
 import { listFaces, submitFaceRecognitionFeedback } from '../../api/faces'
@@ -32,6 +33,7 @@ import { useToastStore } from '../../stores/toast'
 const props = defineProps<{ clipId: string; promptDebugEnabled?: boolean }>()
 
 const toast = useToastStore()
+const confirmOverBudget = useBudgetConfirm()
 const promptOverlay = usePromptOverlayStore()
 const refresh = useRefreshStore()
 
@@ -120,6 +122,7 @@ function toggle() {
 }
 
 async function analyzeNow() {
+  if (!(await confirmOverBudget())) return
   analyzing.value = true
   try {
     await analyzeClipNow(props.clipId)

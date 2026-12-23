@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ClipAiPanel from './ClipAiPanel.vue'
+import { useConfirmStore } from '../../stores/confirm'
 import { usePromptOverlayStore } from '../../stores/promptOverlay'
 import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
@@ -1531,5 +1532,21 @@ describe('ClipAiPanel', () => {
       expect(wrapper.text()).toContain('Report a missed face match')
       expect(wrapper.text()).not.toContain('Reported')
     })
+  })
+
+  it('asks before analyzing once the budget is used up, and stops on "no"', async () => {
+    mockFetch({
+      '/api/ai/results/c1': null,
+      '/api/ai/budget': { enabled: true, paused: false, escalation_paused: true },
+    })
+    const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+    await wrapper.find('.ai-panel-hdr').trigger('click')
+    await flushPromises()
+    const button = wrapper.findAll('button').find((b) => b.text().includes('Analyze Now'))!
+    await button.trigger('click')
+    await flushPromises()
+    useConfirmStore().settle(false)
+    await flushPromises()
+    expect(fetch).not.toHaveBeenCalledWith('/api/ai/analyze/c1', expect.anything())
   })
 })

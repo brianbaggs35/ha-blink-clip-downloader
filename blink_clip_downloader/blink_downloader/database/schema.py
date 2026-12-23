@@ -199,6 +199,19 @@ CREATE TABLE IF NOT EXISTS ai_usage_reset (
     reset_at TEXT NOT NULL DEFAULT ''
 );
 
+-- What has been paid to AI providers, for the monthly budget (see spend.py).
+-- No foreign key and no camera: it outlives the clips it was spent on.
+CREATE TABLE IF NOT EXISTS ai_spend (
+    id                INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    recorded_at       TEXT NOT NULL,
+    provider          TEXT NOT NULL DEFAULT '',
+    model             TEXT NOT NULL,
+    tokens_prompt     BIGINT NOT NULL DEFAULT 0,
+    tokens_completion BIGINT NOT NULL DEFAULT 0,
+    cost_usd          DOUBLE PRECISION
+);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_recorded ON ai_spend (recorded_at);
+
 -- The Security Assistant tab's saved chats (see blink_downloader/assistant.py).
 -- One row per chat; ``messages`` is a JSON array of {role, content, at, ...}
 -- so a chat is read and deleted as one unit and nothing else points at it.
@@ -516,4 +529,26 @@ ALTER TABLE clips ADD COLUMN IF NOT EXISTS arrival_anomaly_score DOUBLE PRECISIO
 ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS hour_basis TEXT NOT NULL DEFAULT 'utc';
 ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS day_count INTEGER;
 ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS last_day TEXT;
+-- 6.3.0: fill an empty spending ledger from the last month's usage, so a
+-- budget set just after upgrading counts what was already spent. The first
+-- tier's provider was never stored, so those rows are priced by model name.
+INSERT INTO ai_spend
+    (recorded_at, provider, model, tokens_prompt, tokens_completion)
+SELECT used.recorded_at, used.provider, used.model,
+       used.tokens_prompt, used.tokens_completion
+FROM (
+    SELECT analyzed_at AS recorded_at, '' AS provider, model,
+           tokens_prompt, tokens_completion
+    FROM analysis_results
+    UNION ALL
+    SELECT analyzed_at, escalation_provider, escalation_model,
+           escalation_tokens_prompt, escalation_tokens_completion
+    FROM analysis_results
+    UNION ALL
+    SELECT recorded_at, provider, model, tokens_prompt, tokens_completion
+    FROM assistant_usage
+) AS used
+WHERE (used.tokens_prompt > 0 OR used.tokens_completion > 0)
+  AND used.recorded_at >= to_char(now() - interval '32 days', 'YYYY-MM-DD')
+  AND NOT EXISTS (SELECT 1 FROM ai_spend);
 """

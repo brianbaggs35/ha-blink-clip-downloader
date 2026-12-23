@@ -15,6 +15,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from .ai_budget import AIBudget
 from .alert_actions import AlertActionHandler, AlertActionSigner
 from .alert_media import AlertImageStore
 from .alert_outbox import AlertOutbox
@@ -279,6 +280,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # --- AI Analysis (optional) ---
         self._analyzer: BaseAnalyzer | None = None
         self._analysis_queue: AnalysisQueue | None = None
+        self._ai_budget: AIBudget | None = None
         self._auto_analysis_disabled_cameras: set[str] = set()
         # The "Not a threat" button on phone alerts: signed per clip so only
         # buttons this add-on sent count, and answered over the Home
@@ -383,6 +385,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             ),
             analyzer=self._analyzer,
             analysis_queue=self._analysis_queue,
+            ai_budget=self._ai_budget,
             notification_dispatcher=self._alert_dispatcher,
             ha_config_writer=self._ha_config_writer,
             gdrive_client=self._gdrive_client,
@@ -1040,6 +1043,13 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         self._analyzer.apply_detection_settings(
             self._gate_detection_settings(self._detection_settings)
         )
+        self._ai_budget = AIBudget(
+            self._db,
+            self._analyzer,
+            announce=self._notifier.announce,
+            dismiss=self._notifier.dismiss,
+            send_to_channels=self._alert_dispatcher.dispatch_system_alert,
+        )
         self._analysis_queue = AnalysisQueue(
             analyzer=self._analyzer,
             db=self._db,
@@ -1050,6 +1060,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             check_interval=config.ai_check_interval,
             min_confidence=self._detection_settings.alert_min_confidence,
             on_analyzed=self._on_clip_analyzed,
+            budget=self._ai_budget,
         )
 
     def _build_camera_entities(self, config: AppConfig) -> CameraEntities:

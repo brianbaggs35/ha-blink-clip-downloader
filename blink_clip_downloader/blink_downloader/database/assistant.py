@@ -374,7 +374,8 @@ class AssistantMixin(_DatabaseBase):
     async def add_assistant_usage(
         self, provider: str, model: str, tokens_prompt: int, tokens_completion: int
     ) -> None:
-        """Record what one answered question cost, for the AI Usage tab."""
+        """Record what one answered question cost, for the AI Usage tab and
+        the monthly budget's ledger (``ai_spend``)."""
         if self._pool is None:
             return
         await self._pool.execute(
@@ -389,3 +390,15 @@ class AssistantMixin(_DatabaseBase):
             max(0, int(tokens_completion)),
             datetime.now(UTC).isoformat(),
         )
+        if tokens_prompt > 0 or tokens_completion > 0:
+            await self._pool.execute(
+                _qm(
+                    "INSERT INTO ai_spend (recorded_at, provider, model, "
+                    "tokens_prompt, tokens_completion) VALUES (?, ?, ?, ?, ?)"
+                ),
+                datetime.now(UTC).isoformat(),
+                provider,
+                model,
+                max(0, int(tokens_prompt)),
+                max(0, int(tokens_completion)),
+            )

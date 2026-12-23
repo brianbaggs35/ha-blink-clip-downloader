@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from .clock_time import parse_hhmm
 
 if TYPE_CHECKING:
+    from .ai_budget import AIBudget
     from .analyzer import BaseAnalyzer
     from .database import ClipDatabase
     from .notification_channels import NotificationDispatcher
@@ -111,6 +112,7 @@ class AnalysisQueue:
         min_confidence: float = 0.0,
         on_analyzed: Callable[[Any, dict[str, Any] | None], Awaitable[Any]]
         | None = None,
+        budget: AIBudget | None = None,
     ) -> None:
         self._analyzer = analyzer
         self._db = db
@@ -126,6 +128,8 @@ class AnalysisQueue:
         # that wants "a clip finished analyzing" (a dashboard counter, a
         # log) has no other way to hear about it.
         self._on_analyzed = on_analyzed
+        # The monthly AI budget, which can hold paid calls back.
+        self._budget = budget
         self._running = False
 
     # ------------------------------------------------------------------
@@ -148,9 +152,14 @@ class AnalysisQueue:
                 # to immediately find no work. A pending-count check is one
                 # cheap local DB query, versus a real network round-trip on
                 # every cycle regardless of whether there's anything to do.
+                # Checked even with nothing queued or outside the schedule:
+                # this is also what sends the budget's notices for spending
+                # the queue did not do itself.
+                held = await self._held_by_budget()
                 counts = await self._db.get_queue_counts()
                 if (
-                    counts.get("pending")
+                    not held
+                    and counts.get("pending")
                     and self._is_in_schedule()
                     and await self._analyzer.health_check()
                 ):
@@ -222,7 +231,7 @@ class AnalysisQueue:
         _LOGGER.info("Processing %d pending clip(s) for AI analysis", len(pending))
 
         for i, item in enumerate(pending):
-            if not self._running:
+            if not self._running or await self._held_by_budget():
                 break
             await self._process_one(item)
             if self._analyzer.rate_limited:
@@ -238,6 +247,21 @@ class AnalysisQueue:
                     len(pending) - (i + 1),
                 )
                 break
+
+    async def _held_by_budget(self) -> bool:
+        """True when the monthly budget has paused automatic analysis."""
+        if self._budget is None:
+            return False
+        return bool((await self._budget.check())["paused"])
+
+    async def _budget_limits(self) -> dict[str, Any]:
+        """Extra arguments for ``analyze_clip`` while only the second, paid
+        model has to be held back."""
+        if self._budget is None:
+            return {}
+        if (await self._budget.status())["escalation_paused"]:
+            return {"allow_escalation": False}
+        return {}
 
     async def _process_one(self, item: dict[str, Any]) -> None:
         clip_id = item["clip_id"]
@@ -266,6 +290,7 @@ class AnalysisQueue:
                 clip_duration=clip_duration,
                 recent_corrections=recent_corrections,
                 learn_scene=learn_scene,
+                **await self._budget_limits(),
             )
             await self._db.save_analysis(result)
             await self._db.update_queue_status(clip_id, "completed")

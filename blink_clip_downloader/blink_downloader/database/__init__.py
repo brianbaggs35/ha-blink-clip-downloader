@@ -58,6 +58,7 @@ from .legacy import LegacyImportMixin
 from .protection import ClipProtectionMixin
 from .queues import QueuesMixin
 from .schema import _MIGRATIONS, _SCHEMA
+from .spend import SpendMixin
 from .sql import (
     SUSPICIOUS_PERIODS,
     _affected,
@@ -81,6 +82,7 @@ class ClipDatabase(
     FaceEnrollmentsMixin,
     AdaptiveLearningMixin,
     QueuesMixin,
+    SpendMixin,
     AlertDeliveriesMixin,
     CameraStateMixin,
     LegacyImportMixin,
@@ -117,6 +119,20 @@ class ClipDatabase(
         one (``NoFramesError``), so this only guards a caller that builds
         its own.
         """
+        # The spending first: it was paid whether or not the clip still
+        # exists to take the verdict.
+        await self.add_ai_spend(
+            result.provider,
+            result.model,
+            result.tokens_prompt,
+            result.tokens_completion,
+        )
+        await self.add_ai_spend(
+            result.escalation_provider,
+            result.escalation_model,
+            result.escalation_tokens_prompt,
+            result.escalation_tokens_completion,
+        )
         await self.add_analysis_result(result.to_dict())
         if result.frame_count <= 0:
             return

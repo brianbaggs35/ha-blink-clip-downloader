@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import Card from 'primevue/card'
 import Message from 'primevue/message'
 import Skeleton from 'primevue/skeleton'
+import BudgetBanner from '../budget/BudgetBanner.vue'
 import { getActivity, getCameras, getStats } from '../../api/clips'
 import { getAiStatus } from '../../api/ai'
 import { getBatteryStatus } from '../../api/battery'
@@ -104,6 +105,7 @@ watch(() => refresh.tick, load)
 <template>
   <div class="status-page">
     <h2>Status</h2>
+    <BudgetBanner />
     <div v-if="loading" id="status-grid" class="status-grid" style="width: 100%">
       <Card v-for="i in 4" :key="i">
         <template #title><Skeleton width="55%" height="1.1rem" /></template>

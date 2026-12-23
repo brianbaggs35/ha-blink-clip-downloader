@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AiConnectionCard from './AiConnectionCard.vue'
+import { useConfirmStore } from '../../stores/confirm'
 import { useToastStore } from '../../stores/toast'
 import type { AiStatus, StageHealthReport } from '../../api/types'
 
@@ -1042,5 +1043,23 @@ describe('AiConnectionCard', () => {
     await testBtn.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Test failed: No frames could be extracted: the video file is empty')
+  })
+
+  it('asks before a test analysis once the budget is used up, and stops on "no"', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/ai/budget') return Promise.resolve(jsonResponse({ enabled: true, paused: true }))
+        return Promise.reject(new Error(`unexpected ${url}`))
+      }),
+    )
+    const wrapper = mount(AiConnectionCard, { props: { status: baseStatus() } })
+    const testBtn = wrapper.findAll('button').find((b) => b.text().includes('Test Analysis'))!
+    await testBtn.trigger('click')
+    await flushPromises()
+    expect(useConfirmStore().title).toBe('AI budget used up')
+    useConfirmStore().settle(false)
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
