@@ -46,6 +46,9 @@ export const useAuthStore = defineStore('auth', {
     _syncNeedsTwoFA(prev: TwoFAState, status: AuthStatus) {
       this.bannerVisible = false
       if (prev !== 'needs_2fa') {
+        // An accepted code leaves the phase at 'submitted', which would keep
+        // the button of this new prompt disabled.
+        this.twoFAPhase = 'idle'
         this.twoFAMessage = ''
         this.pendingSeq = 0
       }
