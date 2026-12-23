@@ -2432,9 +2432,45 @@ counts.
 The built-in web interface lets you browse, search, play, star, tag, and delete clips
 from any browser without leaving Home Assistant.
 
-In the Library, `%` and `_` typed in the search box are ordinary characters, not
-wildcards. Clips that tie on the chosen sort keep one fixed order, so loading more
-pages never shows a clip twice or passes one over.
+Clips that tie on the chosen sort keep one fixed order, so loading more pages
+never shows a clip twice or passes one over.
+
+### Searching your clips
+
+The search box finds clips by what was stored about them, such as `white van` or
+`package`:
+
+| It searches | For example |
+|---|---|
+| The AI's description from each clip's **latest** analysis | `courier`, `ladder` |
+| Objects detected in the clip (with Enhanced Detection) | `dog`, `truck` |
+| Security events (with the security layer) | `glass break`, `loitering` |
+| Tags | `delivery` |
+| Camera names and clip ids, or any part of one | `drive`, `front door` |
+
+- **Every word must match**, though not all in the same place: `driveway van`
+  finds a van described on the Driveway camera.
+- **`"white van"`** in quotes matches the words next to each other. `cat or dog`
+  matches either, and `van -driver` leaves out clips that mention a driver.
+- **Whole words**, read as English: `package` also finds `packages`, and `walking`
+  finds `walks`. `pack` does not find `package` (parts of a camera name or clip id
+  are the exception). Common words such as `the` are skipped. A description in
+  another language is matched on its words as written.
+- **`%` and `_`** are ordinary characters, not wildcards.
+- The other filters still apply. The Library opens on **This week**, so while you
+  search with a date range a line above the results says so, with **Search all
+  time** beside it.
+- Choose **Relevance** in the sort list to put the best match first. It is offered
+  only while there is something to search for.
+- Each result shows the part of the description that matched, with the words
+  marked.
+
+Searching happens in the add-on's own database: it makes no AI request and sends
+nothing anywhere. Clips that were never analyzed can still be found by camera,
+tag, detected object or clip id. If face recognition put a person's name into a
+description, searching for that name finds it. The first start after updating
+adds your existing clips to the search index, which takes a few seconds for tens
+of thousands of clips.
 
 ### Features
 

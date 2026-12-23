@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .core import _DatabaseBase
+from .search import add_search, add_snippets, clean_search
 from .sql import (
     _WHERE_CAMERA,
     _WHERE_SINCE,
@@ -248,7 +249,14 @@ class ClipLibraryMixin(_DatabaseBase):
         back", and the Library sends the first from its filter bar and the
         second from its paging controls.
 
-        sort values: "newest" | "oldest" | "camera" | "size" | "duration"
+        sort values: "newest" | "oldest" | "camera" | "size" | "duration" |
+        "relevance" (the best match of the search first; newest first when
+        there is no search)
+
+        A search matches the camera name, tags, the latest analysis summary,
+        detected objects and security events (see ``search.py``), and each
+        result then carries a ``search_snippet`` of ``{"text", "hit"}``
+        pieces saying what matched.
 
         Every returned clip includes a ``notified`` boolean (True if the
         clip's *most recent* AI analysis result was/would be suspicious at
@@ -301,7 +309,7 @@ class ClipLibraryMixin(_DatabaseBase):
         starred = f.starred
         source = f.source
         tag = f.tag
-        search = f.search
+        search = clean_search(f.search)
         archived = f.archived
         archive_path = f.archive_path
         notified_only = f.notified_only
@@ -351,12 +359,7 @@ class ClipLibraryMixin(_DatabaseBase):
             # The column holds JSON, so the tag is looked for as it is written
             # there: a quote, a backslash or a non-ASCII letter is escaped.
             params.append(f"%{_like_literal(json.dumps(tag))}%")
-        if search:
-            where.append(
-                "(LOWER(camera) LIKE LOWER(?) ESCAPE '\\' OR id LIKE ? ESCAPE '\\')"
-            )
-            pattern = f"%{_like_literal(search)}%"
-            params += [pattern, pattern]
+        found = add_search(where, params, search, sort)
         if notified_only:
             where.append(notified_exists)
             params.append(min_confidence)
@@ -372,18 +375,20 @@ class ClipLibraryMixin(_DatabaseBase):
         }
         # Ending every sort on the primary key leaves no two clips tied, so
         # LIMIT/OFFSET pages cannot repeat one clip and skip another.
-        order = f"{_sort_map.get(sort, 'timestamp DESC')}, id"
+        order = f"{found.order or _sort_map.get(sort, 'timestamp DESC')}, id"
 
         sql = (
-            f"SELECT *, {notified_exists} AS notified, "
-            f"{face_recognized_exists} AS face_recognized FROM clips "
+            f"SELECT clips.*, {notified_exists} AS notified, "
+            f"{face_recognized_exists} AS face_recognized FROM clips {found.join} "
             f"{'WHERE ' + ' AND '.join(where) if where else ''} "
             f"ORDER BY {order} LIMIT ? OFFSET ?"
         )
-        params = [min_confidence, *params, limit, offset]
+        params = [min_confidence, *params, *found.params, limit, offset]
 
         rows = await self._pool.fetch(_qm(sql), *params)
-        return [_row_to_dict(r) for r in rows]
+        clips = [_row_to_dict(r) for r in rows]
+        await add_snippets(self._pool, search, clips)
+        return clips
 
     async def get_archive_groups(
         self,

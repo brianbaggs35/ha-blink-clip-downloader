@@ -90,7 +90,11 @@ async def test_archive_pages_of_tied_clips_hold_every_clip_once(
 @pytest.mark.parametrize(
     ("search", "expected"),
     [
-        ("front_door", {"underscore"}),
+        # Also read as the words "front door", which is how the stored
+        # descriptions are searched.
+        ("front_door", {"underscore", "space"}),
+        # Part of a name is matched as typed: "_" stands only for itself.
+        ("nt_do", {"underscore"}),
         ("_", {"underscore"}),
         ("%", {"percent"}),
         ("\\", {"backslash"}),

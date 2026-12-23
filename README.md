@@ -501,6 +501,14 @@ retries quietly; if it never recovers, press **Reconnect Google Drive** on the
 card (see [When Google stops accepting the
 sign-in](blink_clip_downloader/DOCS.md#when-google-stops-accepting-the-sign-in)).
 
+## Searching your clips
+
+Type **white van** or **package** into the Library's search box to find clips by what
+the AI saw: descriptions, detected objects, security events, tags and camera names.
+Put words in quotes for a phrase, and sort by **Relevance** to see the best match
+first. It runs on the device and makes no AI request. See
+[Searching your clips](blink_clip_downloader/DOCS.md#searching-your-clips).
+
 ## Security Assistant
 
 The **Security Assistant** tab is a chat that answers questions about your security

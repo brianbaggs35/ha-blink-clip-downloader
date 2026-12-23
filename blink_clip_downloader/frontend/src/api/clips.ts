@@ -2,6 +2,8 @@ import { apiDelete, apiGet, apiPost, apiPostForBlob, apiPut } from './client'
 import { INGRESS_ROOT } from '../env'
 import type { ActivityRow, CameraStat, ClipDetail, ClipListItem, LibraryStats } from './types'
 
+export type SortOrder = 'newest' | 'oldest' | 'camera' | 'size' | 'duration' | 'relevance'
+
 export interface ClipFilters {
   camera?: string
   since?: string
@@ -12,7 +14,8 @@ export interface ClipFilters {
   source?: string
   tag?: string
   search?: string
-  sort?: 'newest' | 'oldest' | 'camera' | 'size' | 'duration'
+  /** `relevance` puts the best match of `search` first. */
+  sort?: SortOrder
   limit?: number
   offset?: number
   notified?: boolean

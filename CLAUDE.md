@@ -108,6 +108,17 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     and `BaseAnalyzer.analyze_clip` analyzes under it but hands back the
     clip's own name. `_handle_camera_renamed` updates the alias map *before*
     moving any row so nothing running meanwhile files under the old name.
+  - `database/search.py` (BCD-180) — the Library search. `clip_search` holds one row
+    of text per clip (camera and tags, the **latest** analysis summary, object labels,
+    event types) with a generated `english` tsvector under a GIN index, kept in step
+    by **database triggers**, so no writer has to remember it. It is rebuilt from the
+    other tables, so it is `TRANSIENT` for backups. The start-up statement only adds
+    clips with no row, so changing what a trigger writes or what `document` is made of
+    needs the existing rows rebuilt. By date the listing takes matching ids through
+    the index; by relevance it joins the table instead, which is several times
+    quicker when most clips match. `tests/test_database_search.py` holds searches
+    over 50,000 clips under 300 ms. Result snippets are `{"text", "hit"}` pieces and
+    are only ever rendered as text.
   - `analyzer/` — AI vision analysis, a package since 6.0.6 (it was a
     single 5,200-line module). `base.py` holds `BaseAnalyzer` —
     everything that is the same whichever provider is configured: frame

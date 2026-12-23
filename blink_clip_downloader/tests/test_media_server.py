@@ -11942,3 +11942,40 @@ async def test_delivery_status_reports_real_alerts(
             }
         }
     }
+
+
+async def test_the_clip_list_searches_descriptions_and_sorts_by_relevance(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    for day, (clip_id, summary) in enumerate(
+        [
+            ("best", "A package, another package and a third package."),
+            ("newest", "Someone walks past a package."),
+            ("other", "A cat sits on the fence."),
+        ],
+        start=1,
+    ):
+        await db.add_clip(
+            {
+                "id": clip_id,
+                "camera": "Front Door",
+                "path": f"/media/{clip_id}.mp4",
+                "timestamp": f"2026-12-{day:02d}T08:00:00+00:00",
+            }
+        )
+        await db.add_analysis_result(
+            {
+                "clip_id": clip_id,
+                "camera": "Front Door",
+                "model": "m",
+                "summary": summary,
+            }
+        )
+
+    by_date = await (await client.get("/api/clips?search=package")).json()
+    assert [c["id"] for c in by_date] == ["newest", "best"]
+    best_first = await (
+        await client.get("/api/clips?search=package&sort=relevance")
+    ).json()
+    assert [c["id"] for c in best_first] == ["best", "newest"]
+    assert {"text": "package", "hit": True} in best_first[0]["search_snippet"]

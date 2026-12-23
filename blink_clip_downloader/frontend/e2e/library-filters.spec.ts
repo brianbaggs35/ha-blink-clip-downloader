@@ -111,9 +111,9 @@ test('search for a nonexistent camera shows the empty state', async ({ page }) =
 })
 
 test('search takes % and _ as ordinary characters, not wildcards', async ({ page }) => {
-  // BCD-163: as a LIKE wildcard `_` matched the space in "Front Door" and
-  // `%` matched every clip.
-  await page.locator('#search').fill('Front_Door')
+  // BCD-163: as a LIKE wildcard `_` matched any character and `%` matched
+  // every clip. To the word search (BCD-180) `_` only separates two words.
+  await page.locator('#search').fill('Fr_nt')
   await expect(page.getByText('No clips found')).toBeVisible()
   await page.locator('#search').fill('Front Door')
   await expect(page.locator('.clip-card')).toHaveCount(CLIPS_PER_CAMERA)

@@ -26,6 +26,7 @@ async function selectOption(wrapper: ReturnType<typeof mountLibrary>, selectId: 
 vi.mock('@videojs/html/video/player', () => ({}))
 vi.mock('@videojs/html/video/skin', () => ({}))
 
+import Select from 'primevue/select'
 import ClipModal from './ClipModal.vue'
 import LibraryPage from './LibraryPage.vue'
 import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
@@ -255,6 +256,71 @@ describe('LibraryPage', () => {
     const lastCall = vi.mocked(fetch).mock.calls.at(-1)?.[0] as string
     expect(lastCall).toContain('search=front')
     wrapper.unmount()
+  })
+
+  it('offers relevance only while searching, and goes back to newest when the search is cleared', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    // Read from the Select itself: opening and closing its overlay just to look
+    // leaves it mid-transition for the pick that follows.
+    const sortChoices = () => {
+      const select = wrapper.findAllComponents(Select).find((c) => c.element.id === 'sort-order')!
+      return (select.props('options') as { label: string }[]).map((o) => o.label)
+    }
+    expect(sortChoices()).not.toContain('🔎 Relevance')
+    await wrapper.find('#search').setValue('package')
+    expect(sortChoices()).toContain('🔎 Relevance')
+    await selectOption(wrapper, 'sort-order', '🔎 Relevance')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(lastClipsUrl()).toContain('sort=relevance')
+
+    await wrapper.find('#search').setValue('  ')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(lastClipsUrl()).toContain('sort=newest')
+    expect(lastClipsUrl()).not.toContain('search=')
+
+    // A sort that still makes sense without a search is left alone.
+    await wrapper.find('#search').setValue('van')
+    await selectOption(wrapper, 'sort-order', '⬇ Oldest')
+    await wrapper.find('#search').setValue('')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(lastClipsUrl()).toContain('sort=oldest')
+  })
+
+  it('says a search is limited by the date range, and searches all time on request', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="search-scope"]').exists()).toBe(false)
+
+    await wrapper.find('#search').setValue('package')
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    const scope = wrapper.find('[data-testid="search-scope"]')
+    expect(scope.text()).toContain('Searching only clips from the last 7 days.')
+
+    await scope.find('button').trigger('click')
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    expect(lastClipsUrl()).toContain('search=package')
+    expect(lastClipsUrl()).not.toContain('since=')
+    expect(wrapper.find('[data-testid="search-scope"]').exists()).toBe(false)
+  })
+
+  it('leaves the date range note out when a search found nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockFetch({}, [])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await wrapper.find('#search').setValue('unicorn')
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    // The empty state already offers to show all time.
+    expect(wrapper.find('[data-testid="search-scope"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('No clips found')
   })
 
   it('switches camera immediately without debounce', async () => {
