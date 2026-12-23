@@ -1,4 +1,5 @@
-"""Sign-in failures: what may clear the saved session and what may not (BCD-149).
+"""Sign-in failures: what may clear the saved session and what may not (BCD-149),
+and what a 2FA code is told when Blink fails around it (BCD-187).
 
 The real downloader and the real blinkpy run here; only Blink's side of HTTP is
 faked, by a local server every Blink request is sent to.
@@ -20,12 +21,14 @@ from yarl import URL
 
 from blink_downloader import downloader as downloader_module
 from blink_downloader import sign_in
+from blink_downloader.app import BlinkClipDownloaderApp
 from blink_downloader.downloader import (
     AuthenticationError,
     BlinkDownloader,
     TwoFARequired,
 )
-from blink_downloader.sign_in import BlinkUnavailable
+from blink_downloader.problem_notices import TWO_FA_ID
+from blink_downloader.sign_in import BlinkUnavailable, BlinkUnavailableAfterCode
 
 _SIGNIN_PAGE = (
     '<script id="oauth-args" type="application/json">{"csrf-token": "c"}</script>'
@@ -42,6 +45,8 @@ class FakeBlink:
         self.signin: int | None = None
         self.homescreen: int | None = None
         self.networks: int | None = None
+        self.verify: int | None = None
+        self.exchange: int | None = None
         self.unreachable = False
         self.hang = False
         self.password_sign_ins = 0
@@ -53,6 +58,7 @@ class FakeBlink:
         app.router.add_get("/oauth/v2/authorize", self._authorize)
         app.router.add_get("/oauth/v2/signin", self._signin_page)
         app.router.add_post("/oauth/v2/signin", self._signin)
+        app.router.add_post("/oauth/v2/2fa/verify", self._verify)
         app.router.add_get("/api/v1/users/tier_info", self._tier)
         app.router.add_get("/api/v3/accounts/42/homescreen", self._homescreen)
         app.router.add_get("/networks", self._networks)
@@ -71,6 +77,8 @@ class FakeBlink:
         form = await request.post()
         if form["grant_type"] == "refresh_token" and self.refresh:
             return web.json_response({"error": "invalid_grant"}, status=self.refresh)
+        if form["grant_type"] == "authorization_code" and self.exchange:
+            return web.Response(status=self.exchange, text="unavailable")
         self.issued += 1
         return web.json_response(
             {
@@ -93,6 +101,11 @@ class FakeBlink:
         if self.signin:
             return web.json_response({"error": "unauthorized"}, status=self.signin)
         raise web.HTTPFound("/done")
+
+    async def _verify(self, _request: web.Request) -> web.Response:  # NOSONAR
+        if self.verify:
+            return web.json_response({"error": "no"}, status=self.verify)
+        return web.json_response({"status": "auth-completed"}, status=201)
 
     async def _tier(self, _request: web.Request) -> web.Response:  # NOSONAR
         return web.json_response({"tier": "u001", "account_id": 42})
@@ -308,3 +321,136 @@ async def test_requests_outside_an_attempt_are_not_counted(blink):
         blink.unreachable = True
         with pytest.raises(aiohttp.ClientError):
             await other_request()
+
+
+# ---------------------------------------------------------------------------
+# 2FA codes (BCD-187)
+# ---------------------------------------------------------------------------
+
+
+async def _until(condition) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+async def _connect_to_the_2fa_prompt(
+    dl: BlinkDownloader, blink: FakeBlink
+) -> asyncio.Task[None]:
+    blink.signin = 412
+    dl._config.two_fa_timeout = 5.0
+    connecting = asyncio.create_task(dl.connect())
+    await _until(lambda: dl.auth_state == "needs_2fa")
+    return connecting
+
+
+async def _enter_a_code(dl: BlinkDownloader) -> None:
+    """Submit a code and wait until the downloader has answered it."""
+    seq = dl.submit_two_fa_code("123456")
+    await _until(lambda: dl.two_fa_result_seq == seq)
+
+
+async def test_an_accepted_code_signs_in(dl, blink):
+    connecting = await _connect_to_the_2fa_prompt(dl, blink)
+
+    await _enter_a_code(dl)
+    await connecting
+
+    assert dl.two_fa_result_ok is True
+    assert dl.auth_state == "connected"
+    assert _saved_session()["refresh_token"] == "refresh-1"
+
+
+@pytest.mark.parametrize("cached", [False, True])
+async def test_a_rejected_code_is_called_incorrect_and_asked_for_again(
+    dl, blink, cached
+):
+    if cached:
+        # A refused saved token is still in blinkpy's hands during the prompt.
+        _save_session()
+        blink.refresh = 400
+    connecting = await _connect_to_the_2fa_prompt(dl, blink)
+
+    blink.verify = 401
+    await _enter_a_code(dl)
+
+    assert dl.two_fa_result_ok is False
+    assert dl.auth_state == "needs_2fa"
+    assert dl.auth_message.startswith("Incorrect verification code")
+
+    blink.verify = None
+    await _enter_a_code(dl)
+    await connecting
+    assert dl.auth_state == "connected"
+
+
+@pytest.mark.parametrize("failing", ["homescreen", "networks"])
+async def test_a_setup_that_fails_after_an_accepted_code_keeps_the_sign_in(
+    dl, blink, failing
+):
+    connecting = await _connect_to_the_2fa_prompt(dl, blink)
+
+    setattr(blink, failing, 503)
+    await _enter_a_code(dl)
+    with pytest.raises(BlinkUnavailableAfterCode, match="HTTP 503"):
+        await connecting
+
+    assert dl.two_fa_result_ok is True
+    assert dl.auth_state == "error"
+    assert "code was accepted" in dl.auth_message
+    assert _saved_session()["refresh_token"] == "refresh-1"
+
+    # The next attempt needs no password and no second code.
+    setattr(blink, failing, None)
+    await dl.connect()
+    assert dl.auth_state == "connected"
+    assert blink.password_sign_ins == 1
+    assert _saved_session()["refresh_token"] == "refresh-2"
+
+
+@pytest.mark.parametrize("failing", ["verify", "exchange", "unreachable"])
+async def test_a_code_blink_could_not_check_is_not_called_incorrect(dl, blink, failing):
+    connecting = await _connect_to_the_2fa_prompt(dl, blink)
+
+    setattr(blink, failing, True if failing == "unreachable" else 503)
+    await _enter_a_code(dl)
+
+    assert dl.two_fa_result_ok is False
+    assert dl.auth_state == "needs_2fa"
+    assert dl.auth_message.startswith("Blink could not be reached")
+    assert not downloader_module.AUTH_FILE.exists()
+
+    # A problem at one code says nothing about the next one.
+    setattr(blink, failing, None)
+    blink.verify = 401
+    await _enter_a_code(dl)
+    assert dl.auth_message.startswith("Incorrect verification code")
+
+    blink.verify = None
+    await _enter_a_code(dl)
+    await connecting
+    assert dl.auth_state == "connected"
+
+
+@pytest.mark.parametrize(
+    ("failure", "dismissed"),
+    [(BlinkUnavailableAfterCode, True), (BlinkUnavailable, False)],
+)
+async def test_the_2fa_notice_comes_down_once_a_code_is_accepted(
+    base_config, failure, dismissed
+):
+    """Blink can fail right after taking the code: no code is wanted then."""
+    app = BlinkClipDownloaderApp(base_config)
+    app._running = True
+    app._reconnect_interval = 0
+    app._problems.resolve = AsyncMock()
+
+    async def connect() -> None:
+        app._running = False
+        raise failure("HTTP 503")
+
+    app._downloader.connect = connect
+    await app._connect_with_retry()
+
+    resolved = [call.args[0] for call in app._problems.resolve.await_args_list]
+    assert (TWO_FA_ID in resolved) is dismissed

@@ -33,6 +33,10 @@ class BlinkUnavailable(Exception):
     """Blink could not be reached or did not answer properly; try again later."""
 
 
+class BlinkUnavailableAfterCode(BlinkUnavailable):
+    """The same, after Blink had accepted a 2FA code, so none is wanted now."""
+
+
 @dataclass
 class SignInAttempt:
     """What one sign-in attempt was told."""

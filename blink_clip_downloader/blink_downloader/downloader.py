@@ -32,7 +32,7 @@ from .clock_time import parse_hhmm
 from .config import AppConfig
 from .database import ClipDatabase
 from .log_text import loggable
-from .sign_in import BlinkUnavailable, SignInAuth
+from .sign_in import BlinkUnavailable, BlinkUnavailableAfterCode, SignInAuth
 from .snapshots import SnapshotKeeper
 from .storage import StorageManager
 from .tracker import GIVE_UP_AFTER, ClipTracker, as_utc
@@ -414,15 +414,23 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         )
         return BlinkUnavailable(reason)
 
-    def _keep_renewed_token(self, cached_refresh_token: str | None) -> None:
+    def _keep_renewed_token(self, previous_refresh_token: str | None) -> bool:
         """Save a token Blink issued during a sign-in that then failed.
 
         Blink replaces the refresh token each time it is used, so dropping the
-        new one here could leave only a dead one on disk.
+        new one here could leave only a dead one on disk. Returns True when
+        Blink had issued one.
         """
-        issued = getattr(getattr(self._blink, "auth", None), "refresh_token", None)
-        if isinstance(issued, str) and issued and issued != cached_refresh_token:
-            self._persist_auth()
+        issued = self._refresh_token()
+        if not issued or issued == previous_refresh_token:
+            return False
+        self._persist_auth()
+        return True
+
+    def _refresh_token(self) -> str | None:
+        """The refresh token blinkpy holds now, if any."""
+        token = getattr(getattr(self._blink, "auth", None), "refresh_token", None)
+        return token if isinstance(token, str) else None
 
     def _login_data(self) -> tuple[dict[str, Any], bool]:
         """Return what to sign in with, and whether cached tokens are in it."""
@@ -2344,20 +2352,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 TWO_FA_FILE.unlink(missing_ok=True)
 
             if code and self._blink:
-                if await self._submit_2fa_code(code):
-                    self.two_fa_result_seq = seq
-                    self.two_fa_result_ok = True
-                    self.auth_message = ""
+                if await self._try_2fa_code(code, seq):
                     return
-
-                # Wrong/expired code — record the failure for the web UI and
-                # keep waiting so the user can retry before the timeout.
-                self.two_fa_result_seq = seq
-                self.two_fa_result_ok = False
-                self.auth_message = "Incorrect verification code. Please try again."
-                _LOGGER.warning(
-                    "Blink rejected the submitted 2FA code; awaiting retry."
-                )
                 continue
 
             # --- Wait for the event or poll timeout ---
@@ -2380,15 +2376,58 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             f"Write the code to {TWO_FA_FILE} and restart the add-on."
         )
 
+    async def _try_2fa_code(self, code: str, seq: int) -> bool:
+        """Submit one code and record for the web UI what came of it.
+
+        True means signed in. False means keep waiting, so the user can enter
+        a code again. Raises BlinkUnavailableAfterCode when Blink accepted the
+        code but the rest of the sign-in then failed: the code is used up, and
+        the saved token is what the next attempt needs.
+        """
+        previous_token = self._refresh_token()
+        with sign_in.watch() as attempt:
+            signed_in = await self._submit_2fa_code(code)
+
+        self.two_fa_result_seq = seq
+        if signed_in:
+            self.two_fa_result_ok = True
+            self.auth_message = ""
+            return True
+
+        # blinkpy answers False for a wrong code and for a setup that failed
+        # after a right one. Only the second leaves a new token behind.
+        if self._keep_renewed_token(previous_token):
+            self.two_fa_result_ok = True
+            self.auth_state = "error"
+            self.auth_message = (
+                "Your code was accepted, but Blink can't be reached right now. "
+                "The add-on keeps trying by itself; no restart is needed."
+            )
+            raise BlinkUnavailableAfterCode(attempt.describe())
+
+        self.two_fa_result_ok = False
+        if attempt.problem:
+            self.auth_message = (
+                "Blink could not be reached, so sign-in was not completed. "
+                "Please enter the code again."
+            )
+            _LOGGER.warning(
+                "Could not complete 2FA (%s); awaiting retry.", attempt.problem
+            )
+        else:
+            self.auth_message = "Incorrect verification code. Please try again."
+            _LOGGER.warning("Blink rejected the submitted 2FA code; awaiting retry.")
+        return False
+
     async def _submit_2fa_code(self, code: str) -> bool:
         """Submit *code* to blinkpy.
 
         blinkpy >= 0.25 completes the OAuth v2 2FA flow (and full account
-        setup) inside ``send_2fa_code()`` and returns ``True``/``False`` to
-        indicate whether the code was accepted — a wrong or expired code
-        returns ``False`` without raising. Calling ``start()`` again
-        afterwards is unnecessary and would re-run the whole login flow, so
-        we rely on this return value directly.
+        setup) inside ``send_2fa_code()`` and returns ``True``/``False`` --
+        a wrong or expired code returns ``False`` without raising, and so does
+        a setup that fails after a right one (see ``_try_2fa_code``). Calling
+        ``start()`` again afterwards is unnecessary and would re-run the whole
+        login flow, so we rely on this return value directly.
         """
         assert self._blink is not None
         try:
@@ -2396,7 +2435,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         except BlinkTwoFARequiredError:
             return False
         except Exception as exc:  # noqa: BLE001 pylint: disable=broad-exception-caught
-            _LOGGER.warning("2FA verification failed: %s", exc)
+            _LOGGER.warning("2FA sign-in failed: %s", exc)
             return False
 
     def _persist_auth(self) -> None:
