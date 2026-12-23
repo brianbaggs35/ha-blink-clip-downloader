@@ -76,7 +76,7 @@ from .problem_notices import (
 )
 from .protected_assets import read_assets
 from .rich_alerts import RichAlertBuilder
-from .sign_in import BlinkUnavailable
+from .sign_in import BlinkUnavailable, BlinkUnavailableAfterCode
 from .sqlite_migration import migrate_legacy_sqlite
 from .storage import StorageManager, bytes_under
 from .tracker import ClipTracker
@@ -1396,6 +1396,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 await self._handle_invalid_credentials()
                 return False
             except BlinkUnavailable as exc:
+                if isinstance(exc, BlinkUnavailableAfterCode):
+                    await self._problems.resolve(TWO_FA_ID)
                 delay = self._backoff_delay(failures)
                 failures += 1
                 _LOGGER.warning(

@@ -276,6 +276,11 @@ tokens, says it can't reach Blink, and tries again by itself: after 1 minute,
 then 2, 4 and 8, and every 10 minutes from then on. You don't need to restart
 it or enter a new 2FA code.
 
+The same applies if Blink fails just after accepting your 2FA code: the add-on
+keeps the new sign-in, says it can't reach Blink, and connects by itself
+without asking for another code. If Blink fails before the sign-in is complete,
+the overlay stays open and asks you to enter the code again.
+
 Only when Blink turns the sign-in down does the add-on clear the saved tokens.
 If it turns down the username and password too, the add-on stops trying, so the
 account isn't locked, and asks you to fix them and restart.
