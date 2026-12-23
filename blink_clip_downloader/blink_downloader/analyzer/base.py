@@ -608,8 +608,9 @@ class BaseAnalyzer(abc.ABC):
         # detector looks for door visits at all and whether one may clear a
         # flag, so with it off no such event exists to be weighed.
         self._routine_door_use = settings.routine_door_use
-        # Token counts set by _call_model() implementations that support them.
-        # Reset to 0 at the start of each analyze_clip() call.
+        # Token counts added to by _call_model() implementations that support
+        # them (see _add_token_usage). Reset to 0 at the start of each
+        # analyze_clip() call, so they total every call made for that clip.
         self._last_prompt_tokens: int = 0
         self._last_completion_tokens: int = 0
         # Set True by a provider's error handler when the most recent
@@ -1069,12 +1070,12 @@ class BaseAnalyzer(abc.ABC):
 
     @property
     def last_prompt_tokens(self) -> int:
-        """Prompt tokens used by this analyzer's most recent _call_model() call."""
+        """Prompt tokens used since the counters were last zeroed (one clip)."""
         return self._last_prompt_tokens
 
     @property
     def last_completion_tokens(self) -> int:
-        """Completion tokens used by this analyzer's most recent _call_model() call."""
+        """Completion tokens used since the counters were last zeroed (one clip)."""
         return self._last_completion_tokens
 
     @property
@@ -1112,8 +1113,11 @@ class BaseAnalyzer(abc.ABC):
 
         Thin passthrough to :meth:`_call_model` — exists so cross-analyzer
         escalation composition (see :meth:`_maybe_escalate`) doesn't need to
-        reach into another instance's "private" ``_call_model``.
+        reach into another instance's "private" ``_call_model``. A tier 2 never
+        runs ``analyze_clip`` itself, so its token counters are zeroed here to
+        keep one clip's tokens out of the next.
         """
+        self._reset_token_usage()
         return await self._call_model(frames, prompt)
 
     def attach_database(self, db: ClipDatabase) -> None:
@@ -1823,9 +1827,27 @@ class BaseAnalyzer(abc.ABC):
             return f"absent({asset.location})"
         return f"{'confident' if asset.confident else 'tentative'}({asset.location})"
 
-    def _reset_analysis_state(self, camera: str) -> None:
+    def _reset_token_usage(self) -> None:
+        """Zero what the calls made for one clip add up to."""
         self._last_prompt_tokens = 0
         self._last_completion_tokens = 0
+        self._last_cache_read_tokens = 0
+        self._last_cache_write_tokens = 0
+
+    def _add_token_usage(self, prompt_tokens: int, completion_tokens: int) -> None:
+        """Count one model call's tokens towards the current clip.
+
+        Every provider records through this: a clip can take several calls (the
+        ``sequential`` strategy makes one per frame), so assigning the counters
+        would keep only the last call's.
+        """
+        self._last_prompt_tokens += prompt_tokens
+        self._last_completion_tokens += completion_tokens
+
+    def _reset_analysis_state(self, camera: str) -> None:
+        # Zeroed here so the stored totals, and the summary line's cache
+        # figures, report this clip rather than the previous one.
+        self._reset_token_usage()
         self._last_rate_limited = False
         self._last_transient_error = True
         self._sequential_frame_unanswered = False
@@ -1833,11 +1855,6 @@ class BaseAnalyzer(abc.ABC):
         self._last_escalation_provider = ""
         self._last_escalation_prompt_tokens = 0
         self._last_escalation_completion_tokens = 0
-        # Zeroed alongside the token counters so the summary line reports
-        # this clip's cache activity rather than the previous clip's after a
-        # call that never reached the provider.
-        self._last_cache_read_tokens = 0
-        self._last_cache_write_tokens = 0
         # Store camera name so provider subclasses can access it in _call_model.
         # Safe because analyze_clip() holds _analyze_lock for its whole body.
         self._current_camera: str = camera
@@ -2407,7 +2424,14 @@ class BaseAnalyzer(abc.ABC):
         # propagate it explicitly so tier-2 sees the same camera tier-1 did.
         tier2._current_camera = camera
         escalated = await tier2.run_tier_call(frames, prompt)
-        if not escalated or not self._is_well_formed_json_object(escalated):
+        answered = bool(escalated) and self._is_well_formed_json_object(escalated)
+        # An answer that cannot be used has still been paid for.
+        if answered or tier2.last_prompt_tokens or tier2.last_completion_tokens:
+            self._last_escalation_provider = tier2.provider_name
+            self._last_escalation_model = tier2.model_name()
+            self._last_escalation_prompt_tokens = tier2.last_prompt_tokens
+            self._last_escalation_completion_tokens = tier2.last_completion_tokens
+        if not answered:
             if escalated:
                 _LOGGER.warning(
                     "Escalation model %s/%s returned a malformed/truncated "
@@ -2416,11 +2440,6 @@ class BaseAnalyzer(abc.ABC):
                     tier2.model_name(),
                 )
             return response
-
-        self._last_escalation_provider = tier2.provider_name
-        self._last_escalation_model = tier2.model_name()
-        self._last_escalation_prompt_tokens = tier2.last_prompt_tokens
-        self._last_escalation_completion_tokens = tier2.last_completion_tokens
 
         if high_recall:
             # Asset-protection camera: "if either tier says suspicious,
@@ -2998,8 +3017,8 @@ class BaseAnalyzer(abc.ABC):
         invisible short of reading a billing dashboard, so it gets said
         once, after enough calls that a single cold start can't trigger it.
         """
-        self._last_cache_read_tokens = max(0, read_tokens)
-        self._last_cache_write_tokens = max(0, write_tokens)
+        self._last_cache_read_tokens += max(0, read_tokens)
+        self._last_cache_write_tokens += max(0, write_tokens)
         if read_tokens or write_tokens:
             self._cache_inert_calls = 0
             return

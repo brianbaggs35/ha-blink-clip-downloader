@@ -304,6 +304,16 @@ class ClipAnalyzer(BaseAnalyzer):
     async def _call_model(self, frames: list[bytes], prompt: str) -> str:
         return await self.call_ollama(frames, prompt)
 
+    def _record_token_usage(self, data: dict[str, Any]) -> None:
+        """Count the tokens one ``/api/chat`` reply reports."""
+        try:
+            prompt_tokens = int(data.get("prompt_eval_count") or 0)
+            completion_tokens = int(data.get("eval_count") or 0)
+        except (TypeError, ValueError):
+            _LOGGER.warning("Ollama response contained invalid token counts")
+            return
+        self._add_token_usage(prompt_tokens, completion_tokens)
+
     async def call_ollama(self, frames: list[bytes], prompt: str) -> str:
         """Send frames to Ollama vision model and return the response text."""
         images = [base64.b64encode(f).decode("ascii") for f in frames]
@@ -337,6 +347,9 @@ class ClipAnalyzer(BaseAnalyzer):
                 if not isinstance(data, dict):
                     _LOGGER.warning("Ollama returned an invalid chat response")
                     return ""
+                # Counted before the answer is checked: a reply that cannot be
+                # used has still been generated, and billed on Ollama Cloud.
+                self._record_token_usage(data)
                 message = data.get("message")
                 if not isinstance(message, dict) or not isinstance(
                     message.get("content"), str
@@ -349,13 +362,6 @@ class ClipAnalyzer(BaseAnalyzer):
                         "being disabled; check model compatibility and output constraints"
                     )
                     return ""
-                try:
-                    self._last_prompt_tokens = int(data.get("prompt_eval_count") or 0)
-                    self._last_completion_tokens = int(data.get("eval_count") or 0)
-                except (TypeError, ValueError):
-                    _LOGGER.warning("Ollama response contained invalid token counts")
-                    self._last_prompt_tokens = 0
-                    self._last_completion_tokens = 0
                 if data.get("done_reason") == "length" and not (
                     self._is_well_formed_json_object(message["content"])
                 ):

@@ -696,8 +696,9 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 if not isinstance(data, dict):
                     return ""
                 caption = str(data.get("caption", ""))
-                self._last_prompt_tokens += self._IMAGE_TOKENS_PER_FRAME
-                self._last_completion_tokens += max(1, len(caption) // 4)
+                self._add_token_usage(
+                    self._IMAGE_TOKENS_PER_FRAME, max(1, len(caption) // 4)
+                )
                 return caption
         except TimeoutError:
             _LOGGER.debug("Moondream /caption request timed out")
@@ -746,9 +747,9 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         substantially improves multi-step spatial analysis (proximity
         estimates, evasive behaviour detection) with no extra cost.
 
-        Token counts are not returned by the Moondream API; we accumulate
-        estimates in ``_last_prompt_tokens`` / ``_last_completion_tokens``
-        so the usage table shows approximate figures instead of N/A.
+        Token counts are not returned by the Moondream API; we add estimates
+        with ``_add_token_usage`` so the usage table shows approximate figures
+        instead of N/A.
         """
         image_b64 = base64.b64encode(frame).decode("ascii")
         payload: dict[str, Any] = {
@@ -786,13 +787,13 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 answer = str(data.get("answer") or "") if isinstance(data, dict) else ""
                 if not answer:
                     _LOGGER.warning("Moondream Cloud /query reply had no answer")
-                # Accumulate estimated token counts across frames.
+                # Estimated token counts, added up across the clip's calls.
                 # Prompt: image encoder tokens + text tokens (4 chars ≈ 1 token).
-                self._last_prompt_tokens += self._IMAGE_TOKENS_PER_FRAME + max(
-                    1, len(prompt) // 4
-                )
                 # Completion: output text tokens.
-                self._last_completion_tokens += max(1, len(answer) // 4)
+                self._add_token_usage(
+                    self._IMAGE_TOKENS_PER_FRAME + max(1, len(prompt) // 4),
+                    max(1, len(answer) // 4),
+                )
                 return answer
         except TimeoutError:
             _LOGGER.warning("Moondream Cloud request timed out")

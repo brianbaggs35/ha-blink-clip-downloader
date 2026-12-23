@@ -496,8 +496,6 @@ class ReplicateAnalyzer(BaseAnalyzer):
     async def _call_model(self, frames: list[bytes], prompt: str) -> str:
         if not frames:
             return ""
-        self._last_prompt_tokens = 0
-        self._last_completion_tokens = 0
         try:
             async with aiohttp.ClientSession(timeout=_TIMEOUT) as session:
                 plan = await self._load_plan(session)
@@ -509,8 +507,7 @@ class ReplicateAnalyzer(BaseAnalyzer):
         except (TimeoutError, aiohttp.ClientError) as exc:
             _LOGGER.warning("Replicate request failed: %s", exc)
             return ""
-        self._last_prompt_tokens = tokens_in
-        self._last_completion_tokens = tokens_out
+        self._add_token_usage(tokens_in, tokens_out)
         return text
 
     @staticmethod
