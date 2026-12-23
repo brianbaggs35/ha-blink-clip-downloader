@@ -73,6 +73,7 @@ configuration:
       （需要 2FA、身份验证失败、存储已满）也会发送通知。这些通知显示在 HA 的通知面板中，
       而不是手机推送通知——如果只想针对可疑片段发送提醒（不包含每次下载的噪音通知），
       请改用下方的“启用 Home Assistant 提醒”。
+      登录失败和需要 2FA 这两类问题，即使关闭此项也会通知。
   ha_notification_title:
     name: 通知标题
     description: Home Assistant 持久化通知使用的标题。
@@ -149,6 +150,7 @@ configuration:
     name: 启用每日摘要
     description: >-
       发送一条每日 Home Assistant 通知，总结已下载的片段数量和当前存储使用情况。
+      需要开启 HA 通知。
   digest_time:
     name: 每日摘要时间（HH:MM）
     description: >-

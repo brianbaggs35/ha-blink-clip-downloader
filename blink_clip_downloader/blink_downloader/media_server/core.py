@@ -64,6 +64,8 @@ class _MediaServerBase:
     _face_backend: str
     _face_model: FaceModel
     _remote_vision: bool
+    # What /health answers (see poll_health.py).
+    _health_report: Callable[[], dict[str, Any]] | None
 
     # Narrow callables from BlinkDownloader, so no route module has to
     # import blinkpy or reach through LiveViewManager to get at a camera.

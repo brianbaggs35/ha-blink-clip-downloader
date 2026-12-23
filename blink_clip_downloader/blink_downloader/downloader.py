@@ -208,6 +208,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         db: ClipDatabase | None = None,
         on_camera_renamed: Callable[[str, str], Awaitable[None]] | None = None,
         on_camera_replaced: Callable[[str], Awaitable[None]] | None = None,
+        on_two_fa_required: Callable[[], Awaitable[None]] | None = None,
+        on_progress: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._storage = storage
@@ -215,6 +217,10 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._db = db
         self._on_camera_renamed = on_camera_renamed
         self._on_camera_replaced = on_camera_replaced
+        self._on_two_fa_required = on_two_fa_required
+        # Called after each clip of a long batch, so /health can tell a slow
+        # poll cycle from a stuck one.
+        self._on_progress = on_progress
         self._known_camera_identities = self._load_camera_identities()
         self._blink: Blink | None = None
         self._session: aiohttp.ClientSession | None = None
@@ -1403,7 +1409,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         """
         _LOGGER.info("Downloading %d new clip(s)", len(batch))
         semaphore = asyncio.Semaphore(self._config.concurrent_downloads)
-        tasks = [self._download_clip(clip, semaphore) for clip in batch]
+        tasks = [self._download_counted(clip, semaphore) for clip in batch]
         raw_results = await asyncio.gather(*tasks, return_exceptions=True)
 
         results: list[dict[str, Any]] = []
@@ -1439,6 +1445,19 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                     record.next_try.isoformat(timespec="seconds"),
                 )
         return results
+
+    async def _download_counted(
+        self, clip: dict, semaphore: asyncio.Semaphore
+    ) -> dict[str, Any] | None:
+        """:meth:`_download_clip`, reporting that the batch moved."""
+        try:
+            return await self._download_clip(clip, semaphore)
+        finally:
+            self._note_progress()
+
+    def _note_progress(self) -> None:
+        if self._on_progress is not None:
+            self._on_progress()
 
     @staticmethod
     def _next_list_cursor(
@@ -1599,6 +1618,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 return True
 
             result = await self._download_local_storage_item(clip_id, item)
+            self._note_progress()
             if result is not None:
                 results.append(result)
 
@@ -2148,6 +2168,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._two_fa_code = None
         self.two_fa_result_seq = self.two_fa_seq
         self.two_fa_result_ok = None
+        if self._on_two_fa_required is not None:
+            await self._on_two_fa_required()
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._config.two_fa_timeout

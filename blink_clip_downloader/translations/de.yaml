@@ -92,6 +92,8 @@ configuration:
       auf dem Smartphone — für Warnungen speziell bei verdächtigen
       Clips (ohne das Rauschen jedes einzelnen Downloads) weiter unten
       stattdessen „Home Assistant-Warnungen aktivieren“ verwenden.
+      Probleme mit der Anmeldung oder 2FA werden auch gemeldet, wenn diese
+      Option aus ist.
   ha_notification_title:
     name: Benachrichtigungstitel
     description: Titel für dauerhafte Home Assistant-Benachrichtigungen.
@@ -196,7 +198,8 @@ configuration:
     description: >-
       Sendet eine tägliche Home Assistant-Benachrichtigung mit einer
       Zusammenfassung, wie viele Clips heruntergeladen wurden und wie
-      viel Speicherplatz belegt ist.
+      viel Speicherplatz belegt ist. Erfordert aktivierte
+      HA-Benachrichtigungen.
   digest_time:
     name: Uhrzeit der täglichen Zusammenfassung (HH:MM)
     description: >-

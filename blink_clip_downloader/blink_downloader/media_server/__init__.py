@@ -171,6 +171,7 @@ class MediaServer(
         supervisor_token: str = "",
         clip_storage_dir: Path = Path("/share/blink-clips"),
         ssl_context: ssl.SSLContext | None = None,
+        health_report: Callable[[], dict[str, Any]] | None = None,
         https_port: int = HTTPS_PORT,
     ) -> None:
         self._db = db
@@ -178,6 +179,7 @@ class MediaServer(
         # With a context, start() also serves over TLS on https_port; see
         # tls.py for why that is a second listener and not the first one.
         self._ssl_context = ssl_context
+        self._health_report = health_report
         self._https_listen_port = https_port
         self._https_port: int | None = None
         self._clip_storage_dir = clip_storage_dir

@@ -5342,3 +5342,67 @@ def test_blinkpys_stale_manifest_error_is_logged_as_info(caplog):
     stale, other = caplog.records
     assert stale.levelno == logging.INFO
     assert other.levelno == logging.ERROR
+
+
+async def test_two_fa_prompt_tells_the_app_before_waiting(
+    base_config, storage, tracker, tmp_path
+):
+    """The person is told while there is still time to enter the code."""
+    code_file = tmp_path / "2fa.txt"
+    told: list[str] = []
+
+    async def _told() -> None:
+        told.append(downloader.auth_state)
+        code_file.write_text("123456")
+
+    base_config.two_fa_timeout = 30.0
+    downloader = BlinkDownloader(
+        base_config, storage, tracker, on_two_fa_required=_told
+    )
+    downloader._blink = AsyncMock()
+
+    with patch("blink_downloader.downloader.TWO_FA_FILE", code_file):
+        await downloader._handle_2fa()
+
+    assert told == ["needs_2fa"]
+
+
+async def test_download_batch_reports_progress_for_each_clip(
+    base_config, storage, tracker, sample_clip
+):
+    """A long batch keeps /health from calling the poll loop stuck."""
+    beats: list[int] = []
+    downloader = BlinkDownloader(
+        base_config, storage, tracker, on_progress=lambda: beats.append(1)
+    )
+    clips = [{**sample_clip, "id": 1}, {**sample_clip, "id": 2}]
+    outcomes = [{"id": "1"}, RuntimeError("download failed")]
+
+    async def _fake_download(_clip, _semaphore):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    with patch.object(downloader, "_download_clip", side_effect=_fake_download):
+        results = await downloader._download_batch(clips)
+
+    assert len(results) == 1
+    assert len(beats) == 2
+
+
+async def test_local_storage_download_reports_progress_for_each_clip(
+    base_config, storage, tracker
+):
+    beats: list[int] = []
+    downloader = BlinkDownloader(
+        base_config, storage, tracker, on_progress=lambda: beats.append(1)
+    )
+    items = {MagicMock(id=1), MagicMock(id=2)}
+
+    with patch.object(
+        downloader, "_download_local_storage_item", AsyncMock(return_value=None)
+    ):
+        await downloader._download_local_storage_manifest(items, [])
+
+    assert len(beats) == 2

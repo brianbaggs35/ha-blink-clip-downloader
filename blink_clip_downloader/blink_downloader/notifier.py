@@ -31,6 +31,11 @@ class HANotifier:
         self._webhook_url = webhook_url
         self._session: aiohttp.ClientSession | None = None
 
+    @property
+    def enabled(self) -> bool:
+        """Whether routine notifications (``notify_ha``) are on."""
+        return self._enabled
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -64,6 +69,15 @@ class HANotifier:
         return await self._post(
             f"{_HA_API}/services/persistent_notification/create",
             {"message": message, "title": title, "notification_id": notification_id},
+        )
+
+    async def dismiss(self, notification_id: str) -> bool:
+        """Take down a persistent notification; harmless when there is none."""
+        if not self._token:
+            return False
+        return await self._post(
+            f"{_HA_API}/services/persistent_notification/dismiss",
+            {"notification_id": notification_id},
         )
 
     async def fire_event(self, event_type: str, event_data: dict[str, Any]) -> bool:

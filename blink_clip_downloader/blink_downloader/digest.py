@@ -122,11 +122,14 @@ class DailyDigest:
                     f"  • {cam['camera']}: {new} new, {cam['this_week']} this week"
                 )
 
-        await self._notifier.notify(
-            "\n".join(lines),
-            title="Blink Daily Digest",
-        )
-        _LOGGER.info("Daily digest sent (%d clips today)", today_count)
+        if await self._notifier.notify("\n".join(lines), title="Blink Daily Digest"):
+            _LOGGER.info("Daily digest sent (%d clips today)", today_count)
+        elif not self._notifier.enabled:
+            _LOGGER.info(
+                "Daily digest not sent (%d clips today): notify_ha is off", today_count
+            )
+        else:
+            _LOGGER.warning("Daily digest could not be sent to Home Assistant")
 
     # ------------------------------------------------------------------
     # Persistence

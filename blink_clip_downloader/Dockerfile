@@ -381,6 +381,14 @@ RUN chmod a+x /etc/s6-overlay/s6-rc.d/blink-downloader/run \
     && chmod a+x /usr/bin/blink-db-ensure \
     && chmod a+x /etc/cont-init.d/01-postgres-init.sh
 
+# Supervisor restarts an unhealthy add-on when its Watchdog switch is on.
+# /health answers 503 only for a stuck poll loop, never while signed out,
+# waiting for 2FA or during a Blink outage (blink_downloader/poll_health.py).
+# Failures in the start period are not counted: a large database migration runs
+# before the web server does.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --start-interval=5s --retries=3 \
+    CMD curl --fail --silent --output /dev/null --max-time 8 http://127.0.0.1:8099/health || exit 1
+
 # No ENTRYPOINT override — the base image's ENTRYPOINT ["/init"] starts
 # s6-overlay exactly once. Any override here (including a wrapper that
 # exec-s /init) causes s6-svscan to be started a second time, producing

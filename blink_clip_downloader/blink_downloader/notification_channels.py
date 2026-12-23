@@ -43,7 +43,11 @@ def _discord_fields(
     risk_override: bool,
 ) -> list[dict[str, Any]]:
     """The inline facts under a Discord alert's description."""
-    fields: list[dict[str, Any]] = [{"name": "Camera", "value": camera, "inline": True}]
+    fields: list[dict[str, Any]] = []
+    # Discord refuses a field with an empty value, and a system alert has no
+    # camera.
+    if camera:
+        fields.append({"name": "Camera", "value": camera, "inline": True})
     if confidence is not None:
         fields.append(
             {"name": "Confidence", "value": f"{confidence:.0%}", "inline": True}
@@ -255,6 +259,20 @@ class NotificationDispatcher:
             )
         if self._ha_notify_enabled:
             await self.send_ha_notification(title, body)
+
+    async def dispatch_system_alert(self, title: str, body: str) -> None:
+        """Send a problem with the add-on itself on the phone, email and
+        Discord channels that are turned on.
+
+        No Home Assistant persistent notification here: the caller raises
+        that one itself, under an id it can dismiss (problem_notices.py).
+        """
+        if self._mobile_enabled:
+            await self.send_mobile(title, body)
+        if self._smtp_enabled:
+            await self.send_email(title, body)
+        if self._discord_enabled:
+            await self.send_discord(title, body, confidence=None)
 
     # ------------------------------------------------------------------
     # Mobile App (HA Companion)

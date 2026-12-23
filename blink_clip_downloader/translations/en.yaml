@@ -79,6 +79,7 @@ configuration:
       failures, storage full). This shows in the HA notification panel, not
       as a phone push — for suspicious-clip alerts specifically (without the
       per-download noise), use Enable Home Assistant Alerts below instead.
+      Sign-in and 2FA problems are reported even when this is off.
   ha_notification_title:
     name: Notification Title
     description: Title used for Home Assistant persistent notifications.
@@ -173,7 +174,7 @@ configuration:
     name: Enable Daily Digest
     description: >-
       Send a daily Home Assistant notification summarising how many clips were
-      downloaded and how much storage is in use.
+      downloaded and how much storage is in use. Needs HA Notifications on.
   digest_time:
     name: Daily Digest Time (HH:MM)
     description: >-

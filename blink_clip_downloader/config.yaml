@@ -119,7 +119,8 @@ options:
   # Send a Home Assistant persistent notification each time a clip is downloaded.
   # Off by default: a real, continuously-syncing account can download clips
   # every poll cycle, and a persistent notification per clip quickly becomes
-  # noise rather than a signal — opt in explicitly if you want it.
+  # noise rather than a signal — opt in explicitly if you want it. A failed
+  # sign-in and a pending 2FA code are reported either way.
   notify_ha: false
   # Title shown in the HA notification.
   ha_notification_title: "Blink Clip Downloaded"

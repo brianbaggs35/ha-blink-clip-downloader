@@ -65,6 +65,11 @@ alerts (and each camera's temperature on the Status tab), and much more.
 Retention only ever deletes the clips and thumbnails the add-on downloaded, so other videos
 and photos kept in the same folder are safe.
 
+A failed Blink sign-in or a pending 2FA code, which both stop downloads, raises a
+Home Assistant notification even with routine notifications off, and goes out on your
+alert channels. Turn on the add-on's Watchdog switch to have a stuck
+add-on restarted.
+
 A clip that fails to download is asked for again until it arrives, so a network blip, a
 busy burst of motion or a full `max_clips_per_poll` never silently drops footage. Clips waiting on a retry, and the rare clip that is still failing after six hours
 and is given up on, are shown on the web UI's Status tab.
