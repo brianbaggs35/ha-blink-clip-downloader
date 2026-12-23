@@ -20,11 +20,13 @@ from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any
 
 from .gdrive_client import is_temporary_error
+from .problem_notices import DRIVE_FULL, DRIVE_FULL_ID
 
 if TYPE_CHECKING:
     from .database import ClipDatabase
     from .gdrive_client import GDriveClient
     from .notifier import HANotifier
+    from .problem_notices import ProblemNotices
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +108,7 @@ class GDriveUploadQueue:
         self._client = client
         self._db = db
         self._notifier = notifier
+        self._problems: ProblemNotices | None = None
         self._batch_size = batch_size
         self._check_interval = check_interval
         self._running = False
@@ -124,6 +127,10 @@ class GDriveUploadQueue:
         self._reconnect_failures = 0
         self._reconnect_not_before = 0.0
 
+    def attach_problem_notices(self, problems: ProblemNotices) -> None:
+        """Report through *problems* that a full Drive has paused uploads."""
+        self._problems = problems
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -138,6 +145,7 @@ class GDriveUploadQueue:
         while self._running:
             try:
                 await self._watch_connection()
+                await self._report_drive_full()
                 # A cheap local DB query, checked before touching the client
                 # at all — same ordering AnalysisQueue.start() uses for
                 # get_queue_counts() vs. health_check(), so an idle cycle
@@ -607,7 +615,26 @@ class GDriveUploadQueue:
             # survives-a-restart part is lost.
             _LOGGER.warning("Could not persist the Drive upload pause: %s", exc)
         _LOGGER.warning("%s — pausing Drive uploads until resumed", _QUOTA_PAUSE_REASON)
-        await self._notify_quota_exceeded()
+        await self._report_drive_full()
+
+    async def _report_drive_full(self) -> None:
+        """Raise the full-Drive notice while that pause is on, else take it down.
+
+        Read from the pause the client saves, so the notice comes back after a
+        restart and goes once uploads are resumed, or once Drive is
+        disconnected. It does not depend on ``notify_ha``.
+        """
+        if self._problems is None:
+            return
+        client = self._client
+        if (
+            client.uploads_paused
+            and client.pause_reason == _QUOTA_PAUSE_REASON
+            and (client.connected or client.needs_reauthorization)
+        ):
+            await self._problems.report(DRIVE_FULL)
+        else:
+            await self._problems.resolve(DRIVE_FULL_ID)
 
     def _hold_off(self, reason: str, seconds: int) -> None:
         """Stop attempting uploads for *seconds*, and log why once.
@@ -640,16 +667,6 @@ class GDriveUploadQueue:
         self._hold_off_until = 0.0
         self._hold_off_reason = ""
         self._temporary_failures = 0
-
-    async def _notify_quota_exceeded(self) -> None:
-        if not self._notifier:
-            return
-        await self._notifier.notify(
-            "Google Drive storage quota exceeded — backups are paused. Free up "
-            "space in Drive (or upgrade your plan), then press Resume Uploads "
-            "on the add-on's Storage tab.",
-            title="Blink Downloader: Google Drive Full",
-        )
 
     # ------------------------------------------------------------------
     # Cleanup

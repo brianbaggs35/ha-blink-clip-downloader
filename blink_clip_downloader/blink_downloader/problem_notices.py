@@ -1,10 +1,11 @@
 """Telling someone that the add-on has stopped doing its job.
 
 A failed Blink sign-in and a pending 2FA code both stop new clips being
-downloaded. Neither may depend on ``notify_ha``, which is
-off by default and is about routine messages: each problem raises one Home
-Assistant persistent notification with a fixed id, goes out once on the
-configured alert channels, and is dismissed when the problem ends.
+downloaded, and a full Google Drive stops them being backed up. None of that
+may depend on ``notify_ha``, which is off by default and is about routine
+messages: each problem raises one Home Assistant persistent notification with
+a fixed id, goes out once on the configured alert channels, and is dismissed
+when the problem ends.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ _LOGGER = logging.getLogger(__name__)
 
 SIGN_IN_ID = "blink_downloader_sign_in"
 TWO_FA_ID = "blink_downloader_two_fa"
+DRIVE_FULL_ID = "blink_downloader_gdrive_full"
 
 #: Failed sign-in attempts in a row (about 15 minutes, with the doubling wait)
 #: before saying that Blink cannot be reached, so a network blip raises nothing.
@@ -56,6 +58,15 @@ TWO_FA_REQUIRED = Problem(
     "Blink Downloader: Verification code needed",
     "Blink wants a verification code, so no new clips are being downloaded. "
     "Open the Blink Clips panel and enter the 6-digit code Blink sent you.",
+)
+
+
+DRIVE_FULL = Problem(
+    DRIVE_FULL_ID,
+    "Blink Downloader: Google Drive Full",
+    "Google Drive is full, so backups to Drive are paused. Clips waiting to "
+    "upload are kept. Free up space in Drive (or upgrade your plan), then "
+    "press Resume Uploads on the add-on's Storage tab.",
 )
 
 

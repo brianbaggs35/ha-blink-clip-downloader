@@ -20,6 +20,7 @@ import pytest
 from blink_downloader.database import ClipDatabase
 from blink_downloader.gdrive_client import GDriveClient
 from blink_downloader.gdrive_queue import GDriveUploadQueue, _local_date_str
+from blink_downloader.problem_notices import DRIVE_FULL_ID, ProblemNotices
 
 
 @contextlib.contextmanager
@@ -299,9 +300,15 @@ async def test_process_one_quota_exceeded_notifies_and_stays_pending(
     src = tmp_path / "c1.mp4"
     src.write_bytes(b"data")
     client = _make_client_mock(file_id=None, quota_exceeded=True)
-    notifier = MagicMock()
-    notifier.notify = AsyncMock(return_value=True)
-    queue = _make_queue(client, db, notifier=notifier)
+    queue = _make_queue(client, db)
+    announce = AsyncMock(return_value=True)
+    queue.attach_problem_notices(
+        ProblemNotices(
+            announce=announce,
+            dismiss=AsyncMock(return_value=True),
+            send_to_channels=AsyncMock(),
+        )
+    )
     queue._running = True
 
     clip = _add_clip("c1")
@@ -311,11 +318,8 @@ async def test_process_one_quota_exceeded_notifies_and_stays_pending(
 
     await queue._process_pending()
 
-    notifier.notify.assert_awaited_once()
-    title = (
-        notifier.notify.call_args.kwargs.get("title") or notifier.notify.call_args[0][1]
-    )
-    assert "Google Drive" in str(title)
+    announce.assert_awaited_once()
+    assert announce.call_args.args[2] == DRIVE_FULL_ID
     # Left pending, not failed: a full Drive says nothing about this clip,
     # which will upload perfectly once there is room. Writing it off as a
     # failure is what buried the Storage tab under hundreds of identical
@@ -333,7 +337,7 @@ async def test_process_one_quota_exceeded_notifies_and_stays_pending(
     assert client.uploads_paused is True
 
 
-async def test_process_one_quota_exceeded_without_notifier_does_not_raise(
+async def test_process_one_quota_exceeded_without_notices_does_not_raise(
     db: ClipDatabase, tmp_path: Path
 ) -> None:
     src = tmp_path / "c1.mp4"
@@ -964,21 +968,16 @@ async def test_start_skips_processing_while_holding_off(
     client.upload_file.assert_not_awaited()
 
 
-async def test_quota_pause_notifies_once_however_long_it_lasts(
+async def test_quota_pause_happens_once_however_long_it_lasts(
     db: ClipDatabase,
 ) -> None:
-    """A Drive that is still full is not news twice. One push per cycle for
-    as long as it stays full is its own kind of spam."""
-    notifier = MagicMock()
-    notifier.notify = AsyncMock(return_value=True)
     client = _make_client_mock(quota_exceeded=True)
-    queue = _make_queue(client, db, notifier=notifier)
+    queue = _make_queue(client, db)
 
     await queue._pause_for_quota()
     await queue._pause_for_quota()
     await queue._pause_for_quota()
 
-    notifier.notify.assert_awaited_once()
     client.set_uploads_paused.assert_called_once()
 
 

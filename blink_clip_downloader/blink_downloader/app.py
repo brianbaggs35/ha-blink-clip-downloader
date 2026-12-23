@@ -274,6 +274,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             dismiss=self._notifier.dismiss,
             send_to_channels=self._alert_dispatcher.dispatch_system_alert,
         )
+        self._gdrive_queue.attach_problem_notices(self._problems)
         self._battery_monitor = BatteryMonitor(
             db=self._db,
             dispatcher=self._alert_dispatcher,

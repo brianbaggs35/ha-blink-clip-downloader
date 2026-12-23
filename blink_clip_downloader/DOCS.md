@@ -442,15 +442,17 @@ The Status tab's Storage card and the Library's storage figure show how much the
 
 ### Problems that are always reported
 
-A sign-in or 2FA problem stops new clips being downloaded, so it does not wait
-for `notify_ha`. Each raises one Home Assistant notification and takes it down
-again when the problem ends:
+A sign-in or 2FA problem stops new clips being downloaded, and a full Google
+Drive stops them being backed up, so none of these waits for `notify_ha`. Each
+raises one Home Assistant notification and takes it down again when the problem
+ends:
 
 | Problem | Cleared when |
 |---------|--------------|
 | Blink rejected the username or password, or the add-on configuration has an error | You fix it, restart, and the add-on signs in |
 | The add-on has failed to sign in to Blink five times in a row (about 15 minutes) | It signs in |
 | Blink wants a 2FA verification code | The code is accepted |
+| Google Drive is full, so [backups to Drive](#storage-tab--google-drive-backup) are paused | You press **Resume Uploads**, or disconnect Google Drive |
 
 Each one also goes out once on whichever [alert channels](#ai-alerts-extended-notifications)
 you have turned on (mobile push, email, Discord), with no AI analysis needed.
@@ -2900,7 +2902,11 @@ folder all stay exactly as they are, and queued clips stay queued. The
 choice survives a restart.
 
 The queue also pauses *itself* when Google Drive reports the account is
-full, and says so on the tab and as a notification. Nothing is retried in
+full, and says so on the tab and in a **Google Drive Full** notification (sent
+even if `notify_ha` is off, and also to the alert channels you have turned on;
+see [Problems that are always reported](#problems-that-are-always-reported)).
+The notification is removed once you resume, which can take until the queue's
+next check (`gdrive_check_interval`, five minutes by default). Nothing is retried in
 that state, on purpose: a full Drive clears when you delete something or
 buy more space, not on a timer, so every attempt in between is a round
 trip to be told the same thing. Free up space, then press **Resume
