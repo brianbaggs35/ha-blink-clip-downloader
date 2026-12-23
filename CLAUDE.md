@@ -213,8 +213,9 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `images`, GPT `image_input`, Claude one `image`), so the model's own
     published `Input` schema is read once (`model_catalog.replicate_input_plan`)
     and the clip arranged to fit it; a one-image model gets one request per
-    frame. The poll URL is built from the prediction *id* and the configured
-    base URL, never taken from the response — the request carries the token.
+    frame, and a frame with no verdict stops the others clearing the clip.
+    The poll URL is built from the prediction *id* and the configured base
+    URL, never taken from the response — the request carries the token.
     Replicate's API carries no prices (checked against its OpenAPI spec), so
     `model_catalog._REPLICATE_MODEL_PRICING` holds the per-1M-token rates read
     off each official model's page billing data (`token_input_count` /

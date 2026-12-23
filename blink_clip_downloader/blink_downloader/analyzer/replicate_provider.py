@@ -47,6 +47,7 @@ from .base import (
     SecurityLayerSettings,
     _MostAlarming,
 )
+from .verdict_text import looks_like_json
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -442,7 +443,13 @@ class ReplicateAnalyzer(BaseAnalyzer):
         prompt: str,
     ) -> tuple[str, int, int]:
         """For a model that takes one image: ask about every frame, keep the
-        most alarming answer, and total the tokens."""
+        most alarming answer, and total the tokens.
+
+        A frame whose answer is empty, or cut off before any verdict, was
+        never judged, so the other frames cannot clear the clip: unless one of
+        them is suspicious the answer is ``""`` and the analysis fails, to be
+        retried.
+        """
         gate = asyncio.Semaphore(_FRAME_CONCURRENCY)
 
         async def one(frame: bytes) -> tuple[str, int, int]:
@@ -460,14 +467,28 @@ class ReplicateAnalyzer(BaseAnalyzer):
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
         best = _MostAlarming()
+        unjudged = 0
         for text, _, _ in answers:
             suspicious, confidence, description = self._read_verdict(text)
             if description:
                 best.offer(suspicious, confidence, text)
-            elif text:
+            elif not text or (
+                looks_like_json(text) and not self._is_well_formed_json_object(text)
+            ):
+                unjudged += 1
+            else:
                 best.offer_unranked(text)
+        response = best.response
+        if unjudged and not self.parse_response(response)[0]:
+            _LOGGER.warning(
+                "Replicate: %d of %d frames got no verdict (an empty or cut-off "
+                "answer), so the clip cannot be cleared",
+                unjudged,
+                len(frames),
+            )
+            response = ""
         return (
-            best.response,
+            response,
             sum(tokens_in for _, tokens_in, _ in answers),
             sum(tokens_out for _, _, tokens_out in answers),
         )

@@ -299,6 +299,10 @@ and [pricing](https://replicate.com/pricing). Billed to your Replicate account.
    - `replicate_model:` an official model such as `openai/gpt-4o-mini` (the
      default) or `google/gemini-2.5-flash`.
 
+A model that takes one image per request (Claude) is asked about each frame of a
+clip in turn. If any frame gets no verdict, the other frames cannot clear the
+clip and the analysis is retried.
+
 ## Protecting your car
 
 With AI analysis on, the **Vehicles** tab is where you tell the add-on which
