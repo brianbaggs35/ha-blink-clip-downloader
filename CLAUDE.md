@@ -2176,6 +2176,16 @@ work).
   scan's `import-` rows) or matches `resolve_path`'s layout with a known camera,
   and removes only folders its own clips emptied. Never go back to a plain glob
   by age, and keep anything new that deletes by walking the tree to the same rule.
+- **Protected clips** (BCD-153, `clip_protection.py`): `ClipProtection` is the
+  one answer to "may cleanup delete this?", for retention (`keep=`) and for
+  `storage_full_action: delete_oldest`. Starred always; suspicious with
+  `retention_keep_suspicious` (latest verdict, a person's feedback winning, see
+  `database/protection.py`); a pending Drive upload while Drive is connected or
+  needs signing in again. Making room also spares held clips. It is by **file**,
+  so one protected record keeps a video two records share. `delete_oldest` is off by default, needs the
+  clip library, and **deletes nothing when deleting everything unprotected would
+  still leave the folder at the limit**. Anything new that deletes clips on its
+  own must ask here.
 - `ai_car_cameras` empty = "applies to all cameras" is intentional, documented
   behavior, not a bug — see **AI provider architecture** above.
 - The anomaly score's baseline (`camera_baselines`) is kept in **local** hours

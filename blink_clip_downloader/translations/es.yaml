@@ -39,9 +39,25 @@ configuration:
   max_storage_gb:
     name: Cuota de almacenamiento (GB)
     description: >-
-      Detiene la descarga cuando la carpeta de destino supera este
-      tamaño. Establece 0 para que no tenga límite. Los archivos mensuales
-      cuentan. Solo se pausa la descarga y no se borra nada para hacer sitio.
+      Detiene la descarga cuando la carpeta de destino supera este tamaño.
+      Establece 0 para que no tenga límite. Los archivos mensuales
+      cuentan. "Cuando el almacenamiento está lleno" indica qué ocurre
+      entonces.
+  retention_keep_suspicious:
+    name: Conservar clips sospechosos
+    description: >-
+      No borrar nunca los clips marcados como sospechosos, ni por su
+      antigüedad ni para hacer sitio. Los clips destacados con estrella se
+      conservan siempre.
+  storage_full_action:
+    name: Cuando el almacenamiento está lleno
+    description: >-
+      Qué ocurre al alcanzar la cuota. "stop" pausa la descarga y no borra
+      nada. "delete_oldest" borra los clips sin protección más antiguos
+      para hacer sitio; un clip borrado así no se puede recuperar. Se
+      conservan los clips con estrella, los que esperan su subida a Google
+      Drive y, si lo eliges, los sospechosos. Requiere la biblioteca de
+      clips.
   camera_filter:
     name: Lista blanca de cámaras
     description: >-

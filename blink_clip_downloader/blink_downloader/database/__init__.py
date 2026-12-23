@@ -22,6 +22,7 @@ mixin owns the tables for a single job and can be read on its own:
     queues      the analysis and Google Drive upload work queues
     alerts      suspicious-activity alerts waiting to be delivered
     cameras     battery history, and carrying a rename across every table
+    protection  what keeps a clip from being deleted by cleanup
     legacy      the one-time import of a pre-5.0.0 SQLite library
     backup      reading the whole library out for a backup, and merging one in
 
@@ -53,6 +54,7 @@ from .detections import DetectionsMixin
 from .faces import FaceEnrollmentsMixin
 from .learning import AdaptiveLearningMixin
 from .legacy import LegacyImportMixin
+from .protection import ClipProtectionMixin
 from .queues import QueuesMixin
 from .schema import _MIGRATIONS, _SCHEMA
 from .sql import (
@@ -82,6 +84,7 @@ class ClipDatabase(
     CameraStateMixin,
     LegacyImportMixin,
     BackupMixin,
+    ClipProtectionMixin,
 ):
     """Async wrapper around the PostgreSQL clip library."""
 

@@ -68,6 +68,7 @@ from .feedback import FeedbackRoutesMixin
 from .finetune import FineTuneRoutesMixin
 from .library import LibraryRoutesMixin
 from .liveview import LiveViewRoutesMixin
+from .protection import ProtectionRoutesMixin
 from .security_events import SecurityEventsRoutesMixin
 from .security_feed import SecurityFeedRoutesMixin
 from .status import StatusRoutesMixin
@@ -82,6 +83,7 @@ if TYPE_CHECKING:
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
+    from ..clip_protection import ClipProtection
     from ..gdrive_client import GDriveClient
     from ..gdrive_queue import GDriveUploadQueue
     from ..ha_config import HAConfigWriter
@@ -112,6 +114,7 @@ class MediaServer(
     AutomationRoutesMixin,
     BackupRoutesMixin,
     AssistantRoutesMixin,
+    ProtectionRoutesMixin,
 ):
     """aiohttp web server: clip library REST API + Video.js browser UI."""
 
@@ -173,6 +176,7 @@ class MediaServer(
         ssl_context: ssl.SSLContext | None = None,
         health_report: Callable[[], dict[str, Any]] | None = None,
         https_port: int = HTTPS_PORT,
+        clip_protection: ClipProtection | None = None,
     ) -> None:
         self._db = db
         self._port = port
@@ -193,6 +197,7 @@ class MediaServer(
         self._gdrive_client = gdrive_client
         self._gdrive_queue = gdrive_queue
         self._archiver = archiver
+        self._clip_protection = clip_protection
         self._live_view = live_view
         # Narrow callables from BlinkDownloader (same DI idiom as
         # trigger_download/two_fa_callback above, and as get_camera/
@@ -386,6 +391,7 @@ class MediaServer(
         self._register_faces_routes(app)
         self._register_finetune_routes(app)
         self._register_storage_routes(app)
+        self._register_protection_routes(app)
         self._register_automations_routes(app)
         self._register_backup_routes(app)
         self._register_assistant_routes(app)

@@ -13,6 +13,10 @@ from .model_catalog import DEFAULT_HUGGINGFACE_MODEL, DEFAULT_REPLICATE_MODEL
 
 _LOGGER = logging.getLogger(__name__)
 
+#: The values of the storage_full_action option.
+STOP = "stop"
+DELETE_OLDEST = "delete_oldest"
+
 #: The names Home Assistant's own certificate has in /ssl, which is also
 #: where the Let's Encrypt and DuckDNS add-ons write theirs.
 DEFAULT_CERTFILE = "fullchain.pem"
@@ -79,6 +83,11 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # --- Retention & quota ---
     retention_days: int = 30
     max_storage_gb: float = 10.0
+    # Starred clips are always kept; this also keeps suspicious ones.
+    retention_keep_suspicious: bool = False
+    # "stop" pauses downloading at the limit; "delete_oldest" deletes the
+    # oldest unprotected clips to make room (see clip_protection.py).
+    storage_full_action: str = "stop"
 
     # --- Filtering ---
     camera_filter: list[str] = field(default_factory=list)
@@ -747,6 +756,24 @@ def _parse_download_path(data: dict) -> Path:
     return Path(raw)
 
 
+def _parse_storage_full_action(data: dict) -> str:
+    """What happens at the storage limit; anything unrecognised is "stop".
+
+    Stopping is the only choice that deletes nothing, so a typo must land
+    there.
+    """
+    value = str(data.get("storage_full_action", "") or "").strip().lower()
+    if value and value not in (STOP, DELETE_OLDEST):
+        _LOGGER.warning(
+            "Unknown storage_full_action %r; expected %s or %s. Using %s.",
+            _sanitize_for_log(value),
+            STOP,
+            DELETE_OLDEST,
+            STOP,
+        )
+    return DELETE_OLDEST if value == DELETE_OLDEST else STOP
+
+
 def _parse_storage_kwargs(data: dict) -> dict[str, Any]:
     camera_filter = [
         c.strip()
@@ -759,6 +786,8 @@ def _parse_storage_kwargs(data: dict) -> dict[str, Any]:
         "organize_by_date": bool(data.get("organize_by_date", True)),
         "filename_format": str(data.get("filename_format", "{camera}_{timestamp}")),
         "max_storage_gb": float(data.get("max_storage_gb", 10.0)),
+        "retention_keep_suspicious": bool(data.get("retention_keep_suspicious", False)),
+        "storage_full_action": _parse_storage_full_action(data),
         "camera_filter": camera_filter,
         "motion_only": bool(data.get("motion_only", False)),
         "time_window_start": str(data.get("time_window_start", "") or ""),

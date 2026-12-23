@@ -61,8 +61,12 @@ Periodically polls the Blink API for new clips and saves them to `/share/blink-c
 (or a path you configure). Supports per-camera organisation, retention policies, storage
 quotas, Home Assistant notifications, per-camera battery monitoring with low-battery
 alerts (and each camera's temperature on the Status tab), and much more. When the storage
-quota fills up, only downloading pauses, and Home Assistant gets one notice saying how much
-of the folder is clips and how much is archives.
+quota fills up, downloading pauses and Home Assistant gets one notice saying what fills the
+folder. You can instead have the oldest unprotected clips deleted to make room
+(`storage_full_action`, off by default).
+
+Cleanup never deletes a starred clip, a clip still waiting for its Google Drive upload or,
+if you choose, a suspicious one, and the Storage tab shows what is protected.
 
 Retention only ever deletes the clips and thumbnails the add-on downloaded, so other videos
 and photos kept in the same folder are safe.

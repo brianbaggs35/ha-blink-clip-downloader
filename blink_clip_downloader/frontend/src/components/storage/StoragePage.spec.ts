@@ -36,9 +36,10 @@ describe('StoragePage', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders both the archived clips and Google Drive sections', async () => {
+  it('renders the protected clips, archived clips and Google Drive sections', async () => {
     const wrapper = mount(StoragePage)
     await flushPromises()
+    expect(wrapper.text()).toContain('Protected Clips')
     expect(wrapper.text()).toContain('Archived Clips')
     expect(wrapper.text()).toContain('Google Drive Backup')
   })

@@ -44,8 +44,24 @@ configuration:
     description: >-
       Arrête le téléchargement lorsque le dossier de destination dépasse
       cette taille. Mettre à 0 pour un espace illimité. Les archives
-      mensuelles sont comptées. Seul le téléchargement est suspendu et rien
-      n'est supprimé pour faire de la place.
+      mensuelles sont comptées. « Quand le stockage est plein » indique ce
+      qui se passe alors.
+  retention_keep_suspicious:
+    name: Conserver les clips suspects
+    description: >-
+      Ne jamais supprimer les clips signalés comme suspects, ni à cause de
+      leur âge ni pour faire de la place. Les clips marqués d'une étoile
+      sont toujours conservés.
+  storage_full_action:
+    name: Quand le stockage est plein
+    description: >-
+      Ce qui se passe quand le quota est atteint. « stop » suspend le
+      téléchargement et ne supprime rien. « delete_oldest » supprime les
+      clips non protégés les plus anciens pour faire de la place ; un clip
+      supprimé ainsi est définitivement perdu. Les clips avec étoile, ceux
+      qui attendent leur envoi vers Google Drive et, si vous le
+      choisissez, les clips suspects sont conservés. Nécessite la
+      bibliothèque de clips.
   camera_filter:
     name: Liste blanche de caméras
     description: >-

@@ -582,3 +582,99 @@ def test_retention_keeps_a_suffixed_name_that_is_not_the_add_ons(tmp_path):
 
     assert s.apply_retention_policy_paths(cameras=["Front Door"]) == []
     assert other.exists()
+
+
+def _sized(tmp_path, name, size=1024, camera="Front"):
+    path = tmp_path / camera / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+_TWO_KB = 2 / 1024**2  # max_storage_gb for a 2 KB limit
+
+
+def test_delete_oldest_does_nothing_without_a_limit_or_below_it(tmp_path):
+    clip = _sized(tmp_path, "a.mp4")
+    unlimited = make_storage(tmp_path, base_path=tmp_path, max_storage_gb=0)
+    roomy = make_storage(tmp_path, base_path=tmp_path, max_storage_gb=1.0)
+
+    for storage in (unlimited, roomy):
+        assert storage.delete_oldest_until_under_quota({str(clip): "t"}) == []
+    assert clip.exists()
+
+
+def test_delete_oldest_skips_files_that_are_missing_or_elsewhere(tmp_path):
+    base = tmp_path / "clips"
+    outside = _sized(tmp_path, "outside.mp4")
+    clip = _sized(base, "a.mp4", 4096)
+    storage = make_storage(tmp_path, base_path=base, max_storage_gb=_TWO_KB)
+
+    deleted = storage.delete_oldest_until_under_quota(
+        {
+            str(outside): "2020-01-01T00:00:00+00:00",
+            str(base / "Front" / "gone.mp4"): "2020-01-01T00:00:00+00:00",
+            str(clip): "2026-01-01T00:00:00+00:00",
+        }
+    )
+
+    assert deleted == [clip]
+    assert outside.exists()
+    assert not (base / "Front").exists()
+
+
+def test_delete_oldest_dates_a_clip_by_its_file_when_the_record_cannot(tmp_path):
+    undated = _sized(tmp_path, "undated.mp4")
+    os.utime(undated, (0, 0))
+    dated = _sized(tmp_path, "dated.mp4")
+    storage = make_storage(tmp_path, base_path=tmp_path, max_storage_gb=_TWO_KB)
+
+    deleted = storage.delete_oldest_until_under_quota(
+        {str(dated): "2020-01-01T00:00:00+00:00", str(undated): "not a time"}
+    )
+
+    assert deleted == [undated]
+
+
+def test_delete_oldest_moves_on_from_a_file_it_cannot_delete(tmp_path, caplog):
+    stuck = _sized(tmp_path, "stuck.mp4")
+    free = _sized(tmp_path, "free.mp4")
+    storage = make_storage(tmp_path, base_path=tmp_path, max_storage_gb=_TWO_KB)
+    unlink = Path.unlink
+
+    def refuse(self, missing_ok=False):
+        if self == stuck:
+            raise OSError("in use")
+        unlink(self, missing_ok=missing_ok)
+
+    with patch.object(Path, "unlink", refuse):
+        deleted = storage.delete_oldest_until_under_quota(
+            {
+                str(stuck): "2020-01-01T00:00:00+00:00",
+                str(free): "2026-01-01T00:00:00+00:00",
+            }
+        )
+
+    assert deleted == [free]
+    assert "Could not delete" in caplog.text
+
+
+def test_delete_oldest_counts_a_clip_gone_whose_thumbnail_stays(tmp_path):
+    clip = _sized(tmp_path, "a.mp4")
+    thumb = _sized(tmp_path, "a.jpg", 10)
+    _sized(tmp_path, "b.mp4")
+    storage = make_storage(tmp_path, base_path=tmp_path, max_storage_gb=_TWO_KB)
+    unlink = Path.unlink
+
+    def refuse(self, missing_ok=False):
+        if self == thumb:
+            raise OSError("in use")
+        unlink(self, missing_ok=missing_ok)
+
+    with patch.object(Path, "unlink", refuse):
+        deleted = storage.delete_oldest_until_under_quota(
+            {str(clip): "2020-01-01T00:00:00+00:00"}
+        )
+
+    assert deleted == [clip]
+    assert thumb.exists()

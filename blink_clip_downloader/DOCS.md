@@ -394,15 +394,57 @@ been deleted in the meantime is taken off the list.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `retention_days` | `30` | Auto-delete clips older than N days (0 = keep forever) |
-| `max_storage_gb` | `10.0` | Stop downloading while the download folder is at N GB or more (0 = unlimited) |
+| `max_storage_gb` | `10.0` | The size limit of the download folder in GB (0 = unlimited) |
+| `retention_keep_suspicious` | `false` | Never delete clips flagged as suspicious, by age or to make room |
+| `storage_full_action` | `stop` | At the limit, `stop` pauses downloading; `delete_oldest` deletes the oldest unprotected clips |
 
-**When the limit is reached only downloading pauses.** The daily digest, battery
-alerts, archiving, retention, AI analysis and the Home Assistant sensors carry
-on, and nothing is deleted to make room. Home Assistant gets one **Blink
+**By default, reaching the limit only pauses downloading.** The daily digest,
+battery alerts, archiving, retention, AI analysis and the Home Assistant sensors
+carry on, and nothing is deleted to make room. Home Assistant gets one **Blink
 Downloader: Storage Full** persistent notification (sent even with `notify_ha`
-off) that says how much of the folder is clips and other files and how much is
-monthly archives. Downloads resume as soon as the folder is under the limit, and
-the notification is dismissed once it is under 95% of it.
+off) that says how much of the folder is clips and other files, how much is
+monthly archives and how much is protected. Downloads resume as soon as the
+folder is under the limit, and the notification is dismissed once it is under
+95% of it.
+
+#### Protected clips
+
+Neither `retention_days` nor `delete_oldest` deletes a protected clip:
+
+- **starred** clips, always (star a clip in the Library);
+- clips **flagged as suspicious**, with `retention_keep_suspicious` on. The
+  latest analysis of a clip decides, unless you answered it: a clip you marked
+  **Not a threat** is no longer kept for that verdict, and one you reported as a
+  missed threat is;
+- clips **still waiting for their Google Drive upload**, while Drive is
+  connected or waiting to be signed in again. An upload that failed for good
+  does not keep its clip, and neither does a disconnected account.
+
+The **Protected Clips** card on the Storage tab shows how many clips each rule
+is keeping and how much space they use. Archived clips are not counted there:
+cleanup never touches the monthly ZIPs. Protection needs the clip library
+(`enable_library_db`).
+
+#### Deleting the oldest clips to make room
+
+With `storage_full_action: delete_oldest`, when the folder reaches
+`max_storage_gb` the add-on deletes the oldest unprotected clips (and their
+thumbnails), one at a time, until it is under the limit, and downloading carries
+on. **A clip deleted this way is gone for good**, even if it had not been
+archived yet, so with Drive backing up archived clips only, it never reaches
+Drive. Copies already on Google Drive are not touched. The folder then stays
+close to the limit, which any "storage nearly full" automation of yours will see.
+
+- Only clips the add-on downloaded are deleted, as with
+  [retention](#what-retention-deletes). Monthly archives and other files in the
+  folder count toward the limit but are never deleted for it.
+- If deleting every unprotected clip would still leave the folder at the limit
+  (protected clips, archives or other files fill it on their own), **nothing is
+  deleted**, downloading pauses and the notification says so.
+- It needs the clip library (`enable_library_db`); without it the add-on only
+  pauses.
+- A limit set well below what the folder already holds deletes clips right away,
+  so check the Storage tab's figures before turning it on.
 
 The monthly ZIPs in `archives/` count toward the limit, and `retention_days`
 does not remove them. To free that space, delete a whole monthly archive on the
@@ -410,7 +452,8 @@ Storage tab; deleting single archived clips does not shrink the ZIP.
 
 #### What retention deletes
 
-Retention only deletes clips this add-on downloaded, and their thumbnails.
+Retention skips [protected clips](#protected-clips). Otherwise it only deletes
+clips this add-on downloaded, and their thumbnails.
 Other videos and photos under `download_path` are left alone, as are your own
 folders, including empty ones. A file counts as the add-on's when:
 

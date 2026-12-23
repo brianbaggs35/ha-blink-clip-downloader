@@ -1300,3 +1300,40 @@ def test_ai_remote_detection_model_is_trimmed_and_defaulted():
         {"username": "u", "password": "p", "ai_remote_detection_model": ""}
     )
     assert blank.ai_remote_detection_model == "facebook/detr-resnet-50"
+
+
+@pytest.mark.parametrize(
+    ("raw", "action"),
+    [
+        (None, "stop"),
+        ("", "stop"),
+        ("stop", "stop"),
+        (" Delete_Oldest ", "delete_oldest"),
+        ("delete everything", "stop"),
+    ],
+)
+def test_storage_full_action_only_deletes_when_clearly_asked(raw, action):
+    data = {"username": "u", "password": "p"}
+    if raw is not None:
+        data["storage_full_action"] = raw
+
+    assert _parse_config(data).storage_full_action == action
+
+
+def test_an_unknown_storage_full_action_is_warned_about(caplog):
+    _parse_config({"username": "u", "password": "p", "storage_full_action": "wipe"})
+
+    assert "Unknown storage_full_action 'wipe'" in caplog.text
+
+
+def test_cleanup_protection_ships_cautious():
+    """Nothing is deleted at the limit unless someone turns it on."""
+    base = {"username": "u", "password": "p"}
+    assert _parse_config(base).retention_keep_suspicious is False
+    on = _parse_config({**base, "retention_keep_suspicious": True})
+    assert on.retention_keep_suspicious is True
+    manifest = yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / "config.yaml").read_text()
+    )
+    assert manifest["options"]["storage_full_action"] == "stop"
+    assert manifest["options"]["retention_keep_suspicious"] is False

@@ -221,6 +221,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._db = db
         # Keeps two clips whose file names render alike apart.
         self._destinations = ClipDestinations()
+        #: Whether the storage limit stops a download. The app replaces it
+        #: with ClipProtection.is_full, which may delete old clips first.
+        self.storage_full: Callable[[], Awaitable[bool]] = self._over_quota
         self._on_camera_renamed = on_camera_renamed
         self._on_camera_replaced = on_camera_replaced
         self._on_two_fa_required = on_two_fa_required
@@ -1692,7 +1695,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             if self._tracker.is_downloaded(clip_id):
                 continue
 
-            if await asyncio.to_thread(self._storage.is_over_quota):
+            if await self.storage_full():
                 _LOGGER.warning(
                     "Storage quota reached — stopping local-storage download"
                 )
@@ -1977,7 +1980,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 _LOGGER.warning("Clip %s has no media URL, skipping", clip_id)
                 return None
 
-            if await asyncio.to_thread(self._storage.is_over_quota):
+            if await self.storage_full():
                 _LOGGER.warning("Storage quota reached, skipping clip %s", clip_id)
                 raise _QuotaReachedError(clip_id)
 
@@ -2051,6 +2054,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 result["duration"] = await probe_clip_duration(dest)
             await self._record_download(result)
             return result
+
+    async def _over_quota(self) -> bool:
+        return await asyncio.to_thread(self._storage.is_over_quota)
 
     def _already_on_disk(
         self, clip_id: str, camera_name: str, path: Path, timestamp: datetime
