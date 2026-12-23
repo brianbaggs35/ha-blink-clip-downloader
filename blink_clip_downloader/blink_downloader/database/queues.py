@@ -10,7 +10,7 @@ where neither queue would ever look at it again.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .core import _DatabaseBase
@@ -190,6 +190,27 @@ class QueuesMixin(_DatabaseBase):
             datetime.now(UTC).isoformat(),
             clip_id,
         )
+
+    async def set_aside_waiting_analyses(
+        self, older_than_hours: int, reason: str
+    ) -> int:
+        """Move clips that have waited longer than *older_than_hours* out of
+        the analysis queue, as failed with *reason*, so they can still be
+        retried. Returns how many."""
+        if self._pool is None:
+            return 0
+        now = datetime.now(UTC)
+        rows = await self._pool.fetch(
+            _qm(
+                "UPDATE analysis_queue SET status='failed', error_message=?, "
+                "completed_at=? WHERE status='pending' AND queued_at < ? "
+                "RETURNING clip_id"
+            ),
+            reason,
+            now.isoformat(),
+            (now - timedelta(hours=older_than_hours)).isoformat(),
+        )
+        return len(rows)
 
     async def enqueue_for_gdrive_upload(
         self, clip_id: str, camera: str, clip_path: str, folder_id: str = ""

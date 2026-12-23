@@ -429,6 +429,13 @@ Assistant, the last key frame as an image. The **Automations** tab has automatio
 dashboard card that use them. See
 [the docs](blink_clip_downloader/DOCS.md#sensors-for-the-connection-and-each-camera).
 
+## Monthly AI budget
+
+Set a monthly limit for a paid AI provider on the **AI Usage** tab. You are warned
+at 80% and 100% of it, and you can choose to pause automatic analysis once it is
+used up; paused clips wait to be analyzed rather than being marked clear. Costs are
+estimates. See [Monthly AI budget](blink_clip_downloader/DOCS.md#monthly-ai-budget).
+
 ## Cached prompts/tokens
 
 Only OpenAI and Anthropic support this. This is enabled by default and helps with the

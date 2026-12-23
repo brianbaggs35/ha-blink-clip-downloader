@@ -34,6 +34,8 @@ function basePeriods(overrides: Record<string, unknown> = {}) {
 function stubUsageFetch(usage: unknown, periods: unknown = basePeriods(), periodsOk = true) {
   const calls = { usage: 0, periods: 0 }
   const fetchMock = vi.fn((url: string) => {
+    // The budget card has its own spec; here it only has to stay out of the way.
+    if (String(url).includes('/api/ai/budget')) return Promise.resolve(jsonResponse({ enabled: false }))
     if (String(url).includes('/api/ai/usage/periods')) {
       calls.periods += 1
       return periodsOk

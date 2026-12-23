@@ -985,6 +985,48 @@ blocks big enough to move are the protected-vehicle rules and the output
 rules, and re-ordering those changes how clips are judged — not a trade
 worth making for a few cents a month.
 
+### Monthly AI budget
+
+The **AI Usage** tab has a **Monthly Budget** card for paid providers. Enter an
+amount in US dollars (0, the default, is off) and choose what happens when it is
+used up:
+
+- **Only warn me** (default): a notice goes out and analysis carries on.
+- **Pause automatic analysis**: the add-on stops making paid calls of its own
+  until the next month or until you raise the budget.
+
+You are notified at 80% and at 100%, once each per month and budget amount, as a
+Home Assistant notification (even with `notify_ha` off) and on the alert
+channels you have set up (phone, email, Discord).
+
+While paused:
+
+- New clips are still downloaded and stay **waiting** for analysis. They are not
+  marked clear, so no alert is raised for them either. The AI and Status tabs say
+  so, and how many are waiting.
+- **Analyze Now**, **Test Analysis** and bulk analyze still work after you
+  confirm, and Security Assistant questions are still answered. Both count toward
+  the month.
+- When analysis resumes, clips that arrived in the last 24 hours are analyzed.
+  Older ones are moved to the AI tab's **Failed Analyses** list with that reason,
+  where you can retry any or all of them. This keeps a long pause from delaying
+  new alerts or using up the new month's budget on old footage.
+- If your first model is local (Ollama or Moondream Local) and only the
+  [escalation](#two-tier-escalation-any-provider) model is paid, clips keep being
+  analyzed by the first model and only the second one is held back.
+
+The figures are **estimates**: the tokens each request reported, at the
+provider's list price. The provider's billing page has the actual charge.
+
+- A month is a calendar month in Home Assistant's time zone.
+- Deleting clips or pressing **Clear Stats** does not give money back to the
+  budget.
+- A model the add-on has no price for (Ollama Cloud, or an unlisted model name)
+  cannot be budgeted, and the card says so instead of showing $0.
+- Not counted: an analysis that failed part way, object detection run on Hugging
+  Face, and Moondream fine-tuning.
+- Local providers cost nothing and are never paused.
+
 ### Analysis Prompt & Behaviour
 
 | Option | Default | Description |
@@ -2540,7 +2582,8 @@ pages never shows a clip twice or passes one over.
   cost) and are included in the totals — see [Security Assistant](#security-assistant).
   A **Clear Stats** button resets these counters — handy after switching providers
   so old usage doesn't keep piling into the total — without touching per-clip
-  analysis history.
+  analysis history. The [Monthly AI budget](#monthly-ai-budget) is set on the same
+  tab.
 - **Bulk select** — star, delete, export multiple clips as a ZIP archive,
   **analyze** them all with AI at once (behind a confirmation dialog stating the
   exact count, since analysis spends real provider tokens; capped at 25 clips per
@@ -3124,9 +3167,10 @@ and may not restore to a working library, so make a new one after updating.
 |------|------|
 | The clip library | Clips, their AI analyses, object detections, security events, your thumbs-up/down feedback and face-match reports |
 | Security Assistant | Your chats and the tokens they used (what the AI Usage tab shows for the assistant) |
+| AI spending | What the monthly budget has counted |
 | Enrolled faces | Photos and face data for the people on the Biometrics tab (optional, see below) |
 | What each camera has learned | Where the protected vehicle parks, hourly activity baselines, clip-length statistics, scene backgrounds, battery history, the AI Usage reset point |
-| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window |
+| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window, the monthly AI budget |
 | Reference pictures | The frames vehicle zones and protected assets were drawn on |
 | Download history | The list of clips already fetched from Blink, so a restored install does not fetch and analyse them again; and the clip manifest (`clip_manifest.json`) |
 

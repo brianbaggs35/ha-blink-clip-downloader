@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Select from 'primevue/select'
+import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
 import {
   fetchAiModels,
   fetchEscalationModels,
@@ -230,9 +231,11 @@ onUnmounted(() => {
 
 // ── Test analysis ──────────────────────────────────────────
 const testing = ref(false)
+const confirmOverBudget = useBudgetConfirm()
 const testResult = ref<{ ok: boolean; message: string; detail?: AnalysisResultDict & { camera?: string } } | null>(null)
 
 async function runTest() {
+  if (!(await confirmOverBudget())) return
   testing.value = true
   testResult.value = null
   try {

@@ -28,6 +28,7 @@ from ..vision import FaceEmbedder, FaceModel
 from .access_control import AccessControl
 
 if TYPE_CHECKING:
+    from ..ai_budget import AIBudget
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
@@ -50,6 +51,7 @@ class _MediaServerBase:
     _auth_state_getter: Callable[[], dict] | None
     _analyzer: BaseAnalyzer | None
     _analysis_queue: AnalysisQueue | None
+    _ai_budget: AIBudget | None
     _notification_dispatcher: NotificationDispatcher | None
     _ha_config_writer: HAConfigWriter | None
     _gdrive_client: GDriveClient | None

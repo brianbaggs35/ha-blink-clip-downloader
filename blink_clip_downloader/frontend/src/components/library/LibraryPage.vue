@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
 import { readLocal, writeLocal } from '../../localStorage'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
@@ -45,6 +46,7 @@ const PAGE_SIZE = 48
 
 const toast = useToastStore()
 const confirm = useConfirm()
+const confirmOverBudget = useBudgetConfirm()
 const capabilities = useCapabilitiesStore()
 const connection = useConnectionStore()
 const refresh = useRefreshStore()
@@ -594,7 +596,7 @@ async function bulkAnalyze() {
   const question = capped
     ? `Analyze the first ${BULK_ANALYZE_MAX} of ${allIds.length} selected clips with AI? This uses real API tokens and may take a while.`
     : `Analyze ${ids.length} clip(s) with AI? This uses real API tokens and may take a while.`
-  if (!(await confirm(question))) return
+  if (!(await confirm(question)) || !(await confirmOverBudget())) return
 
   bulkAnalyzing.value = true
   let succeeded = 0

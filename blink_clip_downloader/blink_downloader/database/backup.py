@@ -171,6 +171,13 @@ BACKUP_TABLES: tuple[BackupTable, ...] = (
         ("recorded_at", "model"),
     ),
     BackupTable(
+        "ai_spend",
+        "AI spending",
+        ROLE_INDEPENDENT,
+        "id",
+        ("recorded_at", "provider", "model"),
+    ),
+    BackupTable(
         "ai_usage_reset",
         "AI Usage reset point",
         ROLE_INDEPENDENT,

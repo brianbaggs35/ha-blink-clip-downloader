@@ -438,6 +438,9 @@ class AnalysisResult:
     # but by what they did. Stored so a flag that went missing can always be
     # traced to the rule that lowered it.
     routine_visit_applied: bool = False
+    # The provider that answered tier 1, for the spending ledger. Not part of
+    # to_dict(): the analysis row does not store it.
+    provider: str = ""
     # Sounds the optional audio stage recognized, as a JSON array of
     # {label, score} (see vision/audio.py). A JSON string rather than a
     # list because this one *is* part of the analysis row -- unlike
@@ -642,6 +645,8 @@ class BaseAnalyzer(abc.ABC):
         # than this analyzer (e.g. this one is openai, escalation is
         # moondream_cloud). None disables escalation entirely.
         self._escalation_analyzer: BaseAnalyzer | None = None
+        # Set per call by analyze_clip(); False holds tier 2 back.
+        self._allow_escalation: bool = True
         # Off by default — see set_prompt_debug().
         self._store_prompt_debug: bool = False
         # Optional ClipDatabase for the visual scene-baseline ("smart brain")
@@ -1250,6 +1255,7 @@ class BaseAnalyzer(abc.ABC):
         clip_duration: float = 0.0,
         recent_corrections: list[dict[str, Any]] | None = None,
         learn_scene: bool = True,
+        allow_escalation: bool = True,
     ) -> AnalysisResult:
         """Full pipeline: extract frames → select best → call AI → parse response.
 
@@ -1258,6 +1264,9 @@ class BaseAnalyzer(abc.ABC):
         background, and folding the same picture in again would count one
         clip as several (five analyses of one odd clip look like five clips
         showing a changed view).
+
+        ``allow_escalation`` is False when the monthly budget has been spent
+        and only the second, paid model has to be held back.
 
         ``clip_duration`` is the clip's real length in seconds (from Blink API
         metadata), when the caller has it available — passing it lets
@@ -1282,6 +1291,7 @@ class BaseAnalyzer(abc.ABC):
         # by the current name and only the stored result carries the clip's own.
         current = self._db.current_camera_name(camera) if self._db else camera
         async with self._get_analyze_lock():
+            self._allow_escalation = allow_escalation
             result = await self._analyze_clip_locked(
                 clip_path=clip_path,
                 clip_id=clip_id,
@@ -1480,6 +1490,7 @@ class BaseAnalyzer(abc.ABC):
         return AnalysisResult(
             clip_id=clip_id,
             camera=camera,
+            provider=self.provider_name,
             model=self.model_name(),
             response_text=response,
             is_suspicious=is_suspicious,
@@ -2379,6 +2390,9 @@ class BaseAnalyzer(abc.ABC):
         overriding it with nothing.
         """
         if not response or self._escalation_analyzer is None:
+            return response
+        if not self._allow_escalation:
+            _LOGGER.debug("Monthly AI budget spent: not asking the second model")
             return response
 
         suspicious, _, _ = self._read_verdict(response)
