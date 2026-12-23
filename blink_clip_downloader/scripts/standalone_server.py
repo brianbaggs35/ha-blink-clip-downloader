@@ -53,6 +53,7 @@ from blink_downloader.analyzer import ClipAnalyzer
 from blink_downloader.analyzer.chat import ChatReply
 from blink_downloader.archiver import ClipArchiver
 from blink_downloader.arming_schedule import ArmingScheduler
+from blink_downloader.clip_protection import ClipProtection
 from blink_downloader.database import ClipDatabase
 from blink_downloader.e2e_fixtures import stand_in_analysis
 from blink_downloader.gdrive_client import GDriveClient
@@ -62,6 +63,7 @@ from blink_downloader.media_server import faces as media_server_faces
 from blink_downloader.protected_assets import read_assets
 from blink_downloader.security import SecurityEvent, SecurityEventType, Severity
 from blink_downloader.security.vehicles import VehicleSignature
+from blink_downloader.storage import StorageManager
 from blink_downloader.tracker import ClipTracker
 from blink_downloader.vision import DetectedFace, DetectedObject, FaceEmbedder
 
@@ -1139,6 +1141,18 @@ async def _main() -> None:
         live_view=live_view,
         gdrive_client=gdrive,
         merge_downloaded_clip_ids=tracker.merge_downloaded,
+        # The real thing over the seeded clips, with the options at their
+        # defaults; it only ever reads here (nothing downloads).
+        clip_protection=ClipProtection(
+            db,
+            StorageManager(data_dir, 10.0, 30, True, True, "{camera}_{timestamp}"),
+            keep_suspicious=False,
+            delete_oldest=False,
+            library=True,
+            upload_waiting=lambda: False,
+            held_paths=list,
+            cameras=list,
+        ),
         get_sync_module_snapshot=sync_module.snapshot,
         arm_sync_module=sync_module.arm_module,
         arm_camera=sync_module.arm_camera,

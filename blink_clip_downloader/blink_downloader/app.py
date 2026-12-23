@@ -31,7 +31,8 @@ from .arming_schedule import ArmingScheduler
 from .battery_monitor import BatteryMonitor
 from .camera_entities import CameraEntities, EntityOptions, EntitySources
 from .camera_names import current_camera_name
-from .config import AppConfig
+from .clip_protection import ClipProtection
+from .config import DELETE_OLDEST, AppConfig
 from .database import ClipDatabase
 from .digest import DailyDigest
 from .downloader import (
@@ -203,6 +204,23 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             on_two_fa_required=self._report_two_fa_required,
             on_progress=self._note_poll_progress,
         )
+        # What retention and the storage limit must not delete.
+        self._protection = ClipProtection(
+            self._db,
+            self._storage,
+            keep_suspicious=config.retention_keep_suspicious,
+            delete_oldest=config.storage_full_action == DELETE_OLDEST,
+            library=config.enable_library_db,
+            upload_waiting=self._drive_upload_possible,
+            held_paths=self._held_paths,
+            cameras=self._downloader.list_camera_names,
+        )
+        self._downloader.storage_full = self._protection.is_full
+        if config.storage_full_action == DELETE_OLDEST and not config.enable_library_db:
+            _LOGGER.warning(
+                "storage_full_action: delete_oldest needs the clip library "
+                "(enable_library_db), so nothing is deleted at the storage limit"
+            )
         self._health = PollHealth()
         # The /health-only listener, when the web UI is turned off (see
         # serve_health).
@@ -343,6 +361,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         )
         self._media_server = MediaServer(
             db=self._db,
+            clip_protection=self._protection,
             port=config.media_server_port,
             clip_storage_dir=config.download_path,
             trigger_download=self._trigger_immediate_download,
@@ -1609,12 +1628,30 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         records: list[dict[str, Any]] = []
         if self._config.enable_library_db and self._config.retention_days:
             records = await self._db.get_recorded_clip_times(IMPORTED_CLIP_ID_PREFIX)
+        keep: set[str] = set()
+        if self._config.retention_days:
+            keep = await self._protection.protected_paths()
         return await asyncio.to_thread(
             self._storage.apply_retention_policy_paths,
             {str(r["file_path"]): str(r["timestamp"]) for r in records},
             {str(r["camera"]) for r in records}
             | set(self._downloader.list_camera_names()),
+            keep,
         )
+
+    def _drive_upload_possible(self) -> bool:
+        """Whether a queued Google Drive upload can still happen.
+
+        A disconnected account never will, so its queued clips are not kept
+        for it.
+        """
+        return (
+            self._gdrive_client.connected or self._gdrive_client.needs_reauthorization
+        )
+
+    def _held_paths(self) -> list[str]:
+        """The files of clips downloaded but not handed over yet."""
+        return [str(h.clip.get("path") or "") for h in self._tracker.held_clips()]
 
     async def _download_from_blink(self) -> list[dict[str, Any]]:
         """Fetch new clips from Blink's cloud and, if enabled, the Sync Module."""
@@ -1632,11 +1669,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     async def _pause_downloads_when_full(self) -> bool:
         """Whether the storage limit stops this cycle's downloads.
 
+        With storage_full_action delete_oldest, old clips are deleted first.
         Home Assistant is told once when the folder fills up, and the notice
         is taken down once there is room again. A notice that could not be
         sent or taken down is tried again on the next cycle.
         """
-        if not await asyncio.to_thread(self._storage.is_over_quota):
+        if not await self._protection.is_full():
             await self._clear_storage_full_notice()
             return False
 
@@ -1661,8 +1699,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         """Take the "storage full" notice down once the folder has room again."""
         if self._storage_full is False:
             return
+        # Deleting the oldest clips keeps usage just under the limit, so
+        # there is no margin to wait for.
+        share = 1.0 if self._protection.deletes_oldest else _STORAGE_FULL_OVER_BELOW
         if self._storage_full and not await asyncio.to_thread(
-            self._storage.is_below_quota_share, _STORAGE_FULL_OVER_BELOW
+            self._storage.is_below_quota_share, share
         ):
             return
         if await self._notifier.dismiss(_STORAGE_FULL_NOTIFICATION_ID):
@@ -1674,16 +1715,28 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         """Say what fills the folder, clips or archives, and how to make room."""
         used = await asyncio.to_thread(self._storage.used_bytes)
         archives = await asyncio.to_thread(bytes_under, self._archive_dir)
-        return (
+        message = (
             "The download folder has reached its storage limit of "
             f"{_format_size(self._storage.quota_bytes)}. New clips are not "
             "downloaded while it is at the limit. In use: "
             f"{_format_size(max(used - archives, 0))} "
             f"of clips and other files, {_format_size(archives)} of monthly "
-            "archives. To make room, delete clips in the Library or lower "
-            "retention_days, delete whole monthly archives on the Storage tab "
-            "(deleting single archived clips frees no space), or raise "
-            "max_storage_gb in the add-on configuration."
+            "archives. "
+        )
+        protected = (await self._protection.summary())["protected"]
+        if protected["count"]:
+            message += (
+                f"{protected['count']} clip(s) using "
+                f"{_format_size(protected['bytes'])} are protected from cleanup "
+                "(see the Storage tab). "
+            )
+        if self._protection.deletes_oldest:
+            message += "Deleting the oldest unprotected clips cannot make enough room. "
+        return message + (
+            "To make room, delete clips in the Library or lower retention_days, "
+            "delete whole monthly archives on the Storage tab (deleting single "
+            "archived clips frees no space), or raise max_storage_gb in the "
+            "add-on configuration."
         )
 
     async def _check_usb_drives(self) -> None:

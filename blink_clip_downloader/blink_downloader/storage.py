@@ -8,6 +8,7 @@ import re
 import shutil
 import string
 from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -181,6 +182,7 @@ class StorageManager:
         self,
         recorded: Mapping[str, str] | None = None,
         cameras: Iterable[str] = (),
+        keep: AbstractSet[str] = frozenset(),
     ) -> list[Path]:
         """Delete this add-on's clips (and thumbnails) older than *retention_days*.
 
@@ -192,7 +194,9 @@ class StorageManager:
         left over from an earlier install). *cameras* are the camera names
         known to this account, needed to recognise such a clip when it has no
         camera folder. A thumbnail goes with its clip. Age is the clip's
-        recording time, or the file's mtime if that cannot be read.
+        recording time, or the file's mtime if that cannot be read. The
+        clips in *keep* (``file_path``, see clip_protection.py) and their
+        thumbnails stay whatever their age.
 
         Returns the deleted clip (``.mp4``) paths so the caller can remove
         the matching rows from the ClipDatabase — this class has no DB
@@ -211,6 +215,8 @@ class StorageManager:
 
         for pattern in (_CLIP_GLOB, _THUMB_GLOB):
             for f in self._base.rglob(pattern):
+                if str(f.with_suffix(".mp4")) in keep:
+                    continue
                 if not self._delete_if_expired(f, cutoff, recorded, known):
                     continue
                 deleted.append(f)
@@ -259,6 +265,63 @@ class StorageManager:
         except OSError as exc:
             _LOGGER.warning("Could not delete %s: %s", f, exc)
         return False
+
+    # ------------------------------------------------------------------
+    # Making room at the storage limit
+    # ------------------------------------------------------------------
+
+    def delete_oldest_until_under_quota(
+        self, candidates: Mapping[str, str]
+    ) -> list[Path]:
+        """Delete clips, oldest first, until usage is under the limit.
+
+        *candidates* (``file_path`` to recording time) are the clips that may
+        be deleted; a thumbnail goes with its clip. Nothing is deleted if
+        removing every one of them would still leave the folder at the limit:
+        that footage would be gone and downloading would stay paused all the
+        same. Returns the deleted clip paths.
+        """
+        if self._max_bytes == 0:
+            return []
+        used = self.used_bytes()
+        if used < self._max_bytes:
+            return []
+
+        clips = self._deletable_clips(candidates)
+        if used - sum(size for _, _, size in clips) >= self._max_bytes:
+            return []
+
+        deleted: list[Path] = []
+        for _, path, size in sorted(clips):
+            if used < self._max_bytes:
+                break
+            if _delete_clip(path):
+                used -= size
+                deleted.append(path)
+        self._remove_emptied_dirs(deleted)
+        return deleted
+
+    def _deletable_clips(
+        self, candidates: Mapping[str, str]
+    ) -> list[tuple[datetime, Path, int]]:
+        """Recording time, path and size of the *candidates* that are here.
+
+        The time is the file's mtime where the record's cannot be read; the
+        size includes the thumbnail.
+        """
+        clips = []
+        for file_path, when in candidates.items():
+            path = Path(file_path)
+            if not path.is_relative_to(self._base):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            taken = _parse_time(when) or datetime.fromtimestamp(stat.st_mtime, tz=UTC)
+            size = stat.st_size + _size_of(path.with_suffix(".jpg"))
+            clips.append((taken, path, size))
+        return clips
 
     def _match_layout(
         self, clip_path: Path, known: set[str]
@@ -350,6 +413,25 @@ def bytes_under(directory: Path) -> int:
                 # The file vanished or is unreadable; leave it out of the total.
                 pass
     return total
+
+
+def _delete_clip(path: Path) -> bool:
+    """Delete a clip and its thumbnail; False if the clip is still there."""
+    try:
+        path.unlink()
+        path.with_suffix(".jpg").unlink(missing_ok=True)
+    except OSError as exc:
+        _LOGGER.warning("Could not delete %s: %s", path, exc)
+        return not path.exists()
+    return True
+
+
+def _size_of(path: Path) -> int:
+    """The size of *path* in bytes, 0 if it is not there."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
 
 
 def _safe_name(name: str) -> str:

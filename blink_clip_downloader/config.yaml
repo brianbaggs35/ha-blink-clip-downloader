@@ -83,10 +83,16 @@ options:
   # --- Retention & quota ---
   # Delete clips older than this many days (0 = keep forever).
   retention_days: 30
-  # Stop downloading new clips while the download folder, monthly archives
-  # included, is at this size in GB (0 = unlimited). Nothing is deleted to make
-  # room.
+  # The size limit in GB of the download folder, monthly archives included
+  # (0 = unlimited). storage_full_action says what happens when it is reached.
   max_storage_gb: 10.0
+  # Starred clips are never deleted by retention_days or to make room. Turn this
+  # on to keep clips flagged as suspicious as well.
+  retention_keep_suspicious: false
+  # At the size limit: "stop" pauses downloading and deletes nothing;
+  # "delete_oldest" deletes the oldest unprotected clips to make room. A clip
+  # deleted this way is gone for good.
+  storage_full_action: stop
 
   # --- Filtering ---
   # Only download clips from these cameras (leave empty for all cameras).
@@ -708,6 +714,8 @@ schema:
   max_clips_per_poll: "int(1,500)"
   retention_days: "int(0,365)"
   max_storage_gb: "float(0,1000)"
+  retention_keep_suspicious: "bool"
+  storage_full_action: "list(stop|delete_oldest)"
   camera_filter:
     - "str?"
   motion_only: "bool"

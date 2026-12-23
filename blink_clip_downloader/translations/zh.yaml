@@ -36,8 +36,17 @@ configuration:
   max_storage_gb:
     name: 存储配额（GB）
     description: >-
-      当下载文件夹超过此大小时停止下载。设为 0 表示不限制。月度归档也计
-      算在内。仅暂停下载，不会为腾出空间而删除任何内容。
+      当下载文件夹超过此大小时停止下载。设为 0 表示不限制。月度归档也计算在内。达到上限后如何处理由“存储已满时”决定。
+  retention_keep_suspicious:
+    name: 保留可疑片段
+    description: >-
+      从不删除被标记为可疑的片段，无论是因为时间过长还是为了腾出空间。已加星标的片段始终保留。
+  storage_full_action:
+    name: 存储已满时
+    description: >-
+      达到存储配额时的处理方式。“stop” 暂停下载，不删除任何内容。“delete_oldest” 删除最早的未受保护片段以腾出空间，
+      以这种方式删除的片段无法恢复。已加星标的片段、等待上传到 Google Drive 的片段，以及（如已选择）可疑片段会保留。
+      需要片段库。
   camera_filter:
     name: 摄像头白名单
     description: >-

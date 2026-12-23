@@ -41,8 +41,23 @@ configuration:
     description: >-
       Stoppt den Download, sobald der Zielordner diese Größe
       überschreitet. Auf 0 setzen für unbegrenzten Speicher. Monatsarchive
-      zählen mit. Nur der Download pausiert; es wird nichts gelöscht, um
-      Platz zu schaffen.
+      zählen mit. Was dann passiert, legt "Wenn der Speicher voll ist"
+      fest.
+  retention_keep_suspicious:
+    name: Verdächtige Clips behalten
+    description: >-
+      Als verdächtig markierte Clips werden nie gelöscht, weder wegen
+      ihres Alters noch um Platz zu schaffen. Clips mit Stern werden immer
+      behalten.
+  storage_full_action:
+    name: Wenn der Speicher voll ist
+    description: >-
+      Was beim Erreichen des Speicherkontingents passiert. "stop" pausiert
+      den Download und löscht nichts. "delete_oldest" löscht die ältesten
+      ungeschützten Clips, um Platz zu schaffen; so gelöschte Clips sind
+      unwiderruflich weg. Clips mit Stern, Clips, die noch auf den Upload
+      zu Google Drive warten, und auf Wunsch verdächtige Clips bleiben
+      erhalten. Benötigt die Clip-Bibliothek.
   camera_filter:
     name: Kamera-Whitelist
     description: >-

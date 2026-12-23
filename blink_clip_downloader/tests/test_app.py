@@ -598,7 +598,7 @@ async def test_poll_cycle_retention_is_told_which_files_are_the_add_ons(app):
 
     app._db.get_recorded_clip_times.assert_awaited_once_with("import-")
     app._storage.apply_retention_policy_paths.assert_called_once_with(
-        {"/share/a.mp4": "t1"}, {"Old Name", "Front Door"}
+        {"/share/a.mp4": "t1"}, {"Old Name", "Front Door"}, set()
     )
 
 
@@ -609,7 +609,7 @@ async def test_poll_cycle_retention_reads_no_records_without_a_library(app):
     await app._poll_cycle()
 
     app._db.get_recorded_clip_times.assert_not_awaited()
-    app._storage.apply_retention_policy_paths.assert_called_once_with({}, set())
+    app._storage.apply_retention_policy_paths.assert_called_once_with({}, set(), set())
 
 
 async def test_poll_cycle_logs_when_archiver_compresses_clips(app):

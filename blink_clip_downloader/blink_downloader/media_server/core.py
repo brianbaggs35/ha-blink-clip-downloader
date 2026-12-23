@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
+    from ..clip_protection import ClipProtection
     from ..gdrive_client import GDriveClient
     from ..gdrive_queue import GDriveUploadQueue
     from ..ha_config import HAConfigWriter
@@ -55,6 +56,7 @@ class _MediaServerBase:
     _gdrive_client: GDriveClient | None
     _gdrive_queue: GDriveUploadQueue | None
     _archiver: ClipArchiver | None
+    _clip_protection: ClipProtection | None
     _live_view: LiveViewManager | None
     _moondream_api_key: str
     _prompt_debug_enabled: bool

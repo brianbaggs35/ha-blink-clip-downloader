@@ -37,9 +37,22 @@ configuration:
   max_storage_gb:
     name: Storage Quota (GB)
     description: >-
-      Stop downloading when the download folder exceeds this size. Set to 0
-      for unlimited. Monthly archives count toward it. Only downloading
-      pauses, and nothing is deleted to make room.
+      Stop downloading when the download folder exceeds this size. Set to
+      0 for unlimited. Monthly archives count toward it. "When Storage Is
+      Full" says what happens then.
+  retention_keep_suspicious:
+    name: Keep Suspicious Clips
+    description: >-
+      Never delete clips flagged as suspicious, either because of their
+      age or to make room. Starred clips are always kept.
+  storage_full_action:
+    name: When Storage Is Full
+    description: >-
+      What happens at the storage quota. "stop" pauses downloading and
+      deletes nothing. "delete_oldest" deletes the oldest unprotected
+      clips to make room; a clip deleted this way is gone for good.
+      Starred clips, clips waiting for their Google Drive upload and, if
+      chosen, suspicious clips are kept. Needs the clip library.
   camera_filter:
     name: Camera Whitelist
     description: >-

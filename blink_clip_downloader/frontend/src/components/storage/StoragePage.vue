@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import ArchivedClipsSection from './ArchivedClipsSection.vue'
 import GoogleDriveCard from './GoogleDriveCard.vue'
+import ProtectedClipsSection from './ProtectedClipsSection.vue'
 </script>
 
 <template>
   <div class="storage-page">
     <h2>Storage</h2>
     <p class="page-intro">
-      Manage clips that have been compressed into ZIP archives, and back them up to Google Drive as an extra copy.
+      See what cleanup keeps, manage clips that have been compressed into ZIP archives, and back them up to Google Drive
+      as an extra copy.
     </p>
+
+    <section class="storage-section">
+      <h3>Protected Clips</h3>
+      <ProtectedClipsSection />
+    </section>
 
     <section class="storage-section">
       <h3>Archived Clips</h3>
