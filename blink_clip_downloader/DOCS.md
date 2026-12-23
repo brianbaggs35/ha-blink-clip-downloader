@@ -446,6 +446,14 @@ The Status tab's Storage card and the Library's storage figure show how much the
 | `webhook_url` | `""` | POST clip metadata to this URL after each download |
 | `create_clip_manifest` | `true` | Append metadata to `/data/clip_manifest.json` |
 
+### Home Assistant Entities
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `ha_camera_entities` | `true` | Publish the [sensors for each camera](#sensors-for-the-connection-and-each-camera). Turning it off removes them; the connection and analysis count sensors stay. |
+| `ha_suspicious_minutes` | `10` | How long a camera's suspicious sensor stays on after a suspicious clip (1 to 1440). |
+| `ha_entity_names` | `false` | Put the names of recognized people in the summaries those sensors carry. Off, they read "a household member". Home Assistant keeps entity attributes in its history. |
+
 ### Clip Library Database
 
 | Option | Default | Description |
@@ -3115,6 +3123,49 @@ Notes on the two storage sensors:
   storage (`unlimited: true`). A `numeric_state` trigger ignores `unknown`,
   which is the wanted behaviour; `0` would read as "empty" and could clear a
   threshold alert.
+
+### Sensors for the connection and each camera
+
+These let an automation or a dashboard follow a condition, such as "while the
+front door is flagged", without reading events.
+
+| Entity | State | Key attributes |
+|---|---|---|
+| `binary_sensor.blink_downloader_connected` | On while the add-on is signed in to Blink and Blink answers | |
+| `sensor.blink_downloader_pending_analyses` | Clips waiting for AI analysis, or being analyzed | |
+| `sensor.blink_downloader_failed_analyses` | Clips whose AI analysis failed | |
+| `binary_sensor.blink_<camera>_suspicious` | On for a set time after a suspicious clip from that camera | `camera`, `until`, `clip_id`, `severity`, `risk_score`, `confidence`, `event_type`, `summary`, `recorded_at` |
+| `sensor.blink_<camera>_last_verdict` | When that camera's latest verdict was reached (timestamp) | `camera`, `clip_id`, `suspicious`, `severity`, `risk_score`, `confidence`, `event_type`, `summary`, `recorded_at` |
+| `image.blink_<camera>_last_frame` | The key frame of that camera's latest analyzed clip | |
+
+- `<camera>` is the camera's name in lower case with underscores, so "Front
+  Door" is `front_door`. A name with no Latin letters or digits gets
+  `camera_` and a short code instead, and two names that come out alike are
+  numbered (`_2`).
+- The two analysis counts and the sensors of each camera need
+  [AI analysis](#ai-video-analysis) and the clip library. A camera appears
+  once the add-on has signed in, and follows the camera filter.
+- The suspicious sensor turns on for what would send an alert: a suspicious
+  verdict at or above the camera's confidence threshold. A new suspicious clip
+  starts the time again. Marking that clip **Not a threat**, on the phone or
+  in the Library, switches it off early. It is still right after a restart of
+  the add-on: it stays on for what is left of the time.
+- Renaming a camera in Blink renames its sensors, and a camera removed from
+  the account loses them a few minutes later. Automations written against the
+  old entity ids need the new ones. The last frame comes back with the next
+  analyzed clip.
+- **With MQTT set up in Home Assistant** (an MQTT broker and the MQTT
+  integration, using the default `homeassistant` discovery prefix), the
+  entities are announced by MQTT discovery: they are grouped as one device per
+  camera, can be renamed and assigned to areas, and read *unavailable* while
+  the add-on is stopped. The add-on publishes through Home Assistant, so it
+  needs no broker address or password.
+- **Without MQTT** they are written through Home Assistant's API. They work in
+  automations and dashboards but are not grouped into devices or editable in
+  the UI, there is no last frame image, and they come back within a minute
+  after Home Assistant restarts.
+
+No port has to be opened for any of them.
 
 ### Events
 

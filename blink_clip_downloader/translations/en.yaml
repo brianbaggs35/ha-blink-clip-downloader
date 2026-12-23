@@ -92,6 +92,23 @@ configuration:
     description: >-
       Maintain a JSON manifest at /data/clip_manifest.json with metadata for
       every downloaded clip.
+  ha_camera_entities:
+    name: Per-Camera Home Assistant Entities
+    description: >-
+      Publish entities for each camera in Home Assistant: suspicious activity,
+      the last verdict and, with the MQTT integration, the last key frame.
+      Needs AI analysis.
+  ha_suspicious_minutes:
+    name: Suspicious Sensor Duration (minutes)
+    description: >-
+      How many minutes a camera's suspicious sensor stays on after a
+      suspicious clip.
+  ha_entity_names:
+    name: Names in Entities
+    description: >-
+      Keep the names of recognized household members in the clip summaries
+      these entities carry. Off, the names are replaced, because Home
+      Assistant records their history.
   min_clip_duration:
     name: Minimum Clip Duration (seconds)
     description: >-

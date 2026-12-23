@@ -84,6 +84,18 @@ configuration:
     name: 创建片段清单
     description: >-
       在 /data/clip_manifest.json 中维护一份 JSON 清单，记录每个已下载片段的元数据。
+  ha_camera_entities:
+    name: 每个摄像头的 Home Assistant 实体
+    description: >-
+      在 Home Assistant 中为每个摄像头发布实体：可疑活动、最新判定结果，以及（使用 MQTT 集成时）最新关键帧。需要启用 AI 分析。
+  ha_suspicious_minutes:
+    name: 可疑传感器持续时间（分钟）
+    description: >-
+      出现可疑片段后，摄像头的可疑传感器保持开启的分钟数。
+  ha_entity_names:
+    name: 实体中的姓名
+    description: >-
+      在这些实体携带的片段摘要中保留已识别家庭成员的姓名。关闭时姓名会被替换，因为 Home Assistant 会记录历史。
   min_clip_duration:
     name: 最短片段时长（秒）
     description: >-

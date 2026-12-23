@@ -113,6 +113,7 @@ LEFT_OUT: dict[str, str] = {
     "last_digest.json": "Only remembers when the last daily digest went out.",
     "arming_schedule_state.json": "Only remembers what each schedule last did, so a restart does not repeat it.",
     "trigger_download": "A one-poll signal, not state.",
+    "ha_camera_entities.json": "What the Home Assistant camera entities show now; rebuilt as clips are analyzed.",
     "clip_library.db": "The pre-5.0.0 library, imported once at upgrade and not used since.",
     "moondream_packages": "Software installed from the AI tab; install it there again.",
     "archive_cache": "Clips taken out of a monthly ZIP so they can be played; made again when one is opened.",

@@ -28,6 +28,7 @@ from .analyzer import (
 from .archiver import ClipArchiver
 from .arming_schedule import ArmingScheduler
 from .battery_monitor import BatteryMonitor
+from .camera_entities import CameraEntities, EntityOptions, EntitySources
 from .camera_names import current_camera_name
 from .config import AppConfig
 from .database import ClipDatabase
@@ -44,6 +45,7 @@ from .event_watcher import HAEventWatcher
 from .gdrive_client import GDriveClient
 from .gdrive_queue import GDriveUploadQueue
 from .ha_config import HAConfigWriter
+from .ha_core import HACoreClient
 from .ha_entities import HAEntityPublisher
 from .ha_links import HALinkResolver
 from .library_scanner import (
@@ -261,6 +263,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
         if config.ai_analysis_enabled:
             self._setup_ai_analysis(config)
+
+        # The per-camera Home Assistant entities (see camera_entities.py).
+        self._camera_entities = self._build_camera_entities(config)
 
         # The Sync Module tab's schedules arm through the same two callables
         # the tab's own buttons use, so a schedule and a click can never
@@ -599,6 +604,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             self._analyzer.rename_camera(old_name, new_name)
         await self._live_view.rename_camera(old_name, new_name)
         await self._media_server.rename_camera(old_name, new_name)
+        await self._camera_entities.rename_camera(old_name, new_name)
         self._config.camera_filter = [
             new_name if camera.lower() == old_name.lower() else camera
             for camera in self._config.camera_filter
@@ -904,8 +910,52 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             batch_size=config.ai_batch_size,
             check_interval=config.ai_check_interval,
             min_confidence=config.ai_min_confidence,
-            on_analyzed=self._ha_entities.fire_clip_analyzed,
+            on_analyzed=self._on_clip_analyzed,
         )
+
+    def _build_camera_entities(self, config: AppConfig) -> CameraEntities:
+        fixtures = self._e2e_fixtures
+        auth_state: Callable[[], object] = (
+            (lambda: fixtures.auth.status()["state"])
+            if fixtures is not None
+            else (lambda: self._downloader.auth_state)
+        )
+        sources = EntitySources(
+            list_cameras=(
+                fixtures.list_camera_names
+                if fixtures is not None
+                else self._downloader.list_camera_names
+            ),
+            camera_filter=lambda: self._config.camera_filter,
+            connected=lambda: (
+                auth_state() == "connected"
+                and self._downloader.clip_list_ok is not False
+            ),
+            current_name=self._current_camera_name,
+            queue_counts=lambda: self._db.get_queue_counts(),
+            confidence_threshold=lambda camera, base: (
+                self._db.get_effective_confidence_threshold(camera, base)
+            ),
+            enrolled_names=self._enrolled_names,
+            feedback=lambda clip_id: self._db.get_feedback_for_clip(clip_id),
+        )
+        options = EntityOptions(
+            per_camera=config.ha_camera_entities,
+            ai_enabled=self._analysis_queue is not None and config.enable_library_db,
+            suspicious_minutes=config.ha_suspicious_minutes,
+            include_names=config.ha_entity_names,
+            min_confidence=config.ai_min_confidence,
+        )
+        return CameraEntities(HACoreClient(config.supervisor_token), sources, options)
+
+    async def _enrolled_names(self) -> list[str]:
+        return [str(e["name"]) for e in await self._db.list_face_enrollments()]
+
+    async def _on_clip_analyzed(
+        self, result: Any, clip: dict[str, Any] | None = None
+    ) -> None:
+        await self._ha_entities.fire_clip_analyzed(result, clip)
+        await self._camera_entities.record_analysis(result, clip)
 
     # ------------------------------------------------------------------
     # Entry point
@@ -939,6 +989,13 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # EXISTS statements) so it's fine to await inline here.
         if self._config.enable_library_db:
             await self._db.init()
+
+        # Before Blink signs in, so that "connected" is off rather than gone
+        # while it cannot.
+        if self._config.supervisor_token:
+            self._bg_tasks.append(
+                asyncio.create_task(self._camera_entities.run(), name="camera_entities")
+            )
 
         # ── Web server FIRST ─────────────────────────────────────────────────
         # Must start before any blocking auth call so HA ingress always finds
@@ -1861,6 +1918,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             await self._shutdown_step(
                 "alert_dispatcher.close", self._alert_dispatcher.close()
             )
+        await self._shutdown_step("camera_entities.stop", self._camera_entities.stop())
         await self._shutdown_step(
             "downloader.disconnect", self._downloader.disconnect()
         )

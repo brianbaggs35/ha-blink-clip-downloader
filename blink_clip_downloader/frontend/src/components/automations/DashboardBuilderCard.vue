@@ -42,6 +42,7 @@ const dashPath = ref(DEFAULT_DASHBOARD_OPTIONS.dashboardPath)
 const delivery = ref<DashboardOptions['delivery']>(DEFAULT_DASHBOARD_OPTIONS.delivery)
 const includeStorage = ref(true)
 const includeStatus = ref(true)
+const includeAlerts = ref(DEFAULT_DASHBOARD_OPTIONS.includeAlerts)
 const mediaPlayer = ref('media_player.nest_hub')
 
 const options = computed<DashboardOptions>(() => ({
@@ -57,6 +58,7 @@ const options = computed<DashboardOptions>(() => ({
   delivery: delivery.value,
   includeStorage: includeStorage.value,
   includeStatus: includeStatus.value,
+  includeAlerts: includeAlerts.value,
   mode: mode.value,
 }))
 
@@ -166,6 +168,15 @@ const embedUrl = computed(() => kioskUrl(addonUrl.value))
       <div class="dash-field">
         <label for="dash-status" class="field-label">Include a status card</label>
         <ToggleSwitch v-model="includeStatus" input-id="dash-status" />
+      </div>
+
+      <div class="dash-field">
+        <label for="dash-alerts" class="field-label">Include suspicious activity</label>
+        <ToggleSwitch v-model="includeAlerts" input-id="dash-alerts" />
+        <span class="dash-help">
+          A card per camera with its suspicious and last verdict sensors. Needs AI analysis; the last frame picture also
+          needs MQTT in Home Assistant.
+        </span>
       </div>
     </div>
 

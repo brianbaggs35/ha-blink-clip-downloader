@@ -103,6 +103,11 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     webhook_url: str = ""
     create_clip_manifest: bool = True
 
+    # Home Assistant entities per camera (camera_entities.py)
+    ha_camera_entities: bool = True
+    ha_suspicious_minutes: int = 10
+    ha_entity_names: bool = False
+
     # --- Library database ---
     enable_library_db: bool = True
 
@@ -775,6 +780,11 @@ def _parse_notification_kwargs(data: dict) -> dict[str, Any]:
         ),
         "webhook_url": str(data.get("webhook_url", "") or ""),
         "create_clip_manifest": bool(data.get("create_clip_manifest", True)),
+        "ha_camera_entities": bool(data.get("ha_camera_entities", True)),
+        "ha_suspicious_minutes": max(
+            1, min(1440, int(data.get("ha_suspicious_minutes", 10) or 10))
+        ),
+        "ha_entity_names": bool(data.get("ha_entity_names", False)),
     }
 
 

@@ -195,3 +195,47 @@ describe('names that are not YAML-safe', () => {
     expect(Object.values(registered.lovelace.dashboards)[0].title).toBe(title)
   })
 })
+
+describe('suspicious activity cards', () => {
+  interface Card {
+    type: string
+    title?: string
+    entities?: { entity: string }[]
+    conditions?: { entity: string; state_not: string }[]
+    card?: { entity: string }
+  }
+  const cards = (overrides: Partial<DashboardOptions> = {}) =>
+    (load(dashboardYaml(options({ includeAlerts: true, ...overrides }))) as { views: { cards: Card[] }[] }).views[0]!
+      .cards
+  const entities = (all: Card[]) => all.flatMap((card) => (card.entities ?? []).map((row) => row.entity))
+
+  it('are left out unless asked for', () => {
+    expect(dashboardYaml(options())).not.toContain('_suspicious')
+  })
+
+  it('shows each camera and the analysis counts', () => {
+    const all = cards()
+
+    expect(entities(all)).toEqual(
+      expect.arrayContaining([
+        'binary_sensor.blink_front_door_suspicious',
+        'sensor.blink_front_door_last_verdict',
+        'binary_sensor.blink_back_yard_suspicious',
+        'binary_sensor.blink_downloader_connected',
+        'sensor.blink_downloader_pending_analyses',
+        'sensor.blink_downloader_failed_analyses',
+      ]),
+    )
+    const pictures = all.filter((card) => card.type === 'conditional')
+    expect(pictures.map((card) => card.card?.entity)).toEqual([
+      'image.blink_front_door_last_frame',
+      'image.blink_back_yard_last_frame',
+    ])
+    // Hidden where Home Assistant has no MQTT and so no image entity.
+    expect(pictures[0]?.conditions?.[0]?.state_not).toBe('unavailable')
+  })
+
+  it('still shows an example camera before any is known', () => {
+    expect(entities(cards({ cameras: [] }))).toContain('binary_sensor.blink_front_door_suspicious')
+  })
+})
