@@ -404,6 +404,8 @@ export interface AiUsage {
   model?: string
   cost_per_1m_input?: number
   cost_per_1m_output?: number
+  /** Frames sent for a clip of 30 seconds or less, and for a longer one. */
+  frames_per_clip?: { short: number; long: number }
   total_analyses: number
   total_tokens_prompt: number
   total_tokens_completion: number

@@ -519,28 +519,8 @@ def test_gdrive_check_interval_clamped_to_range():
     assert high.gdrive_check_interval == 3600
 
 
-def test_openai_escalation_model_defaults_empty():
-    """Empty means escalation is disabled — unlike openai_model, there is no
-    fallback default."""
-    cfg = _parse_config({"username": "u", "password": "p"})
-    assert cfg.openai_escalation_model == ""
-
-
-def test_openai_escalation_model_parsed_and_stripped():
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "openai_model": "gpt-4o-mini",
-            "openai_escalation_model": "  gpt-4o  ",
-        }
-    )
-    assert cfg.openai_model == "gpt-4o-mini"
-    assert cfg.openai_escalation_model == "gpt-4o"
-
-
 # ---------------------------------------------------------------------------
-# Cross-provider escalation (v4.0.0) + legacy openai_escalation_model migration
+# Cross-provider escalation (v4.0.0)
 # ---------------------------------------------------------------------------
 
 
@@ -605,59 +585,6 @@ def test_ai_escalation_enabled_with_different_provider_than_tier_one():
     assert cfg.ai_provider == "openai"
     assert cfg.openai_model == "gpt-5.4-nano"
     assert cfg.ai_escalation_enabled is True
-    assert cfg.ai_escalation_provider == "anthropic"
-    assert cfg.ai_escalation_model == "claude-opus-4-5"
-
-
-def test_legacy_openai_escalation_model_migrates_when_provider_is_openai():
-    """Upgrading an existing install with openai_escalation_model set (and no
-    new ai_escalation_provider/model) must keep working without editing YAML."""
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "ai_provider": "openai",
-            "openai_escalation_model": "gpt-4o",
-        }
-    )
-    assert cfg.ai_escalation_provider == "openai"
-    assert cfg.ai_escalation_model == "gpt-4o"
-    assert cfg.openai_escalation_model == "gpt-4o"
-
-
-def test_legacy_openai_escalation_model_not_migrated_for_other_providers():
-    """The legacy field only ever meant something for ai_provider='openai' —
-    migrating it for a different provider would silently enable escalation
-    to a provider the user never configured."""
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "ai_provider": "anthropic",
-            "anthropic_api_key": "key",
-            "openai_escalation_model": "gpt-4o",
-        }
-    )
-    assert cfg.ai_escalation_provider == ""
-    assert cfg.ai_escalation_model == ""
-    assert cfg.openai_escalation_model == "gpt-4o"
-
-
-def test_explicit_escalation_provider_takes_precedence_over_legacy():
-    """With ai_escalation_enabled explicitly on, the legacy migration path
-    (keyed off "not enabled") must not fire and clobber an explicit
-    provider/model choice with the stale legacy field."""
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "ai_provider": "openai",
-            "openai_escalation_model": "gpt-4o",
-            "ai_escalation_enabled": True,
-            "ai_escalation_provider": "anthropic",
-            "ai_escalation_model": "claude-opus-4-5",
-        }
-    )
     assert cfg.ai_escalation_provider == "anthropic"
     assert cfg.ai_escalation_model == "claude-opus-4-5"
 
@@ -877,6 +804,17 @@ def test_ai_depth_estimation_model_blank_falls_back_to_default():
         {"username": "u", "password": "p", "ai_depth_estimation_model": ""}
     )
     assert cfg.ai_depth_estimation_model == "depth-anything/Depth-Anything-V2-Small-hf"
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(None, 0), (0, 0), (12, 12), ("8", 8), (500, 120), (-3, 0), ("many", 0)],
+)
+def test_ai_max_frames_long_clips_parsed_and_clamped(stored, expected):
+    options = {"username": "u", "password": "p"}
+    if stored is not None:
+        options["ai_max_frames_long_clips"] = stored
+    assert _parse_config(options).ai_max_frames_long_clips == expected
 
 
 def test_ai_max_frames_clamped():

@@ -903,6 +903,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             settings=AnalyzerSettings(
                 car_description=car_description,
                 max_frames=config.ai_max_frames,
+                max_frames_long_clips=config.ai_max_frames_long_clips,
                 frame_interval=config.ai_frame_interval,
                 suspicious_keywords=config.ai_suspicious_keywords,
                 camera_prompts=camera_prompts or None,

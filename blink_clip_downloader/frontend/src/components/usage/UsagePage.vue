@@ -300,6 +300,12 @@ async function clearUsage() {
             <div class="status-row">
               <span class="lbl">Model</span><span class="val">{{ usage.model || '—' }}</span>
             </div>
+            <div v-if="usage.frames_per_clip" class="status-row" data-testid="usage-frames-per-clip">
+              <span class="lbl">Frames per clip</span>
+              <span class="val"
+                >{{ usage.frames_per_clip.short }} up to 30 s, {{ usage.frames_per_clip.long }} over 30 s</span
+              >
+            </div>
             <ProviderNote :provider="usage.provider" :show-escalation-note="showEscalationNote" />
           </template>
         </Card>

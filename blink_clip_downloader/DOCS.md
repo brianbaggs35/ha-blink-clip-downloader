@@ -944,19 +944,12 @@ The AI tab's Fetch Models picker works for the escalation model too, once
 pick from the list, and copy the id to paste into `ai_escalation_model`, the same
 copy-to-clipboard flow the tier-1 model picker already uses.
 
-> **Deprecated as of 5.0.0:** `openai_escalation_model` (OpenAI-only, second
-> OpenAI model) is deprecated in favor of
-> `ai_escalation_enabled`/`ai_escalation_provider`/`ai_escalation_model`
-> above, which work for every provider, not just OpenAI — leave it blank on
-> any new configuration. It was briefly removed from this add-on's
-> Configuration options entirely in 5.0.0, which caused installs that
-> already had it set to permanently log an "unknown option" warning from
-> the Supervisor (a value can still be present in your saved options with
-> no matching schema entry to validate it against); it's back in
-> Configuration, clearly marked deprecated, purely to stop that warning. If
-> you already had `openai_escalation_model` set, nothing changes for you:
-> it's still read and automatically promoted to `ai_escalation_enabled=true`
-> + `ai_escalation_provider="openai"` + `ai_escalation_model` on startup.
+> **Removed in 6.3.0:** the `openai_escalation_model` option, deprecated since
+> 5.0.0 (and replaced by the three options above in 4.0.0). If you only ever set
+> that one, escalation is now off: turn on `ai_escalation_enabled`, set
+> `ai_escalation_provider` to `openai` and put the model in
+> `ai_escalation_model`. Home Assistant may log that the old option "does not
+> exist in the schema" until you next save the add-on's Configuration tab.
 
 #### Prompt caching (Anthropic and OpenAI)
 
@@ -1029,17 +1022,19 @@ says that the model gave none.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `ai_max_frames` | `5` | How many frames are **sent to the AI** per clip (1–100). This is the number that drives API cost. It is not how many are extracted — see below. |
+| `ai_max_frames` | `5` | How many frames are **sent to the AI** for a clip of 30 seconds or less (1–100). This is the number that drives API cost. It is not how many are extracted — see below. |
+| `ai_max_frames_long_clips` | `0` | How many frames are sent for a clip **over 30 seconds** (0–120). `0` sends twice `ai_max_frames`. |
 | `ai_frame_interval` | `2.0` | The **widest** gap between the frames ffmpeg extracts (0.5–30). This sets how dense the pool of *candidates* is, not how many reach the AI. A clip too short to fill that pool at this spacing is sampled more often instead — never less. |
 | `ai_frame_strategy` | `"adaptive"` | How the frames that are sent get chosen out of that pool (see below). |
 
-The two numbers do different jobs, and it is worth being precise because
-guessing wrong here is how people end up paying for frames they did not need.
+The frame counts and the interval do different jobs, and it is worth being
+precise because guessing wrong here is how people end up paying for frames they did not need.
 
 **Extraction** pulls one frame every `ai_frame_interval` seconds, for enough
 frames to cover a whole 60-second clip — at the defaults that is 30 frames, and
 it does not depend on `ai_max_frames` in any ordinary configuration. **Selection**
-then picks `ai_max_frames` of those to actually send. So raising
+then picks `ai_max_frames` of those to actually send (on a longer clip, the
+long-clip number below). So raising
 `ai_max_frames` buys you a denser sample of the clip, never a *longer* stretch of
 it: coverage is already the whole clip.
 
@@ -1054,23 +1049,34 @@ frames are *sent* is still `ai_max_frames`. The one exception is `"sequential"`,
 which sends one request per frame and on a very short clip was previously sending
 fewer than the budget you configured.
 
-Clips estimated at over 30 seconds get **twice** `ai_max_frames` — 10 rather than
-5 at the defaults — because one budget spread over 60 seconds samples half as
-densely as the same budget over 30, and a Blink clip can be either. Budget for
-that when picking a paid model: a long clip costs double a short one.
+**Clips over 30 seconds have their own number**, `ai_max_frames_long_clips`
+(Blink clips run up to 60 seconds). Left at `0` they get **twice**
+`ai_max_frames` — 10 rather than 5 at the defaults — because one budget spread
+over 60 seconds samples half as densely as the same budget over 30. Set it to
+spend more or less than that on long clips, without changing what a short clip
+costs. **More frames cost more**: at `20`, a long clip costs about twice what it
+does at `10`. The add-on's log says at start-up how many frames a short and a
+long clip send, and so does the **Current Provider** card on the AI Usage tab.
+
+When you set a number here, the add-on extracts frames closely enough to supply
+it, down to one every half second, so a 40-second clip can supply at most 80. A
+larger setting sends every frame the clip has. It also means more frames for
+ffmpeg and the computer-vision stages to work through. A clip whose length is
+unknown is sampled every `ai_frame_interval` seconds, so it sends no more than
+that yields.
 
 #### Frame Strategies
 
 `"adaptive"`, `"smart"` and `"uniform"` all send the same number of frames in a
 single request, so **they cost exactly the same** — there is no cheaper option to
-trade accuracy for. `ai_max_frames` is the only lever on token cost.
+trade accuracy for. The two frame counts are the only levers on token cost.
 `"sequential"` is the expensive one: it re-sends the whole prompt with every
 frame, roughly 2.6× a single call at the defaults.
 
 | Value | Behaviour |
 |-------|-----------|
-| `"adaptive"` | **(Default since 6.0.6 — recommended.)** Spends the budget on the clip's one busiest stretch rather than spreading it. `"smart"` enforces a minimum gap between picks so they cover the whole timeline, which means a six-second event inside a 60-second clip gets **exactly one frame** — and stays at one however high `ai_max_frames` goes, so the doubled budget a long clip receives buys no extra look at what actually happened. This one takes the peak-motion frame, the first and last for context, then works outward from the peak through the event before spending anything elsewhere. If a clip has no single concentrated event — steady wind, a slow pan, or two separate bursts several seconds apart — it falls back to `"smart"` and picks identically, so it is never the worse choice, only a different one when there is something to aim at. |
-| `"smart"` | Ranks the extracted pool by inter-frame motion-diff (PIL) and sends the peak-motion frame, the first frame and the last frame, then fills any remaining budget by motion score while enforcing a minimum spacing so the picks spread across the clip instead of clustering on one burst. When the budget is smaller than three the peak wins first — a single frame of the scene *before* anything happened is rarely worth sending. It also asks ffmpeg for 2× `ai_max_frames` candidates — which raises the pool above the 60-second coverage floor only if `ai_max_frames` is above 15 at the default interval, but is also what decides how finely a short clip gets sampled. Best accuracy for a given number of API calls. |
+| `"adaptive"` | **(Default since 6.0.6 — recommended.)** Spends the budget on the clip's one busiest stretch rather than spreading it. `"smart"` enforces a minimum gap between picks so they cover the whole timeline, which means a six-second event inside a 60-second clip gets **exactly one frame** — and stays at one however high the frame count goes, so the larger budget a long clip receives buys no extra look at what actually happened. This one takes the peak-motion frame, the first and last for context, then works outward from the peak through the event before spending anything elsewhere. If a clip has no single concentrated event — steady wind, a slow pan, or two separate bursts several seconds apart — it falls back to `"smart"` and picks identically, so it is never the worse choice, only a different one when there is something to aim at. |
+| `"smart"` | Ranks the extracted pool by inter-frame motion-diff (PIL) and sends the peak-motion frame, the first frame and the last frame, then fills any remaining budget by motion score while enforcing a minimum spacing so the picks spread across the clip instead of clustering on one burst. When the budget is smaller than three the peak wins first — a single frame of the scene *before* anything happened is rarely worth sending. It also asks ffmpeg for 2× as many candidates as the clip will send — which raises the pool above the 60-second coverage floor only if `ai_max_frames` is above 15 at the default interval, but is also what decides how finely a short clip gets sampled. Best accuracy for a given number of API calls. |
 | `"sequential"` | Chooses frames exactly as `"smart"` does, then sends each one as its own AI call and keeps the most alarming answer (suspicious beats non-suspicious; higher confidence breaks a tie). Useful when a model reads one image better than a batch — but note it costs one request per frame rather than one per clip. If any frame gets no answer (a failed request, or an answer cut off before its verdict), the other frames cannot clear the clip: the analysis fails and is retried like any failed one, unless a frame has already shown something suspicious. Works with all eight providers. |
 | `"uniform"` | Skips motion analysis entirely and spaces the frames it sends evenly across the whole extracted pool. Pick this only if you specifically want sampling that ignores what is happening: because it never looks at motion, it can send the AI **no frames of the event at all** when that event was brief. On the same set of simulated clips used to compare the others, that happened on 2 of 14 — a car passing early in the clip, and someone arriving near the end. Kept for existing configurations. |
 
@@ -1614,7 +1620,7 @@ detection off, it simply produces nothing.
 | Option | Default | What it does |
 |---|---|---|
 | `ai_security_events_enabled` | `true` | Turns the whole layer on. Produces the security events, the risk score, the evidence-quality score, the **SECURITY EVIDENCE** and **WHICH VEHICLE IS PROTECTED** prompt sections, and the Security Events tab's timeline. |
-| `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
+| `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames` and `ai_max_frames_long_clips`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
 | `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. `0` disables the override and leaves the model's verdict final. |
 | `ai_routine_door_use_enabled` | `false` | Lets a clip the model flagged *while unsure of itself* be cleared when the whole clip is one person's brief trip through a door marked on the Assets tab. Aimed at a front door whose owner unlocks it with their back to the camera. Learns from your *Not a threat* verdicts on that camera's door visits. **Off by default** — unlike the face bypass it does not know who the person was. Needs `ai_enhanced_detection_enabled`, `ai_security_events_enabled` and `ai_temporal_scan_frames` above `0`. See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). |
 

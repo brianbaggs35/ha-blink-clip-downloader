@@ -82,6 +82,8 @@ class UsageRoutesMixin(_MediaServerBase):
             assert self._analyzer is not None
             data["provider"] = self._analyzer.provider_name
             data["model"] = self._analyzer.model_name()
+            short, long_clip = self._analyzer.frames_per_clip
+            data["frames_per_clip"] = {"short": short, "long": long_clip}
             if hasattr(self._analyzer, "model_pricing"):
                 inp, out = self._analyzer.model_pricing()  # type: ignore[union-attr]
                 data["cost_per_1m_input"] = inp

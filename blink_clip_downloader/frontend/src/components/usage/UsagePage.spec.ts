@@ -112,6 +112,24 @@ describe('UsagePage', () => {
     wrapper.unmount()
   })
 
+  it('shows how many frames each clip length sends, beside the model', async () => {
+    stubUsageFetch(baseUsage({ frames_per_clip: { short: 5, long: 20 } }))
+    const wrapper = mount(UsagePage)
+    await flushPromises()
+    const row = wrapper.find('[data-testid="usage-frames-per-clip"]')
+    expect(row.text()).toContain('Frames per clip')
+    expect(row.text()).toContain('5 up to 30 s, 20 over 30 s')
+    wrapper.unmount()
+  })
+
+  it('leaves the frames row out when the server does not report it', async () => {
+    stubUsageFetch(baseUsage())
+    const wrapper = mount(UsagePage)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="usage-frames-per-clip"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the disabled message when AI is off and there is no history', async () => {
     vi.stubGlobal(
       'fetch',

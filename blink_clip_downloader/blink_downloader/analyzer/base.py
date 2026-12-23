@@ -133,7 +133,8 @@ _MIN_FRAME_INTERVAL: float = 0.5
 _RISK_OVERRIDE_CONFIDENCE: float = 0.7
 
 # max_frames/frame_interval are honored exactly for clips at or under this
-# length. Longer clips (Blink's ceiling is 60s) get their frame budget
+# length. Longer clips (Blink's ceiling is 60s) have their own budget
+# (ai_max_frames_long_clips), or when that is 0 get the short-clip one
 # doubled — the configured budget alone tends to under-sample a 45-60s clip
 # (missing the start, the end, or the middle), and a 60s clip covers twice
 # the timeline of a 30s one, so it needs roughly twice the frames to keep the
@@ -555,6 +556,9 @@ class BaseAnalyzer(abc.ABC):
         self._base_prompt = prompt
         self._car_description = car_description
         self._max_frames = max_frames
+        # Frames sent for a clip over _LONG_CLIP_THRESHOLD_SECONDS; 0 is twice
+        # max_frames. Set by create_analyzer() — see set_long_clip_frames().
+        self._long_clip_frames = 0
         self._frame_interval = frame_interval
         # The spacing the *current* clip's frames were actually extracted
         # at, which is finer than the configured one on a clip too short to
@@ -1055,6 +1059,21 @@ class BaseAnalyzer(abc.ABC):
     def escalation_analyzer(self) -> BaseAnalyzer | None:
         """The attached tier-2 analyzer, if any — see set_escalation_analyzer()."""
         return self._escalation_analyzer
+
+    def set_long_clip_frames(self, count: int) -> None:
+        """Set how many frames a clip over 30 seconds sends (``ai_max_frames_long_clips``).
+
+        0, the default, sends twice ``max_frames``.
+        """
+        self._long_clip_frames = max(0, count)
+
+    @property
+    def frames_per_clip(self) -> tuple[int, int]:
+        """Frames sent for a clip of 30 seconds or less, and for a longer one."""
+        long_clip = self._long_clip_frames or (
+            self._max_frames * _LONG_CLIP_FRAME_MULTIPLIER
+        )
+        return self._max_frames, long_clip
 
     def set_prompt_debug(self, enabled: bool) -> None:
         """Enable/disable storing this analyzer's exact prompt text per clip.
@@ -1895,8 +1914,8 @@ class BaseAnalyzer(abc.ABC):
         motion scores but concentrates the budget on the clip's one busiest
         stretch instead of spreading it, falling back to "smart" when there
         is no single such stretch — see :meth:`_select_frames_around_event`.
-        Clips longer than _LONG_CLIP_THRESHOLD_SECONDS get their frame
-        budget doubled — see _target_frame_count().
+        Clips longer than _LONG_CLIP_THRESHOLD_SECONDS have their own frame
+        budget — see _target_frame_count().
 
         When a car zone is configured for *camera* and protected-vehicle
         rules actually apply to it (the same gating
@@ -2475,8 +2494,8 @@ class BaseAnalyzer(abc.ABC):
         """Extract JPEG frames from an MP4 using ffmpeg.
 
         The extraction count is the larger of the strategy's own oversampling
-        target (2× max_frames for the motion-ranking strategies, else
-        max_frames) and however many frames are needed to cover the whole
+        target (2× the clip's frame budget for the motion-ranking strategies,
+        else the budget) and however many frames are needed to cover the whole
         clip at ``frame_interval`` spacing.  That second term is what keeps a
         60-second Blink clip from only being sampled in its first few seconds
         — ffmpeg naturally emits fewer frames than requested for shorter
@@ -2494,7 +2513,7 @@ class BaseAnalyzer(abc.ABC):
         :data:`_MAX_EXTRACTED_FRAMES` so a pathologically long file cannot
         turn one clip's analysis into a thousand PIL decodes.
         """
-        base_count = self._extraction_pool_size()
+        base_count = self._extraction_pool_size(clip_duration)
         interval = self._extraction_interval(clip_duration)
         coverage_seconds = max(_MAX_CLIP_COVERAGE_SECONDS, clip_duration)
         coverage_count = math.ceil(coverage_seconds / interval)
@@ -2512,17 +2531,19 @@ class BaseAnalyzer(abc.ABC):
             label=clip_path,
         )
 
-    def _extraction_pool_size(self) -> int:
+    def _extraction_pool_size(self, clip_duration: float = 0.0) -> int:
         """How many candidate frames the configured strategy wants to rank.
 
         The motion-ranking strategies oversample so there is something to
-        choose between; the others only ever need the budget itself.
+        choose between; the others only ever need the budget itself. The
+        budget is ``max_frames``, or ``ai_max_frames_long_clips`` on a clip
+        known to be long, so that a long-clip budget larger than the frames
+        ``frame_interval`` gives is still met.
         """
-        return (
-            self._max_frames * 2
-            if self._frame_strategy in ("smart", "adaptive")
-            else self._max_frames
-        )
+        budget = self._max_frames
+        if self._long_clip_frames and clip_duration > _LONG_CLIP_THRESHOLD_SECONDS:
+            budget = self._long_clip_frames
+        return budget * 2 if self._frame_strategy in ("smart", "adaptive") else budget
 
     def _extraction_interval(self, clip_duration: float) -> float:
         """Seconds between extracted frames, tightened for a short clip.
@@ -2553,7 +2574,7 @@ class BaseAnalyzer(abc.ABC):
         which keeps every caller that has no metadata to offer exactly
         where it was.
         """
-        pool = self._extraction_pool_size()
+        pool = self._extraction_pool_size(clip_duration)
         if (
             clip_duration <= 0
             or math.ceil(clip_duration / self._frame_interval) >= pool
@@ -2568,11 +2589,15 @@ class BaseAnalyzer(abc.ABC):
         """How many frames to actually send the AI, given the raw extracted pool.
 
         ``max_frames``/``frame_interval`` are honored exactly for clips at or
-        under :data:`_LONG_CLIP_THRESHOLD_SECONDS`. Longer clips get their
-        frame budget doubled (:data:`_LONG_CLIP_FRAME_MULTIPLIER`) — the
-        configured budget alone tends to under-sample a 45-60s clip, and
-        doubling keeps sampling density roughly constant across the whole
-        event instead of thinning out as clips approach Blink's 60s ceiling.
+        under :data:`_LONG_CLIP_THRESHOLD_SECONDS`. Longer clips send
+        ``ai_max_frames_long_clips``, or when that is 0 twice ``max_frames``
+        (:data:`_LONG_CLIP_FRAME_MULTIPLIER`) — the short-clip budget alone
+        tends to under-sample a 45-60s clip, and doubling keeps sampling
+        density roughly constant up to Blink's 60s ceiling.
+
+        A long-clip setting is capped at what the clip can supply (one frame
+        per half second, or the frames extracted when its length is unknown),
+        so a large value does not read as missing evidence.
 
         ``clip_duration`` — the clip's real length in seconds, when known
         (e.g. from Blink API metadata already stored in the database) — is
@@ -2590,7 +2615,13 @@ class BaseAnalyzer(abc.ABC):
         )
         if estimated_duration <= _LONG_CLIP_THRESHOLD_SECONDS:
             return self._max_frames
-        return self._max_frames * _LONG_CLIP_FRAME_MULTIPLIER
+        if not self._long_clip_frames:
+            return self._max_frames * _LONG_CLIP_FRAME_MULTIPLIER
+        available = raw_frame_count
+        if clip_duration > 0:
+            spacing = min(_MIN_FRAME_INTERVAL, self._frame_interval)
+            available = math.ceil(clip_duration / spacing)
+        return min(self._long_clip_frames, available)
 
     @staticmethod
     def _select_best_frames(

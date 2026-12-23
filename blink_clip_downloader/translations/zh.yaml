@@ -280,12 +280,6 @@ configuration:
       google/gemini-2.5-flash。它必须能接收图像和提示词；不支\
       持社区模型。在 Web 界面的 AI 标签页中使用“Fetch Models”可\
       查看官方视觉模型。每次请求只能接收一张图像的模型会对每一帧分别请求一次。"
-  openai_escalation_model:
-    name: OpenAI 升级模型（已弃用）
-    description: >-
-      已弃用——请改用下方的“启用二级升级分析”和“AI 升级提供商/模型”，它们适用于
-      所有提供商，而不仅限于 OpenAI。请将此项留空。系统仍会读取现有值，并在启动
-      时自动迁移到下方的字段中。
   ai_escalation_enabled:
     name: 启用二级升级分析
     description: >-
@@ -325,8 +319,15 @@ configuration:
     description: >-
       每个片段发送给 AI 的帧数（1-100）——决定 API 成本的就是这个数字。它不是
       提取的帧数：提取始终覆盖整个片段，这些帧是从中挑选出来的。调高它会让
-      采样更密集，并不会让分析延伸到片段更靠后的部分。超过 30 秒的片段会获得
-      两倍的帧数。对于 moondream_cloud，每一帧都会占用一次额外的 API 请求。
+      采样更密集，并不会让分析延伸到片段更靠后的部分。此项适用于 30 秒及以内
+      的片段；更长的片段使用“长片段的最大帧数”。对于 moondream_cloud，每一帧
+      都会占用一次额外的 API 请求。
+  ai_max_frames_long_clips:
+    name: 长片段的最大帧数
+    description: >-
+      超过 30 秒的片段发送给 AI 的帧数（0-120）。设为 0 时发送“每个片段的最大
+      帧数”的两倍。帧数越多费用越高：设为 20 时，一个长片段的费用约为设为 10
+      时的两倍。一个片段每秒最多提供两帧。
   ai_frame_interval:
     name: 帧间隔（秒）
     description: >-

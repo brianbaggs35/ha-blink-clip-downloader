@@ -363,14 +363,6 @@ configuration:
       unterstützt. Nutze „Fetch Models“ im KI-Tab der Web-UI, um die
       offiziellen Vision-Modelle zu sehen. Modelle, die nur ein Bild pro
       Anfrage annehmen, werden einmal pro Frame angefragt.
-  openai_escalation_model:
-    name: OpenAI-Eskalationsmodell (veraltet)
-    description: >-
-      Veraltet — verwende stattdessen unten „Tier-2-Eskalation
-      aktivieren“ und „KI-Eskalationsanbieter/-Modell“, die für jeden
-      Anbieter funktionieren, nicht nur für OpenAI. Dieses Feld leer
-      lassen. Vorhandene Werte werden weiterhin gelesen und beim Start
-      automatisch in die untenstehenden Felder migriert.
   ai_escalation_enabled:
     name: Tier-2-Eskalation aktivieren
     description: >-
@@ -429,9 +421,18 @@ configuration:
       die Zahl, die die API-Kosten bestimmt. Nicht die Zahl der
       extrahierten Bilder: die Extraktion deckt immer den ganzen Clip ab,
       und diese werden daraus ausgewählt. Ein höherer Wert tastet den Clip
-      dichter ab, er reicht nicht weiter in ihn hinein. Clips über 30
-      Sekunden erhalten doppelt so viele. Bei moondream_cloud verbraucht
-      jedes Einzelbild eine zusätzliche API-Anfrage.
+      dichter ab, er reicht nicht weiter in ihn hinein. Gilt für Clips
+      bis 30 Sekunden; für längere gilt „Max. Einzelbilder pro langem
+      Clip“. Bei moondream_cloud verbraucht jedes Einzelbild eine
+      zusätzliche API-Anfrage.
+  ai_max_frames_long_clips:
+    name: Max. Einzelbilder pro langem Clip
+    description: >-
+      Wie viele Einzelbilder bei einem Clip über 30 Sekunden an die KI
+      gesendet werden (0-120). 0 sendet doppelt so viele wie „Max.
+      Einzelbilder pro Clip“. Mehr Einzelbilder kosten mehr: Mit 20 kostet
+      ein langer Clip etwa doppelt so viel wie mit 10. Ein Clip liefert
+      höchstens zwei Einzelbilder pro Sekunde.
   ai_frame_interval:
     name: Einzelbildintervall (Sekunden)
     description: >-

@@ -194,18 +194,6 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # official model (owner/name) that takes an image and a prompt.
     replicate_api_key: str = ""
     replicate_model: str = DEFAULT_REPLICATE_MODEL
-    # Deprecated as of 4.0.0, removed from config.yaml's options/schema in
-    # 5.0.0 — use ai_escalation_provider="openai" and ai_escalation_model
-    # instead, which support escalating to any provider, not just a second
-    # OpenAI model. This field/dataclass attribute stays for one more major
-    # version purely for the migration below: an existing install's
-    # /data/options.json still has whatever value it was last saved with
-    # regardless of what config.yaml currently declares, and _parse_config's
-    # migration reads it directly from that raw dict — so upgrading to 5.0.0
-    # still auto-promotes it to ai_escalation_provider/ai_escalation_model
-    # rather than silently dropping it. Safe to delete this field entirely
-    # once no realistic upgrade path still has it set.
-    openai_escalation_model: str = ""
     # Two-tier escalation: when True, every clip is first analyzed with the
     # normal ai_provider/model (tier 1); only clips tier 1 flags as suspicious
     # are re-analyzed by ai_escalation_provider/model (tier 2) for a closer
@@ -317,6 +305,8 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     )
     ai_car_description: str = ""
     ai_max_frames: int = 5
+    # Frames sent for a clip over 30 seconds; 0 is twice ai_max_frames.
+    ai_max_frames_long_clips: int = 0
     ai_frame_interval: float = 2.0
     ai_suspicious_keywords: list[str] = field(
         default_factory=lambda: list(_DEFAULT_SUSPICIOUS_KEYWORDS)
@@ -627,9 +617,8 @@ def _parse_log_level(data: dict) -> str:
     return log_level
 
 
-def _resolve_ai_escalation(data: dict, ai_provider: str) -> tuple[bool, str, str, str]:
-    """Resolve the escalation enabled flag, provider, and model, honoring the
-    deprecated ``openai_escalation_model`` option.
+def _resolve_ai_escalation(data: dict) -> tuple[bool, str, str]:
+    """Resolve the escalation enabled flag, provider, and model.
 
     ``ai_escalation_provider`` is a required schema field (always has a real
     provider value, defaulting to "ollama") rather than optional — an earlier
@@ -641,31 +630,13 @@ def _resolve_ai_escalation(data: dict, ai_provider: str) -> tuple[bool, str, str
     the provider/model below are only meaningful when it's True.
 
     Returns ``(ai_escalation_enabled, ai_escalation_provider,
-    ai_escalation_model, legacy_openai_escalation_model)``.
+    ai_escalation_model)``.
     """
     ai_escalation_enabled = bool(data.get("ai_escalation_enabled", False))
     ai_escalation_provider = (
         str(data.get("ai_escalation_provider", "") or "").strip().lower()
     )
     ai_escalation_model = str(data.get("ai_escalation_model", "") or "").strip()
-    legacy_openai_escalation_model = str(
-        data.get("openai_escalation_model", "") or ""
-    ).strip()
-    if (
-        not ai_escalation_enabled
-        and legacy_openai_escalation_model
-        and ai_provider == "openai"
-    ):
-        _LOGGER.warning(
-            "openai_escalation_model is deprecated as of 4.0.0 — use the "
-            "'Enable Tier-2 Escalation' toggle with ai_escalation_provider="
-            "'openai' and ai_escalation_model=%r instead. Continuing to "
-            "honor the legacy option for now.",
-            _sanitize_for_log(legacy_openai_escalation_model),
-        )
-        ai_escalation_enabled = True
-        ai_escalation_provider = "openai"
-        ai_escalation_model = legacy_openai_escalation_model
     if ai_escalation_provider and ai_escalation_provider not in _VALID_AI_PROVIDERS:
         _LOGGER.warning(
             "Unknown ai_escalation_provider %r, disabling escalation",
@@ -677,12 +648,7 @@ def _resolve_ai_escalation(data: dict, ai_provider: str) -> tuple[bool, str, str
     if not ai_escalation_enabled:
         ai_escalation_provider = ""
         ai_escalation_model = ""
-    return (
-        ai_escalation_enabled,
-        ai_escalation_provider,
-        ai_escalation_model,
-        legacy_openai_escalation_model,
-    )
+    return ai_escalation_enabled, ai_escalation_provider, ai_escalation_model
 
 
 _DEFAULT_DOWNLOAD_PATH = "/share/blink-clips"
@@ -919,7 +885,6 @@ def _parse_ai_provider_kwargs(
     ai_escalation_enabled: bool,
     ai_escalation_provider: str,
     ai_escalation_model: str,
-    legacy_openai_escalation_model: str,
 ) -> dict[str, Any]:
     return {
         "ai_analysis_enabled": bool(data.get("ai_analysis_enabled", False)),
@@ -945,7 +910,6 @@ def _parse_ai_provider_kwargs(
         "replicate_model": _text_option(
             data, "replicate_model", DEFAULT_REPLICATE_MODEL
         ),
-        "openai_escalation_model": legacy_openai_escalation_model,
         "ai_escalation_enabled": ai_escalation_enabled,
         "ai_escalation_provider": ai_escalation_provider,
         "ai_escalation_model": ai_escalation_model,
@@ -958,6 +922,9 @@ def _parse_ai_prompt_kwargs(data: dict) -> dict[str, Any]:
         or AppConfig.ai_prompt,
         "ai_car_description": str(data.get("ai_car_description", "") or "").strip(),
         "ai_max_frames": max(1, min(100, int(data.get("ai_max_frames", 5)))),
+        "ai_max_frames_long_clips": _bounded_int(
+            data, "ai_max_frames_long_clips", default=0, low=0, high=120
+        ),
         "ai_frame_interval": max(
             0.5, min(30.0, float(data.get("ai_frame_interval", 2.0)))
         ),
@@ -1081,7 +1048,6 @@ def _parse_ai_kwargs(
     ai_escalation_enabled: bool,
     ai_escalation_provider: str,
     ai_escalation_model: str,
-    legacy_openai_escalation_model: str,
 ) -> dict[str, Any]:
     kwargs = _parse_ai_provider_kwargs(
         data,
@@ -1089,7 +1055,6 @@ def _parse_ai_kwargs(
         ai_escalation_enabled,
         ai_escalation_provider,
         ai_escalation_model,
-        legacy_openai_escalation_model,
     )
     kwargs.update(_parse_ai_prompt_kwargs(data))
     kwargs.update(_parse_ai_camera_kwargs(data))
@@ -1130,8 +1095,7 @@ def _parse_config(data: dict) -> AppConfig:
         ai_escalation_enabled,
         ai_escalation_provider,
         ai_escalation_model,
-        legacy_openai_escalation_model,
-    ) = _resolve_ai_escalation(data, ai_provider)
+    ) = _resolve_ai_escalation(data)
 
     kwargs: dict[str, Any] = {
         "username": username,
@@ -1153,7 +1117,6 @@ def _parse_config(data: dict) -> AppConfig:
             ai_escalation_enabled,
             ai_escalation_provider,
             ai_escalation_model,
-            legacy_openai_escalation_model,
         )
     )
     kwargs.update(_parse_extended_notification_kwargs(data))

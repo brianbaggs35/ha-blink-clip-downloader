@@ -319,13 +319,6 @@ configuration:
       models are not supported. Use "Fetch Models" in the web UI AI tab to see
       the official vision models. Models that take one image per request are
       asked once per frame.
-  openai_escalation_model:
-    name: OpenAI Escalation Model (deprecated)
-    description: >-
-      Deprecated — use Enable Tier-2 Escalation and AI Escalation
-      Provider/Model below instead, which work for every provider, not just
-      OpenAI. Leave this blank. Existing values are still read and
-      auto-migrated to the fields below on startup.
   ai_escalation_enabled:
     name: Enable Tier-2 Escalation
     description: >-
@@ -375,8 +368,16 @@ configuration:
       that drives API cost. Not the number extracted: extraction always
       covers the whole clip, and these are chosen out of it. Raising this
       samples the clip more densely; it does not make the analysis reach
-      further into it. Clips longer than 30 seconds get twice this many.
+      further into it. This is for clips of 30 seconds or less; longer
+      ones use Max Frames per Long Clip.
       For moondream_cloud each frame uses an additional API request.
+  ai_max_frames_long_clips:
+    name: Max Frames per Long Clip
+    description: >-
+      How many frames are sent to the AI for a clip over 30 seconds
+      (0-120). 0 sends twice Max Frames per Clip. More frames cost more: at
+      20, a long clip costs about twice what it does at 10. A clip can
+      supply at most two frames per second.
   ai_frame_interval:
     name: Frame Interval (seconds)
     description: >-
