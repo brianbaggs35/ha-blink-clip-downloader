@@ -5,6 +5,7 @@ import IconField from 'primevue/iconfield'
 import InputIcon from 'primevue/inputicon'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
+import type { SortOrder } from '../../api/clips'
 import AppIcon from '../icons/AppIcon.vue'
 
 // Shared by both of LibraryPage's two filter-row renders (see its own
@@ -24,7 +25,7 @@ const search = defineModel<string>('search', { required: true })
 const dateRange = defineModel<string>('dateRange', { required: true })
 const sourceFilter = defineModel<string>('sourceFilter', { required: true })
 const tagFilter = defineModel<string>('tagFilter', { required: true })
-const sortOrder = defineModel<'newest' | 'oldest' | 'camera' | 'size' | 'duration'>('sortOrder', { required: true })
+const sortOrder = defineModel<SortOrder>('sortOrder', { required: true })
 const starredOnly = defineModel<boolean>('starredOnly', { required: true })
 const notifiedOnly = defineModel<boolean>('notifiedOnly', { required: true })
 const recognizedOnly = defineModel<boolean>('recognizedOnly', { required: true })
@@ -50,6 +51,10 @@ const SORT_OPTIONS = [
   { label: '💾 Size', value: 'size' },
   { label: '⏱ Duration', value: 'duration' },
 ]
+// There is only a best match to sort by while something is being searched for.
+const sortOptions = computed(() =>
+  search.value.trim() ? [{ label: '🔎 Relevance', value: 'relevance' }, ...SORT_OPTIONS] : SORT_OPTIONS,
+)
 
 const tagOptions = computed(() => [
   { label: 'All tags', value: '' },
@@ -65,7 +70,14 @@ function id(base: string): string {
   <IconField class="lib-search">
     <InputIcon><AppIcon name="tab-library" style="width: 15px; height: 15px" /></InputIcon>
     <label :for="id('search')" class="sr-only">Search clips</label>
-    <InputText :id="id('search')" v-model="search" size="small" placeholder="Search clips…" fluid />
+    <InputText
+      :id="id('search')"
+      v-model="search"
+      size="small"
+      placeholder="Search clips…"
+      title="Searches camera names, tags, AI descriptions, detected objects and events. Use quotes for a phrase."
+      fluid
+    />
   </IconField>
   <label :for="id('date-range')" class="sr-only">Date range</label>
   <Select
@@ -101,7 +113,7 @@ function id(base: string): string {
     :id="id('sort-order')"
     v-model="sortOrder"
     size="small"
-    :options="SORT_OPTIONS"
+    :options="sortOptions"
     option-label="label"
     option-value="value"
   />

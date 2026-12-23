@@ -36,9 +36,16 @@ export interface ClipListItem {
   gdrive_uploaded_at: string
   notified: boolean
   face_recognized: boolean
+  /** Why a search found this clip: text in order, `hit` marking a matched word. */
+  search_snippet?: SnippetPart[]
 }
 
-export type ClipDetail = Omit<ClipListItem, 'notified' | 'face_recognized'>
+export interface SnippetPart {
+  text: string
+  hit: boolean
+}
+
+export type ClipDetail = Omit<ClipListItem, 'notified' | 'face_recognized' | 'search_snippet'>
 
 export interface CameraStat {
   camera: string

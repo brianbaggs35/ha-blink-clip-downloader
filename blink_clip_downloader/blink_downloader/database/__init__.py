@@ -14,6 +14,7 @@ mixin owns the tables for a single job and can be read on its own:
 
     core        connecting, applying the schema, shutting down
     clips       the clip library and its archive lifecycle
+    search      the text of each clip the Library's search reads
     analysis    what the AI concluded, and what the tokens cost
     assistant   bounded, read-only views of recent activity for the AI Assistant
     detections  the boxes, security events and vehicle signatures behind it

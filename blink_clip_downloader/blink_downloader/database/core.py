@@ -16,6 +16,7 @@ import asyncpg
 from asyncpg.pool import PoolConnectionProxy
 
 from .schema import _MIGRATIONS, _SCHEMA
+from .search import SEARCH_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,6 +122,8 @@ class ConnectionMixin(_DatabaseBase):
         )
         await self._pool.execute(_SCHEMA)
         await self._pool.execute(_MIGRATIONS)
+        # After the migrations: its triggers name columns they add.
+        await self._pool.execute(SEARCH_SCHEMA)
         async with self._pool.acquire() as conn:
             await relabel_utc_hours(conn)
         await self._reset_stale_processing()

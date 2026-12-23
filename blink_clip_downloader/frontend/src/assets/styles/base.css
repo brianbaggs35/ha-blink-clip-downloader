@@ -666,6 +666,16 @@ body.nav-collapsed {
   padding: 0.5rem 1.5rem 0;
   flex-shrink: 0;
 }
+.lib-search-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  padding: 0.25rem 1.5rem 0;
+  flex-shrink: 0;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
 .lib-day-remove {
   border: 0;
   background: none;
@@ -871,6 +881,25 @@ body.nav-collapsed {
   gap: 0.35rem;
   flex-wrap: wrap;
   align-items: center;
+}
+/* What a search matched, under the clip's details. */
+.clip-snippet {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.clip-snippet mark {
+  background: var(--accent-glow);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 0 0.1rem;
 }
 /* .src-pill/.tag-pill are now PrimeVue Tag components (see ClipCard.vue) —
    these just shrink Tag's own default sizing to fit the tight .clip-meta

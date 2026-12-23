@@ -17,6 +17,7 @@ import {
   listClips,
   starClip,
   type ClipFilters,
+  type SortOrder,
 } from '../../api/clips'
 import { analyzeClipNow, getAiStatus } from '../../api/ai'
 import { fmtUsedStorage } from '../../api/constants'
@@ -60,7 +61,7 @@ const dateRange = ref('week')
 const dayFilter = ref('')
 const sourceFilter = ref('')
 const tagFilter = ref('')
-const sortOrder = ref<'newest' | 'oldest' | 'camera' | 'size' | 'duration'>('newest')
+const sortOrder = ref<SortOrder>('newest')
 const starredOnly = ref(false)
 const notifiedOnly = ref(false)
 const recognizedOnly = ref(false)
@@ -180,6 +181,21 @@ const dayLabel = computed(() =>
     year: 'numeric',
   }),
 )
+
+const SEARCH_SCOPES: Record<string, string> = {
+  today: 'from today',
+  yesterday: 'from yesterday',
+  week: 'from the last 7 days',
+  month: 'from the last 30 days',
+}
+
+/** Said while a search is limited by a date range. The Library opens on This
+ *  week, so an older clip would otherwise just seem not to exist. */
+const searchScope = computed(() => (search.value.trim() ? (SEARCH_SCOPES[dateRange.value] ?? '') : ''))
+// With nothing to search for there is no best match to sort by.
+watch(search, (text) => {
+  if (!text.trim() && sortOrder.value === 'relevance') sortOrder.value = 'newest'
+})
 
 const filtersActive = computed(
   () =>
@@ -861,6 +877,11 @@ onUnmounted(() => {
           <button type="button" class="lib-day-remove" aria-label="Clear date filter" @click="dayFilter = ''">✕</button>
         </template>
       </Chip>
+    </div>
+
+    <div v-if="searchScope && clips.length" class="lib-search-scope" data-testid="search-scope">
+      <span>Searching only clips {{ searchScope }}.</span>
+      <Button text size="small" label="Search all time" @click="dateRange = ''" />
     </div>
 
     <GDriveUploadModal

@@ -186,6 +186,7 @@ TRANSIENT_TABLES: dict[str, str] = {
     "analysis_queue": "Clips waiting for AI analysis; refilled as clips arrive.",
     "gdrive_upload_queue": "Uploads waiting for Google Drive; refilled by the backup policy.",
     "alert_deliveries": "Alerts waiting to be sent; restoring one would repeat old news.",
+    "clip_search": "The Library's search index; rebuilt as clips and analyses arrive.",
 }
 
 _TABLES_BY_NAME = {table.name: table for table in BACKUP_TABLES}
