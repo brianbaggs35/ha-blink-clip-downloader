@@ -245,16 +245,21 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     (case-insensitively) in `_REPLICATE_MODEL_PRICING` before that rule.
     It also holds the **YOLO generation bookkeeping** (6.2.3, BCD-4):
     `YOLO_CURRENT_GENERATIONS` (26) and `YOLO_DEPRECATED_GENERATIONS` (11),
-    `yolo_generation()` and `yolo_deprecation_notice()`, used by
-    `app._warn_deprecated_yolo` for a start-up warning. YOLO11 stays in the
-    two options' `list(...)` schemas **on purpose** (Supervisor rejects a saved
-    value its schema does not list, so removing it would stop the add-on
-    starting) and is never auto-swapped (a different model detects
-    differently). YOLO27 is *not* offered yet -- ultralytics 8.4.216 says its
-    models are not available and lists no `yolo27` asset -- and adding it is
-    one tuple entry plus the two schemas plus the translations;
-    `tests/test_yolo_generations.py` fails if the schemas and the tuples
-    disagree.
+    `YOLO_SIZES`, `yolo_generation()`, `yolo_replacement()` and
+    `yolo_deprecation_notice()`, used by `app._warn_deprecated_yolo` for a
+    start-up warning. YOLO11 stays in the two options' `list(...)` schemas
+    **on purpose** (Supervisor rejects a saved value its schema does not list,
+    so removing it would stop the add-on starting). Since BCD-223 a bare
+    deprecated name is **replaced when the model is loaded**
+    (`vision/yolo_weights.py`, the one loader both stages use): same size and
+    task, in the *oldest* current generation (Brian's call, 2026-12-23: keep
+    the size), with the saved option left alone and paths never touched. If the
+    replacement cannot be loaded and the old file is already cached, the old
+    one is used until restart. YOLO27 is *not* offered yet -- its models are
+    not released -- and adding it is an entry in `YOLO_CURRENT_GENERATIONS`
+    and `YOLO_SIZES` (its preview lists no "x"), the two schemas and the
+    translations; `tests/test_yolo_generations.py` fails if the schemas and
+    those disagree.
   - `prompt_segments.py` — the individual blocks a clip-analysis prompt is
     assembled from (time of day, anomaly alert, scene baseline, motion
     trajectory, recent corrections, zone motion, vision hints, output
