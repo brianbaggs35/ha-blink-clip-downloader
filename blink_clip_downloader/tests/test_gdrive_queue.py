@@ -20,6 +20,7 @@ import pytest
 from blink_downloader.database import ClipDatabase
 from blink_downloader.gdrive_client import GDriveClient
 from blink_downloader.gdrive_queue import GDriveUploadQueue, _local_date_str
+from blink_downloader.gdrive_retention import CleanupRules
 from blink_downloader.problem_notices import DRIVE_FULL_ID, ProblemNotices
 
 
@@ -57,6 +58,8 @@ def _make_client_mock(**kwargs: Any) -> MagicMock:
     # "the user paused uploads" and stop the queue in every single test.
     m.uploads_paused = kwargs.get("uploads_paused", False)
     m.pause_reason = kwargs.get("pause_reason", "")
+    # No cleanup rules, as on an install that never set any.
+    m.cleanup_rules = CleanupRules()
     # An instance attribute too: a truthy child Mock would read as "Google
     # rejected the saved sign-in" and send the queue into its retry path.
     m.needs_reauthorization = kwargs.get("needs_reauthorization", False)

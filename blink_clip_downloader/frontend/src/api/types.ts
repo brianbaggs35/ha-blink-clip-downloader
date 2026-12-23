@@ -879,10 +879,33 @@ export interface GDriveQueueStatus {
    *  limit), empty when nothing is holding it back. */
   hold_off_reason: string
   hold_off_seconds: number
+  /** The backups' size limit is holding new uploads back. */
+  limit_reached?: boolean
   pending: number
   processing: number
   completed: number
   failed: number
+}
+
+export type GDriveLimitAction = 'stop' | 'delete_oldest'
+
+/** Zero means no limit. */
+export interface GDriveCleanupRules {
+  retention_days: number
+  max_size_gb: number
+  limit_action: GDriveLimitAction
+}
+
+export interface GDriveRetention extends GDriveCleanupRules {
+  /** Null when the backup folder could not be read, which is not "empty". */
+  usage: { files: number; bytes: number; protected_files: number; protected_bytes: number } | null
+  last_cleanup: { at: string; files: number; bytes: number } | null
+}
+
+export interface GDriveCleanupPreview {
+  available: boolean
+  delete_files?: number
+  delete_bytes?: number
 }
 
 export interface GDriveFailedUpload {

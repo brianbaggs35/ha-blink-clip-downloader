@@ -537,6 +537,7 @@ ends:
 | The add-on has failed to sign in to Blink five times in a row (about 15 minutes) | It signs in |
 | Blink wants a 2FA verification code | The code is accepted |
 | Google Drive is full, so [backups to Drive](#storage-tab--google-drive-backup) are paused | You press **Resume Uploads**, or disconnect Google Drive |
+| Backups to Drive have reached the [size limit you set](#keeping-backups-in-check-retention-and-quota), so new ones are waiting | There is room again, you change the limit, or you disconnect Google Drive |
 
 Each one also goes out once on whichever [alert channels](#ai-alerts-extended-notifications)
 you have turned on (mobile push, email, Discord), with no AI analysis needed.
@@ -3170,6 +3171,48 @@ them — for the ones that are never going to succeed. Clearing removes only
 the queue row: the clip itself is untouched, is not marked as backed up,
 and remains eligible for backup later.
 
+### Keeping backups in check (retention and quota)
+
+Once a backup folder is chosen, the **Backup Cleanup** card sets how long
+backups are kept and how much space they may use. **Both limits are off (0)
+until you set them**, so upgrading deletes nothing.
+
+| Setting | What it does |
+|---------|--------------|
+| **Delete backups older than (days)** | Moves backups older than this to Google Drive's trash. A backup's age counts from the day it was uploaded, not the day the clip was recorded. |
+| **Size limit for backups (GB)** | The most space the add-on's backups may use. |
+| **When the size limit is reached** | **Stop uploading** (the default, deletes nothing): new clips wait in the queue until there is room, and a clip removed from this device while it waits cannot be backed up. **Delete the oldest backups**: the oldest recordings go first to make room. |
+
+What the rules apply to:
+
+- Only files in the connected backup folder's date and camera folders
+  (`<folder>/<YYYY-MM-DD>/<camera>/`), which is where the add-on uploads
+  clips. Your other Drive files, backups made by the Backup & Restore tab and
+  clips you uploaded to another folder are never touched.
+- A backup whose clip is **starred** in the Library is never deleted. Starred
+  backups still count towards the size limit, so if they fill it on their own,
+  new uploads wait even with **Delete the oldest backups** chosen. The
+  protection follows the star in the Library, so a backup whose clip is no
+  longer in the Library is treated like any other.
+
+Good to know:
+
+- If saving would delete something straight away, you are told how many files
+  and asked first. After that the rules are applied every hour.
+- Deleted backups go to Drive's trash, where you can recover them for about 30
+  days. Google counts trashed files against your storage until then, so empty
+  the trash in Drive if you need the space now.
+- A backup the rules deleted is not uploaded again by **Back Up Existing Clips
+  Now**. Uploading that clip from the Library by hand does upload it again.
+- While the size limit holds uploads back, the card says so and a
+  notification is raised, even if `notify_ha` is off.
+- Changing the backup folder leaves the old folder's files as they are; the
+  rules follow the new one. Moving a backup somewhere else in Drive keeps it.
+- Empty date and camera folders are left in place, because the add-on cannot
+  see files you may have put in them yourself.
+- Two installs that share one backup folder each apply their own rules to
+  everything in it, so give each its own folder.
+
 ### What this does and doesn't do
 
 - Uploads are additive: a successful Drive backup never causes early local
@@ -3181,12 +3224,11 @@ and remains eligible for backup later.
   but not the bytes inside its shared monthly ZIP file (a ZIP can't have a
   single member removed without rewriting the whole archive) — local disk
   space for that ZIP isn't reclaimed by deleting one clip from it.
-- The folder browser only ever lists and creates **folders** — it never
-  shows or touches files of any other kind, so there's nothing here that
-  could interact with unrelated files elsewhere in your Drive. The clip
-  list itself is always this add-on's own upload record, not a live scan of
-  the folder's contents — a file you drop into that folder yourself via
-  Drive's own app stays completely invisible to this add-on.
+- The folder browser only ever lists and creates **folders**. The only other
+  files the add-on reads are the ones it uploaded to the backup folder, to
+  count them and apply the cleanup rules above. A file you drop into that
+  folder yourself via Drive's own app stays invisible to this add-on: the
+  `drive.file` permission does not let it see it.
 - **Refresh** on the Connection card (shown once Drive is connected) re-reads
   the account, the quota, the backup queue and the folder list. A folder this
   add-on created, including one made in another open tab, shows up after a

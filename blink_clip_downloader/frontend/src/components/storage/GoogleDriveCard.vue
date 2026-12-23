@@ -35,6 +35,7 @@ import { useToastStore } from '../../stores/toast'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import GoogleDriveFailedUploads from './GoogleDriveFailedUploads.vue'
 import GoogleDriveFolderBrowser from './GoogleDriveFolderBrowser.vue'
+import GoogleDriveRetention from './GoogleDriveRetention.vue'
 import GoogleDriveSetupHelp from './GoogleDriveSetupHelp.vue'
 
 const BACKUP_POLICY_OPTIONS: { label: string; value: GDriveBackupPolicy }[] = [
@@ -73,6 +74,7 @@ const showFolderDialog = ref(false)
 const pausing = ref(false)
 const refreshing = ref(false)
 const inlineFolderBrowser = ref<InstanceType<typeof GoogleDriveFolderBrowser> | null>(null)
+const retentionCard = ref<InstanceType<typeof GoogleDriveRetention> | null>(null)
 
 let connectPollTimer: ReturnType<typeof setInterval> | undefined
 
@@ -260,7 +262,12 @@ async function refreshDrive() {
   refreshing.value = true
   try {
     await loadStatus()
-    await Promise.all([loadQuota(), loadQueueStatus(), inlineFolderBrowser.value?.reload()])
+    await Promise.all([
+      loadQuota(),
+      loadQueueStatus(),
+      inlineFolderBrowser.value?.reload(),
+      retentionCard.value?.reload(),
+    ])
     toast.show('Google Drive refreshed')
   } catch {
     toast.show('Could not refresh Google Drive', true)
@@ -480,6 +487,14 @@ onUnmounted(stopConnectPolling)
         </div>
       </template>
     </Card>
+
+    <!-- Keyed on the folder: the counts are of whichever one is connected. -->
+    <GoogleDriveRetention
+      v-if="!loading && status.connected && status.folder_id"
+      :key="status.folder_id"
+      ref="retentionCard"
+      :limit-reached="queueStatus?.limit_reached ?? false"
+    />
 
     <Dialog
       v-model:visible="showFolderDialog"

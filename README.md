@@ -498,6 +498,13 @@ card with its reason and announced in a notification.
 A full Drive pauses uploads until you press **Resume Uploads**. It raises a
 notification that does not depend on `notify_ha`.
 
+The **Backup Cleanup** card can delete backups older than a number of days and
+limit how much space they use, either by pausing uploads or by deleting the
+oldest first. Both limits are off until you set them, apply only to the clips
+the add-on uploaded to the backup folder, and never delete a starred clip's
+backup. See [Keeping backups in
+check](blink_clip_downloader/DOCS.md#keeping-backups-in-check-retention-and-quota).
+
 See [Storage Tab — Google Drive
 Backup](blink_clip_downloader/DOCS.md#storage-tab--google-drive-backup) for
 the full walkthrough — including moving the OAuth consent screen to

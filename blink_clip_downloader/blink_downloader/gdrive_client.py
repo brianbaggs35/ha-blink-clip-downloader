@@ -29,6 +29,7 @@ from typing import Any, Literal
 import aiofiles
 import aiohttp
 
+from .gdrive_retention import CleanupRules
 from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,6 +98,8 @@ _HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30)
 # small metadata calls above.
 _UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=1800)
 _QUOTA_CACHE_SECONDS = 60
+# A listing longer than this many pages of 1,000 is not read to the end.
+_MAX_LIST_PAGES = 200
 
 _JSON_ERRORS = (
     aiohttp.ClientError,
@@ -181,6 +184,9 @@ class GDriveClient:
         # (see GDriveUploadQueue._pause_for_quota). Empty for a pause the
         # user chose, which needs no explaining back to them.
         self.pause_reason = ""
+        # How long backups are kept and how much they may use. Both are off
+        # until someone sets them on the Storage tab.
+        self.cleanup_rules = CleanupRules()
         self._session: aiohttp.ClientSession | None = None
 
         self.connected = False
@@ -305,6 +311,7 @@ class GDriveClient:
             )
             self.uploads_paused = bool(data.get("uploads_paused", False))
             self.pause_reason = str(data.get("pause_reason", "") or "")
+            self.cleanup_rules = CleanupRules.from_mapping(data)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Could not load Google Drive settings: %s", exc)
 
@@ -348,6 +355,20 @@ class GDriveClient:
         self.pause_reason = reason if paused else ""
         self._write_settings()
 
+    def set_cleanup_rules(self, rules: CleanupRules) -> None:
+        """Change how long backups are kept and how much they may use.
+
+        Saved before it takes effect: rules that could not be written must not
+        delete anything for the rest of this session and then be gone.
+        """
+        previous = self.cleanup_rules
+        self.cleanup_rules = rules
+        try:
+            self._write_settings()
+        except OSError:
+            self.cleanup_rules = previous
+            raise
+
     def _write_settings(self) -> None:
         """Persist every settings field at once.
 
@@ -363,6 +384,7 @@ class GDriveClient:
                 "backup_policy": self.backup_policy,
                 "uploads_paused": self.uploads_paused,
                 "pause_reason": self.pause_reason,
+                **self.cleanup_rules.as_dict(),
             },
             indent=2,
         )
@@ -699,6 +721,48 @@ class GDriveClient:
             )
             for f in data.get("files", [])
         ]
+
+    async def list_files(self, query: str, fields: str) -> list[dict[str, Any]] | None:
+        """Every file matching *query* that this add-on can see, or None.
+
+        None unless the whole listing was read: a caller deciding what to
+        delete must not mistake part of it for all of it.
+        """
+        if not await self._ensure_valid_token():
+            return None
+        found: list[dict[str, Any]] = []
+        page_token = ""  # nosec B105 -- a paging cursor, not a password
+        try:
+            session = self._get_session()
+            for _page in range(_MAX_LIST_PAGES):
+                params = {
+                    "q": query,
+                    "fields": f"nextPageToken,files({fields})",
+                    "pageSize": "1000",
+                }
+                if page_token:
+                    params["pageToken"] = page_token
+                async with session.get(
+                    f"{_DRIVE_API}/files",
+                    params=params,
+                    headers=self._auth_headers(),
+                    timeout=_HTTP_TIMEOUT,
+                ) as resp:
+                    if resp.status != 200:
+                        _LOGGER.warning(
+                            "Could not list Google Drive files: HTTP %d", resp.status
+                        )
+                        return None
+                    data = await resp.json()
+                found.extend(data.get("files", []))
+                page_token = str(data.get("nextPageToken", ""))
+                if not page_token:
+                    return found
+        except _JSON_ERRORS as exc:
+            _LOGGER.warning("Could not list Google Drive files: %s", exc)
+            return None
+        _LOGGER.warning("Google Drive listing is too long to read in full")
+        return None
 
     async def create_folder(
         self, name: str, parent_id: str = "root"

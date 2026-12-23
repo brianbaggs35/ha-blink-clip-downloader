@@ -20,6 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 SIGN_IN_ID = "blink_downloader_sign_in"
 TWO_FA_ID = "blink_downloader_two_fa"
 DRIVE_FULL_ID = "blink_downloader_gdrive_full"
+DRIVE_LIMIT_ID = "blink_downloader_gdrive_limit"
 
 #: Failed sign-in attempts in a row (about 15 minutes, with the doubling wait)
 #: before saying that Blink cannot be reached, so a network blip raises nothing.
@@ -67,6 +68,16 @@ DRIVE_FULL = Problem(
     "Google Drive is full, so backups to Drive are paused. Clips waiting to "
     "upload are kept. Free up space in Drive (or upgrade your plan), then "
     "press Resume Uploads on the add-on's Storage tab.",
+)
+
+
+DRIVE_LIMIT = Problem(
+    DRIVE_LIMIT_ID,
+    "Blink Downloader: Google Drive backup limit reached",
+    "Google Drive backups have reached the size limit you set, so new backups "
+    "are waiting. On the add-on's Storage tab, raise the limit or let it delete "
+    "the oldest backups. Backups of starred clips are never deleted, so if they "
+    "fill the limit on their own, raise it or unstar some.",
 )
 
 

@@ -1,12 +1,15 @@
 import { apiGet, apiPost, apiPut } from './client'
 import type {
   GDriveBackupPolicy,
+  GDriveCleanupPreview,
+  GDriveCleanupRules,
   GDriveConnectState,
   GDriveFailedUploadsPage,
   GDriveFolder,
   GDriveFoldersResponse,
   GDriveQueueStatus,
   GDriveQuota,
+  GDriveRetention,
   GDriveSettings,
   GDriveStatus,
 } from './types'
@@ -89,4 +92,17 @@ export function clearFailedGDriveUploads(clipId?: string): Promise<{ cleared: nu
 /** Stop (or resume) uploading without disconnecting the account. */
 export function setGDriveUploadsPaused(paused: boolean): Promise<{ paused: boolean }> {
   return apiPost('/api/storage/gdrive/pause', { paused })
+}
+
+export function getGDriveRetention(): Promise<GDriveRetention> {
+  return apiGet('/api/storage/gdrive/retention')
+}
+
+export function saveGDriveRetention(rules: GDriveCleanupRules): Promise<{ saved: boolean }> {
+  return apiPut('/api/storage/gdrive/retention', rules)
+}
+
+/** What *rules* would delete right now. Deletes nothing. */
+export function previewGDriveRetention(rules: GDriveCleanupRules): Promise<GDriveCleanupPreview> {
+  return apiPost('/api/storage/gdrive/retention/preview', rules)
 }
