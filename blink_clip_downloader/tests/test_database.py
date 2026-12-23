@@ -2821,6 +2821,7 @@ async def test_requeue_failed_analyses_gives_fresh_attempts(db: ClipDatabase) ->
         "processing": 0,
         "completed": 1,
         "failed": 1,
+        "skipped": 0,
     }
 
 
@@ -2876,7 +2877,13 @@ async def test_analysis_operations_without_init() -> None:
     assert await d.get_analysis_stats() == {}
     assert await d.get_pending_analysis() == []
     counts = await d.get_queue_counts()
-    assert counts == {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+    assert counts == {
+        "pending": 0,
+        "processing": 0,
+        "completed": 0,
+        "failed": 0,
+        "skipped": 0,
+    }
 
 
 # ------------------------------------------------------------------

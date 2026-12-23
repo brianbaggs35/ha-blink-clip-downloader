@@ -10,7 +10,7 @@ import signal
 import ssl
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -108,19 +108,16 @@ FINETUNE_STATE_FILE = Path("/data/finetune_state.json")
 # which read as "thumbnails aren't working" rather than "still catching up".
 _THUMBNAIL_BACKFILL_BATCH = 15
 
-# How many clips from a single downloaded batch get auto-queued for (paid)
-# AI analysis. download_new_clips() already caps *downloads* per poll via
-# max_clips_per_poll (default 50) to bound bandwidth/disk I/O, but every
-# downloaded clip used to get enqueued for analysis unconditionally — fine
-# for routine polling (usually 1-2 clips), but a genuine backlog burst (a
-# fresh install's first poll pulling a busy 24h window, or catch-up after
-# the add-on being down for a while) could enqueue dozens of clips for
-# analysis in one shot, burning real API tokens on clips that are already
-# hours or days old by the time anyone looks at them. Only the most recent
-# few are worth analyzing automatically; older ones in the same burst still
-# download and appear in the library normally, just not auto-analyzed —
-# analyzable on demand via "Analyze Now" like any other unanalyzed clip.
-_MAX_AUTO_ANALYZE_BURST = 5
+# Which downloaded clips are auto-queued for (paid) AI analysis. Every clip
+# recorded within _ANALYZE_ALL_WITHIN (plus one poll interval) is, however
+# many arrive together: a busy few minutes is what the analysis is for. Older
+# clips are a backlog (a fresh install's first poll, catch-up after the add-on
+# or Blink was down), where analyzing everything burns tokens on footage that
+# is hours old, so only the newest _MAX_AUTO_ANALYZE_BACKLOG of each batch are
+# queued. The rest download and appear in the library as usual, are counted as
+# skipped on the AI tab, and can be analyzed with "Analyze Now".
+_ANALYZE_ALL_WITHIN = timedelta(hours=1)
+_MAX_AUTO_ANALYZE_BACKLOG = 5
 
 #: One "storage full" notice at a time, taken down once there is room again.
 _STORAGE_FULL_NOTIFICATION_ID = "blink_storage_full"
@@ -131,6 +128,15 @@ _USB_DRIVE_NOTIFICATION_ID = "blink_usb_drive_full"
 #: under the limit; this only stops retention freeing one clip from taking the
 #: notice down and raising it again.
 _STORAGE_FULL_OVER_BELOW = 0.95
+
+
+def _recorded_at(clip: dict[str, Any]) -> datetime | None:
+    """When a clip was recorded, or None if its timestamp cannot be read."""
+    try:
+        moment = datetime.fromisoformat(str(clip.get("timestamp") or ""))
+    except ValueError:
+        return None
+    return moment.astimezone()
 
 
 def _format_size(size: int) -> str:
@@ -1801,27 +1807,25 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
         await self._notifier.notify(message)
 
-        analyze_ids: set[Any] | None = None
-        if len(clips) > _MAX_AUTO_ANALYZE_BURST:
-            newest = sorted(clips, key=lambda c: c.get("timestamp") or "")[
-                -_MAX_AUTO_ANALYZE_BURST:
-            ]
-            analyze_ids = {c.get("id") for c in newest}
+        skipped = self._backlog_to_skip(clips)
+        if skipped:
             _LOGGER.info(
-                "Downloaded a burst of %d clips at once (backlog catch-up or "
-                "first run) — auto-analyzing only the %d most recent; the "
-                "rest are in the library and analyzable on demand via "
-                "Analyze Now.",
-                len(clips),
-                _MAX_AUTO_ANALYZE_BURST,
+                "%d older clip(s) arrived together (backlog catch-up or first "
+                "run): auto-analyzing only the %d most recent of them. The "
+                "other %d are in the library, counted as skipped on the AI "
+                "tab, and analyzable with Analyze Now.",
+                len(skipped) + _MAX_AUTO_ANALYZE_BACKLOG,
+                _MAX_AUTO_ANALYZE_BACKLOG,
+                len(skipped),
             )
+        skipped_ids = {c.get("id") for c in skipped}
 
         # Before anything is queued for analysis, and oldest first, so that
         # each clip is scored against what came before it.
         await self._record_baselines(clips)
 
         for clip in clips:
-            analyze = analyze_ids is None or clip.get("id") in analyze_ids
+            analyze = clip.get("id") not in skipped_ids
             await self._handle_downloaded_clip(clip, analyze=analyze)
             self._health.beat()
 
@@ -1844,6 +1848,26 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 "last_download": last_dl,
             },
         )
+
+    def _backlog_to_skip(self, clips: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The old clips of a batch to leave out of automatic analysis.
+
+        A clip with an unreadable timestamp counts as new: analyzing one too
+        many is better than missing one.
+        """
+        if not self._analysis_queue:
+            return []
+        cutoff = datetime.now(UTC) - (
+            _ANALYZE_ALL_WITHIN + timedelta(seconds=self._config.poll_interval)
+        )
+        backlog: list[tuple[datetime, dict[str, Any]]] = []
+        for clip in clips:
+            recorded = _recorded_at(clip)
+            # Clips that are never auto-analyzed take no place in the limit.
+            if recorded and recorded < cutoff and self._wants_analysis(clip, True):
+                backlog.append((recorded, clip))
+        backlog.sort(key=lambda item: item[0])
+        return [clip for _, clip in backlog[:-_MAX_AUTO_ANALYZE_BACKLOG]]
 
     async def _record_baselines(self, clips: list[dict[str, Any]]) -> None:
         """Add new clips to their cameras' behavior baselines, so anomaly
@@ -1909,10 +1933,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     def _wants_analysis(self, clip: dict[str, Any], analyze: bool) -> bool:
         """Whether *clip* goes to the automatic analysis queue.
 
-        analyze=False is for backlog clips beyond _MAX_AUTO_ANALYZE_BURST (see
-        _on_clips_downloaded): still downloaded, notified, and stored
+        analyze=False is for backlog clips beyond _MAX_AUTO_ANALYZE_BACKLOG (see
+        _backlog_to_skip): still downloaded, notified, and stored
         normally, just not queued for (paid) AI analysis. source="liveview"
-        clips are excluded the same way regardless of the burst limiter:
+        clips are excluded the same way regardless of the backlog limit:
         they're recordings of a session the user was already watching live,
         so an automatic analysis would just spend tokens summarizing
         something already seen firsthand. This only affects the automatic
@@ -1978,10 +2002,20 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     async def _queue_held_clip(self, clip: dict[str, Any], analyze: bool) -> None:
         """The steps of an announced clip that are safe to repeat."""
         await self._add_to_library(clip)
-        if self._analysis_queue and self._wants_analysis(clip, analyze):
-            await self._analysis_queue.enqueue(clip)
+        await self._queue_for_analysis(clip, analyze)
         if self._gdrive_client.backup_policy == "all_clips":
             await self._gdrive_queue.enqueue(clip)
+
+    async def _queue_for_analysis(self, clip: dict[str, Any], analyze: bool) -> None:
+        """Queue a clip for automatic analysis, or note that the backlog limit
+        left it out. Safe to repeat.
+        """
+        if not self._analysis_queue or not self._wants_analysis(clip, True):
+            return
+        if analyze:
+            await self._analysis_queue.enqueue(clip)
+        else:
+            await self._analysis_queue.skip(clip)
 
     async def _record_held_clips(self) -> None:
         """Add the library rows of clips still waiting to be handed over."""
@@ -2016,13 +2050,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         )
         await self._notifier.call_webhook(clip)
 
-        if self._analysis_queue and self._wants_analysis(clip, analyze):
-            await self._analysis_queue.enqueue(clip)
+        await self._queue_for_analysis(clip, analyze)
 
         # Regular (not-yet-archived) clips only get backed up under the
         # "all_clips" policy — "archived_only" clips are enqueued later by
         # _poll_cycle once archiver.py compresses them. Deliberately *not*
-        # gated on `analyze`/the AI burst limiter above — that gate exists
+        # gated on `analyze`/the AI backlog limit above — that gate exists
         # to cap paid, per-token AI usage, which doesn't apply to Drive
         # uploads, so reusing it would silently skip legitimate backlog
         # clips from ever being backed up.

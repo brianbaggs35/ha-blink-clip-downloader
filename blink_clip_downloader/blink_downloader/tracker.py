@@ -70,7 +70,7 @@ class HeldClip:
     its file is written, so nothing would ask for it again: it stays here
     until every step has worked. ``announced`` keeps a later try from
     announcing it twice, and ``analyze`` keeps the choice made when it was
-    announced (see the burst limit in app.py).
+    announced (see the backlog limit in app.py).
     """
 
     clip: dict[str, Any]

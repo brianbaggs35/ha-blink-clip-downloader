@@ -19,6 +19,14 @@ from .sql import (
     _qm,
 )
 
+_ANALYSIS_STATUSES: tuple[str, ...] = (
+    "pending",
+    "processing",
+    "completed",
+    "failed",
+    "skipped",
+)
+
 
 class QueuesMixin(_DatabaseBase):
     """Analysis and Google Drive upload queues: enqueue, claim, retry."""
@@ -34,6 +42,29 @@ class QueuesMixin(_DatabaseBase):
                 INSERT INTO analysis_queue
                   (clip_id, camera, clip_path, status, queued_at)
                 VALUES (?, ?, ?, 'pending', ?)
+                ON CONFLICT (clip_id) DO NOTHING
+                """
+            ),
+            clip_id,
+            camera,
+            clip_path,
+            datetime.now(UTC).isoformat(),
+        )
+
+    async def record_skipped_analysis(
+        self, clip_id: str, camera: str, clip_path: str
+    ) -> None:
+        """Note a clip left out of automatic analysis. It stays 'skipped',
+        never claimed, until it is analyzed by hand.
+        """
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                """
+                INSERT INTO analysis_queue
+                  (clip_id, camera, clip_path, status, queued_at)
+                VALUES (?, ?, ?, 'skipped', ?)
                 ON CONFLICT (clip_id) DO NOTHING
                 """
             ),
@@ -104,11 +135,11 @@ class QueuesMixin(_DatabaseBase):
 
     async def get_queue_counts(self) -> dict[str, int]:
         if self._pool is None:
-            return {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+            return dict.fromkeys(_ANALYSIS_STATUSES, 0)
         rows = await self._pool.fetch(
             "SELECT status, COUNT(*) AS cnt FROM analysis_queue GROUP BY status"
         )
-        counts = {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+        counts = dict.fromkeys(_ANALYSIS_STATUSES, 0)
         for r in rows:
             counts[r["status"]] = r["cnt"]
         return counts
@@ -174,8 +205,9 @@ class QueuesMixin(_DatabaseBase):
         return _affected(status)
 
     async def resolve_failed_analysis(self, clip_id: str) -> None:
-        """Mark *clip_id*'s failed analysis completed, for a clip that has
-        since been analyzed by hand. A pending or running row is left alone.
+        """Mark *clip_id*'s failed or skipped analysis completed, for a clip
+        that has since been analyzed by hand. A pending or running row is left
+        alone.
         """
         if self._pool is None:
             return
@@ -184,7 +216,7 @@ class QueuesMixin(_DatabaseBase):
                 """
                 UPDATE analysis_queue
                 SET status='completed', completed_at=?, error_message=''
-                WHERE clip_id=? AND status='failed'
+                WHERE clip_id=? AND status IN ('failed', 'skipped')
                 """
             ),
             datetime.now(UTC).isoformat(),
