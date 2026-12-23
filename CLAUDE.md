@@ -1281,7 +1281,16 @@ columns this database has *and* every row supplies, the rest take defaults.
 
 Rules that are each a real hazard, with where they are pinned:
 
-- **A restore only adds.** It never overwrites or deletes what is here, and
+- **A restore only adds, with one exception.** `BackupTable.history` names the
+  learned running totals (hourly baselines, clip lengths, scene backgrounds,
+  vehicle positions), where one clip on a new install would otherwise hide the
+  backup's whole history: there the row built from more clips wins (`_merge_learned`,
+  `TableOutcome.updated`; day and night backgrounds are weighed separately, and a
+  column the backup lacks goes back to its default). A tie keeps what is here, so
+  a second restore changes nothing. A new learned table must name its counts.
+  Baseline hours are matched on one clock: once rows carry `hour_basis`, a
+  backup row without `local` is moved from UTC first (`in_local_hours`).
+  Otherwise it never overwrites or deletes what is here, and
   running it twice changes nothing — the add-on is usually already running
   and downloading when someone gets to the tab. A clip id already here is
   left alone *with everything that belongs to it* (`clip_child` tables are

@@ -488,9 +488,10 @@ removes when the add-on is uninstalled. The **Backup & Restore** tab saves it
 into one ZIP — the clip library and its AI analysis, Security Assistant chats,
 enrolled faces (optional), what each camera has learned, and your settings — to download, or into your
 Google Drive once that is connected. Restoring shows you exactly what is in the
-file and what it will do before anything changes, only ever *adds* what is
-missing (it never overwrites or duplicates what you have, so it is safe to run
-twice), and checks its own result afterwards.
+file and what it will do before anything changes, *adds* what is missing and
+never duplicates what you have (so it is safe to run twice), and checks its own
+result afterwards. The one thing it replaces without being asked is learned
+camera history built from fewer clips than the backup's.
 
 Home Assistant's own backups include the add-on's data as well: the add-on is
 stopped for the moment it takes to copy it, so the database is copied whole, and

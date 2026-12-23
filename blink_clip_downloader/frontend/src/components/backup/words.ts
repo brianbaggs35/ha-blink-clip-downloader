@@ -17,6 +17,18 @@ export function totalAdded(tables: RestoreTableRow[]): number {
   return tables.reduce((sum, table) => sum + table.added, 0)
 }
 
+export function totalUpdated(tables: RestoreTableRow[]): number {
+  return tables.reduce((sum, table) => sum + table.updated, 0)
+}
+
+/** What becomes of learned camera history that the backup knows more about. */
+export function historyNote(updated: number): string {
+  return (
+    `${plural(updated, 'record')} of learned camera history here built from fewer clips than the ` +
+    "backup's — replaced by the backup's."
+  )
+}
+
 export function clipsAdded(tables: RestoreTableRow[]): number {
   return tables.find((table) => table.name === 'clips')?.added ?? 0
 }

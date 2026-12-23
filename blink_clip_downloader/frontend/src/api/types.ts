@@ -1116,13 +1116,16 @@ export interface BackupUpload {
 }
 
 /** What the merge did with one table: `added` is what was (or, in the
- * summary, would be) written, `skipped` what was already here. */
+ * summary, would be) written, `skipped` what was already here and is left alone,
+ * `updated` what was already here with less learned history than the backup's and
+ * is replaced by it. */
 export interface RestoreTableRow {
   name: string
   label: string
   rows: number
   added: number
   skipped: number
+  updated: number
 }
 
 export interface RestoreClipBreakdown {

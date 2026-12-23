@@ -15,7 +15,8 @@ connection so nothing outside this package writes SQL against these tables:
   so a restore that fails halfway leaves the library exactly as it was.
 
 Everything that decides *what* to merge (a clip already here is left alone,
-a stand-in the library scan made is replaced) is policy and lives in
+a stand-in the library scan made is replaced, a fuller learned history takes
+the place of a thinner one) is policy and lives in
 :mod:`blink_downloader.backup.restore`; this module only answers questions
 and performs the inserts it is told to.
 """
@@ -25,6 +26,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Literal, NamedTuple, cast
 
 import asyncpg
@@ -42,8 +44,18 @@ ROLE_CHILD: TableRole = "clip_child"
 ROLE_INDEPENDENT: TableRole = "independent"
 
 CLIPS_TABLE = "clips"
+BASELINES_TABLE = "camera_baselines"
 
 _CAMERA = "camera"
+
+
+class History(NamedTuple):
+    """How much history a learned row was built from, and which columns it is."""
+
+    #: The column counting the clips the row learned from.
+    samples: str
+    #: The columns it counts start with this; a longer prefix wins.
+    prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -52,7 +64,9 @@ class BackupTable:
 
     The ``root`` is ``clips``. A ``clip_child`` row belongs to a clip and is only
     restored with a clip that was not already here. An ``independent`` row
-    stands on its own and is skipped when a row with the same ``key`` exists.
+    stands on its own and is skipped when a row with the same ``key`` exists,
+    unless the table holds learned ``history`` and the backup's row was built
+    from more of it than the row here.
     """
 
     name: str
@@ -66,6 +80,16 @@ class BackupTable:
     #: rest it is the one thing the Biometrics tab promises stays on this
     #: device, so whoever makes the backup chooses whether it travels.
     biometric: bool = False
+    #: For a table of learned statistics: what each of a row's histories is
+    #: counted by. Empty for every other table.
+    history: tuple[History, ...] = ()
+
+    def history_of(self, column: str) -> History:
+        """The history *column* belongs to, in a table that has any."""
+        return max(
+            (h for h in self.history if column.startswith(h.prefix)),
+            key=lambda h: len(h.prefix),
+        )
 
 
 #: The one table another table points back at: a verdict's feedback names
@@ -98,6 +122,7 @@ BACKUP_TABLES: tuple[BackupTable, ...] = (
         ROLE_INDEPENDENT,
         _CAMERA,
         (_CAMERA,),
+        history=(History("sample_count"),),
     ),
     BackupTable(
         "camera_baselines",
@@ -105,6 +130,7 @@ BACKUP_TABLES: tuple[BackupTable, ...] = (
         ROLE_INDEPENDENT,
         "camera, hour",
         (_CAMERA, "hour"),
+        history=(History("count"),),
     ),
     BackupTable(
         "camera_duration_stats",
@@ -112,6 +138,7 @@ BACKUP_TABLES: tuple[BackupTable, ...] = (
         ROLE_INDEPENDENT,
         _CAMERA,
         (_CAMERA,),
+        history=(History("sample_count"),),
     ),
     BackupTable(
         "camera_scene_baselines",
@@ -119,6 +146,9 @@ BACKUP_TABLES: tuple[BackupTable, ...] = (
         ROLE_INDEPENDENT,
         _CAMERA,
         (_CAMERA,),
+        # Daylight and infrared are learned separately, so each is weighed
+        # by its own count.
+        history=(History("sample_count"), History("night_sample_count", "night_")),
     ),
     BackupTable(
         "battery_history",
@@ -168,6 +198,12 @@ def backup_table(name: str) -> BackupTable:
     argument, so a table name that reaches SQL is always one listed above.
     """
     return _TABLES_BY_NAME[name]
+
+
+def _utc_hour_shift() -> int:
+    """Whole hours local time is ahead of UTC at the moment."""
+    offset = datetime.now().astimezone().utcoffset() or timedelta()
+    return int(offset.total_seconds() // 3600)
 
 
 def _ident(name: str) -> str:
@@ -264,6 +300,72 @@ class RestoreSession:
             f"SELECT {columns} FROM {_ident(spec.name)}"  # nosec B608
         )
         return {tuple(row.values()) for row in rows}
+
+    async def existing_history(
+        self, table: str
+    ) -> dict[tuple[Any, ...], dict[str, int]]:
+        """For every row of a learned *table*, by ``key``: what each of its
+        histories counts."""
+        spec = backup_table(table)
+        counts = [history.samples for history in spec.history]
+        columns = ", ".join(_ident(column) for column in (*spec.key, *counts))
+        rows = await self._conn.fetch(
+            f"SELECT {columns} FROM {_ident(spec.name)}"  # nosec B608
+        )
+        return {
+            tuple(row[column] for column in spec.key): {
+                count: row[count] or 0 for count in counts
+            }
+            for row in rows
+        }
+
+    async def in_local_hours(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Activity baselines counted the way this database counts hours.
+
+        Where a row says which clock its hour is from (``hour_basis``), one
+        that does not say ``local`` is in UTC, from a backup made before that
+        was recorded. It is moved to local time before it is matched with what
+        is here, or one time of day would be weighed against another.
+        """
+        if "hour_basis" not in await self._insertable_columns(BASELINES_TABLE):
+            return rows
+        shift = _utc_hour_shift()
+        return [
+            row
+            if row.get("hour_basis") == "local"
+            else {**row, "hour": (row["hour"] + shift) % 24, "hour_basis": "local"}
+            for row in rows
+        ]
+
+    async def replace_history(
+        self, table: str, history: History, row: Mapping[str, Any]
+    ) -> None:
+        """Put one of *row*'s histories in place of the one stored here.
+
+        A column of that history which *row* does not have (a backup from an
+        older release) goes back to its default, since what is stored described
+        the history being replaced.
+        """
+        spec = backup_table(table)
+        args: list[Any] = []
+        sets = []
+        for column in await self._insertable_columns(spec.name):
+            if column in spec.key or spec.history_of(column) != history:
+                continue
+            value = "DEFAULT"
+            if column in row:
+                args.append(row[column])
+                value = f"${len(args)}"
+            sets.append(f"{_ident(column)} = {value}")
+        where = []
+        for column in spec.key:
+            args.append(row[column])
+            where.append(f"{_ident(column)} = ${len(args)}")
+        await self._conn.execute(
+            f"UPDATE {_ident(spec.name)} SET {', '.join(sets)} "  # nosec B608
+            f"WHERE {' AND '.join(where)}",
+            *args,
+        )
 
     async def insert_rows(self, table: str, rows: Sequence[Mapping[str, Any]]) -> None:
         """Insert *rows*, letting the database number any identity column."""
