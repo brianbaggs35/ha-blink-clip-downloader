@@ -65,7 +65,7 @@ _ALARM = SecurityEventType.ALARM_HEARD
         ("Gunshot, gunfire", _GUNSHOT),
         ("Explosion", _GUNSHOT),
         ("Alarm", _ALARM),
-        ("Alarm clock", _ALARM),  # a known false positive, BCD-201
+        ("Alarm clock", None),
         ("Car alarm", _ALARM),
         ("Fire alarm", _ALARM),
         ("Smoke detector, smoke alarm", _ALARM),
@@ -81,6 +81,7 @@ _ALARM = SecurityEventType.ALARM_HEARD
         ("Breaking glass, shatter", _GLASS),
         ("Glass break", _GLASS),
         ("glass_break", _GLASS),
+        ("alarm_clock", None),
     ],
 )
 def test_what_each_label_raises_on_its_own(
@@ -131,6 +132,29 @@ def test_a_general_sound_is_not_backed_up_by_just_anything(
 def test_two_quiet_breaking_sounds_raise_nothing() -> None:
     """One of them still has to reach the event bar."""
     assert detect_audio_events([("Glass", 0.4), ("Smash, crash", 0.4)]) == []
+
+
+@pytest.mark.parametrize(
+    "clock_score", [_EVENT_CONFIDENCE, 0.9], ids=["at the bar", "certain"]
+)
+def test_an_alarm_clock_also_explains_the_general_alarm(clock_score: float) -> None:
+    """AudioSet files "Alarm clock" under "Alarm", so a ringing clock is
+    heard as both."""
+    assert detect_audio_events([("Alarm", 0.9), ("Alarm clock", clock_score)]) == []
+
+
+def test_a_faint_alarm_clock_does_not_explain_an_alarm_away() -> None:
+    heard = [("Alarm", 0.9), ("Alarm clock", _EVENT_CONFIDENCE - 0.01)]
+    (event,) = detect_audio_events(heard)
+    assert event.event_type is _ALARM
+
+
+@pytest.mark.parametrize(
+    "label", ["Car alarm", "Fire alarm", "Smoke detector, smoke alarm", "Siren"]
+)
+def test_an_alarm_clock_does_not_explain_a_specific_alarm_away(label: str) -> None:
+    (event,) = detect_audio_events([("Alarm clock", 0.9), (label, 0.8)])
+    assert event.evidence["sound"] == label
 
 
 @pytest.mark.parametrize(
@@ -341,6 +365,7 @@ def test_a_clip_with_both_says_both() -> None:
         ("Glass", 0.9, True),
         ("Breaking glass", _EVENT_CONFIDENCE - 0.01, False),
         ("Speech", 0.99, False),
+        ("Alarm clock", 0.99, False),
     ],
 )
 def test_which_sounds_are_alarming_enough_to_keep(

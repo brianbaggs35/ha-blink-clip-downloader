@@ -1458,7 +1458,11 @@ door, a power tool — stays a hint and raises nothing. The test each of the
 three above passes is that an ordinary household does not produce it on a
 normal day; an event that fires daily is noise wearing a security label, and a
 power tool means a break-in on one property and a Saturday afternoon on
-another.
+another. An alarm clock is an everyday sound too, so it stays a hint and raises
+no `alarm_heard`. The model files it under its general "Alarm" sound and usually
+hears both, so when it is at least 50% sure of the alarm clock, the general
+"Alarm" raises nothing either. A car alarm, fire alarm, smoke detector or siren
+heard in the same clip still does.
 
 Two properties of these events matter more than the weights:
 
