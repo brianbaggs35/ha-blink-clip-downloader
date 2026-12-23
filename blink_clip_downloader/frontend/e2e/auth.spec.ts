@@ -36,6 +36,20 @@ test('shows 2FA, rejects a wrong code, then accepts a valid code @standalone', a
   await expect(page.getByText('Signed in to Blink')).toBeVisible()
 })
 
+test('asks again with a usable form after an earlier code was accepted @standalone', async ({ page }) => {
+  await page.goto('/')
+  const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
+  await modal.locator('#two-fa-code').fill('123456')
+  await modal.getByRole('button', { name: 'Verify' }).click()
+  await expect(modal).toBeHidden({ timeout: 5000 })
+
+  // Blink asks for a code again while the page stays open.
+  await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '000000' } })
+
+  await expect(modal).toBeVisible({ timeout: 5000 })
+  await expect(modal.getByRole('button', { name: 'Verify' })).toBeEnabled()
+})
+
 test('shows and dismisses an authentication error banner @standalone', async ({ page }) => {
   // The fake server reserves 999999 for a deterministic full-auth failure.
   await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '999999' } })

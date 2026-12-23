@@ -39,6 +39,23 @@ describe('useAuthStore', () => {
     expect(auth.bannerVisible).toBe(false)
   })
 
+  it.each(['connected', 'error'])(
+    'check(): a new prompt after the last code led to %s starts with a usable form',
+    async (after) => {
+      const auth = useAuthStore()
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: 'needs_2fa' }))
+      await auth.check()
+      auth.twoFAPhase = 'submitted'
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: after }))
+      await auth.check()
+
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: 'needs_2fa' }))
+      await auth.check()
+
+      expect(auth.twoFASubmitting).toBe(false)
+    },
+  )
+
   it('check(): a rejected submission is surfaced and re-enables the form', async () => {
     const auth = useAuthStore()
     vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: 'needs_2fa' }))

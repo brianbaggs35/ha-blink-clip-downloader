@@ -255,6 +255,8 @@ Enter the 6-digit code from your authenticator app or SMS directly in the browse
 no SSH or file editing required.
 
 The overlay dismisses automatically once the code is accepted and the library loads.
+If Blink asks for another code later, the overlay comes back ready for it, with no
+page reload needed.
 Home Assistant also shows a notification saying a code is wanted (see
 [Problems that are always reported](#problems-that-are-always-reported)).
 
