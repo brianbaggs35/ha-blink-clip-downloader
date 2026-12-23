@@ -126,7 +126,8 @@ class UsbStorageReader:
 
         Never raises: nothing else the add-on does may depend on this figure.
         """
-        for name, sync in list(modules.items()):
+        # A copy: the module list can change while a drive is being read.
+        for name, sync in dict(modules).items():
             try:
                 await self._refresh_one(blink, name, sync)
             except Exception as exc:  # noqa: BLE001

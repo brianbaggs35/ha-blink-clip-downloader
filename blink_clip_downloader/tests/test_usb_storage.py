@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -32,9 +32,11 @@ class FakeBlinkCloud:
         self.status = 200
         self.body: Any = {"usb_storage_used": 42, "usb_storage_full": False}
         self.requests: list[tuple[str, str | None]] = []
+        self.during_request: Callable[[], object] = lambda: None
 
     async def usage(self, request: web.Request) -> web.StreamResponse:  # NOSONAR
         self.requests.append((request.path, request.headers.get("Authorization")))
+        self.during_request()
         if 300 <= self.status < 400:
             raise web.HTTPFound("/elsewhere")
         if isinstance(self.body, str):
@@ -296,8 +298,9 @@ async def test_a_drive_that_fills_up_is_announced_again(world):
 async def test_a_notice_that_did_not_arrive_is_due_again(world):
     world.cloud.body = {"usb_storage_used": 95}
     await world.read()
-    assert world.unannounced() == world.unannounced()
+    first = world.unannounced()
     [warning] = world.unannounced()
+    assert first == [warning]
     assert warning == UsbWarning("Home", SYNC_ID, UsbUsage(95, False))
 
 
@@ -311,6 +314,13 @@ async def test_a_drive_that_fills_again_keeps_its_notice(world):
     world.cloud.body = {"usb_storage_used": 96}
     await world.read(after=15 * 60)
     assert world.reader.ended() == set()
+
+
+async def test_a_module_list_that_changes_during_a_read_does_not_raise(world):
+    modules = {"Home": world.sync}
+    world.cloud.during_request = lambda: modules.update(Shed=world.sync)
+    await world.reader.refresh(world.blink, modules)
+    assert world.usage() == UsbUsage(42, False)
 
 
 async def test_one_broken_module_does_not_stop_the_others(world):
