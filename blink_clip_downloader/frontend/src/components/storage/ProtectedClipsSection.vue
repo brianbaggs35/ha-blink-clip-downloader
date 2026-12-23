@@ -35,15 +35,13 @@ function size(bytes: number): string {
   return fmtSize(bytes) || '0 MB'
 }
 
+function percentOfLimit(used: number, limit: number): number {
+  return Math.min(100, Math.round((used / limit) * 100))
+}
+
 function clips(usage: ProtectedUsage): string {
   return `${usage.count} ${usage.count === 1 ? 'clip' : 'clips'}, ${size(usage.bytes)}`
 }
-
-const usedPercent = computed(() => {
-  const s = summary.value
-  if (!s?.quota_bytes) return 0
-  return Math.min(100, Math.round((s.used_bytes / s.quota_bytes) * 100))
-})
 
 const deletesOldest = computed(() => summary.value?.full_action === 'delete_oldest')
 
@@ -71,7 +69,7 @@ const whenFull = computed(() => {
         </p>
         <ProgressBar
           v-if="summary.quota_bytes"
-          :value="usedPercent"
+          :value="percentOfLimit(summary.used_bytes, summary.quota_bytes)"
           :show-value="false"
           class="protection-bar"
           aria-label="Storage limit used"
