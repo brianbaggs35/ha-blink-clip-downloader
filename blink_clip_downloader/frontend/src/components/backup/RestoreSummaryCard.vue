@@ -4,7 +4,17 @@ import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import ToggleSwitch from 'primevue/toggleswitch'
 import type { RestoreSummary } from '../../api/types'
-import { clipNotes, clipsAdded, fileStatusSeverity, fileStatusText, nonEmpty, plural, totalAdded } from './words'
+import {
+  clipNotes,
+  clipsAdded,
+  fileStatusSeverity,
+  fileStatusText,
+  historyNote,
+  nonEmpty,
+  plural,
+  totalAdded,
+  totalUpdated,
+} from './words'
 
 // What is in the backup and what restoring it would do, shown before
 // anything is changed. The numbers are not an estimate: the add-on ran the
@@ -17,10 +27,13 @@ const tables = computed(() => nonEmpty(props.summary.tables))
 const notes = computed(() => clipNotes(props.summary.clips, props.summary.clip_folder))
 const added = computed(() => totalAdded(props.summary.tables))
 const clips = computed(() => clipsAdded(props.summary.tables))
+const updated = computed(() => totalUpdated(props.summary.tables))
 // Only a file that is already here can be replaced, so only then is there a
 // choice to offer.
 const canReplace = computed(() => props.summary.files.some((file) => file.status === 'exists'))
-const nothingToAdd = computed(() => added.value === 0 && !props.summary.files.some((f) => f.status !== 'exists'))
+const nothingToAdd = computed(
+  () => added.value === 0 && updated.value === 0 && !props.summary.files.some((f) => f.status !== 'exists'),
+)
 const faces = computed(() => tables.value.find((table) => table.name === 'face_enrollments'))
 
 function made(iso: string): string {
@@ -58,7 +71,7 @@ function made(iso: string): string {
           <th scope="row">{{ table.label }}</th>
           <td data-label="In the backup">{{ table.rows.toLocaleString() }}</td>
           <td data-label="Will be added" class="added">{{ table.added.toLocaleString() }}</td>
-          <td data-label="Already here">{{ table.skipped.toLocaleString() }}</td>
+          <td data-label="Already here">{{ (table.skipped + table.updated).toLocaleString() }}</td>
         </tr>
       </tbody>
     </table>
@@ -67,6 +80,7 @@ function made(iso: string): string {
     <ul v-if="notes.length" class="clip-notes">
       <li v-for="note in notes" :key="note">{{ note }}</li>
     </ul>
+    <p v-if="updated > 0" class="history-note">{{ historyNote(updated) }}</p>
     <p v-if="clips > 0" class="muted-note">
       Whatever belongs to a clip that is already here — its analysis, detections and events — stays as it is and is not
       added a second time.
@@ -98,9 +112,10 @@ function made(iso: string): string {
       are not enrolled twice.
     </Message>
 
-    <p v-if="added > 0" class="total-line">
+    <p v-if="added > 0 || updated > 0" class="total-line">
       <strong>{{ plural(added, 'record') }}</strong> will be added, <strong>{{ plural(clips, 'clip') }}</strong> of
-      them. Nothing that is already here is overwritten or deleted.
+      them. {{ updated > 0 ? 'Apart from that camera history, nothing' : 'Nothing' }} that is already here is
+      overwritten or deleted.
     </p>
   </div>
 </template>
@@ -239,6 +254,10 @@ function made(iso: string): string {
   flex-direction: column;
   gap: 0.15rem;
   cursor: pointer;
+}
+.history-note {
+  margin: 0;
+  font-size: 0.88rem;
 }
 .total-line {
   margin: 0.4rem 0 0;

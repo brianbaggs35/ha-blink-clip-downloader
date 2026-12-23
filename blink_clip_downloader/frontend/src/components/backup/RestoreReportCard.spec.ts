@@ -42,6 +42,13 @@ describe('RestoreReportCard', () => {
     expect(clips.findAll('th, td').map((c) => c.text())).toEqual(['Clips', '100', '20'])
   })
 
+  it('counts replaced history as already here, and says it was replaced', () => {
+    const wrapper = mountCard(report({ tables: [{ ...row('camera_baselines', 3, 1), skipped: 1, updated: 1 }] }))
+    const cells = wrapper.find('[data-table="camera_baselines"]').findAll('th, td')
+    expect(cells.map((c) => c.text())).toEqual(['camera_baselines', '1', '2'])
+    expect(wrapper.find('.history-note').text()).toContain('1 record of learned camera history')
+  })
+
   it('leaves out a table with nothing in it', () => {
     const wrapper = mountCard(report({ tables: [row('clips', 3, 3), row('security_events', 0, 0)] }))
     expect(wrapper.find('[data-table="security_events"]').exists()).toBe(false)
