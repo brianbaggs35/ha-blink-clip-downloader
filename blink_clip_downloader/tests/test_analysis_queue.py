@@ -15,6 +15,7 @@ from blink_downloader.analysis_queue import (
     AnalysisQueue,
     compute_anomaly_score,
     describe_error,
+    local_day,
     local_hour,
 )
 from blink_downloader.analyzer import AnalysisResult, ClipAnalyzer
@@ -1125,6 +1126,8 @@ def test_a_daily_routine_keeps_its_hour_when_the_clocks_change(
         winter = local_hour("2024-01-15T11:00:00+00:00")
         summer = local_hour("2024-07-15T10:00:00+00:00")
         assert winter == summer == 7
+        # The date is the local one too.
+        assert local_day("2024-01-15T02:00:00+00:00") == "2024-01-14"
     finally:
         monkeypatch.undo()
         time_module.tzset()

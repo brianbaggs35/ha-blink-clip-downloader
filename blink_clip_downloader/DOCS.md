@@ -1196,7 +1196,11 @@ data powers an **anomaly score** (0.0–1.0) computed for every clip that goes t
 analysis.
 
 A clip is scored against what the camera saw **before** it, so the first clip ever
-recorded in an hour gets the highest score for that hour (0.5). The score is kept
+recorded in an hour gets the highest score for that hour (0.5). One visit is
+usually several clips, so an hour is not ordinary just because it has some
+history: until the camera has seen it on **three different days**, it scores at
+least 0.35 (very rare). A camera upgraded from 6.2.5 or earlier has no record of
+days, so each clip it had already counted stands in for one. The score is kept
 with the clip when it is downloaded, so analyzing it again later gives the same
 figure. Hours are your local ones, so a daily routine stays at the same hour when
 the clocks change. When you update from 6.2.5 or earlier, the history already
@@ -1971,8 +1975,8 @@ anything about ordinary door use, and nothing is cleared:
 
 - **A face that contradicts it** (see the table below).
 - **An hour this camera rarely sees activity in** — the Smart Security Brain's
-  anomaly score for the clip is **0.35 or more**: a rarely used hour, or one it
-  has never seen, or an uncommon hour with a clip of unusual length (the score
+  anomaly score for the clip is **0.35 or more**: a rarely used hour, one it
+  has seen on fewer than three different days, or an uncommon hour with a clip of unusual length (the score
   adds the hour's rarity and the clip's length) — unless a household member was
   positively matched. (A new
   install with under 30 events of history has no such score yet, so the hour is

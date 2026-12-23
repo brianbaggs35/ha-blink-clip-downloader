@@ -79,6 +79,12 @@ _FEEDBACK_PROMPT_CORRECTIONS_LIMIT = 3
 #: How many earlier events a camera needs before a clip is scored against them.
 _MIN_HISTORY = 30
 
+#: How many different days a camera must have seen an hour on before the number
+#: of clips in it may call that hour ordinary. One visit is several clips, so
+#: clips alone let a first night at 3am vouch for itself. Judgement, not a
+#: measurement.
+_HABIT_DAYS = 3
+
 
 class AdaptiveLearningMixin(_DatabaseBase):
     """User feedback, per-camera activity baselines, and scene drift."""
@@ -358,13 +364,21 @@ class AdaptiveLearningMixin(_DatabaseBase):
         return [dict(r) for r in rows]
 
     async def record_clip_baseline(
-        self, camera: str, hour: int, duration: float, clip_id: str = ""
+        self,
+        camera: str,
+        hour: int,
+        duration: float,
+        clip_id: str = "",
+        *,
+        day: str = "",
     ) -> None:
         """Record a clip event to build the per-camera behavioral baseline.
 
         Call this every time a clip is downloaded regardless of whether AI
         analysis is enabled.  The baseline is used later to compute anomaly
-        scores for new events. *hour* is the local hour of day.
+        scores for new events. *hour* is the local hour of day and *day* the
+        local date (``YYYY-MM-DD``), today's when not given. An hour counts one
+        more day only for a date later than the last one it counted.
 
         With a *clip_id*, the clip's own anomaly score is first worked out
         against what came before it and kept on its row, so that neither the
@@ -387,13 +401,22 @@ class AdaptiveLearningMixin(_DatabaseBase):
         await self._pool.execute(
             _qm(
                 """
-                INSERT INTO camera_baselines (camera, hour, count, hour_basis)
-                VALUES (?, ?, 1, 'local')
-                ON CONFLICT(camera, hour) DO UPDATE SET count = camera_baselines.count + 1
+                INSERT INTO camera_baselines
+                    (camera, hour, count, hour_basis, day_count, last_day)
+                VALUES (?, ?, 1, 'local', 1, ?)
+                ON CONFLICT(camera, hour) DO UPDATE SET
+                    count = camera_baselines.count + 1,
+                    day_count =
+                        COALESCE(camera_baselines.day_count, camera_baselines.count)
+                        + CASE WHEN excluded.last_day
+                                    > COALESCE(camera_baselines.last_day, '')
+                               THEN 1 ELSE 0 END,
+                    last_day = GREATEST(camera_baselines.last_day, excluded.last_day)
                 """
             ),
             camera,
             hour,
+            day or datetime.now().astimezone().date().isoformat(),
         )
         if duration > 0:
             await self._pool.execute(
@@ -423,6 +446,9 @@ class AdaptiveLearningMixin(_DatabaseBase):
         download), so it is taken out again first: a clip is not evidence that
         its own hour or length is normal.
 
+        An hour seen on fewer than :data:`_HABIT_DAYS` different days is never
+        better than very rare, however many clips it holds.
+
         Requires at least 30 other events for the camera before scoring
         activates; returns 0.0 until enough history exists so that early
         installs don't produce false positives.
@@ -436,8 +462,9 @@ class AdaptiveLearningMixin(_DatabaseBase):
         if total < _MIN_HISTORY:
             return 0.0
 
-        hour_count = max(0, await self._hour_event_count(camera, hour) - own)
-        score = self._score_hour_rarity(hour_count, total / 24.0)
+        count, days = await self._hour_history(camera, hour)
+        # Which day the clip itself fell on is not kept, so take one off.
+        score = self._score_hour_rarity(max(0, count - own), days - own, total / 24.0)
         if duration > 0:
             score += await self._score_duration_anomaly(
                 camera, duration, counted=counted
@@ -455,25 +482,33 @@ class AdaptiveLearningMixin(_DatabaseBase):
         )
         return total or 0
 
-    async def _hour_event_count(self, camera: str, hour: int) -> int:
-        """Historical event count for *camera* at a specific *hour*."""
+    async def _hour_history(self, camera: str, hour: int) -> tuple[int, int]:
+        """How many events, on how many days, *camera* has seen at *hour*.
+
+        A row from before days were counted is taken to have seen one for each
+        event.
+        """
         if self._pool is None:
-            return 0
-        count = await self._pool.fetchval(
+            return 0, 0
+        row = await self._pool.fetchrow(
             _qm(
-                "SELECT COALESCE(count, 0) FROM camera_baselines WHERE camera=? AND hour=?"
+                "SELECT COALESCE(count, 0) AS events, "
+                "COALESCE(day_count, count, 0) AS days "
+                "FROM camera_baselines WHERE camera=? AND hour=?"
             ),
             camera,
             hour,
         )
-        return count or 0
+        return (row["events"], row["days"]) if row else (0, 0)
 
     @staticmethod
-    def _score_hour_rarity(hour_count: int, expected_per_hour: float) -> float:
+    def _score_hour_rarity(
+        hour_count: int, hour_days: int, expected_per_hour: float
+    ) -> float:
         """Score how unusual it is for *camera* to see activity at this hour."""
         if hour_count == 0:
             return 0.5  # Never seen activity at this hour
-        if hour_count < expected_per_hour * 0.15:
+        if hour_days < _HABIT_DAYS or hour_count < expected_per_hour * 0.15:
             return 0.35  # Very rare hour
         if hour_count < expected_per_hour * 0.35:
             return 0.15  # Uncommon hour
