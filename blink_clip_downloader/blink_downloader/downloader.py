@@ -1701,12 +1701,15 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             "timestamp": ts.isoformat(),
             "size_bytes": size,
             "network_id": 0,
-            # Local-storage items never carry a duration in their own API
-            # metadata (unlike the cloud clip-list path above) — probe the
-            # file we just downloaded instead, same fallback used there.
-            "duration": await probe_clip_duration(dest),
+            "duration": 0,
             "source": "local_storage",
         }
+        # As for cloud clips: held before anything that can be interrupted.
+        self._tracker.hold_for_handover(result)
+        # Local-storage items never carry a duration in their own API
+        # metadata (unlike the cloud clip-list path above) — probe the
+        # file we just downloaded instead, same fallback used there.
+        result["duration"] = await probe_clip_duration(dest)
         await self._record_download(result)
         return result
 
@@ -1925,23 +1928,11 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 size // 1024,
             )
 
-            if self._config.download_thumbnails:
-                await self._generate_thumbnail(dest, dest.with_suffix(".jpg"))
-
             # Normalise nullable Blink API fields before storing — the API
             # returns null (→ Python None) for duration/network_id on some
             # clip types (live-view, certain cameras).  Coerce to safe types
             # so downstream consumers (database, notifier, sensor) never see
             # NoneType where they expect int/str.
-            duration = int(clip.get("duration") or 0)
-            if duration <= 0:
-                # Some accounts/clip types never populate the API's own
-                # duration field at all (confirmed against a real account:
-                # every clip came back 0 despite downloading and playing
-                # fine) — fall back to probing the file we just downloaded,
-                # same technique library_scanner.py already relies on for
-                # reconciled clips that have no API response to draw from.
-                duration = await probe_clip_duration(dest)
             result = {
                 "id": clip_id,
                 "camera": camera_name,
@@ -1949,9 +1940,24 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 "timestamp": timestamp.isoformat(),
                 "size_bytes": size,
                 "network_id": int(clip.get("network_id") or 0),
-                "duration": duration,
+                "duration": int(clip.get("duration") or 0),
                 "source": str(clip.get("source") or ""),
             }
+            # Held with no await since mark_downloaded, so that a restart or
+            # a failure in the steps below still leaves it to be finished.
+            self._tracker.hold_for_handover(result)
+
+            if self._config.download_thumbnails:
+                await self._generate_thumbnail(dest, dest.with_suffix(".jpg"))
+
+            if result["duration"] <= 0:
+                # Some accounts/clip types never populate the API's own
+                # duration field at all (confirmed against a real account:
+                # every clip came back 0 despite downloading and playing
+                # fine) — fall back to probing the file we just downloaded,
+                # same technique library_scanner.py already relies on for
+                # reconciled clips that have no API response to draw from.
+                result["duration"] = await probe_clip_duration(dest)
             await self._record_download(result)
             return result
 

@@ -133,6 +133,29 @@ async def test_a_clip_is_kept_until_the_library_takes_it(app, db, base_config):
     assert ClipTracker().held_clips() == []
 
 
+async def test_a_clip_interrupted_right_after_its_download_is_finished_later(
+    app, db, base_config
+):
+    """A thumbnail step that dies while another clip saves the tracker."""
+    base_config.download_thumbnails = True
+
+    async def interrupted(video: Path, thumb: Path) -> bool:
+        app._tracker.save()
+        raise RuntimeError("add-on stopping")
+
+    app._downloader._generate_thumbnail = interrupted  # type: ignore[method-assign]
+    await _poll(app, _listed(1))
+    assert await db.get_clip("1") is None
+    assert [h.clip["id"] for h in ClipTracker().held_clips()] == ["1"]
+
+    restarted = _build_app(base_config, db)
+    await _poll(restarted)
+
+    assert await db.get_clip("1") is not None
+    assert await _queued(db) == ["1"]
+    assert _announced(restarted) == ["1"]
+
+
 async def test_one_clip_failing_to_queue_does_not_affect_the_others(app, db, caplog):
     with (
         _fail_once(db, "enqueue_for_analysis", OSError("database restarting")),
