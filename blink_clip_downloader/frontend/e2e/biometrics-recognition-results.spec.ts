@@ -5,13 +5,15 @@ import type { Page } from '@playwright/test'
 // made of the last 30 days of analyzed clips, and why the rest did not count
 // as recognized.
 //
-// One test runs against the real server, which has recorded nothing (the
-// seeded analyzer points at an unreachable provider, so no analysis ever
-// completes) and so shows the panel's empty state in the position the rest
-// are asserted in. The others answer the one endpoint behind the panel
-// themselves: the figures are the point, and the server cannot produce them
-// without a working AI provider and real faces — the same "mock the API layer,
-// not the application" split mocked-integrations.spec.ts makes.
+// One test runs against the real server, which has no faces to report, and
+// so shows the panel without figures in the position the rest are asserted
+// in: "nothing to show yet" where nothing analyzed was examined for faces, or
+// "saw no faces" in the Home Assistant run, where face recognition is on and
+// looks at the stand-in frame of the clip ai.spec.ts analyzes. The others
+// answer the one endpoint behind the panel themselves: the figures are the
+// point, and the server cannot produce them without a working AI provider and
+// real faces — the same "mock the API layer, not the application" split
+// mocked-integrations.spec.ts makes.
 //
 // Nothing here changes any data, so this file is safe wherever it runs in the
 // declaration order the other Biometrics specs depend on.
@@ -53,7 +55,7 @@ async function openBiometrics(page: Page) {
 test('sits right below the face-bypass activity, and says where its figures will come from', async ({ page }) => {
   await openBiometrics(page)
   const panel = page.locator(PANEL)
-  await expect(panel.getByText('Nothing to show yet')).toBeVisible()
+  await expect(panel.getByText(/Nothing to show yet|saw no faces in/)).toBeVisible()
   await expect(panel.locator('.results-tile')).toHaveCount(0)
   // Directly after the activity card, not merely somewhere further down.
   await expect(page.locator(`.bypass-activity-card + ${PANEL}`)).toHaveCount(1)

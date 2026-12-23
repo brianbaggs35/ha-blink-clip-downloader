@@ -1203,7 +1203,9 @@ removed in 5.0.0.
   nothing matches by accident and one of Riley's photos is flagged by the
   photo review. The Recognition results panel's spec
   (`biometrics-recognition-results.spec.ts`) runs against the real server only
-  for its empty state -- nothing seeded may carry a recognition outcome, since
+  for its no-figures state ("nothing to show yet", or "saw no faces" on the HA
+  run, where recognition looks at a hand-analyzed clip's stand-in frame) --
+  nothing seeded may carry a recognition outcome, since
   `approved_faces_seen` rows would break `library-filters.spec.ts`'s "nothing
   seeded has a recorded face match" and any analysis row moves the AI tabs'
   counts -- and answers the one endpoint itself for the figures. The Vehicles tab's zone-drawing
