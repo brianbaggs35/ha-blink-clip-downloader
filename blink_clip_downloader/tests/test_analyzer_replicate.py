@@ -402,7 +402,6 @@ async def test_tokens_are_zero_when_replicate_does_not_report_them(
         body["metrics"] = metrics
     fake.create_replies = [lambda _i: (201, body)]
     a = _analyzer(server)
-    a._last_prompt_tokens = 99  # a stale count from the previous call
     await a._call_model([_FRAME], "p")
     assert (a.last_prompt_tokens, a.last_completion_tokens) == (0, 0)
 

@@ -359,10 +359,10 @@ class AnthropicAnalyzer(BaseAnalyzer):
             cache_write = int(
                 getattr(response.usage, "cache_creation_input_tokens", 0) or 0
             )
-            self._last_prompt_tokens = (
-                int(response.usage.input_tokens or 0) + cache_read + cache_write
+            self._add_token_usage(
+                int(response.usage.input_tokens or 0) + cache_read + cache_write,
+                int(response.usage.output_tokens or 0),
             )
-            self._last_completion_tokens = int(response.usage.output_tokens or 0)
             self._note_cache_usage(cache_read, cache_write)
             if cache_read or cache_write:
                 _LOGGER.debug(

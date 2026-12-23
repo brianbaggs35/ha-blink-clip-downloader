@@ -448,9 +448,9 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
     def _extract_response_text(self, response: Any) -> str:
         usage = getattr(response, "usage", None)
         if usage:
-            self._last_prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
-            self._last_completion_tokens = int(
-                getattr(usage, "completion_tokens", 0) or 0
+            self._add_token_usage(
+                int(getattr(usage, "prompt_tokens", 0) or 0),
+                int(getattr(usage, "completion_tokens", 0) or 0),
             )
         choice = response.choices[0] if response.choices else None
         if not (choice and choice.message and choice.message.content):

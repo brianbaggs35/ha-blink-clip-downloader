@@ -2545,6 +2545,9 @@ pages never shows a clip twice or passes one over.
   no cost. The rates are copied from the providers' published price lists in each
   release, so they can lag a price change; the provider's billing page has the actual
   spend. Moondream Cloud shows request count with a billing note.
+  A clip's tokens are the total of every request made for it: one per frame with the
+  `sequential` frame strategy (or a one-image Replicate model), plus the escalation
+  model's. An analysis that fails is not recorded.
   When `ai_escalation_enabled` is on, escalated analyses appear as their own row
   and count toward a separate "Escalations" total.
   Questions asked on the Security Assistant tab show as their own tiles (questions, tokens,
