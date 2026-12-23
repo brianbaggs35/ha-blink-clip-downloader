@@ -33,13 +33,14 @@ function shortTime(ts: string): string {
 
 function describe(device: CameraHealthDevice): string {
   const since = device.since ? ` since ${shortTime(device.since)}` : ''
+  const signal = device.wifi ? ` (${device.wifi})` : ''
   switch (device.status) {
     case 'healthy':
       return 'Healthy'
     case 'offline':
       return `Offline${since}`
     case 'weak_wifi':
-      return `Weak Wi-Fi${device.wifi ? ` (${device.wifi})` : ''}${since}`
+      return `Weak Wi-Fi${signal}${since}`
     case 'module_offline':
       return 'Sync Module offline'
     default:

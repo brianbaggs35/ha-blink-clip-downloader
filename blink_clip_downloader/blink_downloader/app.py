@@ -336,21 +336,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             alerts_enabled=config.battery_alerts_enabled,
             on_low_battery=self._ha_entities.fire_battery_low,
         )
-        # Offline and weak Wi-Fi alerts, and their sensor (camera_health.py).
-        self._camera_health = CameraHealthMonitor(
-            snapshot=(
-                self._e2e_fixtures.health_snapshot
-                if self._e2e_fixtures is not None
-                else self._downloader.get_health_snapshot
-            ),
-            announce=self._notifier.announce,
-            dismiss=self._notifier.dismiss,
-            send_to_channels=self._alert_dispatcher.dispatch_system_alert,
-            publish=self._ha_entities.publish_camera_health,
-            camera_filter=lambda: self._config.camera_filter,
-            alerts_enabled=config.camera_health_alerts_enabled,
-            wait_minutes=config.camera_health_alert_minutes,
-        )
+        self._camera_health = self._build_camera_health(config)
 
         if config.ai_analysis_enabled:
             self._setup_ai_analysis(config)
@@ -1067,6 +1053,23 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             check_interval=config.ai_check_interval,
             min_confidence=self._detection_settings.alert_min_confidence,
             on_analyzed=self._on_clip_analyzed,
+        )
+
+    def _build_camera_health(self, config: AppConfig) -> CameraHealthMonitor:
+        """Offline and weak Wi-Fi alerts, and their sensor (camera_health.py)."""
+        return CameraHealthMonitor(
+            snapshot=(
+                self._e2e_fixtures.health_snapshot
+                if self._e2e_fixtures is not None
+                else self._downloader.get_health_snapshot
+            ),
+            announce=self._notifier.announce,
+            dismiss=self._notifier.dismiss,
+            send_to_channels=self._alert_dispatcher.dispatch_system_alert,
+            publish=self._ha_entities.publish_camera_health,
+            camera_filter=lambda: self._config.camera_filter,
+            alerts_enabled=config.camera_health_alerts_enabled,
+            wait_minutes=config.camera_health_alert_minutes,
         )
 
     def _build_camera_entities(self, config: AppConfig) -> CameraEntities:

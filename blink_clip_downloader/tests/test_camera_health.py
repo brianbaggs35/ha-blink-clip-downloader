@@ -446,6 +446,26 @@ async def test_turning_alerts_on_tells_about_a_problem_already_there():
     loud.announce.assert_awaited_once()
 
 
+async def test_a_saved_problem_the_channels_never_got_is_sent_to_them_only():
+    record = {
+        "kind": CAMERA,
+        "name": "Porch",
+        "problem": OFFLINE,
+        "since": START.isoformat(),
+        "notified": True,
+        "sent": False,
+    }
+    camera_health.STATE_FILE.write_text(
+        json.dumps({"problems": {"camera:porch": record}})
+    )
+    watch = Watch(module(), camera(online=False))
+
+    await watch.after()
+
+    watch.announce.assert_not_awaited()
+    assert watch.titles() == ["Blink Downloader: Porch is offline"]
+
+
 @pytest.mark.parametrize(
     "content",
     ["not json", "[]", '{"problems": {"camera:a": {"nope": 1}}}', "{}"],
