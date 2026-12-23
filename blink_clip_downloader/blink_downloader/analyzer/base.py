@@ -2360,6 +2360,15 @@ class BaseAnalyzer(abc.ABC):
         response = await self._call_model(frames, prompt)
         return await self._maybe_escalate(frames, prompt, response)
 
+    def _note_escalation_usage(self, tier2: BaseAnalyzer, answered: bool) -> None:
+        """Record what tier 2 used. An answer that cannot be used has still
+        been paid for, so only a call with no answer and no tokens is left out."""
+        if answered or tier2.last_prompt_tokens or tier2.last_completion_tokens:
+            self._last_escalation_provider = tier2.provider_name
+            self._last_escalation_model = tier2.model_name()
+            self._last_escalation_prompt_tokens = tier2.last_prompt_tokens
+            self._last_escalation_completion_tokens = tier2.last_completion_tokens
+
     async def _maybe_escalate(
         self, frames: list[bytes], prompt: str, response: str
     ) -> str:
@@ -2425,12 +2434,7 @@ class BaseAnalyzer(abc.ABC):
         tier2._current_camera = camera
         escalated = await tier2.run_tier_call(frames, prompt)
         answered = bool(escalated) and self._is_well_formed_json_object(escalated)
-        # An answer that cannot be used has still been paid for.
-        if answered or tier2.last_prompt_tokens or tier2.last_completion_tokens:
-            self._last_escalation_provider = tier2.provider_name
-            self._last_escalation_model = tier2.model_name()
-            self._last_escalation_prompt_tokens = tier2.last_prompt_tokens
-            self._last_escalation_completion_tokens = tier2.last_completion_tokens
+        self._note_escalation_usage(tier2, answered)
         if not answered:
             if escalated:
                 _LOGGER.warning(
