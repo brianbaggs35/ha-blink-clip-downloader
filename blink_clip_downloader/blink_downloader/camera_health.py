@@ -365,12 +365,11 @@ class CameraHealthMonitor:
             self._missing.clear()
             return
         present = {r.key for r in readings}
-        for key, problem in list(self._problems.items()):
-            if key in present:
-                continue
+        for key in [k for k in self._problems if k not in present]:
             if now - self._missing.setdefault(key, now) < _GONE_AFTER:
                 continue
-            if problem.notified and not await self._dismiss(_notification_id(key)):
+            notified = self._problems[key].notified
+            if notified and not await self._dismiss(_notification_id(key)):
                 continue
             del self._problems[key]
             del self._missing[key]
