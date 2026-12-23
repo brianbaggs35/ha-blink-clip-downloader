@@ -108,7 +108,8 @@ jobs:
   ha-integration-test:
     name: HA Supervisor Integration Test
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # A healthy run is about 30 minutes; slow downloads on a runner have added 20.
+    timeout-minutes: 60
     permissions:
       contents: read
     # Fork pull requests cannot receive the PrimeVue license, so they cannot
