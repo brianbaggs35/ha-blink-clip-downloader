@@ -52,6 +52,10 @@ async def test_notify_disabled_returns_false():
     assert result is False
 
 
+def test_enabled_reports_notify_ha():
+    assert HANotifier("tok", enabled=False, title="T").enabled is False
+
+
 async def test_notify_no_token_returns_false():
     notifier = HANotifier("", enabled=True, title="T")
     result = await notifier.notify("msg")
@@ -342,3 +346,24 @@ async def test_announce_ignores_notify_ha_and_carries_an_id():
 async def test_announce_without_a_token_returns_false():
     notifier = HANotifier("", enabled=True, title="Test")
     assert await notifier.announce("Body", title="T", notification_id="x") is False
+
+
+# ---------------------------------------------------------------------------
+# dismiss
+# ---------------------------------------------------------------------------
+
+
+async def test_dismiss_takes_down_the_notification_by_id():
+    notifier = HANotifier("tok", enabled=False, title="Test")
+    notifier._session = _make_mock_session(_make_mock_resp(200))
+
+    assert await notifier.dismiss("x_1")
+
+    url = notifier._session.post.call_args[0][0]
+    assert url.endswith("/services/persistent_notification/dismiss")
+    assert notifier._session.post.call_args.kwargs["json"] == {"notification_id": "x_1"}
+
+
+async def test_dismiss_without_a_token_returns_false():
+    notifier = HANotifier("", enabled=True, title="Test")
+    assert await notifier.dismiss("x") is False

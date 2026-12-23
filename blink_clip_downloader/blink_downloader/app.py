@@ -59,6 +59,17 @@ from .media_server.tls import TlsConfigError, load_ssl_context
 from .model_catalog import yolo_deprecation_notice
 from .notification_channels import NotificationDispatcher
 from .notifier import HANotifier
+from .poll_health import PollHealth, serve_health
+from .problem_notices import (
+    BLINK_UNREACHABLE,
+    INVALID_CREDENTIALS,
+    SIGN_IN_ID,
+    TWO_FA_ID,
+    TWO_FA_REQUIRED,
+    UNREACHABLE_AFTER_ATTEMPTS,
+    ProblemNotices,
+    configuration_error,
+)
 from .protected_assets import read_assets
 from .rich_alerts import RichAlertBuilder
 from .sign_in import BlinkUnavailable
@@ -163,7 +174,13 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             self._db,
             on_camera_renamed=self._handle_camera_renamed,
             on_camera_replaced=self._handle_camera_replaced,
+            on_two_fa_required=self._report_two_fa_required,
+            on_progress=self._note_poll_progress,
         )
+        self._health = PollHealth()
+        # The /health-only listener, when the web UI is turned off (see
+        # serve_health).
+        self._health_runner: Any = None
         # The HA integration job opts into these substitutes only after its
         # production-mode checks have completed.
         self._e2e_fixtures = (
@@ -250,6 +267,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 signer=self._alert_action_signer,
                 include_image=config.alert_include_image,
             )
+        )
+        # Sign-in and 2FA problems are reported whatever notify_ha says.
+        self._problems = ProblemNotices(
+            announce=self._notifier.announce,
+            dismiss=self._notifier.dismiss,
+            send_to_channels=self._alert_dispatcher.dispatch_system_alert,
         )
         self._battery_monitor = BatteryMonitor(
             db=self._db,
@@ -341,6 +364,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             direct_access_login=config.direct_access_login,
             supervisor_token=config.supervisor_token,
             ssl_context=self._load_ssl_context(config),
+            health_report=self._health_report,
         )
         if self._e2e_fixtures is not None:
             self._e2e_fixtures.enable_face_recognition(self._media_server)
@@ -565,6 +589,21 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             problem,
         )
         return None
+
+    def _health_report(self) -> dict[str, Any]:
+        return self._health.report(self._downloader.auth_state)
+
+    def _note_poll_progress(self) -> None:
+        self._health.beat()
+
+    async def _report_two_fa_required(self) -> None:
+        await self._problems.report(TWO_FA_REQUIRED)
+
+    async def _start_health_listener(self) -> None:
+        """Answer the health check when the web UI is turned off."""
+        if self._config.enable_media_server:
+            return
+        self._health_runner = await serve_health(self._health_report)
 
     def _set_auto_analysis_disabled_cameras(self, cameras: set[str]) -> None:
         """Apply automatic-analysis camera preferences without a restart."""
@@ -964,6 +1003,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             )
             # Yield once so the server task begins binding before we continue.
             await asyncio.sleep(0)
+        await self._start_health_listener()
 
         if self._config.enable_library_db:
             if self._e2e_fixtures is None:
@@ -1085,9 +1125,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         is logged and the next cycle simply tries again, so a single bad
         cycle never ends the add-on.
         """
+        self._health.start_polling()
         while self._running:
+            self._health.beat()
             try:
                 await self._poll_cycle()
+                self._health.poll_succeeded()
             except AUTH_FATAL_EXCEPTIONS as exc:
                 if not await self._reconnect_after_auth_failure(exc):
                     break
@@ -1108,7 +1151,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         self._downloader.auth_message = (
             f"Configuration error: {self._config.startup_error}"
         )
+        problem = configuration_error(self._config.startup_error)
         while self._running:
+            await self._problems.report(problem)
             await asyncio.sleep(self._startup_poll_interval)
         await self._shutdown()
 
@@ -1241,8 +1286,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 await self._downloader.connect()
                 if attempt > 1:
                     _LOGGER.info("Connected to Blink after %d attempt(s)", attempt)
+                await self._problems.resolve(SIGN_IN_ID)
+                await self._problems.resolve(TWO_FA_ID)
                 return True
-            except TwoFARequired as exc:
+            except TwoFARequired:
                 _LOGGER.error(
                     "Blink 2FA timed out (attempt %d) — "
                     "open the Blink Clips panel to enter the code, "
@@ -1250,9 +1297,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                     attempt,
                     self._reconnect_interval,
                 )
-                await self._notifier.notify(str(exc), title="Blink 2FA Required")
-            except AuthenticationError as exc:
-                await self._handle_invalid_credentials(exc)
+            except AuthenticationError:
+                await self._handle_invalid_credentials()
                 return False
             except BlinkUnavailable as exc:
                 delay = self._backoff_delay(failures)
@@ -1264,6 +1310,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                     exc,
                     delay,
                 )
+                await self._report_if_unreachable(failures)
             except Exception:
                 delay = self._backoff_delay(failures)
                 failures += 1
@@ -1272,6 +1319,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                     attempt,
                     delay,
                 )
+                await self._report_if_unreachable(failures)
 
             # Interruptible wait: check _running every second so SIGTERM is
             # responded to promptly even during a long retry interval.
@@ -1279,6 +1327,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 return False
 
         return False
+
+    async def _report_if_unreachable(self, failures: int) -> None:
+        """Say that Blink can't be reached once enough attempts in a row failed."""
+        if failures >= UNREACHABLE_AFTER_ATTEMPTS:
+            await self._problems.report(BLINK_UNREACHABLE)
 
     def _backoff_delay(self, failures: int) -> int:
         """Seconds to wait after *failures* earlier failed connection attempts."""
@@ -1315,13 +1368,15 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             exc,
         )
         self._media_server.extra_status["connected"] = False
+        self._health.stop_polling()
         if not await self._connect_with_retry():
             return False
+        self._health.start_polling()
         self._media_server.extra_status["connected"] = True
         self._media_server.extra_status["account_id"] = self._downloader.account_id
         return True
 
-    async def _handle_invalid_credentials(self, exc: AuthenticationError) -> None:
+    async def _handle_invalid_credentials(self) -> None:
         # Invalid credentials — retrying with the same credentials
         # would trigger Blink's lockout protection. Stop immediately
         # and wait for the add-on to be restarted with fixed credentials.
@@ -1330,12 +1385,13 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             "Fix the username/password in the add-on configuration "
             "and restart. Not retrying to prevent account lockout."
         )
-        await self._notifier.notify(str(exc), title="Blink Authentication Failed")
+        await self._problems.resolve(TWO_FA_ID)
         self._downloader.auth_state = "error"
         self._downloader.auth_message = (
             "Invalid credentials — fix username/password and restart the add-on."
         )
         while self._running:
+            await self._problems.report(INVALID_CREDENTIALS)
             await asyncio.sleep(self._startup_poll_interval)
 
     async def _interruptible_wait(self, seconds: int) -> bool:
@@ -1381,6 +1437,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # for most of the library. See _warn_if_archive_after_retention
         # for the startup-time warning covering that same misconfiguration.
         archived = await self._archiver.run()
+        self._health.beat()
         if archived:
             _LOGGER.info("Archiver compressed %d clip(s)", len(archived))
             # Always enqueue — both backup policies cover archived clips (the
@@ -1535,6 +1592,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         for clip in clips:
             analyze = analyze_ids is None or clip.get("id") in analyze_ids
             await self._handle_downloaded_clip(clip, analyze=analyze)
+            self._health.beat()
 
         tracker_stats = self._tracker.stats
         disk = await asyncio.to_thread(self._storage.disk_stats)
@@ -1698,6 +1756,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 return
             await asyncio.sleep(min(5, remaining))
             remaining -= 5
+            self._health.beat()
 
             # Re-check fast-poll; could have been activated mid-sleep.
             if time.monotonic() < self._fast_poll_until and not in_fast_mode:
@@ -1840,7 +1899,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         if self._bg_tasks:
             await asyncio.gather(*self._bg_tasks, return_exceptions=True)
 
+        self._health.stop_polling()
         await self._shutdown_step("media_server.stop", self._media_server.stop())
+        if self._health_runner is not None:
+            await self._shutdown_step(
+                "health_listener.stop", self._health_runner.cleanup()
+            )
         await self._shutdown_step("event_watcher.stop", self._event_watcher.stop())
         self._gdrive_queue.stop()
         await self._shutdown_step("gdrive_client.close", self._gdrive_client.close())

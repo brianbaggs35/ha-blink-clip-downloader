@@ -92,6 +92,8 @@ configuration:
       alertes de clip suspect spécifiquement (sans le bruit de chaque
       téléchargement), utilisez plutôt « Activer les alertes Home
       Assistant » ci-dessous.
+      Les problèmes de connexion ou de 2FA sont signalés même quand cette
+      option est désactivée.
   ha_notification_title:
     name: Titre de la notification
     description: Titre utilisé pour les notifications persistantes Home Assistant.
@@ -197,6 +199,7 @@ configuration:
     description: >-
       Envoie une notification Home Assistant quotidienne résumant le
       nombre de clips téléchargés et l'espace de stockage utilisé.
+      Nécessite que les notifications HA soient activées.
   digest_time:
     name: Heure du résumé quotidien (HH:MM)
     description: >-

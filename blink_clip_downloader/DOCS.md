@@ -255,6 +255,8 @@ Enter the 6-digit code from your authenticator app or SMS directly in the browse
 no SSH or file editing required.
 
 The overlay dismisses automatically once the code is accepted and the library loads.
+Home Assistant also shows a notification saying a code is wanted (see
+[Problems that are always reported](#problems-that-are-always-reported)).
 
 After a successful login, auth tokens are cached in `/data/auth_credentials.json`
 and reused on subsequent starts. You will only be prompted for 2FA again if the
@@ -438,6 +440,43 @@ The Status tab's Storage card and the Library's storage figure show how much the
 | `notify_ha` | `false` | Send a persistent HA notification when new clips arrive (also covers the daily digest and system events — 2FA/auth/storage). Off by default: a continuously-syncing account can download clips every poll cycle, and a notification per download quickly becomes noise. See `notify_ha_suspicious` below for an alert scoped to suspicious clips only. |
 | `ha_notification_title` | `"Blink Clip Downloaded"` | Title for HA notifications |
 
+### Problems that are always reported
+
+A sign-in or 2FA problem stops new clips being downloaded, so it does not wait
+for `notify_ha`. Each raises one Home Assistant notification and takes it down
+again when the problem ends:
+
+| Problem | Cleared when |
+|---------|--------------|
+| Blink rejected the username or password, or the add-on configuration has an error | You fix it, restart, and the add-on signs in |
+| The add-on has failed to sign in to Blink five times in a row (about 15 minutes) | It signs in |
+| Blink wants a 2FA verification code | The code is accepted |
+
+Each one also goes out once on whichever [alert channels](#ai-alerts-extended-notifications)
+you have turned on (mobile push, email, Discord), with no AI analysis needed.
+
+### Health check and watchdog
+
+`/health` answers on port 8099 without signing in:
+
+```json
+{"status": "ok", "sign_in": "connected", "last_poll_age_seconds": 42}
+```
+
+`sign_in` is `connected`, `authenticating`, `needs_2fa`, `error` or
+`disconnected`. `last_poll_age_seconds` counts from the last poll that finished
+without an error (`null` before the first one). It names no camera and no
+account.
+
+The add-on's container health check asks `/health` every 30 seconds. Turn on
+**Watchdog** on the add-on's page to have Home Assistant restart it when the
+check fails three times in a row. A running add-on fails it only by not
+answering at all or by answering
+`"status": "stalled"` (HTTP 503): the signed-in poll loop has made no progress
+for an hour. Being signed out, waiting for a 2FA code and a Blink outage all
+answer 200, so they never cause a restart loop. With the web UI turned off, port
+8099 still answers `/health` and nothing else.
+
 ### Extra Features
 
 | Option | Default | Description |
@@ -524,7 +563,7 @@ sooner than that. To react faster, have an automation refresh the integration's 
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `digest_enabled` | `true` | Send a daily HA notification with a download summary |
+| `digest_enabled` | `true` | Send a daily HA notification with a download summary. Needs `notify_ha` on; with it off the log says the digest was not sent |
 | `digest_time` | `"08:00"` | Local time to send the digest (24-hour, e.g. `"08:00"`) |
 
 Each digest covers the time since the previous one (the last 24 hours for the first):
@@ -2279,7 +2318,7 @@ credentials work before turning real alerts on.
 | `notify_ha_suspicious` | `false` | Create a Home Assistant persistent notification for suspicious clips |
 
 Independent of `notify_ha` (see [HA Notifications](#ha-notifications) above),
-which covers every new clip download plus the daily digest and system events
+which covers every new clip download plus the daily digest
 — enable this instead if you only want an in-HA alert for suspicious clips
 specifically, without the per-download noise `notify_ha` also produces. Like
 `notify_ha`, this shows in HA's own notification panel, not as a phone push

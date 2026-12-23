@@ -1065,6 +1065,23 @@ jobs:
           docker logs addon
           exit 1
 
+      # Supervisor's watchdog goes by the image's HEALTHCHECK, so it has to
+      # turn healthy with the direct port gated behind sign-in.
+      - name: Container health check passes
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' addon)
+            if [ "$status" = "healthy" ]; then
+              echo "Container is healthy"
+              exit 0
+            fi
+            echo "Health status: $status (attempt $i/30)"
+            sleep 2
+          done
+          docker inspect --format '{{json .State.Health}}' addon
+          docker logs addon
+          exit 1
+
       - name: Sign-in secrets are private to the container
         run: |
           mode=$(docker exec addon stat -c %a /data/web_access.json)
@@ -1208,6 +1225,23 @@ jobs:
             sleep 3
           done
           echo "Media server never became reachable on port 8099"
+          docker logs addon
+          exit 1
+
+      # Supervisor's watchdog goes by the image's HEALTHCHECK, so it has to
+      # turn healthy with the direct port gated behind sign-in.
+      - name: Container health check passes
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' addon)
+            if [ "$status" = "healthy" ]; then
+              echo "Container is healthy"
+              exit 0
+            fi
+            echo "Health status: $status (attempt $i/30)"
+            sleep 2
+          done
+          docker inspect --format '{{json .State.Health}}' addon
           docker logs addon
           exit 1
 

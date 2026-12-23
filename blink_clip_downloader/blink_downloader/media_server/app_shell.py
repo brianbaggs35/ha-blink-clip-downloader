@@ -12,6 +12,7 @@ from html import escape
 
 from aiohttp import web
 
+from ..poll_health import health_response
 from .core import _MediaServerBase
 from .support import (
     _INVALID_REQUEST_BODY,
@@ -78,7 +79,9 @@ class AppShellMixin(_MediaServerBase):
         )
 
     async def _handle_health(self, _request: web.Request) -> web.Response:  # NOSONAR
-        return web.json_response({"status": "ok"})
+        if self._health_report is None:
+            return web.json_response({"status": "ok"})
+        return health_response(self._health_report())
 
     async def _handle_auth_status(  # NOSONAR
         self, _request: web.Request

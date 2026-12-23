@@ -740,6 +740,20 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     mirroring the Blink app). Test it against real `BlinkSyncModule`/
     `BlinkCamera`/`BlinkOwl` objects with only `blinkpy.api.http_post`
     faked — a `MagicMock` camera cannot show any of the above.
+  - `problem_notices.py` + `poll_health.py` (BCD-158) — what happens when the
+    add-on stops doing its job. `ProblemNotices` raises a failed sign-in and
+    a pending 2FA code as persistent notifications with fixed ids **whatever
+    `notify_ha` says**, sends each once on the mobile/email/
+    Discord channels, and dismisses on recovery; anything new that stops
+    downloads belongs there, not on `notifier.notify`. `PollHealth` answers
+    `/health`, which the Dockerfile's `HEALTHCHECK` asks (the add-on linter
+    rejects `config.yaml`'s `watchdog:` as obsolete; Supervisor's watchdog
+    restarts an unhealthy container): **503 only for a signed-in poll loop with
+    no progress for an hour** -- signed out, 2FA and a Blink outage must stay
+    200 or Supervisor restart-loops the add-on. A new
+    long step inside a poll cycle needs a `beat()` (downloads report through
+    `BlinkDownloader(on_progress=...)`). The body is public: state and an age
+    only. With the web UI off, `serve_health` answers 8099.
   - `ha_entities.py` — the extra Home Assistant entities the add-on
     publishes beyond `sensor.blink_downloader_status`: the two storage
     percentage sensors (`sensor.blink_local_storage`,

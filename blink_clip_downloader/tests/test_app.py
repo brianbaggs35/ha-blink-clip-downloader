@@ -17,12 +17,23 @@ from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
 
 from blink_downloader.app import BlinkClipDownloaderApp
 from blink_downloader.downloader import AuthenticationError, TwoFARequired
+from blink_downloader.poll_health import STALL_AFTER_SECONDS, PollHealth
+from blink_downloader.problem_notices import ProblemNotices
 from blink_downloader.sign_in import BlinkUnavailable
 from tests.snapshot_helpers import whole_jpeg
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def health_listener(monkeypatch):
+    """Keep run() from binding the watchdog's real port (base_config has the
+    web UI off, so the /health-only listener would start)."""
+    serve = AsyncMock(return_value=None)
+    monkeypatch.setattr("blink_downloader.app.serve_health", serve)
+    return serve
 
 
 @pytest.fixture
@@ -37,6 +48,11 @@ def app(base_config):
     a._notifier.update_sensor = AsyncMock(return_value=True)
     a._notifier.call_webhook = AsyncMock(return_value=True)
     a._notifier.close = AsyncMock()
+    a._problems = ProblemNotices(
+        announce=AsyncMock(return_value=True),
+        dismiss=AsyncMock(return_value=True),
+        send_to_channels=AsyncMock(),
+    )
     a._storage.apply_retention_policy_paths = MagicMock(return_value=[])
     a._storage.is_over_quota = MagicMock(return_value=False)
     a._storage.disk_stats = MagicMock(return_value={"used_mb": 1.0, "free_gb": 99.0})
@@ -44,6 +60,15 @@ def app(base_config):
     # try to write to /data/downloaded_clips.json in the test environment.
     a._tracker.save = MagicMock()
     return a
+
+
+def _announced(app) -> list[str]:
+    """The ids of the persistent notifications raised, in order."""
+    return [call.args[2] for call in app._problems._announce.await_args_list]
+
+
+def _dismissed(app) -> list[str]:
+    return [call.args[0] for call in app._problems._dismiss.await_args_list]
 
 
 # ---------------------------------------------------------------------------
@@ -1387,7 +1412,7 @@ async def test_reimport_library_no_log_when_nothing_imported(app):
 
 
 async def test_run_2fa_required_sends_notification_and_retries(app):
-    """2FA timeout sends an HA notification; app stays alive and retries."""
+    """2FA timeout is not fatal; the app stays alive and retries."""
     app._reconnect_interval = 0  # no sleep between retries in tests
     attempt = 0
 
@@ -1405,9 +1430,6 @@ async def test_run_2fa_required_sends_notification_and_retries(app):
 
     await app.run()
 
-    app._notifier.notify.assert_awaited_once()
-    title = app._notifier.notify.call_args.kwargs.get("title", "")
-    assert "2FA" in title
     assert attempt == 2  # retried at least once
 
 
@@ -1681,28 +1703,6 @@ async def test_connect_with_retry_interruptible_wait_returns_false(app, monkeypa
     assert sleep_calls == 1
 
 
-async def test_connect_with_retry_notifies_on_two_fa_timeout(app):
-    """TwoFARequired triggers an HA notification before retrying."""
-    app._running = True
-    app._reconnect_interval = 0
-    attempt = 0
-
-    async def _connect():
-        nonlocal attempt
-        attempt += 1
-        if attempt == 1:
-            raise TwoFARequired("timeout")
-        app._running = False
-        raise RuntimeError("stop")
-
-    app._downloader.connect = _connect
-
-    await app._connect_with_retry()
-
-    app._notifier.notify.assert_awaited_once()
-    assert "2FA" in app._notifier.notify.call_args.kwargs.get("title", "")
-
-
 async def test_connect_with_retry_stops_on_authentication_error(app):
     """AuthenticationError sends a notification and stops retrying to prevent account lockout."""
     app._running = True
@@ -1727,8 +1727,7 @@ async def test_connect_with_retry_stops_on_authentication_error(app):
 
     assert result is False
     assert attempt == 1  # did NOT retry — would risk account lockout
-    app._notifier.notify.assert_awaited_once()
-    assert "Authentication" in app._notifier.notify.call_args.kwargs.get("title", "")
+    assert _announced(app) == ["blink_downloader_sign_in"]
     assert app._downloader.auth_state == "error"
 
 
@@ -3787,3 +3786,179 @@ async def test_damaged_archive_is_announced(app: BlinkClipDownloaderApp) -> None
     assert path.name in args.args[0]
     assert "kept" in args.args[0]
     assert args.kwargs["notification_id"].endswith("blink_archive_2026-09")
+
+
+# ---------------------------------------------------------------------------
+# Problems that are reported whatever notify_ha says (BCD-158)
+# ---------------------------------------------------------------------------
+
+
+async def test_problems_reach_home_assistant_with_notify_ha_off(base_config):
+    """Through the real notifier: a 2FA prompt raises one persistent
+    notification with notify_ha off, and signing in dismisses it."""
+    base_config.notify_ha = False
+    base_config.supervisor_token = "token"
+    app = BlinkClipDownloaderApp(base_config)
+    posts: list[tuple[str, dict]] = []
+
+    async def _post(url, payload):
+        posts.append((url.rsplit("/", 1)[-1], payload))
+        return True
+
+    app._notifier._post = _post
+    app._downloader.connect = AsyncMock()
+    app._running = True
+    prompt = app._downloader._on_two_fa_required
+    assert prompt is not None
+
+    await prompt()
+    await prompt()
+
+    assert [name for name, _ in posts] == ["create"]
+    assert posts[0][1]["notification_id"] == "blink_downloader_two_fa"
+
+    assert await app._connect_with_retry() is True
+
+    assert [name for name, _ in posts] == ["create", "dismiss", "dismiss"]
+    assert posts[2][1] == {"notification_id": "blink_downloader_two_fa"}
+
+
+async def test_connecting_dismisses_the_sign_in_and_2fa_notices(app):
+    app._running = True
+
+    assert await app._connect_with_retry() is True
+
+    assert _dismissed(app) == ["blink_downloader_sign_in", "blink_downloader_two_fa"]
+    assert _announced(app) == []
+
+
+async def test_two_fa_prompt_raises_a_notice(app):
+    await app._downloader._on_two_fa_required()
+
+    assert _announced(app) == ["blink_downloader_two_fa"]
+
+
+@pytest.mark.parametrize("failure", [BlinkUnavailable, RuntimeError])
+async def test_blink_unreachable_is_reported_after_five_failed_attempts(app, failure):
+    app._running = True
+    app._reconnect_interval = 0
+    attempts = 0
+
+    async def _connect():
+        nonlocal attempts
+        attempts += 1
+        if attempts < 5:
+            assert _announced(app) == []
+        if attempts == 7:
+            app._running = False
+        raise failure("no network")
+
+    app._downloader.connect = _connect
+
+    assert await app._connect_with_retry() is False
+
+    assert _announced(app) == ["blink_downloader_sign_in"]
+    app._problems._send_to_channels.assert_awaited_once()
+
+
+async def test_config_error_mode_reports_the_problem(app):
+    app._config.startup_error = "username is required and cannot be empty"
+    app._startup_poll_interval = 0.0
+    app._running = True
+    app._shutdown = AsyncMock()
+
+    async def _stop_running() -> None:
+        await asyncio.sleep(0)
+        app._running = False
+
+    stopper = asyncio.create_task(_stop_running())
+    await app._run_config_error_mode()
+    await stopper
+
+    assert _announced(app) == ["blink_downloader_sign_in"]
+    message = app._problems._announce.await_args_list[0].args[0]
+    assert "username is required" in message
+
+
+async def test_health_reports_sign_in_state_and_is_not_stalled_while_signing_in(app):
+    app._downloader.auth_state = "needs_2fa"
+
+    assert app._health_report() == {
+        "status": "ok",
+        "sign_in": "needs_2fa",
+        "last_poll_age_seconds": None,
+    }
+
+
+async def test_only_a_successful_poll_cycle_counts_as_the_last_poll(app):
+    app._running = True
+    app._wait_with_trigger_check = AsyncMock()
+    ages: list[int | None] = []
+
+    async def _cycle():
+        ages.append(app._health_report()["last_poll_age_seconds"])
+        if len(ages) == 1:
+            raise RuntimeError("Blink is down")
+        if len(ages) == 3:
+            app._running = False
+
+    app._poll_cycle = _cycle
+
+    await app._run_poll_loop()
+
+    assert ages == [None, None, 0]
+
+
+async def test_reconnecting_mid_run_does_not_count_as_a_stuck_loop(app):
+    now = 0.0
+    app._health = PollHealth(clock=lambda: now)
+    app._health.start_polling()
+    app._media_server.extra_status = {}
+    stalled: list[bool] = []
+
+    async def _connect():
+        nonlocal now
+        now += 2 * STALL_AFTER_SECONDS
+        stalled.append(app._health.stalled())
+        return True
+
+    app._connect_with_retry = _connect
+
+    assert await app._reconnect_after_auth_failure(RuntimeError("expired")) is True
+
+    assert stalled == [False]
+    assert app._health.stalled() is False
+
+
+@pytest.mark.parametrize(
+    ("enabled", "starts"),
+    [(True, False), (False, True)],
+)
+async def test_health_is_served_on_its_own_only_without_the_web_ui(
+    app, health_listener, enabled, starts
+):
+    app._config.enable_media_server = enabled
+
+    await app._start_health_listener()
+
+    assert health_listener.await_count == (1 if starts else 0)
+
+
+async def test_shutdown_closes_the_health_listener(app):
+    app._health_runner = MagicMock(cleanup=AsyncMock())
+    app._db.close = AsyncMock()
+
+    await app._shutdown()
+
+    app._health_runner.cleanup.assert_awaited_once()
+
+
+async def test_a_downloaded_clip_counts_as_poll_progress(app):
+    now = 0.0
+    app._health = PollHealth(clock=lambda: now)
+    app._health.start_polling()
+    now = STALL_AFTER_SECONDS + 1
+
+    app._downloader._on_progress()
+
+    assert app._health.stalled() is False

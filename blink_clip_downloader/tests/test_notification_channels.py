@@ -1306,3 +1306,50 @@ async def test_a_discord_alert_with_a_link_but_no_picture_posts_json() -> None:
     embed = dispatcher._session.post.call_args.kwargs["json"]["embeds"][0]
     assert embed["url"] == "https://ha/x"
     assert "image" not in embed
+
+
+# ------------------------------------------------------------------
+# System alerts (problems with the add-on itself)
+# ------------------------------------------------------------------
+
+
+async def test_system_alert_uses_every_enabled_channel_but_not_ha() -> None:
+    dispatcher = NotificationDispatcher(
+        mobile_app_enabled=True, smtp_enabled=True, discord_enabled=True
+    )
+    mobile, email_, discord, ha = AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock()
+    with (
+        patch.object(dispatcher, "send_mobile", mobile),
+        patch.object(dispatcher, "send_email", email_),
+        patch.object(dispatcher, "send_discord", discord),
+        patch.object(dispatcher, "send_ha_notification", ha),
+    ):
+        await dispatcher.dispatch_system_alert("Title", "Body")
+
+    mobile.assert_awaited_once_with("Title", "Body")
+    email_.assert_awaited_once_with("Title", "Body")
+    discord.assert_awaited_once_with("Title", "Body", confidence=None)
+    ha.assert_not_awaited()
+
+
+async def test_system_alert_with_no_channels_sends_nothing() -> None:
+    dispatcher = NotificationDispatcher()
+    mobile = AsyncMock()
+    with patch.object(dispatcher, "send_mobile", mobile):
+        await dispatcher.dispatch_system_alert("Title", "Body")
+
+    mobile.assert_not_awaited()
+
+
+async def test_system_alert_discord_embed_has_no_empty_field() -> None:
+    """Discord rejects a field with an empty value; a system alert has no
+    camera."""
+    dispatcher = NotificationDispatcher(
+        discord_enabled=True, discord_webhook_url="https://discord.test/hook"
+    )
+    post = AsyncMock(return_value=204)
+    with patch.object(dispatcher, "_post_discord", post):
+        await dispatcher.dispatch_system_alert("Title", "Body")
+
+    assert post.await_args is not None
+    assert post.await_args.args[0]["embeds"][0]["fields"] == []

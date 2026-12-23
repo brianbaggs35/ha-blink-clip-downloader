@@ -87,6 +87,8 @@ configuration:
       una notificación push al teléfono — para las alertas de clips
       sospechosos específicamente (sin el ruido de cada descarga), usa
       en su lugar «Activar alertas de Home Assistant» más abajo.
+      Los problemas de inicio de sesión o de 2FA se avisan aunque esto esté
+      desactivado.
   ha_notification_title:
     name: Título de la notificación
     description: Título usado para las notificaciones persistentes de Home Assistant.
@@ -190,7 +192,8 @@ configuration:
     name: Activar resumen diario
     description: >-
       Envía una notificación diaria de Home Assistant resumiendo cuántos
-      clips se descargaron y cuánto almacenamiento se está usando.
+      clips se descargaron y cuánto almacenamiento se está usando. Requiere
+      tener activadas las notificaciones de HA.
   digest_time:
     name: Hora del resumen diario (HH:MM)
     description: >-

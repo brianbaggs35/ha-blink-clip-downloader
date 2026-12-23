@@ -314,3 +314,24 @@ def test_save_last_sent_oserror_is_logged(tmp_path: Path) -> None:
 
     with patch("pathlib.Path.write_text", side_effect=OSError("disk full")):
         digest._save_last_sent()  # must not raise
+
+
+@pytest.mark.parametrize(
+    ("sent", "notify_ha", "expected"),
+    [
+        (True, True, "Daily digest sent (5 clips today)"),
+        (False, False, "Daily digest not sent (5 clips today): notify_ha is off"),
+        (False, True, "Daily digest could not be sent to Home Assistant"),
+    ],
+)
+async def test_send_logs_what_really_happened(
+    tmp_path: Path, caplog, sent: bool, notify_ha: bool, expected: str
+) -> None:
+    digest, notifier, _ = _make_digest(tmp_path)
+    notifier.notify = AsyncMock(return_value=sent)
+    notifier.enabled = notify_ha
+
+    with caplog.at_level(logging.INFO):
+        await digest.send()
+
+    assert [r.getMessage() for r in caplog.records] == [expected]

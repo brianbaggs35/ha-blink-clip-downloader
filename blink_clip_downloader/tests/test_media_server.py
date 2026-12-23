@@ -11904,3 +11904,17 @@ async def test_ai_usage_survives_an_analyzer_that_cannot_load_its_prices(
     # The static tables still price what they always priced.
     assert data["by_model"][0]["cost"] == pytest.approx(0.15 + 0.60)
     assert "Could not load" in caplog.text
+
+
+@pytest.mark.parametrize(("status", "code"), [("ok", 200), ("stalled", 503)])
+async def test_health_answers_with_the_poll_loop_report(
+    db: ClipDatabase, tmp_path: Path, status: str, code: int
+) -> None:
+    report = {"status": status, "sign_in": "connected", "last_poll_age_seconds": 4}
+    server = MediaServer(
+        db=db, port=0, clip_storage_dir=tmp_path, health_report=lambda: report
+    )
+    async with TestClient(TestServer(server._build_app())) as http:
+        resp = await http.get("/health")
+        assert resp.status == code
+        assert await resp.json() == report
