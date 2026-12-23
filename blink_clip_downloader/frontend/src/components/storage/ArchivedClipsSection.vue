@@ -23,7 +23,8 @@ import LoadingIndicator from '../layout/LoadingIndicator.vue'
 // numbers (see pagedGroups below) and to hand the camera/date filters
 // without needing a dedicated total-count endpoint.
 const GROUPS_PER_PAGE = 10
-const CLIPS_PER_PAGE = 50
+// The server serves at most 200 clips at a time (_MAX_ARCHIVE_CLIPS_PAGE_SIZE).
+const CLIP_PAGE_SIZES = [50, 100, 200]
 
 const toast = useToastStore()
 const confirm = useConfirm()
@@ -37,6 +38,8 @@ const cameraFilter = ref('all')
 const sinceFilter = ref('')
 const untilFilter = ref('')
 const first = ref(0)
+// One choice for every archive, kept while the filters change.
+const clipsPerPage = ref(CLIP_PAGE_SIZES[0])
 
 // Per-archive clip pages are fetched lazily when a panel is expanded. This
 // keeps a large ZIP from sending hundreds or thousands of rows to the browser.
@@ -196,7 +199,7 @@ async function loadArchivePage(path: string, offset: number): Promise<void> {
       archivePath: path,
       camera: cameraFilter.value === 'all' ? undefined : cameraFilter.value,
       ...dates,
-      limit: CLIPS_PER_PAGE,
+      limit: clipsPerPage.value,
       offset,
     })
     if (requestGeneration !== filterGeneration.value) return
@@ -229,8 +232,24 @@ async function toggleArchive(path: string) {
   await loadArchivePage(path, currentArchiveFirst(path))
 }
 
+function setClipsPerPage(size: number): void {
+  clipsPerPage.value = size
+  // Pages fetched at the old size no longer line up, so drop them (and any
+  // still on the way) and move each archive to the new page that holds the
+  // first clip it was showing.
+  filterGeneration.value += 1
+  clipsByArchivePage.value = {}
+  loadingArchive.value = {}
+  archiveLoadError.value = {}
+  archiveFirst.value = Object.fromEntries(
+    Object.entries(archiveFirst.value).map(([path, offset]) => [path, offset - (offset % size)]),
+  )
+  for (const path of expandedArchives.value) void loadArchivePage(path, currentArchiveFirst(path))
+}
+
 function onArchivePage(path: string, event: PageState): void {
-  void loadArchivePage(path, event.first)
+  if (event.rows !== clipsPerPage.value) setClipsPerPage(event.rows)
+  else void loadArchivePage(path, event.first)
 }
 
 async function removeClip(clip: ClipListItem, archivePath: string) {
@@ -264,7 +283,7 @@ async function removeClip(clip: ClipListItem, archivePath: string) {
       [archivePath]: {},
     }
     if (newTotal > 0) {
-      const lastPageOffset = Math.floor((newTotal - 1) / CLIPS_PER_PAGE) * CLIPS_PER_PAGE
+      const lastPageOffset = Math.floor((newTotal - 1) / clipsPerPage.value) * clipsPerPage.value
       await loadArchivePage(archivePath, Math.min(currentFirst, lastPageOffset))
     }
   } catch {
@@ -475,11 +494,11 @@ async function removeArchive(group: ArchiveGroup) {
               </DataTable>
             </div>
             <Paginator
-              v-if="(archiveTotals[group.archive_path] ?? 0) > CLIPS_PER_PAGE"
+              v-if="(archiveTotals[group.archive_path] ?? 0) > CLIP_PAGE_SIZES[0]"
               :first="currentArchiveFirst(group.archive_path)"
-              :rows="CLIPS_PER_PAGE"
+              :rows="clipsPerPage"
+              :rows-per-page-options="CLIP_PAGE_SIZES"
               :total-records="archiveTotals[group.archive_path]"
-              :always-show="false"
               class="archive-clips-paginator"
               @page="onArchivePage(group.archive_path, $event)"
             />
