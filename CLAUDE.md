@@ -299,6 +299,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     moved camera's learned vehicle signature is left alone, because it blends
     toward new sightings by itself and a reset would drop the protected-car
     path to the zone alone.
+  - `removed_options.py` (BCD-8) — converts a saved option a release removed.
+    Supervisor keeps it in the saved options but leaves it out of
+    `/data/options.json`, so it is read from `GET /addons/self/info` and written
+    back with `POST /addons/self/options`. Start-up only; never log the reply.
   - `log_text.py` — `loggable()`, which writes out the line breaks in text from outside
     (a camera name, clip id, username) before it goes into a log call, so it cannot start a
     forged line. Stdlib only, so any module can use it; wrap the *outside* arguments of a

@@ -934,11 +934,14 @@ pick from the list, and copy the id to paste into `ai_escalation_model`, the sam
 copy-to-clipboard flow the tier-1 model picker already uses.
 
 > **Removed in 6.3.0:** the `openai_escalation_model` option, deprecated since
-> 5.0.0 (and replaced by the three options above in 4.0.0). If you only ever set
-> that one, escalation is now off: turn on `ai_escalation_enabled`, set
-> `ai_escalation_provider` to `openai` and put the model in
-> `ai_escalation_model`. Home Assistant may log that the old option "does not
-> exist in the schema" until you next save the add-on's Configuration tab.
+> 5.0.0 (and replaced by the three options above in 4.0.0). There is nothing to
+> do if you still have it saved: at its first start the add-on turns it into
+> the three options above and takes it out of your saved configuration. If
+> `ai_escalation_enabled` is already on, or `ai_provider` is not `openai` (the
+> old option did nothing then), your settings are left as they are and only the
+> old option is taken out. Home Assistant may log that the old option "does not
+> exist in the schema" during the update. If the add-on cannot save the change,
+> its log says so; escalation still works, and it tries again at the next start.
 
 #### Prompt caching (Anthropic and OpenAI)
 

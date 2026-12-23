@@ -68,7 +68,8 @@ def _int_bounds(schema_entry: str) -> tuple[int, int] | None:
 #: Options removed on purpose, each with what a user who had set it does now.
 #: DOCS.md says the same.
 _REMOVED_ON_PURPOSE = {
-    # Deprecated from 5.0.0, removed in 6.3.0 (BCD-8).
+    # Deprecated from 5.0.0, removed in 6.3.0 (BCD-8). removed_options.py
+    # converts a saved value at start-up.
     "openai_escalation_model": "ai_escalation_enabled/_provider/_model",
 }
 
