@@ -182,8 +182,7 @@ class CameraStateMixin(_DatabaseBase):
     async def _migrate_camera_baselines(
         conn: asyncpg.Connection | PoolConnectionProxy, old_name: str, new_name: str
     ) -> bool:
-        # Rows restored from an older backup are still in UTC hours, and must
-        # not be added to local ones below.
+        # Any row still in UTC hours must not be added to local ones below.
         await relabel_utc_hours(conn)
         rows = await conn.fetch(
             _qm(

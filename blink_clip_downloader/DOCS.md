@@ -2944,7 +2944,7 @@ as it is and stays stopped.
 | The add-on | Stopped for the copy | Keeps running |
 | Holds | Everything in `/data`: the database itself, settings, sign-ins, the Moondream package | The records and settings listed below, without passwords or sign-ins |
 | Leaves out | Downloaded models and clips unpacked from archive ZIPs, which are fetched or made again when needed | The same, and everything under *Not in a backup* below |
-| Restores | Replaces the add-on's data with the backup's | Only adds what is missing |
+| Restores | Replaces the add-on's data with the backup's | Adds what is missing, and [fills out thin learned camera history](#learned-camera-history) |
 
 Neither holds the clip videos: include the **share** folder in your Home Assistant
 backup to keep those.
@@ -3023,7 +3023,9 @@ privacy banner.
 
 ### What a restore does and does not do
 
-A restore **only adds**, and running it twice changes nothing the second time.
+A restore **adds** what is missing and deletes nothing. Learned camera history is the
+one thing it replaces without being asked (see below). Running it twice changes
+nothing the second time.
 
 - A clip whose id is already in the library is left exactly as it is — analysis,
   stars and tags included — and so is everything in the backup that belongs to it,
@@ -3036,11 +3038,11 @@ A restore **only adds**, and running it twice changes nothing the second time.
   Home Assistant time zone (names dated before 12 August 2026 are read as UTC,
   which is how they were written then). Clips that 6.2.5 or earlier imported
   with the wrong time are corrected once, at the first start after updating.
-- Enrolled faces (matched on name and photo), camera baselines, vehicle positions,
-  battery readings and the AI Usage reset point are added only where no row with
-  the same identity exists. A Security Assistant chat that is already here is left
-  exactly as it is, messages and name included; one that is not is added, and a
-  token record already here is not added twice.
+- Enrolled faces (matched on name and photo), battery readings and the AI Usage
+  reset point are added only where no row with the same identity exists. A Security
+  Assistant chat that is already here is left exactly as it is, messages and name
+  included; one that is not is added, and a token record already here is not added
+  twice.
 - The list of already-downloaded clips is merged into the running downloader's
   (written straight away), and the clip manifest gains only the lines it lacks.
 - A settings file or reference picture is written only where there is none. Tick
@@ -3053,6 +3055,18 @@ A restore **only adds**, and running it twice changes nothing the second time.
   reported against it and does not stop the others.
 - A clip that appears while the restore runs — the downloader fetching it again —
   is left as the add-on wrote it.
+
+#### Learned camera history
+
+The hourly activity baselines, clip-length statistics, scene backgrounds and
+vehicle positions are running totals, one per camera. A new install has one for a
+camera as soon as it records a single clip, so here the version **built from more
+clips wins**: the backup's replaces the one on this install, and one built from as
+many or more here is left alone. Daylight and night backgrounds are weighed
+separately. The summary and the report say how many records are replaced.
+
+If you swapped a camera for a new one after the backup was made, the old camera's
+history can win this way. It is relearned as the new camera records.
 
 **Clips restored without their video.** If the video is not on the device, the clip
 comes back as a record only: analysis, stars and tags intact, nothing to play. The

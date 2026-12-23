@@ -99,8 +99,9 @@ def _table(outcome: DatabaseOutcome, name: str) -> TableOutcome:
 
 def _content(rows: list[dict[str, Any]], table: str) -> list[dict[str, Any]]:
     """Rows without what a restore legitimately changes: the ids the database
-    numbers, and the flag recording whether a clip's video is here."""
-    drop = {"media_missing"} | ({"id"} if table in _NUMBERED else set())
+    numbers, the flag recording whether a clip's video is here, and which
+    clock a baseline's hour is from."""
+    drop = {"media_missing", "hour_basis"} | ({"id"} if table in _NUMBERED else set())
     return [{k: v for k, v in row.items() if k not in drop} for row in rows]
 
 
@@ -475,6 +476,194 @@ async def test_things_that_stand_alone_are_added_only_where_missing(
     assert _table(result.database, "camera_baselines").added == 1
     assert _table(result.database, "camera_baselines").skipped == 1
     assert _table(result.database, "camera_vehicle_signatures").added == 0
+
+
+# ---------------------------------------------------------------------------
+# What the cameras have learned
+# ---------------------------------------------------------------------------
+
+
+async def _learn(db: ClipDatabase, hour: int, clips: int, duration: float) -> None:
+    for _ in range(clips):
+        await db.record_clip_baseline("Front", hour, duration)
+
+
+async def _learned(db: ClipDatabase) -> tuple[dict[int, int], tuple[float, int]]:
+    hours = {r["hour"]: r["count"] for r in await _rows(db, "camera_baselines")}
+    (stats,) = await _rows(db, "camera_duration_stats")
+    return hours, (stats["avg_duration"], stats["sample_count"])
+
+
+async def test_history_replaces_what_a_new_install_learned_from_one_clip(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    await _learn(db, 8, 40, 20.0)
+    await _learn(db, 17, 20, 20.0)
+    archive = await _backup(db, tmp_path / "b")
+    await _wipe(db)
+    await _learn(db, 8, 1, 3.0)
+
+    result = await _restore(db, archive)
+
+    assert await _learned(db) == ({8: 40, 17: 20}, (20.0, 60))
+    baselines = _table(result.database, "camera_baselines")
+    assert (baselines.added, baselines.updated, baselines.skipped) == (1, 1, 0)
+    durations = _table(result.database, "camera_duration_stats")
+    assert (durations.added, durations.updated, durations.skipped) == (0, 1, 0)
+    assert result.to_json()["verified"] is True
+
+    again = await _restore(db, archive)
+
+    assert await _learned(db) == ({8: 40, 17: 20}, (20.0, 60))
+    assert all(t.updated == 0 and t.added == 0 for t in again.database.tables)
+    assert again.to_json()["verified"] is True
+
+
+async def test_history_built_from_more_clips_than_the_backups_is_left_alone(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    await _learn(db, 8, 2, 20.0)
+    archive = await _backup(db, tmp_path / "b")
+    await _learn(db, 8, 3, 5.0)
+    before = await _learned(db)
+
+    result = await _restore(db, archive)
+
+    assert await _learned(db) == before
+    assert _table(result.database, "camera_baselines").skipped == 1
+    assert _table(result.database, "camera_duration_stats").updated == 0
+
+
+async def test_the_preview_counts_the_history_it_would_replace_and_keeps_it(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    from blink_downloader.backup import preview_restore
+
+    await _learn(db, 8, 5, 20.0)
+    archive = await _backup(db, tmp_path / "b")
+    await _wipe(db)
+    await _learn(db, 8, 1, 3.0)
+
+    preview = await preview_restore(db, archive)
+
+    assert await _learned(db) == ({8: 1}, (3.0, 1))
+    result = await _restore(db, archive)
+    assert [t.to_json() for t in preview.tables] == [
+        t.to_json() for t in result.database.tables
+    ]
+    assert _table(preview, "camera_baselines").updated == 1
+
+
+async def test_a_learned_vehicle_position_built_from_more_clips_comes_back(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    async def signature(box: str, samples: int) -> None:
+        await insert(
+            db,
+            "camera_vehicle_signatures",
+            camera="Driveway",
+            box=box,
+            histogram="[0.5]",
+            sample_count=samples,
+            updated_at="2026-10-01T00:00:00+00:00",
+        )
+
+    await signature("[0.1, 0.2, 0.6, 0.9]", 120)
+    archive = await _backup(db, tmp_path / "b")
+    await _wipe(db)
+    await signature("[0.0, 0.0, 0.3, 0.3]", 1)
+
+    await _restore(db, archive)
+
+    (row,) = await _rows(db, "camera_vehicle_signatures")
+    assert (row["box"], row["sample_count"]) == ("[0.1, 0.2, 0.6, 0.9]", 120)
+
+
+async def test_day_and_night_backgrounds_are_each_taken_from_the_fuller_one(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """The row here has seen more nights than the backup's and fewer days."""
+    row = {
+        "camera": "Front",
+        "thumbnail": "[0.1]",
+        "sample_count": 30,
+        "updated_at": "2026-10-01T00:00:00+00:00",
+        "consecutive_deviation_count": 0,
+        "night_thumbnail": "[0.2]",
+        "night_sample_count": 4,
+        "night_consecutive_deviation_count": 0,
+    }
+    # As a release from before the candidate columns wrote it.
+    archive = BackupArchive.open(
+        make_archive(
+            tmp_path / "b.zip", tables={"camera_scene_baselines": records(row)}
+        )
+    )
+    await insert(
+        db,
+        "camera_scene_baselines",
+        camera="Front",
+        thumbnail="[0.9]",
+        sample_count=2,
+        updated_at="2026-12-01T00:00:00+00:00",
+        consecutive_deviation_count=2,
+        candidate_thumbnail="[0.7]",
+        night_thumbnail="[0.8]",
+        night_sample_count=50,
+        night_consecutive_deviation_count=3,
+        night_candidate_thumbnail="[0.6]",
+    )
+
+    result = await _restore(db, archive)
+
+    (stored,) = await _rows(db, "camera_scene_baselines")
+    assert (stored["thumbnail"], stored["sample_count"]) == ("[0.1]", 30)
+    # The view it was weighing up belonged to the background that was replaced.
+    assert stored["candidate_thumbnail"] == ""
+    assert stored["consecutive_deviation_count"] == 0
+    assert (stored["night_thumbnail"], stored["night_sample_count"]) == ("[0.8]", 50)
+    assert stored["night_candidate_thumbnail"] == "[0.6]"
+    assert stored["night_consecutive_deviation_count"] == 3
+    assert _table(result.database, "camera_scene_baselines").updated == 1
+
+
+async def test_hours_from_before_local_time_are_moved_before_they_are_weighed(
+    db: ClipDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backup from before 6.3.0 counts hours in UTC, so its 11:00 is matched
+    with the local hour it was, not the one with the same number."""
+    monkeypatch.setattr("blink_downloader.database.backup.utc_hour_shift", lambda: -3)
+    await _learn(db, 8, 1, 3.0)
+    await _learn(db, 11, 4, 3.0)
+    old = {"camera": "Front", "hour": 11, "count": 200}  # 08:00 local
+    new = {"camera": "Front", "hour": 11, "count": 9, "hour_basis": "local"}
+    archive = BackupArchive.open(
+        make_archive(tmp_path / "b.zip", tables={"camera_baselines": records(old, new)})
+    )
+
+    await _restore(db, archive)
+
+    stored = {
+        r["hour"]: (r["count"], r["hour_basis"])
+        for r in await _rows(db, "camera_baselines")
+    }
+    assert stored == {8: (200, "local"), 11: (9, "local")}
+
+
+async def test_a_learned_row_listed_twice_keeps_the_fuller_one(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    rows = [{"camera": "Front", "hour": 8, "count": count} for count in (2, 9, 4)]
+    archive = BackupArchive.open(
+        make_archive(tmp_path / "b.zip", tables={"camera_baselines": records(*rows)})
+    )
+
+    result = await _restore(db, archive)
+
+    assert [r["count"] for r in await _rows(db, "camera_baselines")] == [9]
+    table = _table(result.database, "camera_baselines")
+    assert (table.added, table.updated, table.skipped) == (1, 1, 1)
+    assert result.to_json()["verified"] is True
 
 
 async def test_a_face_already_enrolled_is_not_enrolled_again(

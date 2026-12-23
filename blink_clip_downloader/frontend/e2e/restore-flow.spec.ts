@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { appApiUrl, test, expect } from './coverage-fixtures'
-import { SCRATCH_CLIP, scratchClipBackup } from './backup-fixtures'
+import { backupZip, SCRATCH_CLIP, scratchClipBackup } from './backup-fixtures'
 
 // Restoring through the real page against the real add-on: choose a file,
 // look at what it would do, confirm, read what was done. The backup is built
@@ -108,6 +108,33 @@ test('a backup of this very install says there is nothing left to add', async ({
   await page.getByRole('button', { name: 'Restore this backup' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click()
   await expect(page.locator('.report-verdict')).toHaveText('Restore complete and verified — 0 records added.')
+})
+
+test('a fuller learned history in the backup replaces the thinner one here', async ({ page }) => {
+  // A camera of its own, so a retry finds nothing left over from the first go.
+  const camera = `Restore Learned Cam ${Date.now()}`
+  const baseline = (count: number) => backupZip({ tables: { camera_baselines: [{ camera, hour: 8, count }] } })
+  const restore = async () => {
+    await page.getByRole('button', { name: 'Restore this backup' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click()
+    await expect(page.locator('.report-verdict')).toContainText('Restore complete and verified')
+    await page.getByRole('button', { name: 'Restore another backup' }).click()
+  }
+  // What a new install has after one clip.
+  await choose(page, baseline(1))
+  await restore()
+
+  await choose(page, baseline(200))
+  const summary = page.locator('.restore-summary')
+  await expect(summary.locator('tr[data-table="camera_baselines"] td')).toHaveText(['1', '0', '1'])
+  await expect(summary.locator('.history-note')).toContainText('1 record of learned camera history')
+  await expect(summary.locator('.total-line')).toContainText('Apart from that camera history, nothing')
+  await restore()
+
+  // Restoring it again finds the history here just as full, and changes nothing.
+  await choose(page, baseline(200))
+  await expect(summary.locator('.nothing-to-add')).toBeVisible()
+  await expect(summary.locator('.history-note')).toHaveCount(0)
 })
 
 test('declining the confirmation restores nothing', async ({ page }) => {

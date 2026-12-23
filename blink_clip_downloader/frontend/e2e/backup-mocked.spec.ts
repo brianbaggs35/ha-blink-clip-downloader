@@ -119,7 +119,7 @@ const SUMMARY = {
   addon_version: '6.2.5',
   clip_folder: '/media/blink',
   verified_parts: 3,
-  tables: [{ name: 'clips', label: 'Clips', rows: 5, added: 4, skipped: 1 }],
+  tables: [{ name: 'clips', label: 'Clips', rows: 5, added: 4, skipped: 1, updated: 0 }],
   clips: { already_here: 1, same_file: 0, standins_replaced: 0, with_video: 0, without_video: 4 },
   files: [{ label: 'Settings', status: 'new', detail: '' }],
 }
@@ -260,7 +260,7 @@ test('a restore with settings replaced says so, and a report with a failed check
     restore: {
       status: 200,
       body: {
-        tables: [{ name: 'clips', label: 'Clips', rows: 5, added: 4, skipped: 1 }],
+        tables: [{ name: 'clips', label: 'Clips', rows: 5, added: 4, skipped: 1, updated: 0 }],
         clips: { already_here: 1, same_file: 2, standins_replaced: 1, with_video: 0, without_video: 4 },
         files: [
           { label: 'Settings', status: 'failed', detail: 'Read-only disk' },

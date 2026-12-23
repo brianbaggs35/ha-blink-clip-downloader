@@ -36,18 +36,22 @@ DEFAULT_DSN = os.environ.get(
 )
 
 
+def utc_hour_shift() -> int:
+    """Whole hours local time is ahead of UTC at the moment."""
+    offset = datetime.now().astimezone().utcoffset() or timedelta()
+    return int(offset.total_seconds() // 3600)
+
+
 async def relabel_utc_hours(conn: asyncpg.Connection | PoolConnectionProxy) -> None:
     """Move activity-baseline rows still bucketed by UTC hour to local hours.
 
     Up to 6.2.5 the hour was the clip's UTC one. Such rows (``hour_basis``
-    'utc': from before the upgrade, or from a backup made before it) are moved
-    once by the current UTC offset, so the history is kept. History recorded
+    'utc', from before the upgrade) are moved once by the current UTC offset, so the history is kept. History recorded
     under the other daylight saving offset lands one hour out, and washes out
     as new clips arrive. A row already recorded for the same camera and local
     hour is left as it is.
     """
-    offset = datetime.now().astimezone().utcoffset() or timedelta()
-    shift = int(offset.total_seconds() // 3600)
+    shift = utc_hour_shift()
     async with conn.transaction():
         rows = await conn.fetch(
             "DELETE FROM camera_baselines WHERE hour_basis <> 'local' "
