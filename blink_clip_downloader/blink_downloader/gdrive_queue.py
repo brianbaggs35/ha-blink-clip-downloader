@@ -161,41 +161,52 @@ class GDriveUploadQueue:
 
         while self._running:
             try:
-                await self._watch_connection()
-                await self._report_drive_full()
-                await self._clean_up_if_due()
-                # A cheap local DB query, checked before touching the client
-                # at all — same ordering AnalysisQueue.start() uses for
-                # get_queue_counts() vs. health_check(), so an idle cycle
-                # with nothing queued never has to reach out to Drive just
-                # to immediately find no work.
-                counts = await self._db.get_gdrive_queue_counts()
-                if not counts.get("failed"):
-                    self._failure_announced = False
-                if (
-                    counts.get("pending")
-                    and self._client.connected
-                    and not self._client.uploads_paused
-                    and not self.holding_off
-                ):
-                    await self._process_pending()
-                if not counts.get("pending"):
-                    self._limit_reached = False
-                await self._report_limit()
+                await self._run_cycle()
             except asyncio.CancelledError:
                 _LOGGER.info("Google Drive upload queue stopped")
                 raise
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning("Google Drive upload queue error: %s", exc)
-
-            for _ in range(self._check_interval):
-                if not self._running:
-                    return
-                if self._cleanup_requested:
-                    break
-                await asyncio.sleep(1)
+            if not await self._wait_for_next_cycle():
+                return
 
         _LOGGER.info("Google Drive upload queue stopped")
+
+    async def _run_cycle(self) -> None:
+        """One pass: the connection, the cleanup rules, then pending uploads."""
+        await self._watch_connection()
+        await self._report_drive_full()
+        await self._clean_up_if_due()
+        # A cheap local DB query, checked before touching the client at all —
+        # same ordering AnalysisQueue.start() uses for get_queue_counts() vs.
+        # health_check(), so an idle cycle with nothing queued never has to
+        # reach out to Drive just to immediately find no work.
+        counts = await self._db.get_gdrive_queue_counts()
+        if not counts.get("failed"):
+            self._failure_announced = False
+        if (
+            counts.get("pending")
+            and self._client.connected
+            and not self._client.uploads_paused
+            and not self.holding_off
+        ):
+            await self._process_pending()
+        if not counts.get("pending"):
+            self._limit_reached = False
+        await self._report_limit()
+
+    async def _wait_for_next_cycle(self) -> bool:
+        """Wait out the interval, or until a cleanup is asked for.
+
+        False once the queue has been told to stop.
+        """
+        for _ in range(self._check_interval):
+            if not self._running:
+                return False
+            if self._cleanup_requested:
+                break
+            await asyncio.sleep(1)
+        return True
 
     def stop(self) -> None:
         self._running = False
