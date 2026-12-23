@@ -27,15 +27,13 @@ from blink_downloader.database import ClipDatabase
 from blink_downloader.gdrive_client import GDriveClient
 from blink_downloader.gdrive_queue import GDriveUploadQueue
 from blink_downloader.gdrive_retention import (
-    DELETE_OLDEST,
-    STOP_UPLOADING,
     BackupFile,
     Backups,
-    CleanupRules,
     DriveRetention,
     backup_files,
     plan_cleanup,
 )
+from blink_downloader.gdrive_rules import DELETE_OLDEST, STOP_UPLOADING, CleanupRules
 from blink_downloader.media_server import MediaServer
 from blink_downloader.problem_notices import DRIVE_LIMIT_ID, ProblemNotices
 
