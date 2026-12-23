@@ -697,6 +697,17 @@ drive, so free up space or format it in the Blink app. With `download_local_stor
 add-on also logs one warning and still asks for the clips already on the drive, downloading
 them if Blink allows it; that part has not been tried with a real full drive.
 
+**How full the USB drive is:** where a Sync Module reports it, the **Sync Module** tab
+shows **USB drive 42% used**, and Home Assistant gets
+[`sensor.blink_usb_storage`](#sensors). At 90% full, and again if Blink reports the drive
+as full, the add-on creates one Home Assistant notification (even with `notify_ha` off),
+which it takes down once the drive is below 85%. The figure is read about every 15 minutes
+and nothing on the drive is changed. It does not need `download_local_storage`.
+
+Blink does not document this reading. It has only been seen to work on a Sync Module 2.
+If your Sync Module does not report it, you see no percentage, no sensor and no
+notification, and nothing else changes; the add-on asks again once a day.
+
 ### Logging
 
 | Option | Default | Description |
@@ -3275,6 +3286,12 @@ The add-on writes three sensors, once at startup and once per poll cycle:
 | `sensor.blink_local_storage` | Percent of the local clip library in use | `basis`, `percent_used`, `clips_used_gb`, `clips_used_mb`, `quota_gb`, `disk_free_gb`, `disk_total_gb` |
 | `sensor.blink_cloud_storage` | Percent of the cloud backup account in use | `provider`, `configured`, `connected`, `unlimited`, `used_gb`, `drive_files_gb`, `total_gb`, `free_gb`, `pending_uploads`, `failed_uploads`, `uploaded_clips`, `uploads_paused`, `pause_reason` |
 
+A fourth, `sensor.blink_usb_storage`, appears only once a Sync Module reports how full its
+USB drive is (see [Sync Module Local Storage](#sync-module-local-storage)). Its state is
+the percentage used on the fullest drive; `drives` lists each module's percentage and
+`full` says whether any drive is reported full. It turns `unknown` while there is no
+current reading.
+
 Notes on the two storage sensors:
 
 - They carry a plain 0-100 number in the *state*, so a `numeric_state`
@@ -3684,5 +3701,7 @@ never returns results**
 - Verify that the USB drive is detected by the Sync Module (check the Blink app).
 - If the **Sync Module** tab says **Local Storage full**, free up space or format the drive
   in the Blink app.
+- No **USB drive % used** figure on the **Sync Module** tab means that Sync Module has not
+  reported one. Downloading clips from the drive does not depend on it.
   The add-on fetches the clip list via the Blink cloud API, so internet access is
   required even for "local" storage clips.

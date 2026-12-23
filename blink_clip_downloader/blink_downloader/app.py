@@ -123,6 +123,8 @@ _MAX_AUTO_ANALYZE_BURST = 5
 
 #: One "storage full" notice at a time, taken down once there is room again.
 _STORAGE_FULL_NOTIFICATION_ID = "blink_storage_full"
+#: Followed by the sync module id: one notice per USB drive.
+_USB_DRIVE_NOTIFICATION_ID = "blink_usb_drive_full"
 #: The share of the limit the folder has to fall below before a full-storage
 #: episode counts as over (a judgement call). Downloads resume as soon as it is
 #: under the limit; this only stops retention freeing one clip from taking the
@@ -1598,6 +1600,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
         await self._write_stats()
         await self._publish_storage_sensors(self._media_server.extra_status["disk"])
+        await self._check_usb_drives()
         _LOGGER.debug("Poll cycle finished (%d new clip(s))", len(downloaded))
 
     async def _apply_retention(self) -> list[Path]:
@@ -1681,6 +1684,34 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             "(deleting single archived clips frees no space), or raise "
             "max_storage_gb in the add-on configuration."
         )
+
+    async def _check_usb_drives(self) -> None:
+        """Report how full the Sync Module USB drives are, where Blink says.
+
+        On a Sync Module that does not report it there is no reading, so
+        nothing is published or announced. A notice that could not be sent or
+        taken down is tried again on the next cycle.
+        """
+        await self._downloader.check_usb_drives()
+        await self._ha_entities.publish_usb_storage(self._downloader.usb_drive_usage())
+        for warning in self._downloader.usb_drive_warnings():
+            state = "full" if warning.usage.full else f"{warning.usage.percent}% full"
+            # announce, not notify: a full drive loses recordings, and it is
+            # said once, so notify_ha does not silence it.
+            if await self._notifier.announce(
+                f"The USB drive in Blink sync module {warning.sync_name!r} is "
+                f"{state}. Blink may not save new clips to a full drive. Free "
+                "up space or format the drive in the Blink app.",
+                title="Blink Downloader: USB Drive Filling Up",
+                notification_id=f"{_USB_DRIVE_NOTIFICATION_ID}_{warning.sync_id}",
+            ):
+                _LOGGER.warning(
+                    "The USB drive in sync module %r is %s", warning.sync_name, state
+                )
+                self._downloader.usb_drive_warning_sent(warning)
+        for sync_id in self._downloader.usb_drive_ended_warnings():
+            if await self._notifier.dismiss(f"{_USB_DRIVE_NOTIFICATION_ID}_{sync_id}"):
+                self._downloader.usb_drive_warning_dismissed(sync_id)
 
     async def _publish_storage_sensors(self, disk: dict[str, Any]) -> None:
         """Write the local/cloud storage percentage sensors to HA.

@@ -754,6 +754,11 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     reads as "local storage off" and skips. `_usb_drive_full` reads the homescreen, and
     `_request_manifest` switches blinkpy's private flag on for that one request only.
     Whether Blink really lists and serves a full drive's clips is untested.
+  - USB drive usage (BCD-215, `usb_storage.py`): `.../sync_modules/{id}/local_storage/status`
+    is undocumented and only seen on a Sync Module 2 (fronzbot/blinkpy#1351), so a module
+    that gives no usable figure must stay invisible: no UI text, sensor, notice or log above
+    DEBUG. It is requested on blinkpy's session, not through `blinkpy.api`, which logs an
+    ERROR for a 404 and can start a token refresh. Read only.
   - Sync Module tab arming has no dedicated module either: `BlinkDownloader`'s
     `get_sync_module_snapshot`/`set_sync_module_armed`/`set_camera_armed`
     plus `media_server/sync_module.py`. Rules that were each a real bug:

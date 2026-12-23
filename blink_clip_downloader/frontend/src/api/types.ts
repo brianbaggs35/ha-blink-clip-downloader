@@ -955,6 +955,10 @@ export interface SyncModuleInfo {
   local_storage: boolean
   /** Blink says the module's USB drive is full. */
   local_storage_full?: boolean
+  /** The drive is full, or nearly so. */
+  local_storage_nearly_full?: boolean
+  /** Percent of the USB drive in use; null when the module does not report it. */
+  usb_storage_used?: number | null
   cameras: SyncModuleCamera[]
 }
 

@@ -309,3 +309,22 @@ test('warns that a full USB drive is full, and still lists its clips', async ({ 
   await expect(homeCard.getByText('Local Storage active')).toHaveCount(0)
   await expect(homeCard.getByText('Local Storage Clips (2)')).toBeVisible()
 })
+
+test('says how full the USB drive is, and warns when it is nearly full', async ({ page }) => {
+  await mockLocalStorageClips(page)
+  // Registered after the helper's own route, so it is the one that answers.
+  await page.route('**/api/sync-modules', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([{ ...LOCAL_STORAGE_MODULE, usb_storage_used: 93, local_storage_nearly_full: true }]),
+    }),
+  )
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
+
+  const homeCard = page.locator('.sync-module-card', { hasText: 'Home' })
+  await expect(homeCard.getByText('USB drive 93% used')).toBeVisible()
+  await expect(homeCard.getByText("This Sync Module's USB drive is nearly full")).toBeVisible()
+  await expect(homeCard.getByText('Local Storage active')).toBeVisible()
+})
