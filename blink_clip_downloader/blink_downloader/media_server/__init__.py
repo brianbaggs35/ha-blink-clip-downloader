@@ -83,6 +83,7 @@ from .usage import UsageRoutesMixin
 from .vehicles import VehicleRoutesMixin
 
 if TYPE_CHECKING:
+    from ..ai_budget import AIBudget
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
@@ -152,6 +153,7 @@ class MediaServer(
         auth_state_getter: Callable[[], dict] | None = None,
         analyzer: BaseAnalyzer | None = None,
         analysis_queue: AnalysisQueue | None = None,
+        ai_budget: AIBudget | None = None,
         notification_dispatcher: NotificationDispatcher | None = None,
         ha_config_writer: HAConfigWriter | None = None,
         gdrive_client: GDriveClient | None = None,
@@ -198,6 +200,7 @@ class MediaServer(
         self._auth_state_getter = auth_state_getter
         self._analyzer = analyzer
         self._analysis_queue = analysis_queue
+        self._ai_budget = ai_budget
         self._notification_dispatcher = notification_dispatcher
         self._ha_config_writer = ha_config_writer
         self._gdrive_client = gdrive_client

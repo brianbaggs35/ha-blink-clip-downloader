@@ -367,6 +367,34 @@ export interface SuspiciousClipsResponse {
 // AI usage / cost tracking
 // ---------------------------------------------------------------------
 
+export type AiBudgetAtLimit = 'warn' | 'pause'
+
+export interface AiBudgetSettings {
+  /** US dollars a month; 0 is no budget. */
+  monthly_usd: number
+  at_limit: AiBudgetAtLimit
+}
+
+/** `GET /api/ai/budget`. Only `enabled` is present when AI is off. */
+export interface AiBudget extends AiBudgetSettings {
+  enabled: boolean
+  month: string
+  month_name: string
+  /** The local date the next month starts, `YYYY-MM-DD`. */
+  resets_on: string
+  spent_usd: number
+  level: 'off' | 'ok' | 'warning' | 'limit'
+  /** Automatic analysis is paused. */
+  paused: boolean
+  /** Only the second (escalation) model is paused. */
+  escalation_paused: boolean
+  waiting: number
+  /** Whether any configured model is billed. */
+  paid: boolean
+  can_budget: boolean
+  unpriced_models: string[]
+}
+
 export interface TokenUsageModelRow {
   model: string
   provider?: string

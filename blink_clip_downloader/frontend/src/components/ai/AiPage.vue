@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { getAiStatus } from '../../api/ai'
 import type { AiStatus } from '../../api/types'
 import { useRefreshStore } from '../../stores/refresh'
+import BudgetBanner from '../budget/BudgetBanner.vue'
 import EmptyState from '../layout/EmptyState.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import AdaptiveLearningCard from './AdaptiveLearningCard.vue'
@@ -64,6 +65,7 @@ watch(
       Enable AI analysis in the add-on settings and select a provider (Ollama, Moondream Cloud, or Moondream Local).
     </EmptyState>
     <template v-else>
+      <BudgetBanner />
       <div
         style="
           display: grid;

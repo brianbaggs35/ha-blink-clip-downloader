@@ -8,6 +8,7 @@ import { fmtCost, fmtNum, providerLabel } from '../../api/constants'
 import type { AiUsage, AiUsagePeriods, PeriodUsageWire } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
 import { useToastStore } from '../../stores/toast'
+import BudgetCard from './BudgetCard.vue'
 import EmptyState from '../layout/EmptyState.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import ProviderNote from './ProviderNote.vue'
@@ -233,6 +234,8 @@ async function clearUsage() {
       <span>AI Token Usage</span>
       <Button size="small" severity="danger" @click="clearUsage">🗑 Clear Stats</Button>
     </h2>
+
+    <BudgetCard />
 
     <div v-if="loading" style="padding: 2rem"><LoadingIndicator /></div>
     <template v-else-if="usage">

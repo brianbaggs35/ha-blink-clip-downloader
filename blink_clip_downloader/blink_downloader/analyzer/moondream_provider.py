@@ -570,6 +570,12 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         """Return (input_price, output_price) per 1M tokens for Moondream Cloud."""
         return _MOONDREAM_CLOUD_PRICING
 
+    def price_for_model(self, model: str) -> tuple[float, float] | None:
+        """Moondream Cloud's own rate for its model and the fine-tune in use."""
+        if model in (self._MODEL_ID, self.model_name()):
+            return _MOONDREAM_CLOUD_PRICING
+        return super().price_for_model(model)
+
     async def fetch_models(self) -> list[dict[str, Any]]:
         inp, out = _MOONDREAM_CLOUD_PRICING
         models: list[dict[str, Any]] = [

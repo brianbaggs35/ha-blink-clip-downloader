@@ -703,6 +703,28 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
+  it('asks again before bulk analyze once the budget is used up, and stops on "no"', async () => {
+    mockFetch({
+      '/api/ai/status': { ...AI_STATUS, enabled: true },
+      '/api/ai/budget': { enabled: true, paused: true },
+    })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Select').trigger('click')
+    await wrapper.find('.clip-open').trigger('click')
+    const confirmStore = useConfirmStore()
+    const analyzeBtn = wrapper.findAll('button').find((b) => b.text().includes('Analyze selected'))!
+    await analyzeBtn.trigger('click')
+    await flushPromises()
+    confirmStore.settle(true)
+    await flushPromises()
+    expect(confirmStore.title).toBe('AI budget used up')
+    confirmStore.settle(false)
+    await flushPromises()
+    expect(vi.mocked(fetch)).not.toHaveBeenCalledWith('/api/ai/analyze/c1', expect.anything())
+    wrapper.unmount()
+  })
+
   it('waits for each bulk analysis before starting the next clip', async () => {
     const manyClips = [clip({ id: 'c1' }), clip({ id: 'c2' })]
     mockFetch(
