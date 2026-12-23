@@ -425,7 +425,10 @@ late. See [Scheduled arming](blink_clip_downloader/DOCS.md#scheduled-arming).
 The add-on publishes a sensor for its connection to Blink, counts of clips waiting for or
 failing AI analysis, and for each camera a **suspicious** sensor that stays on for a set
 time after a suspicious clip, the time of its last verdict and, with MQTT set up in Home
-Assistant, the last key frame as an image. The **Automations** tab has automations and a
+Assistant, the last key frame as an image. Where a Sync Module reports how full its USB
+drive is (seen so far on the Sync Module 2), the **Sync Module** tab shows it, a
+`sensor.blink_usb_storage` sensor carries it, and you are told when the drive is nearly
+full. The **Automations** tab has automations and a
 dashboard card that use them. See
 [the docs](blink_clip_downloader/DOCS.md#sensors-for-the-connection-and-each-camera).
 

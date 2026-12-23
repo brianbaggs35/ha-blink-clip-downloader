@@ -24,6 +24,11 @@ const SENSORS = [
       'provider, configured, connected, unlimited, percent_used, used_gb, drive_files_gb, total_gb, free_gb, pending_uploads, failed_uploads, uploaded_clips, uploads_paused, pause_reason',
   },
   {
+    entity: 'sensor.blink_usb_storage',
+    state: 'Percent of the Sync Module USB drive in use (only where the Sync Module reports it)',
+    attributes: 'percent_used, full, drives',
+  },
+  {
     entity: 'binary_sensor.blink_downloader_connected',
     state: 'On while the add-on is signed in and Blink answers',
     attributes: '—',

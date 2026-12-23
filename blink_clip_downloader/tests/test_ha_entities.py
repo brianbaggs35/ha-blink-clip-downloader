@@ -18,7 +18,9 @@ from blink_downloader.ha_entities import (
     clip_analyzed_event_data,
     cloud_storage_state,
     local_storage_state,
+    usb_storage_state,
 )
+from blink_downloader.usb_storage import UsbUsage
 
 _GB = 1024**3
 
@@ -340,3 +342,40 @@ async def test_publisher_fires_battery_event_with_nothing_but_a_camera_name() ->
     assert payload["battery_level"] is None
     assert payload["battery_voltage"] is None
     assert payload["battery_state"] == ""
+
+
+# ---------------------------------------------------------------------------
+# The Sync Module USB drive sensor (BCD-215)
+# ---------------------------------------------------------------------------
+
+
+def test_usb_sensor_reports_the_fullest_drive() -> None:
+    state, attributes = usb_storage_state(
+        {"Home": UsbUsage(40, False), "Garage": UsbUsage(93, True)}
+    )
+
+    assert state == "93"
+    assert attributes["percent_used"] == 93
+    assert attributes["drives"] == {"Home": 40, "Garage": 93}
+    assert attributes["full"] is True
+    assert attributes["unit_of_measurement"] == "%"
+
+
+async def test_usb_sensor_is_never_made_for_an_account_without_a_reading() -> None:
+    publisher, notifier = _publisher()
+
+    assert await publisher.publish_usb_storage({}) is False
+
+    notifier.update_sensor.assert_not_awaited()
+
+
+async def test_usb_sensor_goes_unknown_when_the_reading_goes() -> None:
+    publisher, notifier = _publisher()
+
+    assert await publisher.publish_usb_storage({"Home": UsbUsage(12, False)}) is True
+    await publisher.publish_usb_storage({})
+
+    entity_id, state, attributes = notifier.update_sensor.await_args.args
+    assert entity_id == "sensor.blink_usb_storage"
+    assert state == "unknown"
+    assert "percent_used" not in attributes

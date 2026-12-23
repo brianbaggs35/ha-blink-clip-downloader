@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import time as _time
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ from blink_downloader.downloader import AuthenticationError, TwoFARequired
 from blink_downloader.poll_health import STALL_AFTER_SECONDS, PollHealth
 from blink_downloader.problem_notices import ProblemNotices
 from blink_downloader.sign_in import BlinkUnavailable
+from blink_downloader.usb_storage import UsbUsage
 from tests.snapshot_helpers import whole_jpeg
 
 # ---------------------------------------------------------------------------
@@ -4071,3 +4073,80 @@ async def test_a_downloaded_clip_counts_as_poll_progress(app):
     app._downloader._on_progress()
 
     assert app._health.stalled() is False
+
+
+# ---------------------------------------------------------------------------
+# Sync Module USB drive usage (BCD-215)
+# ---------------------------------------------------------------------------
+
+
+def _usb_drive(app, percent: int, *, full: bool = False) -> None:
+    """Give the app's downloader one module with a reading of *percent*."""
+    sync = SimpleNamespace(sync_id=55)
+    app._downloader._sync_modules = MagicMock(return_value={"Home": sync})
+    app._downloader._usb._readings[55] = (
+        UsbUsage(percent, full),
+        time.monotonic(),
+    )
+    app._downloader.check_usb_drives = AsyncMock()
+
+
+async def test_a_filling_usb_drive_is_announced_once(app):
+    _usb_drive(app, 92)
+
+    await app._check_usb_drives()
+    await app._check_usb_drives()
+
+    app._notifier.announce.assert_awaited_once()
+    message = app._notifier.announce.await_args.args[0]
+    assert "'Home' is 92% full" in message
+    assert app._notifier.announce.await_args.kwargs["notification_id"] == (
+        "blink_usb_drive_full_55"
+    )
+
+
+async def test_a_full_usb_drive_is_said_to_be_full(app):
+    _usb_drive(app, 100, full=True)
+
+    await app._check_usb_drives()
+
+    assert "'Home' is full" in app._notifier.announce.await_args.args[0]
+
+
+async def test_a_usb_notice_that_did_not_arrive_is_sent_again(app):
+    _usb_drive(app, 92)
+    app._notifier.announce = AsyncMock(side_effect=[False, True])
+
+    for _ in range(3):
+        await app._check_usb_drives()
+
+    assert app._notifier.announce.await_count == 2
+
+
+async def test_the_usb_notice_is_taken_down_once_there_is_room(app):
+    _usb_drive(app, 92)
+    await app._check_usb_drives()
+    app._downloader._usb._ended.add(55)
+    app._downloader._usb._readings.clear()
+    app._notifier.dismiss = AsyncMock(side_effect=[False, True])
+
+    for _ in range(3):
+        await app._check_usb_drives()
+
+    assert app._notifier.dismiss.await_count == 2
+    app._notifier.dismiss.assert_awaited_with("blink_usb_drive_full_55")
+
+
+async def test_no_usb_reading_means_no_sensor_and_no_notice(app):
+    await app._check_usb_drives()
+
+    app._notifier.announce.assert_not_awaited()
+    app._notifier.update_sensor.assert_not_awaited()
+
+
+async def test_the_poll_cycle_reads_the_usb_drives(app):
+    app._downloader.check_usb_drives = AsyncMock()
+
+    await app._poll_cycle()
+
+    app._downloader.check_usb_drives.assert_awaited_once()

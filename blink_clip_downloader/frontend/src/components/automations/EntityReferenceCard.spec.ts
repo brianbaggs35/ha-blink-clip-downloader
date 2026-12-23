@@ -9,6 +9,7 @@ describe('EntityReferenceCard', () => {
       'sensor.blink_downloader_status',
       'sensor.blink_local_storage',
       'sensor.blink_cloud_storage',
+      'sensor.blink_usb_storage',
       'binary_sensor.blink_downloader_connected',
       'sensor.blink_downloader_pending_analyses',
       'sensor.blink_downloader_failed_analyses',

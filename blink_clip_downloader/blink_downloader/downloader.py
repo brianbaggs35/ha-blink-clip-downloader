@@ -35,6 +35,13 @@ from .sign_in import BlinkUnavailable, SignInAuth
 from .snapshots import SnapshotKeeper
 from .storage import StorageManager
 from .tracker import GIVE_UP_AFTER, ClipTracker, as_utc
+from .usb_storage import (
+    USB_FULL_STATUS,
+    UsbStorageReader,
+    UsbUsage,
+    UsbWarning,
+    homescreen_drive_status,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,9 +63,6 @@ AUTH_FATAL_EXCEPTIONS = (TokenRefreshFailed, LoginError, UnauthorizedError)
 # a moment later gets it (BCD-64).
 _MANIFEST_STALE_CODE = "'code': 2102"
 _MANIFEST_RETRY_DELAY_SECONDS = 2.0
-# The homescreen local_storage_status a Sync Module 2 with a full USB drive has
-# been reported to give (BCD-209). blinkpy counts only "active" as usable.
-_USB_FULL_STATUS = "memory_full"
 
 
 class _StaleManifestFilter(logging.Filter):
@@ -242,6 +246,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._armed_overrides: dict[tuple[str, str | None], tuple[bool, float]] = {}
         # Sync modules already warned about a full USB drive, by name.
         self._full_usb_drives: set[str] = set()
+        self._usb = UsbStorageReader()
         self._last_refresh_started = 0.0
         self._pending_camera_renames: set[tuple[str, str]] = set()
         self._pending_camera_replacements: set[str] = set()
@@ -725,7 +730,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                         "type": camera.product_type,
                     }
                 )
-            usb_full = self._usb_drive_full(sync)
+            usage = self._usb.usage(sync)
+            usb_full = self._usb_drive_full(sync) or bool(usage and usage.full)
             snapshot.append(
                 {
                     "name": name,
@@ -738,6 +744,10 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                     "region_id": sync.region_id,
                     "local_storage": sync.local_storage or usb_full,
                     "local_storage_full": usb_full,
+                    "local_storage_nearly_full": usb_full
+                    or bool(usage and usage.nearly_full),
+                    # None when this module does not report it (BCD-215).
+                    "usb_storage_used": usage.percent if usage else None,
                     "cameras": cameras,
                 }
             )
@@ -1563,22 +1573,34 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     def _usb_drive_full(self, sync: Any) -> bool:
         """Whether Blink's latest homescreen says *sync*'s USB drive is full.
 
-        Read from the homescreen, which every refresh fetches again, not from
-        ``sync.local_storage``, which is only "active or not" and is set when
-        the module is. Sync-less devices have no drive, and their ids are not
-        sync module ids.
+        Read from the homescreen, not from ``sync.local_storage``, which is
+        only "active or not" and is set when the module is.
         """
-        if isinstance(sync, (BlinkOwl, BlinkLotus)):
-            return False
-        homescreen = getattr(self._blink, "homescreen", None)
-        if not isinstance(homescreen, Mapping):
-            return False
-        return any(
-            isinstance(module, Mapping)
-            and module.get("id") == sync.sync_id
-            and module.get("local_storage_status") == _USB_FULL_STATUS
-            for module in homescreen.get("sync_modules") or []
-        )
+        return homescreen_drive_status(self._blink, sync) == USB_FULL_STATUS
+
+    async def check_usb_drives(self) -> None:
+        """Read how full each sync module's USB drive is, where Blink says."""
+        if self._blink is not None:
+            await self._usb.refresh(self._blink, self._sync_modules())
+
+    def usb_drive_usage(self) -> dict[str, UsbUsage]:
+        """The drives with a current reading, by sync module name."""
+        readings = {
+            name: self._usb.usage(sync) for name, sync in self._sync_modules().items()
+        }
+        return {name: usage for name, usage in readings.items() if usage is not None}
+
+    def usb_drive_warnings(self) -> list[UsbWarning]:
+        return self._usb.unannounced(self._sync_modules())
+
+    def usb_drive_warning_sent(self, warning: UsbWarning) -> None:
+        self._usb.announced(warning)
+
+    def usb_drive_ended_warnings(self) -> set[Any]:
+        return self._usb.ended()
+
+    def usb_drive_warning_dismissed(self, sync_id: Any) -> None:
+        self._usb.dismissed(sync_id)
 
     def _note_usb_drive(self, sync_name: str, sync: Any) -> bool:
         """Log once when a module's USB drive fills up, and when it stops."""

@@ -59,11 +59,18 @@ const emit = defineEmits<{
         <span v-if="module.local_storage" class="sm-module-info-item">
           {{ module.local_storage_full ? 'Local Storage full' : 'Local Storage active' }}
         </span>
+        <span v-if="typeof module.usb_storage_used === 'number'" class="sm-module-info-item sm-usb-used">
+          USB drive {{ module.usb_storage_used }}% used
+        </span>
       </div>
 
       <Message v-if="module.local_storage_full" severity="warn" :closable="false" class="sm-usb-full">
         This Sync Module's USB drive is full, so Blink may not save new clips to it. Free up space or format the drive
         in the Blink app.
+      </Message>
+      <Message v-else-if="module.local_storage_nearly_full" severity="warn" :closable="false" class="sm-usb-full">
+        This Sync Module's USB drive is nearly full. Free up space or format the drive in the Blink app before Blink can
+        no longer save new clips to it.
       </Message>
 
       <p v-if="!module.cameras.length" class="muted-note">No cameras on this sync module.</p>

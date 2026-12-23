@@ -45,6 +45,7 @@ from blink_downloader.tracker import (
     RETRY_BACKOFF_MAX,
     ClipTracker,
 )
+from blink_downloader.usb_storage import UsbUsage, _parse
 from tests.snapshot_helpers import cut_short, whole_jpeg
 
 # ---------------------------------------------------------------------------
@@ -3820,6 +3821,8 @@ def test_get_sync_module_snapshot_returns_info_and_cameras(
             "region_id": "u001",
             "local_storage": False,
             "local_storage_full": False,
+            "local_storage_nearly_full": False,
+            "usb_storage_used": None,
             "cameras": [
                 {
                     "name": "Front Door",
@@ -5745,3 +5748,52 @@ async def test_a_sync_less_device_never_counts_as_a_full_drive(
 
     assert await dl.download_local_storage_clips() == []
     assert dl.get_sync_module_snapshot()[0]["local_storage_full"] is False
+
+
+# ---------------------------------------------------------------------------
+# USB drive usage in the Sync Module snapshot (BCD-215)
+# ---------------------------------------------------------------------------
+
+
+async def test_usb_drives_are_not_checked_before_connecting(dl: BlinkDownloader):
+    dl._blink = None
+
+    await dl.check_usb_drives()
+
+    assert dl.usb_drive_usage() == {}
+
+
+@pytest.mark.parametrize(
+    ("percent", "full", "nearly_full"),
+    [(42, False, False), (91, False, True), (99, True, True)],
+)
+async def test_usb_usage_is_in_the_sync_module_snapshot(
+    dl: BlinkDownloader, percent: int, full: bool, nearly_full: bool
+) -> None:
+    dl._blink = await _real_usb_blink("active")
+    body = {"usb_storage_used": percent, "usb_storage_full": full}
+    with patch.object(dl._usb, "_request", AsyncMock(return_value=_parse(body))):
+        await dl.check_usb_drives()
+
+    row = dl.get_sync_module_snapshot()[0]
+
+    assert row["usb_storage_used"] == percent
+    assert row["local_storage_full"] is full
+    assert row["local_storage_nearly_full"] is nearly_full
+    assert dl.usb_drive_usage() == {"Home": UsbUsage(percent, full)}
+    assert [w.sync_id for w in dl.usb_drive_warnings()] == ([55] if nearly_full else [])
+
+
+async def test_usb_drive_notices_are_tracked(dl: BlinkDownloader) -> None:
+    dl._blink = await _real_usb_blink("active")
+    replies = [_parse({"usb_storage_used": 95}), _parse({"usb_storage_used": 5})]
+    with patch.object(dl._usb, "_request", AsyncMock(side_effect=replies)):
+        await dl.check_usb_drives()
+        [warning] = dl.usb_drive_warnings()
+        dl.usb_drive_warning_sent(warning)
+        dl._usb._next_read.clear()
+        await dl.check_usb_drives()
+
+    assert dl.usb_drive_ended_warnings() == {55}
+    dl.usb_drive_warning_dismissed(55)
+    assert dl.usb_drive_ended_warnings() == set()
