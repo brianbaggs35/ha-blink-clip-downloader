@@ -153,8 +153,12 @@ class ClipTracker:
         return added
 
     def hold_for_handover(self, clip: dict[str, Any]) -> None:
-        """Keep a downloaded *clip* until release_held says it is handed over."""
-        self._held.setdefault(str(clip.get("id") or ""), HeldClip(dict(clip)))
+        """Keep a downloaded *clip* until release_held says it is handed over.
+
+        Holding a clip again replaces what is kept about it.
+        """
+        held = self._held.setdefault(str(clip.get("id") or ""), HeldClip({}))
+        held.clip = dict(clip)
         while len(self._held) > MAX_HELD_CLIPS:
             oldest = next(iter(self._held))
             del self._held[oldest]
