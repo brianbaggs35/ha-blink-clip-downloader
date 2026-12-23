@@ -458,6 +458,15 @@ The Status tab's Storage card and the Library's storage figure show how much the
 | `time_window_end` | `""` | `HH:MM` — only download clips recorded at or before this time |
 | `min_clip_duration` | `0` | Skip clips shorter than N seconds (0 = keep all). Blink's clip list does not report a duration for every account or clip type; a clip whose length it does not report is kept rather than dropped, since the real duration is only knowable after downloading the file. |
 
+**Time options.** `time_window_start`, `time_window_end`,
+[`digest_time`](#daily-digest), `ai_schedule_start` and `ai_schedule_end` take a 24-hour
+local time, and `7:00` means the same as `07:00`. Both window options may be used alone,
+and a start later than the end runs overnight (`22:00` to `06:00`). A value that is not a
+time, such as `25:99` or `7pm`, does not stop the add-on: the log names the option at
+start-up, and the option is treated as not set. That side of the download window then has
+no limit, the digest goes out at 08:00, and the AI schedule, which needs both ends, does
+not restrict analysis.
+
 ### Download Options
 
 | Option | Default | Description |

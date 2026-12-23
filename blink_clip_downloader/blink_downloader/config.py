@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .clock_time import parse_hhmm
 from .model_catalog import DEFAULT_HUGGINGFACE_MODEL, DEFAULT_REPLICATE_MODEL
 
 _LOGGER = logging.getLogger(__name__)
@@ -616,6 +617,28 @@ def _sanitize_for_log(value: str) -> str:
     return value.replace("\r", "").replace("\n", "")
 
 
+def _hhmm_option(data: dict, key: str, default: str = "") -> str:
+    """A time-of-day option as zero-padded ``HH:MM``.
+
+    A value that is not a time is reported and read as *default*, as if the
+    option had not been set, so it never stops the add-on starting.
+    """
+    raw = str(data.get(key, default) or "").strip()
+    if not raw:
+        return default
+    parsed = parse_hhmm(raw)
+    if parsed is None:
+        _LOGGER.warning(
+            "Invalid %s=%r: expected a 24-hour time such as 07:00 or 22:30, "
+            "%s until it is corrected",
+            key,
+            _sanitize_for_log(raw),
+            f"using {default}" if default else "ignoring it",
+        )
+        return default
+    return f"{parsed:%H:%M}"
+
+
 def _parse_log_level(data: dict) -> str:
     log_level = str(data.get("log_level", "info")).lower()
     if log_level not in _VALID_LOG_LEVELS:
@@ -761,8 +784,8 @@ def _parse_storage_kwargs(data: dict) -> dict[str, Any]:
         "max_storage_gb": float(data.get("max_storage_gb", 10.0)),
         "camera_filter": camera_filter,
         "motion_only": bool(data.get("motion_only", False)),
-        "time_window_start": str(data.get("time_window_start", "") or ""),
-        "time_window_end": str(data.get("time_window_end", "") or ""),
+        "time_window_start": _hhmm_option(data, "time_window_start"),
+        "time_window_end": _hhmm_option(data, "time_window_end"),
         "download_thumbnails": bool(data.get("download_thumbnails", True)),
         "concurrent_downloads": max(
             1, min(10, int(data.get("concurrent_downloads", 3)))
@@ -836,7 +859,7 @@ def _parse_media_server_kwargs(data: dict) -> dict[str, Any]:
 def _parse_digest_archive_kwargs(data: dict) -> dict[str, Any]:
     return {
         "digest_enabled": bool(data.get("digest_enabled", True)),
-        "digest_time": str(data.get("digest_time", "08:00")),
+        "digest_time": _hhmm_option(data, "digest_time", "08:00"),
         "archive_enabled": bool(data.get("archive_enabled", False)),
         "archive_after_days": max(1, int(data.get("archive_after_days", 21))),
         "download_local_storage": bool(data.get("download_local_storage", False)),
@@ -967,8 +990,8 @@ def _parse_ai_prompt_kwargs(data: dict) -> dict[str, Any]:
             if isinstance(k, str) and k.strip()
         ]
         or list(_DEFAULT_SUSPICIOUS_KEYWORDS),
-        "ai_schedule_start": str(data.get("ai_schedule_start", "") or "").strip(),
-        "ai_schedule_end": str(data.get("ai_schedule_end", "") or "").strip(),
+        "ai_schedule_start": _hhmm_option(data, "ai_schedule_start"),
+        "ai_schedule_end": _hhmm_option(data, "ai_schedule_end"),
         "ai_batch_size": max(1, min(50, int(data.get("ai_batch_size", 10)))),
         "ai_check_interval": max(10, min(3600, int(data.get("ai_check_interval", 60)))),
         "ai_min_confidence": max(

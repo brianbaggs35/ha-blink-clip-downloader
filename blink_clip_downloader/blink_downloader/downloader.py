@@ -28,6 +28,7 @@ from blinkpy.sync_module import BlinkLotus, BlinkOwl
 
 from . import clip_list, sign_in
 from .clip_paths import ClipDestinations, Recording
+from .clock_time import parse_hhmm
 from .config import AppConfig
 from .database import ClipDatabase
 from .log_text import loggable
@@ -1937,12 +1938,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # time_window_start/end are documented as local HH:MM; the Blink
             # API returns created_at in UTC, so convert before comparing or
             # the window silently anchors to UTC instead of local wall-clock.
-            clip_time = ts.astimezone().strftime("%H:%M")
+            clip_time = ts.astimezone().time().replace(second=0, microsecond=0)
         except (ValueError, AttributeError):
             return True  # Keep clip if we can't parse the time.
 
-        start = self._config.time_window_start
-        end = self._config.time_window_end
+        # Compared as times, never as text: "7:00" sorts after "22:00".
+        start = parse_hhmm(self._config.time_window_start)
+        end = parse_hhmm(self._config.time_window_end)
 
         if start and end:
             if start <= end:

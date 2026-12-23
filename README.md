@@ -83,6 +83,10 @@ poll: when one of the integration's motion sensors turns on, it fetches the new 
 (`watch_ha_events`, on by default; see
 [event-driven download](blink_clip_downloader/DOCS.md#event-driven-instant-download)).
 
+Time settings, such as the download window and the daily digest time, are 24-hour local
+times (`7:00` and `07:00` both work). One that cannot be read is named in the log and
+ignored (see [Filtering](blink_clip_downloader/DOCS.md#filtering)).
+
 ## System Requirements
 
 Runs on any **Home Assistant OS or Supervised** install (not Core-only —
