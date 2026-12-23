@@ -479,6 +479,9 @@ Uploads interrupted by a network outage or a temporary Drive error stay queued
 and are retried on their own; a clip that cannot be uploaded is listed on the
 card with its reason and announced in a notification.
 
+A full Drive pauses uploads until you press **Resume Uploads**. It raises a
+notification that does not depend on `notify_ha`.
+
 See [Storage Tab — Google Drive
 Backup](blink_clip_downloader/DOCS.md#storage-tab--google-drive-backup) for
 the full walkthrough — including moving the OAuth consent screen to

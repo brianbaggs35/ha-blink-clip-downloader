@@ -770,7 +770,9 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     a pending 2FA code as persistent notifications with fixed ids **whatever
     `notify_ha` says**, sends each once on the mobile/email/
     Discord channels, and dismisses on recovery; anything new that stops
-    downloads belongs there, not on `notifier.notify`. `PollHealth` answers
+    downloads belongs there, not on `notifier.notify`. A full Drive is raised
+    there too (BCD-200), by `GDriveUploadQueue` from the client's saved pause
+    reason, so it survives a restart. `PollHealth` answers
     `/health`, which the Dockerfile's `HEALTHCHECK` asks (the add-on linter
     rejects `config.yaml`'s `watchdog:` as obsolete; Supervisor's watchdog
     restarts an unhealthy container): **503 only for a signed-in poll loop with
