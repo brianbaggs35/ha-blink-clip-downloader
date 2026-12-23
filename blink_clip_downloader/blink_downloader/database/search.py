@@ -213,7 +213,7 @@ def add_search(
     if not text:
         return SearchOrder()
     pattern = f"%{_like_literal(text)}%"
-    params += [text, pattern, pattern]
+    params.extend((text, pattern, pattern))
     if sort != "relevance":
         where.append(_MATCHING_IDS)
         return SearchOrder()
