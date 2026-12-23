@@ -730,6 +730,11 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     never be in `access_control.TOKEN_ROUTES`. The e2e backend gets a real
     `ArmingScheduler` that is never started; specs clean up with
     `page.request.put(...)`, never a navigation.
+  - A full Sync Module USB drive (BCD-209): the homescreen then says `memory_full` (a
+    third party's observation of a real module, not Blink documentation), which blinkpy
+    reads as "local storage off" and skips. `_usb_drive_full` reads the homescreen, and
+    `_request_manifest` switches blinkpy's private flag on for that one request only.
+    Whether Blink really lists and serves a full drive's clips is untested.
   - Sync Module tab arming has no dedicated module either: `BlinkDownloader`'s
     `get_sync_module_snapshot`/`set_sync_module_armed`/`set_camera_armed`
     plus `media_server/sync_module.py`. Rules that were each a real bug:

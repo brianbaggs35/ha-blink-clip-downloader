@@ -670,6 +670,12 @@ for a connected USB drive, fetches the clip list via the Blink cloud API (no dir
 access is required), and downloads any new clips into the same folder structure as cloud
 clips. Local-storage clips are indexed in the database with `source = "local_storage"`.
 
+**A full USB drive:** when Blink reports a Sync Module's drive as full, the **Sync Module**
+tab shows **Local Storage full** with a warning. Blink may not save new clips to a full
+drive, so free up space or format it in the Blink app. With `download_local_storage` on, the
+add-on also logs one warning and still asks for the clips already on the drive, downloading
+them if Blink allows it; that part has not been tried with a real full drive.
+
 ### Logging
 
 | Option | Default | Description |
@@ -3572,5 +3578,7 @@ never returns results**
 **Local-storage clips from the Sync Module USB drive are not downloading**
 - Enable `download_local_storage: true` in the add-on configuration.
 - Verify that the USB drive is detected by the Sync Module (check the Blink app).
+- If the **Sync Module** tab says **Local Storage full**, free up space or format the drive
+  in the Blink app.
   The add-on fetches the clip list via the Blink cloud API, so internet access is
   required even for "local" storage clips.

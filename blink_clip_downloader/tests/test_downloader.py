@@ -3819,6 +3819,7 @@ def test_get_sync_module_snapshot_returns_info_and_cameras(
             "armed": True,
             "region_id": "u001",
             "local_storage": False,
+            "local_storage_full": False,
             "cameras": [
                 {
                     "name": "Front Door",
@@ -5570,3 +5571,177 @@ async def test_a_failed_download_leaves_its_file_name_free(
 
     assert result is not None
     assert Path(result["path"]).name == "Front_Door_2024-06-15.mp4"
+
+
+# ---------------------------------------------------------------------------
+# A full Sync Module USB drive (BCD-209). Real Blink and BlinkSyncModule
+# objects; only Blink's HTTP replies are faked, because what matters is what
+# blinkpy does with the homescreen's status.
+# ---------------------------------------------------------------------------
+
+
+async def _real_usb_blink(status: str) -> Blink:
+    """A real Blink whose one sync module reports *status* for its USB drive."""
+    blink = _real_blink({"Home": [("Front", "11", True)]})
+    blink.homescreen = {
+        "sync_modules": [
+            {
+                "id": 55,
+                "network_id": 100,
+                "local_storage_enabled": True,
+                "local_storage_compatible": True,
+                "local_storage_status": status,
+            }
+        ]
+    }
+    sync = blink.sync["Home"]
+    sync.sync_id = 55
+    sync._names_table = {"Front": "Front"}
+    await sync._init_local_storage(55)
+    return blink
+
+
+@pytest.fixture
+def usb_replies():
+    """Blink's replies to a manifest request for a drive holding one clip."""
+    post = AsyncMock(return_value={"id": 9, "network_id": 100})
+    manifest = {
+        "manifest_id": "m1",
+        "clips": [
+            {
+                "id": "501",
+                "camera_name": "Front",
+                "created_at": "2026-05-01T12:00:00+00:00",
+                "size": "12",
+            }
+        ],
+    }
+    video = MagicMock(status=200)
+    video.read = AsyncMock(return_value=b"V" * 64)
+
+    async def _get(blink, url, json=True, **kwargs):
+        return manifest if json else video
+
+    with (
+        patch("blinkpy.api.http_post", post),
+        patch("blinkpy.api.http_get", _get),
+        patch("blinkpy.api.wait_for_command", AsyncMock(return_value=True)),
+    ):
+        yield post
+
+
+async def test_full_usb_drive_is_reported_and_its_clips_still_downloaded(
+    dl: BlinkDownloader, usb_replies: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """blinkpy calls only "active" usable, so a full drive used to be skipped
+    with nothing but a DEBUG line."""
+    dl._blink = await _real_usb_blink("memory_full")
+    sync = dl._blink.sync["Home"]
+    assert sync.local_storage is False
+
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.downloader"):
+        results = await dl.download_local_storage_clips()
+
+    assert [r["id"] for r in results] == ["local_501"]
+    assert "'Home' is full" in caplog.text
+    # The override is only for the add-on's own manifest request: blinkpy's
+    # flag is left as blinkpy set it.
+    assert sync.local_storage is False
+    row = dl.get_sync_module_snapshot()[0]
+    assert row["local_storage"] is True
+    assert row["local_storage_full"] is True
+
+
+async def test_full_usb_drive_is_warned_about_once_per_episode(
+    dl: BlinkDownloader, usb_replies: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    dl._blink = await _real_usb_blink("memory_full")
+    caplog.set_level(logging.INFO, logger="blink_downloader.downloader")
+
+    def full_warnings() -> int:
+        return sum(
+            r.levelno == logging.WARNING and "is full" in r.getMessage()
+            for r in caplog.records
+        )
+
+    await dl.download_local_storage_clips()
+    await dl.download_local_storage_clips()
+    assert full_warnings() == 1
+
+    # Blink's next homescreen says the drive was cleared.
+    dl._blink.homescreen["sync_modules"][0]["local_storage_status"] = "active"
+    await dl.download_local_storage_clips()
+    assert "no longer reported full" in caplog.text
+
+    dl._blink.homescreen["sync_modules"][0]["local_storage_status"] = "memory_full"
+    await dl.download_local_storage_clips()
+    assert full_warnings() == 2
+
+
+async def test_full_usb_drive_that_refuses_the_manifest_says_so(
+    dl: BlinkDownloader, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whether Blink lists a full drive's clips is not confirmed, so a refusal
+    must still end with the drive reported full and nothing raised."""
+    dl._blink = await _real_usb_blink("memory_full")
+
+    with (
+        patch("blinkpy.api.http_post", AsyncMock(return_value=None)),
+        patch("blinkpy.api.wait_for_command", AsyncMock(return_value=False)),
+        patch("blinkpy.helpers.util.sleep", AsyncMock()),
+        patch("blinkpy.sync_module.asyncio.sleep", AsyncMock()),
+        patch("blink_downloader.downloader.asyncio.sleep", AsyncMock()),
+        caplog.at_level(logging.WARNING),
+    ):
+        assert await dl.download_local_storage_clips() == []
+
+    assert "'Home' is full" in caplog.text
+    assert dl._blink.sync["Home"].local_storage is False
+
+
+@pytest.mark.parametrize("status", ["unavailable", "unplugged", "not_formatted"])
+async def test_other_inactive_usb_statuses_are_still_skipped(
+    dl: BlinkDownloader,
+    usb_replies: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+    status: str,
+) -> None:
+    dl._blink = await _real_usb_blink(status)
+
+    with caplog.at_level(logging.WARNING):
+        assert await dl.download_local_storage_clips() == []
+
+    usb_replies.assert_not_awaited()
+    assert "is full" not in caplog.text
+    row = dl.get_sync_module_snapshot()[0]
+    assert row["local_storage"] is False
+    assert row["local_storage_full"] is False
+
+
+@pytest.mark.parametrize(
+    "homescreen",
+    [None, {}, {"sync_modules": None}, {"sync_modules": ["junk", {"id": 99}]}],
+    ids=["none", "empty", "no-list", "other-module"],
+)
+async def test_usb_drive_is_not_called_full_without_blink_saying_so(
+    dl: BlinkDownloader, homescreen: object
+) -> None:
+    dl._blink = await _real_usb_blink("memory_full")
+    dl._blink.homescreen = homescreen
+
+    assert await dl.download_local_storage_clips() == []
+    assert dl.get_sync_module_snapshot()[0]["local_storage_full"] is False
+
+
+async def test_a_sync_less_device_never_counts_as_a_full_drive(
+    dl: BlinkDownloader,
+) -> None:
+    """A Mini's id is not a sync module id, even when the numbers match."""
+    dl._blink = _real_mini_blink()
+    dl._blink.homescreen = {
+        "sync_modules": [{"id": 7, "local_storage_status": "memory_full"}]
+    }
+    dl._blink.sync["Mini"].sync_id = 7
+
+    assert await dl.download_local_storage_clips() == []
+    assert dl.get_sync_module_snapshot()[0]["local_storage_full"] is False
