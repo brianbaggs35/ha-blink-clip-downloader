@@ -877,7 +877,10 @@ fit it, which is how a vision model Replicate publishes later works without a ne
 release. A model that takes a list of images gets the whole clip in one request. A
 model that takes **one** image (Claude) is asked once per frame and the most
 alarming answer is kept, which costs more requests and more input tokens than a
-single call; seeing several requests for one clip is expected, not a fault. A model with no
+single call; seeing several requests for one clip is expected, not a fault. If any frame
+gets no verdict (an empty answer, or one cut off before it), the other frames cannot clear
+the clip: the analysis fails and is retried like any failed one, unless a frame has
+already shown something suspicious. A model with no
 image input, or none for a prompt, is rejected with a message saying so.
 
 **Usage and cost.** Replicate's API carries no prices; each official model's page
