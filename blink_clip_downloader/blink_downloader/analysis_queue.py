@@ -8,6 +8,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, time
 from typing import TYPE_CHECKING, Any
 
+from .clock_time import parse_hhmm
+
 if TYPE_CHECKING:
     from .analyzer import BaseAnalyzer
     from .database import ClipDatabase
@@ -412,16 +414,11 @@ class AnalysisQueue:
 
     @staticmethod
     def _parse_time(value: str) -> time | None:
-        """Parse ``"HH:MM"`` into a :class:`time`, or None if empty."""
-        value = value.strip()
-        if not value:
-            return None
-        try:
-            parts = value.split(":")
-            return time(int(parts[0]), int(parts[1]))
-        except (ValueError, IndexError):
+        """Parse ``"HH:MM"`` into a :class:`time`, or None if empty or invalid."""
+        parsed = parse_hhmm(value)
+        if parsed is None and value.strip():
             _LOGGER.warning("Invalid schedule time %r, ignoring", value)
-            return None
+        return parsed
 
     # ------------------------------------------------------------------
     # Status

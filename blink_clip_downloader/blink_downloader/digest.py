@@ -8,6 +8,7 @@ import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from .clock_time import parse_hhmm
 from .database import ClipDatabase
 from .library_scanner import IMPORTED_CLIP_ID_PREFIX
 from .notifier import HANotifier
@@ -53,14 +54,12 @@ class DailyDigest:
         if self._last_sent == today:
             return
 
-        try:
-            h, m = (int(p) for p in self._digest_time.split(":")[:2])
-        except (ValueError, AttributeError):
+        due = parse_hhmm(self._digest_time)
+        if due is None:
             _LOGGER.warning("Invalid digest_time %r; skipping", self._digest_time)
             return
 
-        now = datetime.now()
-        if now.hour * 60 + now.minute < h * 60 + m:
+        if datetime.now().time() < due:
             return  # Not yet time today.
 
         until = datetime.now(UTC)
