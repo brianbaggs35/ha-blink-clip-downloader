@@ -363,14 +363,6 @@ configuration:
       Utilisez « Fetch Models » dans l'onglet IA de l'interface Web pour voir
       les modèles de vision officiels. Les modèles qui n'acceptent qu'une
       image par requête sont interrogés une fois par image.
-  openai_escalation_model:
-    name: Modèle d'escalade OpenAI (obsolète)
-    description: >-
-      Obsolète — utilisez plutôt « Activer l'escalade de niveau 2» et
-      « Fournisseur/Modèle d'escalade IA » ci-dessous, qui fonctionnent
-      pour tous les fournisseurs, pas seulement OpenAI. Laissez ce champ
-      vide. Les valeurs existantes sont toujours lues et migrées
-      automatiquement vers les champs ci-dessous au démarrage.
   ai_escalation_enabled:
     name: Activer l'escalade de niveau 2
     description: >-
@@ -429,9 +421,17 @@ configuration:
       qui détermine le coût d'API. Pas le nombre d'images extraites :
       l'extraction couvre toujours le clip entier et celles-ci y sont
       choisies. Augmenter cette valeur échantillonne le clip plus
-      densément, elle ne fait pas porter l'analyse plus loin. Les clips de
-      plus de 30 secondes en reçoivent le double. Avec moondream_cloud
-      chaque image consomme une requête d'API supplémentaire.
+      densément, elle ne fait pas porter l'analyse plus loin. Vaut pour
+      les clips de 30 secondes au plus ; les plus longs utilisent « Images
+      max. par clip long ». Avec moondream_cloud chaque image consomme une
+      requête d'API supplémentaire.
+  ai_max_frames_long_clips:
+    name: Images max. par clip long
+    description: >-
+      Combien d'images sont envoyées à l'IA pour un clip de plus de 30
+      secondes (0-120). 0 envoie le double d'« Images max. par clip ». Plus
+      d'images coûtent plus cher : à 20, un clip long coûte environ deux
+      fois plus qu'à 10. Un clip fournit au plus deux images par seconde.
   ai_frame_interval:
     name: Intervalle entre les images (secondes)
     description: >-

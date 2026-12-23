@@ -355,14 +355,6 @@ configuration:
       Models» en la pestaña de IA de la interfaz web para ver los modelos
       oficiales de visión. A los modelos que aceptan una sola imagen por
       solicitud se les consulta una vez por fotograma.
-  openai_escalation_model:
-    name: Modelo de escalado de OpenAI (obsoleto)
-    description: >-
-      Obsoleto — usa en su lugar «Activar escalado de nivel 2» y
-      «Proveedor/Modelo de escalado de IA» más abajo, que funcionan con
-      cualquier proveedor, no solo con OpenAI. Deja esto en blanco. Los
-      valores existentes se siguen leyendo y se migran automáticamente
-      a los campos de abajo al iniciar.
   ai_escalation_enabled:
     name: Activar escalado de nivel 2
     description: >-
@@ -420,9 +412,17 @@ configuration:
       determina el coste de API. No es el número de fotogramas extraídos:
       la extracción siempre cubre el clip entero y estos se eligen de ahí.
       Subirlo muestrea el clip con más densidad, no hace que el análisis
-      llegue más lejos dentro de él. Los clips de más de 30 segundos
-      reciben el doble. Con moondream_cloud cada fotograma consume una
-      petición de API adicional.
+      llegue más lejos dentro de él. Vale para clips de 30 segundos o
+      menos; los más largos usan «Fotogramas máx. por clip largo». Con
+      moondream_cloud cada fotograma consume una petición de API
+      adicional.
+  ai_max_frames_long_clips:
+    name: Fotogramas máx. por clip largo
+    description: >-
+      Cuántos fotogramas se envían a la IA en un clip de más de 30 segundos
+      (0-120). Con 0 se envía el doble de «Fotogramas máx. por clip». Más
+      fotogramas cuestan más: con 20, un clip largo cuesta cerca del doble
+      que con 10. Un clip da como mucho dos fotogramas por segundo.
   ai_frame_interval:
     name: Intervalo entre fotogramas (segundos)
     description: >-

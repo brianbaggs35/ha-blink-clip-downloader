@@ -101,6 +101,7 @@ def _make_analyzer(provider: str = "ollama", **overrides) -> MagicMock:
         return_value=overrides.get("analyze_result", _make_analysis_result())
     )
     analyzer.model_pricing.return_value = overrides.get("pricing", (3.0, 15.0))
+    analyzer.frames_per_clip = overrides.get("frames_per_clip", (5, 10))
     # BaseAnalyzer's pricing hooks: no provider-specific rates, so the usage
     # page falls through to the static tables, which is what these tests mean.
     analyzer.refresh_pricing = AsyncMock(return_value=None)
@@ -4024,6 +4025,20 @@ async def test_ai_usage_enabled_non_anthropic(db: ClipDatabase, tmp_path: Path) 
         assert data["enabled"] is True
         assert data["provider"] == "ollama"
         assert "cost_per_1m_input" not in data
+    finally:
+        await tc.close()
+
+
+async def test_ai_usage_reports_the_frames_each_clip_length_sends(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    analyzer = _make_analyzer(frames_per_clip=(4, 20))
+    server = MediaServer(db=db, port=0, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        data = await (await tc.get("/api/ai/usage")).json()
+        assert data["frames_per_clip"] == {"short": 4, "long": 20}
     finally:
         await tc.close()
 

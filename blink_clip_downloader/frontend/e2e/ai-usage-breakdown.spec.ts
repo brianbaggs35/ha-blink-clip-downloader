@@ -1,4 +1,4 @@
-import { test, expect } from './coverage-fixtures'
+import { appApiUrl, test, expect } from './coverage-fixtures'
 
 // The AI Usage tab is what stops a cloud provider quietly running up a
 // bill: tokens, cost per clip, which model spent them, and how much of it
@@ -325,4 +325,22 @@ test('weekly spend renders in dark mode as well as light', async ({ page }) => {
   await page.getByRole('button', { name: /Switch to (light|dark) theme/ }).click()
   await expect(historyRows(page).first()).toContainText('Week 03, 2026')
   await expect(total).toBeVisible()
+})
+
+test('the provider card says how many frames each clip length sends', async ({ page }) => {
+  // Frames are what a paid provider bills for, so the two counts sit beside
+  // the model. A long-clip number of its own shows as typed.
+  await showUsage(page, usage({ frames_per_clip: { short: 5, long: 20 } }))
+  await expect(page.getByTestId('usage-frames-per-clip')).toContainText('5 up to 30 s, 20 over 30 s')
+})
+
+test('the running server reports its own frame counts on the usage tab', async ({ page }) => {
+  const response = await page.request.get(appApiUrl('/api/ai/usage'))
+  const { frames_per_clip: frames } = await response.json()
+  // Left at 0, the long-clip setting is twice the short one.
+  expect(frames.long).toBe(frames.short * 2)
+  await page.locator('.app-nav-tab[data-tab="usage"]').click()
+  await expect(page.getByTestId('usage-frames-per-clip')).toContainText(
+    `${frames.short} up to 30 s, ${frames.long} over 30 s`,
+  )
 })

@@ -7,9 +7,9 @@ unchanged apart from filling in genuinely new keys. Three things can break
 that install, all silently and all outside the reach of every other test in
 this suite:
 
-* **A removed or renamed option.** Supervisor validates the stored options
-  against the *new* schema before starting the add-on; a key the schema no
-  longer knows fails validation and the add-on will not start.
+* **A removed or renamed option.** Supervisor drops a stored key the new
+  schema no longer knows, with a warning, so the setting silently stops doing
+  anything (``supervisor/apps/options.py``).
 * **A narrowed enum.** Same failure, one level down: ``list(a|b|c)`` that
   drops a value somebody has stored rejects their options.json outright.
   This is exactly why ``yolo11n.pt`` is still listed alongside the YOLO26
@@ -65,16 +65,45 @@ def _int_bounds(schema_entry: str) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
+#: Options removed on purpose, each with what a user who had set it does now.
+#: DOCS.md says the same.
+_REMOVED_ON_PURPOSE = {
+    # Deprecated from 5.0.0, removed in 6.3.0 (BCD-8).
+    "openai_escalation_model": "ai_escalation_enabled/_provider/_model",
+}
+
+
 def test_no_option_was_removed_or_renamed(previous: dict, current: dict) -> None:
-    """Supervisor validates a stored options.json against the new schema, so
-    an option that simply disappears stops an existing install from
-    starting."""
-    missing = sorted(set(previous["schema"]) - set(current["schema"]))
+    """A stored setting whose option disappears is dropped without anyone
+    asking, so a removal has to be deliberate and listed above."""
+    missing = sorted(
+        set(previous["schema"]) - set(current["schema"]) - set(_REMOVED_ON_PURPOSE)
+    )
     assert not missing, (
         f"options present in {previous['version']} but gone from this release: "
-        f"{missing} — an existing install's options.json still contains these, "
-        "and Supervisor will refuse to start the add-on"
+        f"{missing} — an existing install's setting would stop working"
     )
+
+
+def test_a_removed_option_left_in_options_json_is_ignored(tmp_path: Path) -> None:
+    """Outside Supervisor, which drops it, a leftover key must not matter."""
+    options_file = tmp_path / "options.json"
+    options_file.write_text(
+        json.dumps(
+            {
+                "username": "user@example.com",
+                "password": "secret",
+                "ai_provider": "openai",
+                **{key: "gpt-4o" for key in _REMOVED_ON_PURPOSE},
+            }
+        )
+    )
+
+    config = load_config(options_file)
+
+    assert not config.startup_error
+    assert config.ai_escalation_enabled is False
+    assert config.ai_escalation_model == ""
 
 
 def test_every_previously_valid_value_is_still_accepted(
@@ -129,6 +158,8 @@ def test_previous_release_options_load_without_error(
     assert config.ai_pose_estimation_enabled is False
     assert config.ai_pose_model == "yolo26n-pose.pt"
     assert "Depth-Anything" in config.ai_depth_estimation_model
+    # Added in 6.3.0: 0 keeps what a long clip sent before it existed.
+    assert config.ai_max_frames_long_clips == 0
 
 
 def test_a_stored_yolo11_model_choice_survives_the_upgrade(tmp_path: Path) -> None:

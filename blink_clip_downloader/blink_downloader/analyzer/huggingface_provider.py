@@ -551,7 +551,8 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
             advice = (
                 "this model accepts fewer images per request than "
                 "ai_max_frames sends — set ai_frame_strategy to sequential (one "
-                "frame per request), lower ai_max_frames, or pick another model"
+                "frame per request), lower ai_max_frames (and "
+                "ai_max_frames_long_clips for long clips), or pick another model"
             )
         else:
             advice = "check that the selected model accepts images"

@@ -10802,6 +10802,118 @@ def test_target_frame_count_prefers_known_clip_duration_over_estimate() -> None:
     assert a._target_frame_count(20, clip_duration=20.0) == 3
 
 
+def _long_budget_analyzer(
+    long_frames: int, strategy: str = "adaptive", max_frames: int = 3
+) -> ClipAnalyzer:
+    analyzer = ClipAnalyzer(
+        ollama_url="http://localhost:11434",
+        model="llava",
+        prompt="p",
+        frame_strategy=strategy,
+        max_frames=max_frames,
+        frame_interval=2.0,
+    )
+    analyzer.set_long_clip_frames(long_frames)
+    return analyzer
+
+
+@pytest.mark.parametrize(
+    ("long_frames", "expected"), [(0, (3, 6)), (-1, (3, 6)), (20, (3, 20))]
+)
+def test_frames_per_clip_is_twice_max_frames_until_a_long_budget_is_set(
+    long_frames: int, expected: tuple[int, int]
+) -> None:
+    assert _long_budget_analyzer(long_frames).frames_per_clip == expected
+
+
+@pytest.mark.parametrize("duration", [10.0, 30.0])
+def test_long_clip_budget_leaves_a_short_clip_alone(duration: float) -> None:
+    analyzer = _long_budget_analyzer(20)
+    plain = _long_budget_analyzer(0)
+
+    assert analyzer._target_frame_count(5, clip_duration=duration) == 3
+    assert analyzer._extraction_pool_size(duration) == plain._extraction_pool_size()
+    assert analyzer._extraction_interval(duration) == plain._extraction_interval(
+        duration
+    )
+
+
+@pytest.mark.parametrize(("long_frames", "expected"), [(2, 2), (40, 40)])
+def test_long_clip_budget_can_be_below_or_above_the_short_one(
+    long_frames: int, expected: int
+) -> None:
+    analyzer = _long_budget_analyzer(long_frames)
+    assert analyzer._target_frame_count(30, clip_duration=45.0) == expected
+
+
+@pytest.mark.parametrize(
+    ("strategy", "pool"),
+    [("smart", 80), ("adaptive", 80), ("sequential", 40), ("uniform", 40)],
+)
+def test_long_clip_budget_is_extracted_finely_enough_to_be_met(
+    strategy: str, pool: int
+) -> None:
+    """A 45 s clip yields 23 frames at the configured 2 s spacing, fewer than
+    the 40 asked for."""
+    analyzer = _long_budget_analyzer(40, strategy)
+
+    assert analyzer._extraction_pool_size(45.0) == pool
+    interval = analyzer._extraction_interval(45.0)
+    assert interval == pytest.approx(max(0.5, 45.0 / pool))
+    assert math.ceil(45.0 / interval) >= 40
+
+
+def test_long_clip_budget_is_capped_at_what_the_clip_can_supply() -> None:
+    """Asking for more frames than exist must not read as missing evidence."""
+    analyzer = _long_budget_analyzer(120)
+
+    # One frame per half second of a 35 s clip.
+    assert analyzer._target_frame_count(70, clip_duration=35.0) == 70
+    # Length unknown: what was extracted is all there is.
+    assert analyzer._target_frame_count(31) == 31
+
+
+def test_long_clip_budget_cap_follows_a_finer_configured_interval() -> None:
+    analyzer = _long_budget_analyzer(120)
+    analyzer._frame_interval = 0.25
+    assert analyzer._target_frame_count(200, clip_duration=35.0) == 120
+
+
+@pytest.mark.asyncio
+async def test_analyze_clip_long_clip_sends_the_configured_long_budget() -> None:
+    analyzer = _long_budget_analyzer(25, "uniform")
+    mock_proc = AsyncMock()
+    mock_proc.communicate = AsyncMock(return_value=(_FAKE_JPEG * 45, b""))
+    mock_proc.returncode = 0
+    good_resp = json.dumps(
+        {"suspicious": False, "confidence": 0.8, "description": "Clear"}
+    )
+    mock_resp = AsyncMock()
+    mock_resp.status = 200
+    mock_resp.json = AsyncMock(return_value={"message": {"content": good_resp}})
+    mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
+    mock_resp.__aexit__ = AsyncMock(return_value=False)
+    analyzer._session = _mock_session(post=MagicMock(return_value=mock_resp))
+
+    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
+        result = await analyzer.analyze_clip(
+            "/clips/test.mp4", "c1", "Driveway", clip_duration=45.0
+        )
+
+    assert result.frame_count == 25
+
+
+def test_create_analyzer_hands_the_long_clip_budget_to_the_analyzer() -> None:
+    analyzer = create_analyzer(
+        "ollama",
+        "p",
+        AnalyzerSettings(max_frames=4, max_frames_long_clips=9),
+        ProviderCredentials(ollama_url="http://localhost:11434"),
+    )
+    assert analyzer is not None
+    assert analyzer.frames_per_clip == (4, 9)
+
+
 @pytest.mark.asyncio
 async def test_analyze_clip_long_clip_sends_bonus_frames() -> None:
     """A clip estimated to run past 30s should send double max_frames."""
