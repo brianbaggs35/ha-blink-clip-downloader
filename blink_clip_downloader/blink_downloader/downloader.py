@@ -272,6 +272,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # Whole hours Blink has listed nothing for, once that passes
         # _QUIET_WARNING_AFTER, else None (download_retry_status).
         self._quiet_hours: int | None = None
+        # Whether Blink answered the latest request for its clip list; None
+        # before the first one. Behind the "connected" entity.
+        self.clip_list_ok: bool | None = None
 
     # ------------------------------------------------------------------
     # Public: web-UI 2FA submission
@@ -1790,6 +1793,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             "Blink listed %d clip(s); %d left after filters", len(listed), len(kept)
         )
         self._note_clip_list(len(listed), len(kept), complete)
+        self.clip_list_ok = complete
         return kept, complete
 
     @staticmethod

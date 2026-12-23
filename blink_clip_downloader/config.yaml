@@ -133,6 +133,16 @@ options:
   # Write a JSON manifest file listing all downloaded clips.
   create_clip_manifest: true
 
+  # --- Home Assistant entities ---
+  # Publish entities for each camera (suspicious activity, last verdict and,
+  # with the MQTT integration, the last key frame). Needs AI analysis.
+  ha_camera_entities: true
+  # Minutes a camera's "suspicious" sensor stays on after a suspicious clip.
+  ha_suspicious_minutes: 10
+  # Keep the names of recognized household members in the clip summaries these
+  # entities carry. Off, they are replaced: Home Assistant records the history.
+  ha_entity_names: false
+
   # --- Clip library database ---
   # Enable the PostgreSQL clip library. Required for the web UI and AI analysis.
   enable_library_db: true
@@ -718,6 +728,9 @@ schema:
   ha_notification_title: "str"
   webhook_url: "str?"
   create_clip_manifest: "bool"
+  ha_camera_entities: "bool"
+  ha_suspicious_minutes: "int(1,1440)"
+  ha_entity_names: "bool"
   enable_library_db: "bool"
   enable_media_server: "bool"
   # Deprecated and ignored: the web UI always listens on 8099, which ingress

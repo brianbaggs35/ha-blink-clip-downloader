@@ -710,6 +710,19 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     A tile with no picture yet says *Loading snapshot…*; its text is a fixed
     light colour because it sits on that black backing (`--muted` is 4.0:1 on
     black in the light theme).
+  - `camera_entities.py` + `entity_backends.py` + `ha_core.py` (BCD-181) —
+    the connection, queue-count and per-camera entities (suspicious, last
+    verdict, last frame). `CameraEntities` decides what should exist and
+    keeps it across restarts in `/data/ha_camera_entities.json`;
+    `entity_backends.py` publishes it by MQTT discovery through Core's
+    `mqtt.publish` when Core has the MQTT integration, else as REST states
+    (which vanish on an HA restart, so they are rewritten every minute, and
+    have no image). Their ids are a user-facing contract, spelled again in
+    the frontend's `recipes/shared.ts` (`cameraSlug` must match
+    `camera_slug`). Rules pinned in `tests/test_camera_entities.py`: nothing
+    is written while Core is not `RUNNING` (a REST state could take an id
+    from an integration still loading), REST states are deleted before
+    switching to MQTT, and names are redacted unless `ha_entity_names`.
   - `arming_schedule.py` (BCD-7) — scheduled arm/disarm from the Sync Module
     tab's Schedules card (`/data/arming_schedules.json`, full-array PUT on
     `/api/sync-modules/schedules`, routes in `media_server/sync_module.py`;

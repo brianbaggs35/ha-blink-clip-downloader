@@ -412,6 +412,15 @@ If Blink refuses the request the add-on retries for a few minutes and then tells
 Home Assistant notification; if the add-on was not running at that time it does not run
 late. See [Scheduled arming](blink_clip_downloader/DOCS.md#scheduled-arming).
 
+## Sensors in Home Assistant
+
+The add-on publishes a sensor for its connection to Blink, counts of clips waiting for or
+failing AI analysis, and for each camera a **suspicious** sensor that stays on for a set
+time after a suspicious clip, the time of its last verdict and, with MQTT set up in Home
+Assistant, the last key frame as an image. The **Automations** tab has automations and a
+dashboard card that use them. See
+[the docs](blink_clip_downloader/DOCS.md#sensors-for-the-connection-and-each-camera).
+
 ## Cached prompts/tokens
 
 Only OpenAI and Anthropic support this. This is enabled by default and helps with the

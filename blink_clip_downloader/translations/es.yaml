@@ -103,6 +103,23 @@ configuration:
     description: >-
       Mantiene un manifiesto JSON en /data/clip_manifest.json con los
       metadatos de cada clip descargado.
+  ha_camera_entities:
+    name: Entidades por cámara en Home Assistant
+    description: >-
+      Publica en Home Assistant entidades para cada cámara: actividad
+      sospechosa, el último veredicto y, con la integración MQTT, el último
+      fotograma clave. Requiere el análisis con IA.
+  ha_suspicious_minutes:
+    name: Duración del sensor sospechoso (minutos)
+    description: >-
+      Cuántos minutos permanece activado el sensor de una cámara después de un
+      clip sospechoso.
+  ha_entity_names:
+    name: Nombres en las entidades
+    description: >-
+      Conserva en los resúmenes de estas entidades los nombres de las personas
+      del hogar reconocidas. Desactivado, se sustituyen, porque Home Assistant
+      guarda su historial.
   min_clip_duration:
     name: Duración mínima del clip (segundos)
     description: >-
