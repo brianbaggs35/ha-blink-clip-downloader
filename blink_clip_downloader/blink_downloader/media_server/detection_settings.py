@@ -10,6 +10,7 @@ flagged.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -61,7 +62,9 @@ class DetectionSettingsRoutesMixin(_MediaServerBase):
     async def _handle_detection_settings_get(
         self, _request: web.Request
     ) -> web.Response:
-        return web.json_response(self._detection_settings_payload())
+        # Off the event loop: the payload reads the settings file.
+        payload = await asyncio.to_thread(self._detection_settings_payload)
+        return web.json_response(payload)
 
     async def _handle_detection_settings_put(
         self, request: web.Request
