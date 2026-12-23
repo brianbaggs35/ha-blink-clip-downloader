@@ -378,9 +378,9 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     ai_enhanced_detection_enabled: bool = False
     # Which Ultralytics YOLO model the object-detection stage above runs.
     # YOLO26 (yolo26n/s/m/l/x.pt) is the current generation and the
-    # default; yolo11n/s/m/l/x.pt are deprecated (still work, warned about at
-    # start-up by the app, to be removed later -- see
-    # model_catalog.YOLO_DEPRECATED_GENERATIONS). "n" (nano) models are the fastest/lightest
+    # default; yolo11n/s/m/l/x.pt are deprecated (the YOLO26 file of the same
+    # size is loaded instead and the app warns at start-up -- see
+    # model_catalog.yolo_replacement). "n" (nano) models are the fastest/lightest
     # and the recommended starting point on CPU-only hardware; larger
     # models (s/m/l/x) are more accurate but much slower.
     ai_object_detection_model: str = "yolo26n.pt"
@@ -445,7 +445,7 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # from a bounding box, and obvious from a skeleton. Off by default.
     ai_pose_estimation_enabled: bool = False
     # YOLO26-pose, matching ai_object_detection_model's own generation;
-    # yolo11n/s/m/l/x-pose.pt are deprecated the same way. Same "n is the
+    # yolo11n/s/m/l/x-pose.pt are deprecated and replaced the same way. Same "n is the
     # CPU-friendly starting point" advice.
     ai_pose_model: str = "yolo26n-pose.pt"
     # Sound-event classification of the clip's own audio track. The only

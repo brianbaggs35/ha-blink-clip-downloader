@@ -827,19 +827,22 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
     @staticmethod
     def _warn_deprecated_yolo(config: AppConfig) -> None:
-        """Say once, at start-up, when a YOLO checkpoint of a deprecated
-        generation is about to be used.
+        """Say once, at start-up, when a configured YOLO checkpoint is of a
+        deprecated generation.
 
-        Only for a stage that will actually load it: detection is local only
-        with Enhanced Detection on and the local backend, and pose needs its
-        own switch on top. A notice only -- see
-        :func:`~blink_downloader.model_catalog.yolo_deprecation_notice`.
+        Only for a stage that will load it: detection is local only with
+        Enhanced Detection on and the local backend; pose needs Enhanced
+        Detection and its own switch, and runs here under either backend. The
+        switch itself happens where the model is loaded (vision/yolo_weights.py);
+        this is the line that says so.
         """
-        if not (
-            config.ai_enhanced_detection_enabled and config.ai_vision_backend == "local"
-        ):
+        if not config.ai_enhanced_detection_enabled:
             return
-        stages = [("ai_object_detection_model", config.ai_object_detection_model)]
+        stages = []
+        if config.ai_vision_backend == "local":
+            stages.append(
+                ("ai_object_detection_model", config.ai_object_detection_model)
+            )
         if config.ai_pose_estimation_enabled:
             stages.append(("ai_pose_model", config.ai_pose_model))
         for option, model in stages:
