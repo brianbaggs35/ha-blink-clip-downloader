@@ -1568,6 +1568,7 @@ const lightsWhileFlagged: Recipe = {
     const sensors = (known.length ? known : ['Front Door']).map(suspiciousSensor)
     const lights = entityList(v, 'lights', 'light.porch')
     const target = ['    target:', '      entity_id:', ...lights.map((id) => `        - ${yamlString(id)}`)]
+    const stillFlagged = `expand(${jinjaList(sensors)}) | selectattr('state', 'eq', 'on') | list | count`
     return joinLines([
       header(
         'Blink – lights on while a camera is flagged',
@@ -1586,7 +1587,7 @@ const lightsWhileFlagged: Recipe = {
       'actions:',
       '  - action: homeassistant.turn_on',
       ...target,
-      `  - wait_template: ${yamlTemplate(`{{ expand(${jinjaList(sensors)}) | selectattr('state', 'eq', 'on') | list | count == 0 }}`, 4)}`,
+      `  - wait_template: ${yamlTemplate(`{{ ${stillFlagged} == 0 }}`, 4)}`,
       '  - action: homeassistant.turn_off',
       ...target,
     ])

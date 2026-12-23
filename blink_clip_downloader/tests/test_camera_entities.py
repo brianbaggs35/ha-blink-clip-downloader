@@ -505,7 +505,8 @@ async def test_a_renamed_camera_leaves_no_stale_entity(
     await entities.rename_camera("Front Door", "Porch")
     await entities.sync()
 
-    assert SUSPICIOUS not in ha.states and LAST not in ha.states
+    assert SUSPICIOUS not in ha.states
+    assert LAST not in ha.states
     porch = ha.states["binary_sensor.blink_porch_suspicious"]
     assert porch["state"] == "on"
     assert porch["attributes"]["camera"] == "Porch"
@@ -597,7 +598,8 @@ async def test_nothing_is_written_while_home_assistant_is_starting(
     ha.state = "STARTING"
     entities = make()
     await entities.sync()
-    assert not ha.states and not ha.published
+    assert not ha.states
+    assert not ha.published
     ha.state = "RUNNING"
     ha.failing = {"/config"}
     await entities.sync()
@@ -685,7 +687,8 @@ async def test_mqtt_announces_devices_and_states(
     assert mqtt.mqtt_state(SUSPICIOUS) == "off"
     assert mqtt.mqtt_attributes(SUSPICIOUS) == {"camera": "Front Door"}
     connected = mqtt.config(CONNECTED)
-    assert connected is not None and connected["expire_after"] == 180
+    assert connected is not None
+    assert connected["expire_after"] == 180
     assert "via_device" not in connected["device"]
     # "None" is how an MQTT sensor is told it is unknown.
     assert mqtt.mqtt_state(LAST) == "None"
@@ -873,7 +876,8 @@ async def test_mqtt_is_only_given_up_after_a_while(
     await entities.sync()
     clock.now += 599
     await entities.sync()
-    assert not mqtt.states and not mqtt.published
+    assert not mqtt.states
+    assert not mqtt.published
 
     clock.now += 1
     await entities.sync()
@@ -903,7 +907,8 @@ async def test_stopping_before_anything_was_published_writes_nothing(
     make: Any, ha: FakeHA
 ) -> None:
     await make().stop()
-    assert not ha.states and not ha.published
+    assert not ha.states
+    assert not ha.published
 
 
 # ----------------------------------------------------------------------
@@ -1008,3 +1013,31 @@ async def test_an_account_that_lists_no_camera_removes_nothing(
     clock.now += 3600
     await entities.sync()
     assert set(ha.states) == set(before)
+
+
+async def test_renaming_a_camera_with_no_verdict_yet(
+    make: Any, ha: FakeHA, world: World
+) -> None:
+    entities = make()
+    await entities.sync()
+
+    await entities.rename_camera("Front Door", "Porch")
+    world.cameras = ["Porch"]
+    await entities.sync()
+
+    assert ha.states["binary_sensor.blink_porch_suspicious"]["state"] == "off"
+    assert SUSPICIOUS not in ha.states
+
+
+async def test_stopping_over_rest_writes_nothing_that_was_never_published(
+    make: Any, ha: FakeHA
+) -> None:
+    ha.failing = {f"/states/{SUSPICIOUS}"}
+    entities = make()
+    await entities.sync()
+    ha.failing = set()
+
+    await entities.stop()
+
+    assert SUSPICIOUS not in ha.states
+    assert ha.states[CONNECTED]["state"] == "off"
