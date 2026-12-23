@@ -42,7 +42,20 @@ def test_reads_a_time(text: str, expected: time) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["", "  ", "25:99", "24:00", "12:60", "7pm", "7", "0700", "7.00", "-1:00", "1:2:x"],
+    [
+        "",
+        "  ",
+        "25:99",
+        "24:00",
+        "12:60",
+        "7pm",
+        "7",
+        "0700",
+        "7.00",
+        "-1:00",
+        "1:2:x",
+        "٠٧:٠٠",
+    ],
 )
 def test_refuses_what_is_not_a_time(text: str) -> None:
     assert parse_hhmm(text) is None

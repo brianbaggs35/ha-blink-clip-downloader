@@ -12,7 +12,7 @@ from datetime import time
 
 #: Hours and minutes of one or two digits. Seconds are accepted and dropped,
 #: because the schedule and the digest have always read past them.
-_HHMM = re.compile(r"([0-9]{1,2}):([0-9]{1,2})(?::[0-9]{1,2})?")
+_HHMM = re.compile(r"(\d{1,2}):(\d{1,2})(?::\d{1,2})?", re.ASCII)
 
 
 def parse_hhmm(value: str) -> time | None:
