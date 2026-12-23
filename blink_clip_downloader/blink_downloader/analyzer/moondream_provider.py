@@ -84,10 +84,6 @@ class _MoondreamDetectionMixin:
     natural-language hints built from it.
     """
 
-    #: A frame that could not be examined withholds a "not suspicious"
-    #: verdict from the whole clip, under the ``sequential`` strategy too.
-    _clears_only_with_every_frame = True
-
     # Matches a plate/license-plate mention and its adjacent token(s), e.g.
     # "plate ABC1234", "license plate: XYZ-999", "plate # 7GHK123" —
     # case-insensitive, tolerant of an optional "license" prefix and a

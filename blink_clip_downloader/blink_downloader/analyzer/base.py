@@ -619,6 +619,9 @@ class BaseAnalyzer(abc.ABC):
         # Defaults True (retry-favoring); reset at the start of each
         # analyze_clip() call.
         self._last_transient_error: bool = True
+        #: Set by the ``sequential`` strategy when a frame got no answer, so
+        #: the clip cannot be cleared.
+        self._sequential_frame_unanswered = False
         # Set only by _maybe_escalate() when a tier-1 verdict escalates to a
         # tier-2 analyzer. Left at their defaults (empty/0) when no escalation
         # analyzer is attached, and reset at the start of each analyze_clip()
@@ -1169,10 +1172,6 @@ class BaseAnalyzer(abc.ABC):
     @abc.abstractmethod
     async def _call_model(self, frames: list[bytes], prompt: str) -> str:
         """Send frames to the AI backend and return the raw response text."""
-
-    #: Under the ``sequential`` strategy, whether a frame that got no answer
-    #: stops the other frames from clearing the clip.
-    _clears_only_with_every_frame: bool = False
 
     #: Whether :meth:`chat` is implemented. Read by the Security Assistant
     #: to explain itself before a question is asked rather than after.
@@ -1828,6 +1827,7 @@ class BaseAnalyzer(abc.ABC):
         self._last_completion_tokens = 0
         self._last_rate_limited = False
         self._last_transient_error = True
+        self._sequential_frame_unanswered = False
         self._last_escalation_model = ""
         self._last_escalation_provider = ""
         self._last_escalation_prompt_tokens = 0
@@ -2256,6 +2256,13 @@ class BaseAnalyzer(abc.ABC):
                 response = await self._maybe_escalate(
                     [escalation_frame], prompt, response
                 )
+                # Tier 2 is shown that one frame only, so it cannot clear a
+                # frame that got no answer either.
+                if (
+                    self._sequential_frame_unanswered
+                    and not self.parse_response(response)[0]
+                ):
+                    return ""
             return response
         return await self._call_model_with_escalation(frames, prompt)
 
@@ -2830,24 +2837,35 @@ class BaseAnalyzer(abc.ABC):
         effective for providers that perform better on single images than on
         batches (e.g. Ollama with small models, or when per-frame clarity
         matters more than temporal context).
+
+        A frame that got no answer (a failed call, or one cut off before any
+        verdict) was never looked at, so the other frames cannot clear the
+        clip: unless one of them is suspicious this returns ``("", None)`` and
+        the analysis fails, to be retried.
         """
         best = _MostAlarming()
-        unanswered = False
+        self._sequential_frame_unanswered = False
         for frame in frames:
             response = await self._call_model([frame], prompt)
             if not response:
-                unanswered = True
+                self._sequential_frame_unanswered = True
                 continue
             suspicious, confidence, description = self._read_verdict(response)
             if description:
                 best.offer(suspicious, confidence, response, frame)
+            elif looks_like_json(response) and not self._is_well_formed_json_object(
+                response
+            ):
+                _LOGGER.warning(
+                    "%s: the model's answer for a frame was cut off or malformed "
+                    "and gave no verdict",
+                    self.provider_name,
+                )
+                self._sequential_frame_unanswered = True
             else:
                 best.offer_unranked(response, frame)
-        if (
-            unanswered
-            and self._clears_only_with_every_frame
-            and not self.parse_response(best.response)[0]
-        ):
+        clear = not self.parse_response(best.response)[0]
+        if clear and self._sequential_frame_unanswered:
             return "", None
         return best.response, best.frame
 
