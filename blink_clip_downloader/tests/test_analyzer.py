@@ -7883,7 +7883,7 @@ async def test_generate_response_sequential_no_escalation_frame_skips_escalation
 
 
 @pytest.mark.asyncio
-async def test_analyze_sequentially_skips_empty_responses() -> None:
+async def test_analyze_sequentially_empty_response_withholds_a_clear_verdict() -> None:
     analyzer = ClipAnalyzer(
         ollama_url="http://localhost:11434",
         model="llava",
@@ -7900,8 +7900,7 @@ async def test_analyze_sequentially_skips_empty_responses() -> None:
     result, frame = await analyzer._analyze_sequentially(
         [_FAKE_JPEG, _FAKE_JPEG_2], "p"
     )
-    assert "All clear" in result
-    assert frame == _FAKE_JPEG_2
+    assert (result, frame) == ("", None)
 
 
 @pytest.mark.asyncio
