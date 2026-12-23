@@ -20,7 +20,7 @@ import logging
 import math
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -75,7 +75,7 @@ class DetectionSettings:
 
     def without_routine_door_use(self) -> DetectionSettings:
         """These settings with routine door use off, where it cannot work."""
-        return replace(self, routine_door_use=False)
+        return DetectionSettings(**(self.as_dict() | {"routine_door_use": False}))
 
 
 def _ignore(_settings: DetectionSettings) -> None:
@@ -210,7 +210,7 @@ def effective(
     defaults: DetectionSettings, overrides: Mapping[str, Any]
 ) -> DetectionSettings:
     """*defaults* with the saved changes applied."""
-    return replace(defaults, **overrides)
+    return DetectionSettings(**(defaults.as_dict() | dict(overrides)))
 
 
 def save_changes(
