@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Card from 'primevue/card'
+import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import ProgressSpinner from 'primevue/progressspinner'
 import Tag from 'primevue/tag'
@@ -55,8 +56,15 @@ const emit = defineEmits<{
       <div class="sm-module-info">
         <span v-if="module.version" class="sm-module-info-item">Firmware {{ module.version }}</span>
         <span v-if="module.serial" class="sm-module-info-item">Serial {{ module.serial }}</span>
-        <span v-if="module.local_storage" class="sm-module-info-item">Local Storage active</span>
+        <span v-if="module.local_storage" class="sm-module-info-item">
+          {{ module.local_storage_full ? 'Local Storage full' : 'Local Storage active' }}
+        </span>
       </div>
+
+      <Message v-if="module.local_storage_full" severity="warn" :closable="false" class="sm-usb-full">
+        This Sync Module's USB drive is full, so Blink may not save new clips to it. Free up space or format the drive
+        in the Blink app.
+      </Message>
 
       <p v-if="!module.cameras.length" class="muted-note">No cameras on this sync module.</p>
       <div v-else class="sm-camera-grid">
@@ -153,6 +161,10 @@ const emit = defineEmits<{
   gap: 0.35rem 1rem;
   color: var(--muted);
   font-size: 0.82rem;
+  margin-bottom: 1rem;
+}
+
+.sm-usb-full {
   margin-bottom: 1rem;
 }
 

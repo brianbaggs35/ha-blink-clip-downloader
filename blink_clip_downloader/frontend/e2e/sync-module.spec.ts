@@ -289,3 +289,23 @@ test("clicking a local-storage clip opens it in the Library tab's modal, without
   await modal.locator('.modal-close').click()
   await expect(modal).not.toBeVisible()
 })
+
+test('warns that a full USB drive is full, and still lists its clips', async ({ page }) => {
+  await mockLocalStorageClips(page)
+  // Registered after the helper's own route, so it is the one that answers.
+  await page.route('**/api/sync-modules', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([{ ...LOCAL_STORAGE_MODULE, local_storage_full: true }]),
+    }),
+  )
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
+
+  const homeCard = page.locator('.sync-module-card', { hasText: 'Home' })
+  await expect(homeCard.getByText('Local Storage full')).toBeVisible()
+  await expect(homeCard.getByText("This Sync Module's USB drive is full")).toBeVisible()
+  await expect(homeCard.getByText('Local Storage active')).toHaveCount(0)
+  await expect(homeCard.getByText('Local Storage Clips (2)')).toBeVisible()
+})

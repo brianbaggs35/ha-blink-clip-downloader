@@ -56,6 +56,9 @@ AUTH_FATAL_EXCEPTIONS = (TokenRefreshFailed, LoginError, UnauthorizedError)
 # a moment later gets it (BCD-64).
 _MANIFEST_STALE_CODE = "'code': 2102"
 _MANIFEST_RETRY_DELAY_SECONDS = 2.0
+# The homescreen local_storage_status a Sync Module 2 with a full USB drive has
+# been reported to give (BCD-209). blinkpy counts only "active" as usable.
+_USB_FULL_STATUS = "memory_full"
 
 
 class _StaleManifestFilter(logging.Filter):
@@ -237,6 +240,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # What Blink last accepted for each sync module / camera, until
         # blinkpy's own reading catches up -- see _armed_state().
         self._armed_overrides: dict[tuple[str, str | None], tuple[bool, float]] = {}
+        # Sync modules already warned about a full USB drive, by name.
+        self._full_usb_drives: set[str] = set()
         self._last_refresh_started = 0.0
         self._pending_camera_renames: set[tuple[str, str]] = set()
         self._pending_camera_replacements: set[str] = set()
@@ -720,6 +725,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                         "type": camera.product_type,
                     }
                 )
+            usb_full = self._usb_drive_full(sync)
             snapshot.append(
                 {
                     "name": name,
@@ -730,7 +736,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                     "online": sync.online,
                     "armed": self._armed_state(self._module_key(sync), sync.arm),
                     "region_id": sync.region_id,
-                    "local_storage": sync.local_storage,
+                    "local_storage": sync.local_storage or usb_full,
+                    "local_storage_full": usb_full,
                     "cameras": cameras,
                 }
             )
@@ -1553,6 +1560,62 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._tracker.save()
         return results
 
+    def _usb_drive_full(self, sync: Any) -> bool:
+        """Whether Blink's latest homescreen says *sync*'s USB drive is full.
+
+        Read from the homescreen, which every refresh fetches again, not from
+        ``sync.local_storage``, which is only "active or not" and is set when
+        the module is. Sync-less devices have no drive, and their ids are not
+        sync module ids.
+        """
+        if isinstance(sync, (BlinkOwl, BlinkLotus)):
+            return False
+        homescreen = getattr(self._blink, "homescreen", None)
+        if not isinstance(homescreen, Mapping):
+            return False
+        return any(
+            isinstance(module, Mapping)
+            and module.get("id") == sync.sync_id
+            and module.get("local_storage_status") == _USB_FULL_STATUS
+            for module in homescreen.get("sync_modules") or []
+        )
+
+    def _note_usb_drive(self, sync_name: str, sync: Any) -> bool:
+        """Log once when a module's USB drive fills up, and when it stops."""
+        full = self._usb_drive_full(sync)
+        if full and sync_name not in self._full_usb_drives:
+            self._full_usb_drives.add(sync_name)
+            _LOGGER.warning(
+                "The USB drive in sync module %r is full, so Blink may not save "
+                "new clips to it. Clips already on it are still downloaded if "
+                "Blink allows it. Free up space or format the drive in the Blink "
+                "app",
+                sync_name,
+            )
+        elif not full and sync_name in self._full_usb_drives:
+            self._full_usb_drives.discard(sync_name)
+            _LOGGER.info(
+                "The USB drive in sync module %r is no longer reported full", sync_name
+            )
+        return full
+
+    @staticmethod
+    async def _request_manifest(sync: Any, full: bool) -> None:
+        """Ask *sync* for its local-storage manifest, also when its drive is full.
+
+        blinkpy asks nothing unless the drive is "active", so for a full one
+        its flag is set for this request only and then put back.
+        """
+        if not full:
+            await sync.update_local_storage_manifest()
+            return
+        previous = sync._local_storage["status"]
+        sync._local_storage["status"] = True
+        try:
+            await sync.update_local_storage_manifest()
+        finally:
+            sync._local_storage["status"] = previous
+
     async def _refresh_local_storage_manifest(
         self, sync_name: str, sync: Any
     ) -> set | None:
@@ -1562,14 +1625,15 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         failed, or the manifest came back empty — the caller should skip it.
         """
         # BlinkOwl / BlinkLotus (standalone mini cameras) don't have USB.
-        if not getattr(sync, "local_storage", False):
+        full = self._note_usb_drive(sync_name, sync)
+        if not full and not getattr(sync, "local_storage", False):
             _LOGGER.debug(
                 "Sync module %r: local storage not active — skipping", sync_name
             )
             return None
 
         try:
-            await sync.update_local_storage_manifest()
+            await self._request_manifest(sync, full)
         except Exception as exc:
             _LOGGER.warning(
                 "Could not refresh local-storage manifest for %r: %s", sync_name, exc
@@ -1585,7 +1649,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # blinkpy has already said why (stale manifest); ask once more.
             await asyncio.sleep(_MANIFEST_RETRY_DELAY_SECONDS)
             try:
-                await sync.update_local_storage_manifest()
+                await self._request_manifest(sync, full)
             except Exception as exc:
                 if isinstance(exc, AUTH_FATAL_EXCEPTIONS):
                     raise

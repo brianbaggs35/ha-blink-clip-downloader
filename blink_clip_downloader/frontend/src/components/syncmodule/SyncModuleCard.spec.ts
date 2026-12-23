@@ -89,6 +89,20 @@ describe('SyncModuleCard', () => {
     expect(mountCard(makeModule({ local_storage: false })).text()).not.toContain('Local Storage active')
   })
 
+  it('says the USB drive is full, and what to do about it', () => {
+    const wrapper = mountCard(makeModule({ local_storage: true, local_storage_full: true }))
+    expect(wrapper.text()).toContain('Local Storage full')
+    expect(wrapper.text()).not.toContain('Local Storage active')
+    expect(wrapper.text()).toContain('USB drive is full')
+    // Clips already on the drive are still listed.
+    expect(wrapper.text()).toContain('Local Storage Clips (0)')
+  })
+
+  it('shows no full-drive warning for a drive with room', () => {
+    const wrapper = mountCard(makeModule({ local_storage: true, local_storage_full: false }))
+    expect(wrapper.text()).not.toContain('USB drive is full')
+  })
+
   it("omits firmware/serial lines when the backend doesn't have them", () => {
     const wrapper = mountCard(makeModule({ version: null, serial: null }))
     expect(wrapper.text()).not.toContain('Firmware')

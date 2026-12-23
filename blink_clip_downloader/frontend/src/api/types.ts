@@ -953,6 +953,8 @@ export interface SyncModuleInfo {
   armed: boolean | null
   region_id: string | null
   local_storage: boolean
+  /** Blink says the module's USB drive is full. */
+  local_storage_full?: boolean
   cameras: SyncModuleCamera[]
 }
 
