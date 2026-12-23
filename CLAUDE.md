@@ -749,6 +749,17 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     never be in `access_control.TOKEN_ROUTES`. The e2e backend gets a real
     `ArmingScheduler` that is never started; specs clean up with
     `page.request.put(...)`, never a navigation.
+  - `gdrive_retention.py` (BCD-13) — retention days and a size limit for the
+    add-on's Drive backups, both **off by default**. It works from a **Drive
+    listing**, never the library: local retention deletes the clips row (and the
+    Drive file id) first. Rules that must not erode, pinned in
+    `tests/test_gdrive_retention.py`: only files at `<backup folder>/<date>/<camera>/`;
+    a starred clip's backup is never deleted, and if the starred list, the
+    database or any page of the listing cannot be read, nothing is deleted;
+    files are trashed, never deleted outright; empty folders are left (under
+    `drive.file` a folder holding the user's own files looks empty). The size
+    limit's default only stops uploads. A trashed backup's queue row becomes
+    `expired` so a bulk backup does not upload it again.
   - A full Sync Module USB drive (BCD-209): the homescreen then says `memory_full` (a
     third party's observation of a real module, not Blink documentation), which blinkpy
     reads as "local storage off" and skips. `_usb_drive_full` reads the homescreen, and

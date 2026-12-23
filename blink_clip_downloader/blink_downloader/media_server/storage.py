@@ -17,6 +17,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ..gdrive_retention import CleanupRules
 from ..log_text import loggable
 from .core import _MediaServerBase
 from .support import (
@@ -62,6 +63,16 @@ class StorageRoutesMixin(_MediaServerBase):
         )
         app.router.add_put(
             "/api/storage/gdrive/settings", self._handle_gdrive_settings_put
+        )
+        app.router.add_get(
+            "/api/storage/gdrive/retention", self._handle_gdrive_retention_get
+        )
+        app.router.add_put(
+            "/api/storage/gdrive/retention", self._handle_gdrive_retention_put
+        )
+        app.router.add_post(
+            "/api/storage/gdrive/retention/preview",
+            self._handle_gdrive_retention_preview,
         )
         app.router.add_get("/api/storage/gdrive/status", self._handle_gdrive_status)
         app.router.add_post("/api/storage/gdrive/connect", self._handle_gdrive_connect)
@@ -273,6 +284,59 @@ class StorageRoutesMixin(_MediaServerBase):
             raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
         return web.json_response({"saved": True})
 
+    async def _cleanup_rules_from(self, request: web.Request) -> CleanupRules:
+        body = await _json_object(request)
+        try:
+            return CleanupRules.from_mapping(body)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(
+                text="Enter whole days and a size in GB, both zero or more"
+            ) from exc
+
+    async def _handle_gdrive_retention_get(self, _request: web.Request) -> web.Response:
+        """The cleanup rules, and what the backups use now.
+
+        ``usage`` is null when Drive cannot be read (not connected, no folder,
+        or a failed listing), which the tab must not show as "nothing there".
+        """
+        if self._gdrive_client is None or self._gdrive_queue is None:
+            return web.json_response(
+                {**CleanupRules().as_dict(), "usage": None, "last_cleanup": None}
+            )
+        retention = self._gdrive_queue.retention
+        backups = await retention.read_backups()
+        return web.json_response(
+            {
+                **self._gdrive_client.cleanup_rules.as_dict(),
+                "usage": backups.summary() if backups else None,
+                "last_cleanup": retention.last_cleanup,
+            }
+        )
+
+    async def _handle_gdrive_retention_preview(
+        self, request: web.Request
+    ) -> web.Response:
+        """What the rules in the request would delete now. Deletes nothing."""
+        if self._gdrive_queue is None:
+            raise web.HTTPServiceUnavailable(text=_GDRIVE_NOT_AVAILABLE)
+        rules = await self._cleanup_rules_from(request)
+        preview = await self._gdrive_queue.retention.preview(rules)
+        if preview is None:
+            return web.json_response({"available": False})
+        return web.json_response({"available": True, **preview})
+
+    async def _handle_gdrive_retention_put(self, request: web.Request) -> web.Response:
+        if self._gdrive_client is None or self._gdrive_queue is None:
+            raise web.HTTPServiceUnavailable(text=_GDRIVE_NOT_AVAILABLE)
+        rules = await self._cleanup_rules_from(request)
+        try:
+            self._gdrive_client.set_cleanup_rules(rules)
+        except OSError as exc:
+            _LOGGER.warning("Could not save the Google Drive cleanup rules: %s", exc)
+            raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
+        self._gdrive_queue.request_cleanup()
+        return web.json_response({"saved": True})
+
     async def _handle_gdrive_status(  # NOSONAR
         self, _request: web.Request
     ) -> web.Response:
@@ -412,6 +476,7 @@ class StorageRoutesMixin(_MediaServerBase):
                     "pause_reason": "",
                     "hold_off_reason": "",
                     "hold_off_seconds": 0,
+                    "limit_reached": False,
                     "pending": 0,
                     "processing": 0,
                     "completed": 0,
@@ -586,6 +651,6 @@ class StorageRoutesMixin(_MediaServerBase):
         for clip_id in clip_ids:
             clip = await self._db.get_clip(str(clip_id))
             if clip:
-                await self._gdrive_queue.enqueue(clip, folder_id=folder_id)
+                await self._gdrive_queue.enqueue(clip, folder_id=folder_id, again=True)
                 enqueued += 1
         return web.json_response({"enqueued": enqueued})

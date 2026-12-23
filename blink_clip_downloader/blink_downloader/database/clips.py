@@ -619,13 +619,16 @@ class ClipLibraryMixin(_DatabaseBase):
         """Clips not yet backed up to Google Drive, for the "Back Up Existing
         Clips Now" action. Always includes archived clips (both backup
         policies cover them); *include_unarchived* additionally includes
-        regular clips too, matching the "all_clips" policy.
+        regular clips too, matching the "all_clips" policy. A clip whose
+        backup the cleanup rules deleted was uploaded once already, so it is
+        left out.
         """
         if self._pool is None:
             return []
         rows = await self._pool.fetch(
             _qm(
                 "SELECT * FROM clips WHERE gdrive_backed_up=FALSE "
+                "AND COALESCE(gdrive_uploaded_at, '')='' "
                 "AND (archived=TRUE OR ?=TRUE) ORDER BY timestamp"
             ),
             include_unarchived,

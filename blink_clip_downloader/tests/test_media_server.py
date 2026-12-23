@@ -9515,6 +9515,7 @@ async def test_gdrive_queue_status_no_queue_configured(client: TestClient) -> No
         "pause_reason": "",
         "hold_off_reason": "",
         "hold_off_seconds": 0,
+        "limit_reached": False,
         "pending": 0,
         "processing": 0,
         "completed": 0,

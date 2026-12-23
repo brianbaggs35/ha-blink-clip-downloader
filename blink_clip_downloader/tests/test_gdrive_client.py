@@ -104,6 +104,9 @@ def test_set_settings_persists_and_updates_in_memory(client: GDriveClient) -> No
         "backup_policy": "all_clips",
         "uploads_paused": False,
         "pause_reason": "",
+        "retention_days": 0,
+        "max_size_gb": 0.0,
+        "limit_action": "stop",
     }
 
 

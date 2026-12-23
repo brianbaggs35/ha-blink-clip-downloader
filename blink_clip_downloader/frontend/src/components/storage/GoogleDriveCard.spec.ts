@@ -90,6 +90,10 @@ function routedFetch(routes: Routes) {
       )
     if (url.startsWith('/api/storage/gdrive/folders'))
       return Promise.resolve(jsonResponse(routes.folders ?? { folders: [] }))
+    if (url === '/api/storage/gdrive/retention')
+      return Promise.resolve(
+        jsonResponse({ retention_days: 0, max_size_gb: 0, limit_action: 'stop', usage: null, last_cleanup: null }),
+      )
     return Promise.resolve(jsonResponse({}))
   })
 }

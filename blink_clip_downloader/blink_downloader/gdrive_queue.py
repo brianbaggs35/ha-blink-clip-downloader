@@ -20,7 +20,8 @@ from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any
 
 from .gdrive_client import is_temporary_error
-from .problem_notices import DRIVE_FULL, DRIVE_FULL_ID
+from .gdrive_retention import DELETE_OLDEST, DriveRetention
+from .problem_notices import DRIVE_FULL, DRIVE_FULL_ID, DRIVE_LIMIT, DRIVE_LIMIT_ID
 
 if TYPE_CHECKING:
     from .database import ClipDatabase
@@ -56,6 +57,9 @@ _FAILED_NOTIFICATION_ID = "blink_downloader_gdrive_upload_failed"
 _RECONNECT_FIRST_DELAY_SECONDS = 300
 _RECONNECT_MAX_DELAY_SECONDS = 3600
 _RECONNECT_NOTIFICATION_ID = "blink_downloader_gdrive_reconnect"
+# How often the backups are checked against the cleanup rules. Saving new
+# rules checks at once.
+_CLEANUP_INTERVAL_SECONDS = 3600
 
 
 class _ClipNotUploadable(Exception):
@@ -126,6 +130,19 @@ class GDriveUploadQueue:
         self._reauth_announced = False
         self._reconnect_failures = 0
         self._reconnect_not_before = 0.0
+        self.retention = DriveRetention(client, db)
+        self._next_cleanup = 0.0
+        self._cleanup_requested = False
+        # Whether the backups' size limit is holding uploads back. None until
+        # something has been checked, so a restart does not dismiss a notice
+        # that may still be true.
+        self._limit_reached: bool | None = None
+        # Whether a size limit has been in play, so that an install which never
+        # sets one is not asked to dismiss its notice.
+        self._limit_in_play = False
+        # Bytes in use and bytes in starred clips, counted for the batch being
+        # uploaded. None when there is no size limit.
+        self._budget: tuple[int, int] | None = None
 
     def attach_problem_notices(self, problems: ProblemNotices) -> None:
         """Report through *problems* that a full Drive has paused uploads."""
@@ -146,6 +163,7 @@ class GDriveUploadQueue:
             try:
                 await self._watch_connection()
                 await self._report_drive_full()
+                await self._clean_up_if_due()
                 # A cheap local DB query, checked before touching the client
                 # at all — same ordering AnalysisQueue.start() uses for
                 # get_queue_counts() vs. health_check(), so an idle cycle
@@ -161,6 +179,9 @@ class GDriveUploadQueue:
                     and not self.holding_off
                 ):
                     await self._process_pending()
+                if not counts.get("pending"):
+                    self._limit_reached = False
+                await self._report_limit()
             except asyncio.CancelledError:
                 _LOGGER.info("Google Drive upload queue stopped")
                 raise
@@ -170,6 +191,8 @@ class GDriveUploadQueue:
             for _ in range(self._check_interval):
                 if not self._running:
                     return
+                if self._cleanup_requested:
+                    break
                 await asyncio.sleep(1)
 
         _LOGGER.info("Google Drive upload queue stopped")
@@ -177,17 +200,29 @@ class GDriveUploadQueue:
     def stop(self) -> None:
         self._running = False
 
+    def request_cleanup(self) -> None:
+        """Apply the cleanup rules now rather than at the next hourly check."""
+        self._next_cleanup = 0.0
+        self._cleanup_requested = True
+        self._limit_in_play = True
+        # Whether the new rules hold anything back is for the next batch to
+        # say; until then the notice stays as it is.
+        self._limit_reached = None
+
     # ------------------------------------------------------------------
     # Enqueue
     # ------------------------------------------------------------------
 
-    async def enqueue(self, clip: dict[str, Any], folder_id: str = "") -> bool:
+    async def enqueue(
+        self, clip: dict[str, Any], folder_id: str = "", again: bool = False
+    ) -> bool:
         """Add a clip to the Google Drive upload queue.
 
         *folder_id* is empty for the automatic archived/all_clips path (use
         the client's default connected folder) and set for a manual, one-off
         upload (e.g. Library's "Upload to Drive" bulk action) targeting a
-        different folder.
+        different folder. *again* also queues a clip whose backup the cleanup
+        rules deleted, which only a person asking for that clip should do.
 
         Returns whether this call actually (re)queued the clip — ``False``
         for a missing clip_id or one already pending/processing/completed,
@@ -201,7 +236,7 @@ class GDriveUploadQueue:
         if not clip_id:
             return False
         queued = await self._db.enqueue_for_gdrive_upload(
-            clip_id, camera, clip_path, folder_id
+            clip_id, camera, clip_path, folder_id, again
         )
         if queued:
             _LOGGER.debug("Enqueued clip %s for Google Drive upload", clip_id)
@@ -216,12 +251,26 @@ class GDriveUploadQueue:
         if not pending:
             return
 
+        rules = self._client.cleanup_rules
+        self._budget = None
+        if rules.max_bytes:
+            backups = await self.retention.read_backups()
+            if backups is None:
+                # What is already there cannot be counted, so nothing more
+                # goes up until it can.
+                return
+            self._budget = (backups.total_bytes, backups.protected_bytes)
+
         _LOGGER.info(
             "Processing %d pending clip(s) for Google Drive upload", len(pending)
         )
 
+        limited = False
         for i, item in enumerate(pending):
             if not self._running:
+                break
+            if not await self._has_room(item):
+                limited = True
                 break
             await self._process_one(item)
             if await self._hold_off_for_drive_state():
@@ -235,6 +284,73 @@ class GDriveUploadQueue:
                     len(pending) - (i + 1),
                 )
                 break
+
+        if limited:
+            await self._upload_sent_elsewhere()
+        self._limit_reached = limited
+        if rules.max_bytes and rules.limit_action == DELETE_OLDEST:
+            await self.retention.run()
+
+    async def _upload_sent_elsewhere(self) -> None:
+        """Upload the clips sent by hand to another folder.
+
+        They are not backups, so the size limit does not hold them.
+        """
+        for item in await self._db.get_pending_gdrive_uploads(
+            limit=self._batch_size, outside_folder=self._client.folder_id
+        ):
+            await self._process_one(item)
+            if await self._hold_off_for_drive_state():
+                break
+
+    async def _has_room(self, item: dict[str, Any]) -> bool:
+        """Whether the size limit allows this upload, counting it if so."""
+        if self._budget is None:
+            return True
+        if item.get("folder_id") not in (None, "", self._client.folder_id):
+            return True
+        clip = await self._db.get_clip(item["clip_id"])
+        size = int((clip or {}).get("size_bytes") or 0)
+        used, protected = self._budget
+        rules = self._client.cleanup_rules
+        # Deleting the oldest makes room out of anything but what starred
+        # clips have taken, so only those count against a new upload then.
+        taken = protected if rules.limit_action == DELETE_OLDEST else used
+        if taken + size > rules.max_bytes:
+            return False
+        self._budget = (used + size, protected)
+        return True
+
+    async def _clean_up_if_due(self) -> None:
+        self._cleanup_requested = False
+        if (
+            not self._client.cleanup_rules.deletes
+            or not self._client.connected
+            or time.monotonic() < self._next_cleanup
+        ):
+            return
+        self._next_cleanup = time.monotonic() + _CLEANUP_INTERVAL_SECONDS
+        await self.retention.run()
+
+    async def _report_limit(self) -> None:
+        """Raise or take down the notice about the backups' size limit."""
+        client = self._client
+        if client.cleanup_rules.max_bytes:
+            self._limit_in_play = True
+        if not client.cleanup_rules.max_bytes or not (
+            client.connected or client.needs_reauthorization
+        ):
+            self._limit_reached = False
+        if (
+            self._problems is None
+            or self._limit_reached is None
+            or not self._limit_in_play
+        ):
+            return
+        if self._limit_reached:
+            await self._problems.report(DRIVE_LIMIT)
+        else:
+            await self._problems.resolve(DRIVE_LIMIT_ID)
 
     async def _process_one(self, item: dict[str, Any]) -> None:
         clip_id = item["clip_id"]
@@ -736,5 +852,6 @@ class GDriveUploadQueue:
             "pause_reason": self._client.pause_reason,
             "hold_off_reason": self._hold_off_reason if self.holding_off else "",
             "hold_off_seconds": self.hold_off_seconds,
+            "limit_reached": bool(self._limit_reached),
             **counts,
         }
