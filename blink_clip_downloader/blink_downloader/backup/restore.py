@@ -398,29 +398,39 @@ class _Merge:
             report.seen += len(rows)
             if table.name == BASELINES_TABLE:
                 rows = in_local_hours(rows)
-            fresh: list[dict[str, Any]] = []
-            fuller: list[tuple[History, dict[str, Any]]] = []
-            for row in rows:
-                key = tuple(row[column] for column in table.key)
-                counts = {h.samples: row.get(h.samples) or 0 for h in table.history}
-                have = here.get(key)
-                if have is None:
-                    here[key] = counts
-                    fresh.append(row)
-                    continue
-                wins = [h for h in table.history if counts[h.samples] > have[h.samples]]
-                for history in wins:
-                    have[history.samples] = counts[history.samples]
-                    fuller.append((history, row))
-                if wins:
-                    report.updated += 1
-                else:
-                    report.skipped += 1
+            fresh, fuller = _weigh(table, rows, here, report)
             if self._apply:
                 await self._session.insert_rows(table.name, fresh)
                 for history, row in fuller:
                     await self._session.replace_history(table.name, history, row)
             report.added += len(fresh)
+
+
+def _weigh(
+    table: BackupTable,
+    rows: list[dict[str, Any]],
+    here: dict[tuple[Any, ...], dict[str, int]],
+    report: TableOutcome,
+) -> tuple[list[dict[str, Any]], list[tuple[History, dict[str, Any]]]]:
+    """The learned rows that are new here, and those holding more history than
+    what is here. *here* is updated to what each row will then hold."""
+    fresh: list[dict[str, Any]] = []
+    fuller: list[tuple[History, dict[str, Any]]] = []
+    for row in rows:
+        key = tuple(row[column] for column in table.key)
+        counts = {h.samples: row.get(h.samples) or 0 for h in table.history}
+        have = here.get(key)
+        if have is None:
+            here[key] = counts
+            fresh.append(row)
+            continue
+        wins = [h for h in table.history if counts[h.samples] > have[h.samples]]
+        for history in wins:
+            have[history.samples] = counts[history.samples]
+            fuller.append((history, row))
+        report.updated += bool(wins)
+        report.skipped += not wins
+    return fresh, fuller
 
 
 async def _merge(
