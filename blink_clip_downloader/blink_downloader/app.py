@@ -1412,8 +1412,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 await self._handle_invalid_credentials()
                 return False
             except BlinkUnavailable as exc:
-                if isinstance(exc, BlinkUnavailableAfterCode):
-                    await self._problems.resolve(TWO_FA_ID)
+                await self._drop_2fa_notice_if_accepted(exc)
                 delay = self._backoff_delay(failures)
                 failures += 1
                 _LOGGER.warning(
@@ -1440,6 +1439,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 return False
 
         return False
+
+    async def _drop_2fa_notice_if_accepted(self, exc: BlinkUnavailable) -> None:
+        """No code is wanted any more once Blink has taken one, then failed."""
+        if isinstance(exc, BlinkUnavailableAfterCode):
+            await self._problems.resolve(TWO_FA_ID)
 
     async def _report_if_unreachable(self, failures: int) -> None:
         """Say that Blink can't be reached once enough attempts in a row failed."""
