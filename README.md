@@ -235,7 +235,8 @@ Uses the hosted [Ollama Cloud API](https://ollama.com/cloud) — no local GPU re
    - `ollama_model: llama3.2-vision` (or another vision model available on the cloud)
 
 You can get some free usage but you will hit your limit fairly quickly if you have an
-active camera.
+active camera. Clips that arrive once the limit is reached stay queued and are analyzed
+after it resets.
 
 ### Moondream Cloud
 

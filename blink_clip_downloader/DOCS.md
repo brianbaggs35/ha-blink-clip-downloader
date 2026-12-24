@@ -855,6 +855,11 @@ counting work the same way.
 | `ollama_model` | `""` | Model name (same as local Ollama) |
 | `ollama_cloud_api_key` | `""` | API key from [ollama.com/settings/keys](https://ollama.com/settings/keys) |
 
+When Ollama reports a usage or rate limit (HTTP 429), or that usage credit has run
+out or a payment failed (HTTP 402), queued clips wait: the queue pauses its batch,
+uses none of a clip's retries, and tries again at its next check. Analysis carries
+on by itself once the limit has reset or the account has been topped up.
+
 #### Moondream Cloud — `moondream_cloud`
 
 Sends frames to the [Moondream Cloud API](https://docs.moondream.ai/api). Billed per
