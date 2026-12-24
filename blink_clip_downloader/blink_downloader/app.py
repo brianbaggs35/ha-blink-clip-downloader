@@ -370,33 +370,16 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             arm_sync_module,
             announce=self._notifier.announce,
         )
+        submit_code, new_code, auth_status = self._sign_in_callbacks()
         self._media_server = MediaServer(
             db=self._db,
             clip_protection=self._protection,
             port=config.media_server_port,
             clip_storage_dir=config.download_path,
             trigger_download=self._trigger_immediate_download,
-            two_fa_callback=(
-                self._e2e_fixtures.auth.submit_two_fa
-                if self._e2e_fixtures is not None
-                else self._downloader.submit_two_fa_code
-            ),
-            new_two_fa_code_callback=(
-                self._e2e_fixtures.auth.request_new_code
-                if self._e2e_fixtures is not None
-                else self._downloader.request_new_two_fa_code
-            ),
-            auth_state_getter=(
-                self._e2e_fixtures.auth.status
-                if self._e2e_fixtures is not None
-                else lambda: {
-                    "state": self._downloader.auth_state,
-                    "message": self._downloader.auth_message,
-                    "two_fa_result_seq": self._downloader.two_fa_result_seq,
-                    "two_fa_result_ok": self._downloader.two_fa_result_ok,
-                    "two_fa_prompt": self._downloader.two_fa_prompt,
-                }
-            ),
+            two_fa_callback=submit_code,
+            new_two_fa_code_callback=new_code,
+            auth_state_getter=auth_status,
             analyzer=self._analyzer,
             analysis_queue=self._analysis_queue,
             ai_budget=self._ai_budget,
@@ -1777,6 +1760,26 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             {str(r["camera"]) for r in records}
             | set(self._downloader.list_camera_names()),
             keep,
+        )
+
+    def _sign_in_callbacks(
+        self,
+    ) -> tuple[Callable[[str], int], Callable[[], bool], Callable[[], dict]]:
+        """What the web UI's 2FA popup calls: Blink's own, or the CI stand-ins."""
+        if self._e2e_fixtures is not None:
+            auth = self._e2e_fixtures.auth
+            return auth.submit_two_fa, auth.request_new_code, auth.status
+        downloader = self._downloader
+        return (
+            downloader.submit_two_fa_code,
+            downloader.request_new_two_fa_code,
+            lambda: {
+                "state": downloader.auth_state,
+                "message": downloader.auth_message,
+                "two_fa_result_seq": downloader.two_fa_result_seq,
+                "two_fa_result_ok": downloader.two_fa_result_ok,
+                "two_fa_prompt": downloader.two_fa_prompt,
+            },
         )
 
     def _build_protection(self, config: AppConfig) -> ClipProtection:
