@@ -341,6 +341,13 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     concurrent downloads off one path. Anything new that reads a clip's file
     name must allow for the `_id` suffix (`CLIP_ID_SUFFIX_RE`, in `storage.py`);
     retention's layout check tries the name with and without it.
+  - `atomic_write.py` (BCD-159, stdlib only) — `write_atomic(path, data, mode=None)`:
+    **every file the add-on rewrites whole goes through it** (temporary file beside
+    it, `fsync`, `os.replace`), because `write_text` empties the file first and a
+    full disk or a kill then loses the settings. `tests/test_atomic_write.py` walks
+    the package and fails for any other `write_text`/`write_bytes`/`open(.., "w")`
+    until it is listed there with a reason. A test simulating a failed save patches
+    `os.fsync` or `os.replace`, not `Path.write_text`.
   - `ffmpeg_output.py` — reading what ffmpeg wrote: splitting its
     concatenated-JPEG stdout into frames, and condensing its stderr into
     one loggable line. A leaf module (stdlib only) because both

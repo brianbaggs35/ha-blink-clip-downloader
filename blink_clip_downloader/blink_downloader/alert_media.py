@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from . import frame_motion
+from .atomic_write import write_atomic
 from .ffmpeg_output import ANALYSIS_FRAME_WIDTH, extract_jpeg_frames
 
 if TYPE_CHECKING:
@@ -208,9 +209,7 @@ class AlertImageStore:
         name = f"{_safe_name(clip_id)}.jpg"
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            tmp = directory / f".{name}.tmp"
-            tmp.write_bytes(image)
-            tmp.replace(directory / name)
+            write_atomic(directory / name, image)
         except OSError as exc:
             _LOGGER.warning("Could not store the alert picture: %s", exc)
             return None

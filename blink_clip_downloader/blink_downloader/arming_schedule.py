@@ -37,13 +37,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import secrets
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from .atomic_write import write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -234,13 +235,9 @@ def read_schedules(path: Path | None = None) -> list[dict[str, Any]]:
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Write *payload* so a crash mid-write cannot leave a truncated file.
-
-    Raises ``OSError`` if the write fails. Mirrors ``ClipTracker.save``.
-    """
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2))
-    os.replace(tmp, path)
+    """Write *payload* as JSON; raises ``OSError`` and keeps the old file if it
+    could not be."""
+    write_atomic(path, json.dumps(payload, indent=2))
 
 
 def write_schedules(schedules: list[dict[str, Any]], path: Path | None = None) -> None:

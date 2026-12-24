@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..atomic_write import write_atomic
 from ..security import (
     SUBJECT_LABELS,
     VEHICLE_LABELS,
@@ -176,7 +177,7 @@ def _register_tracker() -> str:
         directory = Path(runtime._YOLO_MODEL_CACHE_DIR)
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / _TRACKER_CONFIG_NAME
-        path.write_text(config, encoding="utf-8")
+        write_atomic(path, config)
         return str(path)
     except Exception as exc:  # noqa: BLE001
         _LOGGER.warning(

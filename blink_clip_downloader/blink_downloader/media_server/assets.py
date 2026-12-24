@@ -21,6 +21,7 @@ from typing import Any
 from aiohttp import web
 
 from .. import protected_assets
+from ..atomic_write import write_atomic
 from ..database import ClipFilters
 from ..log_text import loggable
 from .core import _MediaServerBase
@@ -301,7 +302,7 @@ class AssetsRoutesMixin(_MediaServerBase):
             self._ASSET_SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
             # The path is slugified to [a-z0-9-] plus a hash, so nothing the
             # camera name contains can reach the filesystem as a separator.
-            self._asset_snapshot_path(camera).write_bytes(frame)  # NOSONAR
+            write_atomic(self._asset_snapshot_path(camera), frame)  # NOSONAR
         except OSError as exc:
             _LOGGER.warning(
                 "Could not save the asset frame for %s: %s",

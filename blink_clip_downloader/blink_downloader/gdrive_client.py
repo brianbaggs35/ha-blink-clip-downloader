@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +28,7 @@ from typing import Any, Literal
 import aiofiles
 import aiohttp
 
+from .atomic_write import write_atomic
 from .gdrive_rules import CleanupRules
 from .log_text import loggable
 
@@ -76,19 +76,9 @@ SETTINGS_FILE = Path("/data/google_drive_settings.json")
 
 
 def _write_private(path: Path, text: str) -> None:
-    """Write *text* to *path* atomically, readable by its owner only.
-
-    A temp file is written and renamed over the target, so a crash mid-write
-    cannot leave a truncated file (os.replace() is atomic on one filesystem),
-    and it is created 0600 so the OAuth client secret and tokens never exist
-    with the default, wider mode, even briefly.
-    """
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.chmod(tmp_path, 0o600)  # an older .tmp left by a crash keeps its mode
-    os.replace(tmp_path, path)
+    """Write *text* to *path* atomically, readable by its owner only, so the
+    OAuth client secret and tokens never exist with a wider mode."""
+    write_atomic(path, text, mode=0o600)
 
 
 _BACKUP_POLICIES = {"archived_only", "all_clips"}

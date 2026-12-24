@@ -16,6 +16,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from ..atomic_write import write_atomic
 from ..database import ClipFilters
 from ..log_text import loggable
 from .camera_configs import CameraConfigsRoutesMixin
@@ -92,8 +93,9 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
             self._analyzer.update_car_description(car_description)
 
         try:
-            self._VEHICLE_SETTINGS_FILE.write_text(
-                json.dumps({"car_description": car_description}, indent=2)
+            write_atomic(
+                self._VEHICLE_SETTINGS_FILE,
+                json.dumps({"car_description": car_description}, indent=2),
             )
         except OSError as exc:
             _LOGGER.warning("Could not save vehicle settings: %s", exc)
@@ -163,8 +165,9 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
                 # re.sub(r"[^a-z0-9]+", "-", ...) first, so the result can only
                 # ever contain [a-z0-9-]: no "/" or ".." can reach the
                 # filesystem here regardless of what camera actually is.
-                self._vehicle_zone_snapshot_path(camera).write_bytes(  # NOSONAR
-                    thumb.read_bytes()
+                write_atomic(  # NOSONAR
+                    self._vehicle_zone_snapshot_path(camera),
+                    thumb.read_bytes(),
                 )
             except OSError as exc:
                 _LOGGER.warning(
@@ -179,7 +182,7 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
             self._apply_camera_configs_to_analyzer(configs)
 
             try:
-                self._CAMERA_CONFIGS_FILE.write_text(json.dumps(configs, indent=2))
+                write_atomic(self._CAMERA_CONFIGS_FILE, json.dumps(configs, indent=2))
             except OSError as exc:
                 _LOGGER.warning(_CAMERA_CONFIGS_SAVE_ERROR, exc)
                 raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
@@ -201,7 +204,9 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
                 # this session.
                 self._apply_camera_configs_to_analyzer(configs)
                 try:
-                    self._CAMERA_CONFIGS_FILE.write_text(json.dumps(configs, indent=2))
+                    write_atomic(
+                        self._CAMERA_CONFIGS_FILE, json.dumps(configs, indent=2)
+                    )
                 except OSError as exc:
                     _LOGGER.warning(_CAMERA_CONFIGS_SAVE_ERROR, exc)
                     raise web.HTTPInternalServerError(
@@ -256,7 +261,7 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
                 snapshot_path = self._vehicle_zone_snapshot_path(camera)
                 # fallback is resolved and confined to clip storage above;
                 # camera only filters the parameterized database query.
-                snapshot_path.write_bytes(fallback.read_bytes())  # NOSONAR
+                write_atomic(snapshot_path, fallback.read_bytes())  # NOSONAR
             except OSError as exc:
                 _LOGGER.warning(
                     "Could not persist fallback vehicle zone snapshot for %s: %s",

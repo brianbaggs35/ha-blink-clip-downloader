@@ -3419,6 +3419,11 @@ itself — does not start you from scratch. Home Assistant's own backups cover t
 add-on's data too (see below); this is a smaller, portable copy that you can keep
 anywhere, move to another install, and look inside before restoring.
 
+The files the add-on keeps there (your settings, the download history, sign-ins)
+are each replaced whole or not at all. A power cut, a restart or a full disk
+during a save leaves the previous file as it was, and a save that fails on a
+settings page says so.
+
 ### Home Assistant backups
 
 A Home Assistant backup that includes this add-on **stops it while its data is

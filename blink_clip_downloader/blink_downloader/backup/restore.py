@@ -39,12 +39,12 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..atomic_write import write_atomic
 from ..database import BACKUP_TABLES, ClipDatabase
 from ..database.backup import (
     ANALYSIS_TABLE,
@@ -491,13 +491,7 @@ def _preview_entry(entry: DataFile | DataDir, members: list[str]) -> FileOutcome
 def _write_checked(target: Path, data: bytes, expected: MemberInfo) -> None:
     """Write *data* to *target* atomically, then read it back and compare."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    scratch = target.with_name(target.name + ".restoring")
-    try:
-        scratch.write_bytes(data)
-        os.replace(scratch, target)
-    except OSError:
-        scratch.unlink(missing_ok=True)
-        raise
+    write_atomic(target, data)
     if hashlib.sha256(target.read_bytes()).hexdigest() != expected.sha256:
         raise OSError(f"{target.name} did not read back the way it was written")
 

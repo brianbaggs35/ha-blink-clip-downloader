@@ -312,7 +312,7 @@ def test_save_last_sent_oserror_is_logged(tmp_path: Path) -> None:
     digest, _, _ = _make_digest(tmp_path)
     digest._last_sent = date.today()
 
-    with patch("pathlib.Path.write_text", side_effect=OSError("disk full")):
+    with patch("os.fsync", side_effect=OSError("disk full")):
         digest._save_last_sent()  # must not raise
 
 

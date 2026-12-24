@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .atomic_write import write_atomic
 from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
@@ -258,12 +258,7 @@ class ClipTracker:
             "held_clips": [asdict(held) for held in self._held.values()],
             "stats": self._stats,
         }
-        # Write to a temp file and rename over the target so a crash mid-write
-        # (or a concurrent read) never observes a truncated/corrupt JSON file
-        # — os.replace() is atomic on the same filesystem.
-        tmp_path = self._file.with_suffix(self._file.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        os.replace(tmp_path, self._file)
+        write_atomic(self._file, json.dumps(payload, indent=2))
 
     # ------------------------------------------------------------------
     # Properties

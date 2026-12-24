@@ -7,6 +7,7 @@ failure leaves the library as it was.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -1144,32 +1145,30 @@ async def test_one_file_failing_does_not_stop_the_others(
 async def test_a_failed_write_leaves_no_scratch_file_behind(
     db: ClipDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from blink_downloader.backup import catalogue, restore
+    from blink_downloader.backup import catalogue
 
     def disk_full(*_args: Any) -> None:
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(restore.os, "replace", disk_full)
+    monkeypatch.setattr(os, "replace", disk_full)
     result = await _restore(
         db, _files_archive(tmp_path, {"camera_configs.json": b"[]"})
     )
     assert result.files[0].status == "failed"
-    assert list(catalogue.DATA_DIR.glob("*.restoring")) == []
+    assert list(catalogue.DATA_DIR.glob(".*.tmp")) == []
     assert not (catalogue.DATA_DIR / "camera_configs.json").exists()
 
 
 async def test_a_file_that_does_not_read_back_the_same_is_a_failure(
     db: ClipDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from blink_downloader.backup import restore
-
-    real = restore.os.replace
+    real = os.replace
 
     def corrupting_replace(source: Path, target: Path) -> None:
         real(source, target)
         Path(target).write_bytes(b"bit rot")
 
-    monkeypatch.setattr(restore.os, "replace", corrupting_replace)
+    monkeypatch.setattr(os, "replace", corrupting_replace)
     archive = _files_archive(tmp_path, {"camera_configs.json": b"[]"})
     result = await _restore(db, archive)
     assert result.files[0].status == "failed"

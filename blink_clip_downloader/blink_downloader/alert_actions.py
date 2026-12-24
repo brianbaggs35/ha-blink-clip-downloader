@@ -15,11 +15,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import os
 import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .atomic_write import write_atomic
 from .verdict_feedback import record_not_a_threat
 
 if TYPE_CHECKING:
@@ -58,11 +58,7 @@ class AlertActionSigner:
             key = b""
         if len(key) != _KEY_BYTES:
             key = secrets.token_bytes(_KEY_BYTES)
-            tmp = path.with_name(f".{path.name}.tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(key)
-            tmp.replace(path)
+            write_atomic(path, key, mode=0o600)
         self._key = key
         return key
 
