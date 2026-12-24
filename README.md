@@ -345,6 +345,10 @@ touching, reaching into or lingering at that vehicle, or an animal jumping up
 on it, and to leave people who simply walk past alone. The zone matters even
 with one car in view, since it is how the add-on knows which car is yours.
 
+With two-tier escalation on (`ai_escalation_enabled`), cameras that can see the car
+are double-checked even when the first model sees nothing, and if either model
+reports suspicious activity, in the JSON asked for or in plain text, that wins.
+
 Turn on **Enhanced Detection & Tracking** (`ai_enhanced_detection_enabled`,
 off by default) and code measures the same things too. Object detection and
 tracking, depth estimation and contact segmentation work out who was at the
