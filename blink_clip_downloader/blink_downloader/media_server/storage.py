@@ -170,12 +170,29 @@ class StorageRoutesMixin(_MediaServerBase):
 
         Calls the exact same ClipArchiver.run() the poll loop already
         calls — run()'s own lock means this is safe even if a poll cycle's
-        automatic archive run is in progress at the same time.
+        automatic archive run is in progress at the same time. The clips it
+        archives are queued for Google Drive, as the poll loop does.
         """
         if self._archiver is None:
             raise web.HTTPServiceUnavailable(text="Archiving is not available")
         archived = await self._archiver.run()
+        await self._queue_for_drive(archived)
         return web.json_response({"archived": len(archived)})
+
+    async def _queue_for_drive(self, clips: list[dict[str, Any]]) -> None:
+        """Queue *clips* for Google Drive; a failure is logged, since the
+        archiving that produced them has already happened."""
+        if self._gdrive_queue is None:
+            return
+        for clip in clips:
+            try:
+                await self._gdrive_queue.enqueue(clip)
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Could not queue clip %s for Google Drive: %s",
+                    loggable(clip.get("id")),
+                    loggable(exc),
+                )
 
     async def _handle_delete_archive(self, request: web.Request) -> web.Response:
         """Delete an entire archive ZIP: every clip record stored in it,

@@ -3349,6 +3349,9 @@ Backup policy (also settable from the same card):
 - **All clips** — every downloaded clip is queued for backup, not just
   archived ones.
 
+Clips you archive yourself, with **Run Archiving Now** or an automation that
+calls it, are queued in the same way.
+
 A **Back Up Existing Clips Now** button queues everything already eligible
 under the current policy — without it, connecting Drive for the first time
 would only cover clips going forward. It also retries anything that
