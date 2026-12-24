@@ -377,4 +377,54 @@ async def test_moondream_cut_off_answer_is_not_judged_by_its_words() -> None:
         side_effect=[_CLEAR_VERDICT, '{"description": "Theft of the']
     )
 
-    assert await analyzer._call_model([b"1", b"2"], "prompt") == _CLEAR_VERDICT
+    assert await analyzer._call_model([b"1", b"2"], "prompt") == ""
+
+
+# A frame whose answer is cut off before its verdict was not judged (BCD-232).
+_CUT_OFF = '{"description": "A person is'
+_SUSPICIOUS_VERDICT = (
+    '{"suspicious": true, "confidence": 0.8, "description": "Person at the car"}'
+)
+
+
+async def _moondream(provider: str, *answers: str) -> str:
+    """One Moondream analysis over one frame per answer."""
+    analyzer: MoondreamCloudAnalyzer | MoondreamLocalAnalyzer
+    if provider == "cloud":
+        analyzer = MoondreamCloudAnalyzer(api_key="key", prompt="test")
+        analyzer._analyze_one_moondream_frame = AsyncMock(  # type: ignore[method-assign]
+            side_effect=[("result", answer) for answer in answers]
+        )
+    else:
+        analyzer = MoondreamLocalAnalyzer(prompt="test")
+        analyzer._model_ready = True
+        analyzer._run_frame_inference = AsyncMock(  # type: ignore[method-assign]
+            side_effect=answers
+        )
+    frames = [str(n).encode() for n in range(len(answers))]
+    with patch("asyncio.sleep", new_callable=AsyncMock):
+        return await analyzer._call_model(frames, "prompt")
+
+
+@pytest.mark.parametrize("provider", ["cloud", "local"])
+@pytest.mark.parametrize(
+    "answers",
+    [(_CUT_OFF, _CLEAR_VERDICT), (_CLEAR_VERDICT, _CUT_OFF), (_CUT_OFF,)],
+)
+async def test_moondream_cannot_clear_a_clip_with_a_cut_off_answer(
+    provider: str, answers: tuple[str, ...], caplog: pytest.LogCaptureFixture
+) -> None:
+    assert await _moondream(provider, *answers) == ""
+    assert "cut off or malformed" in caplog.text
+    assert "1 of" in caplog.text
+
+
+@pytest.mark.parametrize("provider", ["cloud", "local"])
+@pytest.mark.parametrize(
+    "answers",
+    [(_CUT_OFF, _SUSPICIOUS_VERDICT), (_SUSPICIOUS_VERDICT, _CUT_OFF)],
+)
+async def test_moondream_still_reports_an_alarm_beside_a_cut_off_answer(
+    provider: str, answers: tuple[str, str]
+) -> None:
+    assert await _moondream(provider, *answers) == _SUSPICIOUS_VERDICT

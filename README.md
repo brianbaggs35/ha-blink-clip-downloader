@@ -249,6 +249,10 @@ cloud vision model.
 
 No model selection is needed; the cloud always uses the latest Moondream model.
 
+Moondream is asked about each frame in turn. A frame it could not be asked about, or
+whose answer was cut off before its verdict, cannot be cleared by the other frames: the
+analysis is retried, unless another frame has already shown something suspicious.
+
 ### Moondream Local
 
 Downloads and runs the Moondream 0.5B INT8 model (~430 MB) directly on the device
