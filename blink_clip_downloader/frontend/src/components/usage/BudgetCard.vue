@@ -137,6 +137,7 @@ onUnmounted(() => clearInterval(pollTimer))
           <Select
             v-model="atLimit"
             input-id="budget-at-limit"
+            aria-label="When it is used up"
             :options="AT_LIMIT_OPTIONS"
             option-label="label"
             option-value="value"

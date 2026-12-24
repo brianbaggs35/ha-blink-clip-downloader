@@ -322,34 +322,56 @@ class AIBudget:
         """Raise the notice that fits *status*, once per month and budget, and
         take down one that no longer does."""
         notice = _notice_for(status)
-        for notification_id in list(state.get("showing", [])):
-            outdated = notice is None or notice[1] != notification_id
-            if outdated and (
-                self._dismiss is None or await self._dismiss(notification_id)
-            ):
-                state["showing"].remove(notification_id)
+        await self._dismiss_outdated(state, None if notice is None else notice[1])
         month = status["month"]
         sent = [k for k in state.get("sent", []) if k.startswith(month)]
         announced = [k for k in state.get("announced", []) if k.startswith(month)]
         if notice is not None:
-            key, notification_id, title, message = notice
-            if (
-                key not in announced
-                and self._announce is not None
-                and await self._announce(message, title, notification_id)
-            ):
-                announced.append(key)
-                state["showing"] = sorted({*state.get("showing", []), notification_id})
-            if key not in sent and self._send_to_channels is not None:
-                sent.append(key)
-                try:
-                    await self._send_to_channels(title, message)
-                except Exception:  # noqa: BLE001
-                    _LOGGER.warning("Could not send %r to the alert channels", title)
+            await self._raise_notice(state, notice, sent, announced)
         if sent or "sent" in state:
             state["sent"] = sent
         if announced or "announced" in state:
             state["announced"] = announced
+
+    async def _dismiss_outdated(
+        self, state: dict[str, Any], current: str | None
+    ) -> None:
+        """Take down every notice still showing other than *current*. One that
+        cannot be dismissed stays listed, to be tried again."""
+        showing = state.get("showing")
+        if not showing:
+            return
+        state["showing"] = [
+            shown
+            for shown in showing
+            if shown == current
+            or self._dismiss is None
+            or not await self._dismiss(shown)
+        ]
+
+    async def _raise_notice(
+        self,
+        state: dict[str, Any],
+        notice: tuple[str, str, str, str],
+        sent: list[str],
+        announced: list[str],
+    ) -> None:
+        """Show *notice* and send it to the alert channels, noting in
+        *announced* and *sent* what has now been done."""
+        key, notification_id, title, message = notice
+        if (
+            key not in announced
+            and self._announce is not None
+            and await self._announce(message, title, notification_id)
+        ):
+            announced.append(key)
+            state["showing"] = sorted({*state.get("showing", []), notification_id})
+        if key not in sent and self._send_to_channels is not None:
+            sent.append(key)
+            try:
+                await self._send_to_channels(title, message)
+            except Exception:  # noqa: BLE001
+                _LOGGER.warning("Could not send %r to the alert channels", title)
 
 
 def _notice_for(status: dict[str, Any]) -> tuple[str, str, str, str] | None:
