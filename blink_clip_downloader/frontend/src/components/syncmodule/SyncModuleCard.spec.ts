@@ -84,6 +84,12 @@ describe('SyncModuleCard', () => {
     expect(wrapper.find('.sync-module-card').classes()).toContain('sync-module-disarmed')
   })
 
+  it('says the status is unknown rather than Offline when Blink does not say', () => {
+    const wrapper = mountCard(makeModule({ online: null, status: 'unknown', cameras: [] }))
+    expect(wrapper.text()).toContain('Status unknown')
+    expect(wrapper.text()).not.toContain('Offline')
+  })
+
   it('shows "Local Storage active" only when local_storage is true', () => {
     expect(mountCard(makeModule({ local_storage: true })).text()).toContain('Local Storage active')
     expect(mountCard(makeModule({ local_storage: false })).text()).not.toContain('Local Storage active')

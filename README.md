@@ -442,6 +442,10 @@ If Blink refuses the request the add-on retries for a few minutes and then tells
 Home Assistant notification; if the add-on was not running at that time it does not run
 late. See [Scheduled arming](blink_clip_downloader/DOCS.md#scheduled-arming).
 
+The tab also shows whether each module and camera is online. A Blink Mini or doorbell with
+no Sync Module is judged by what Blink reports for the device itself, and reads **Status
+unknown** where Blink does not say.
+
 ## Sensors in Home Assistant
 
 The add-on publishes a sensor for its connection to Blink, counts of clips waiting for or

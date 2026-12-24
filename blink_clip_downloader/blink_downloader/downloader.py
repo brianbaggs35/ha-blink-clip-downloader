@@ -211,28 +211,64 @@ def _reported_online(status: Any) -> bool | None:
     return {"online": True, "done": True, "offline": False}.get(status.strip().lower())
 
 
+def _connects_through_module(camera: Any) -> bool:
+    """False for a Mini or doorbell, which joins the Wi-Fi by itself."""
+    return camera.camera_type == ""
+
+
+def _unreliably_offline(camera: Any) -> bool:
+    """Whether Blink's "offline" for *camera* says nothing about it.
+
+    Blink's older home screen lists some newer models as offline, with no
+    firmware version, while they work (reported for the Mini Pan-Tilt 2K+).
+    """
+    return (
+        _reported_online(camera.status) is False
+        and not _connects_through_module(camera)
+        and not camera.version
+    )
+
+
+def _camera_online(camera: Any) -> bool | None:
+    """Whether Blink says *camera* is online; ``None`` when it cannot be told."""
+    return None if _unreliably_offline(camera) else _reported_online(camera.status)
+
+
+def _sync_module_state(
+    sync: Any, cameras: list[dict[str, Any]]
+) -> tuple[bool | None, str]:
+    """A module's online flag and status word, for the Sync Module tab.
+
+    A sync-less Mini or doorbell stands in as its own module, and blinkpy
+    gives that stand-in the device's "enabled" switch for a status, which its
+    ``online`` cannot read (it answered Offline for an enabled device and
+    logged an error). The device itself is what Blink reports on.
+    """
+    if not isinstance(sync, BlinkOwl | BlinkLotus):
+        return sync.online, sync.status
+    states = {camera["online"] for camera in cameras}
+    if True in states:
+        return True, "online"
+    if False in states:
+        return False, "offline"
+    return None, "unknown"
+
+
 def _camera_reading(name: str, camera: Any, network_id: str) -> DeviceReading:
     """What blinkpy holds about one camera, for the health watch."""
-    online = _reported_online(camera.status)
-    wifi = camera.wifi_strength
-    # A Mini or doorbell joins the Wi-Fi by itself.
-    via_module = camera.camera_type == ""
-    # Blink's older home screen lists some newer models as offline, with no
-    # firmware version, while they work (reported for the Mini Pan-Tilt 2K+).
-    if online is False and not via_module and not camera.version:
-        online = wifi = None
+    wifi = None if _unreliably_offline(camera) else camera.wifi_strength
     return DeviceReading(
         CAMERA,
         str(camera.camera_id or name),
         name,
         network_id,
-        online,
+        _camera_online(camera),
         (
             float(wifi)
             if isinstance(wifi, int | float) and not isinstance(wifi, bool)
             else None
         ),
-        via_module,
+        _connects_through_module(camera),
     )
 
 
@@ -796,9 +832,10 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         sync_module.refresh() for every entry in self._blink.sync, which
         updates network_info/arm and every camera's motion_enabled/battery)
         — no extra Blink API calls here. Every blinkpy property read below
-        (``online``, ``arm``) already catches its own KeyError/TypeError and
-        returns a safe False/None internally, so no extra try/except is
-        needed at this layer. Returns [] before the first successful
+        (a module's ``online``, ``arm``) already catches its own
+        KeyError/TypeError and returns a safe False/None internally, so no
+        extra try/except is needed at this layer. ``online`` is None when
+        Blink does not say. Returns [] before the first successful
         connect().
         """
         if self._blink is None:
@@ -816,7 +853,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                         "armed": self._armed_state(
                             self._camera_key(sync, camera), camera.arm
                         ),
-                        "online": camera.online,
+                        "online": _camera_online(camera),
                         "battery_state": (
                             str(camera.battery_state).strip().lower()
                             if camera.battery_state
@@ -827,6 +864,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                         "type": camera.product_type,
                     }
                 )
+            online, status = _sync_module_state(sync, cameras)
             usage = self._usb.usage(sync)
             usb_full = self._usb_drive_full(sync) or bool(usage and usage.full)
             snapshot.append(
@@ -835,8 +873,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                     "network_id": sync.network_id,
                     "serial": sync.serial,
                     "version": sync.version,
-                    "status": sync.status,
-                    "online": sync.online,
+                    "status": status,
+                    "online": online,
                     "armed": self._armed_state(self._module_key(sync), sync.arm),
                     "region_id": sync.region_id,
                     "local_storage": sync.local_storage or usb_full,
