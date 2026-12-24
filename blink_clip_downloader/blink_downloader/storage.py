@@ -24,6 +24,8 @@ _DEFAULT_FILENAME_FORMAT = "{camera}_{timestamp}"
 _CLIP_GLOB = "*.mp4"
 _THUMB_GLOB = "*.jpg"
 
+_DELETE_FAILED = "Could not delete %s: %s"
+
 _DATE_DIR_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 #: The clip ID added to the end of a file name another clip already has (cloud
@@ -265,7 +267,7 @@ class StorageManager:
                 f.unlink()
                 return True
         except OSError as exc:
-            _LOGGER.warning("Could not delete %s: %s", f, exc)
+            _LOGGER.warning(_DELETE_FAILED, f, exc)
         return False
 
     # ------------------------------------------------------------------
@@ -421,9 +423,7 @@ def remove_thumbnails(
         try:
             thumbnail.unlink(missing_ok=True)
         except OSError as exc:
-            _LOGGER.warning(
-                "Could not delete %s: %s", loggable(thumbnail), loggable(exc)
-            )
+            _LOGGER.warning(_DELETE_FAILED, loggable(thumbnail), loggable(exc))
 
 
 def _thumbnail_of(video: Path) -> Path | None:
@@ -452,7 +452,7 @@ def _delete_clip(path: Path) -> bool:
         path.unlink()
         path.with_suffix(".jpg").unlink(missing_ok=True)
     except OSError as exc:
-        _LOGGER.warning("Could not delete %s: %s", path, exc)
+        _LOGGER.warning(_DELETE_FAILED, path, exc)
         return not path.exists()
     return True
 
