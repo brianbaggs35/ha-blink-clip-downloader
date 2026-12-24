@@ -403,6 +403,22 @@ finishes what is left, also after a restart. A clip is never announced twice,
 and one clip's failure doesn't hold up the others. A clip whose video has
 been deleted in the meantime is taken off the list.
 
+#### When a housekeeping step fails
+
+A poll also checks batteries and camera health, archives and deletes old clips,
+sends the daily digest and updates the Home Assistant sensors. Each of these runs
+on its own: if one fails, for example because the archive folder is on a network
+share that is offline, the log names it and the rest of the poll, downloading
+included, still happens. A step that keeps failing is logged when it starts and
+then once an hour, and again when it works.
+
+One step waits for another. When `archive_after_days` is lower than
+`retention_days`, **retention is skipped on a poll whose archiving run failed**,
+so an archive folder that is away does not get clips deleted unarchived. The
+download folder then keeps growing until archiving works again, and the storage
+limit applies as usual. This covers a run that fails as a whole. A single clip
+that cannot be added to its ZIP is logged, and retention still runs.
+
 ### Retention & Quota
 
 | Option | Default | Description |
@@ -701,6 +717,8 @@ clips before archiving ever gets a chance to preserve them, and little to
 nothing reaches your ZIP archives (or Google Drive, under the
 `archived_only` backup policy) no matter how long the add-on runs. A
 startup log warning calls this out if your configuration has it backwards.
+If archiving fails altogether, retention waits for it (see
+[When a housekeeping step fails](#when-a-housekeeping-step-fails)).
 
 Eligibility is per clip, not per month: a clip is swept in the moment it
 turns `archive_after_days` old, checked once per poll cycle. A practical

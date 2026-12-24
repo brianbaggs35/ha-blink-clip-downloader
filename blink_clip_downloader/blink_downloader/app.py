@@ -72,6 +72,7 @@ from .model_catalog import yolo_deprecation_notice
 from .notification_channels import NotificationDispatcher
 from .notifier import HANotifier
 from .poll_health import PollHealth, serve_health
+from .poll_steps import PollSteps
 from .problem_notices import (
     BLINK_UNREACHABLE,
     INVALID_CREDENTIALS,
@@ -224,6 +225,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         self._protection = self._build_protection(config)
         self._downloader.storage_full = self._protection.is_full
         self._health = PollHealth()
+        self._steps = PollSteps()
+        # Set while retention waits for a failing archiver.
+        self._retention_held = False
         # The /health-only listener, when the web UI is turned off (see
         # serve_health).
         self._health_runner: Any = None
@@ -1597,14 +1601,20 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     # ------------------------------------------------------------------
 
     async def _poll_cycle(self) -> None:
+        """One poll: housekeeping, the new clips, then more housekeeping.
+
+        Each housekeeping step goes through ``self._steps``, so one that fails
+        is logged and everything after it, downloads included, still runs.
+        """
         _LOGGER.debug("Poll cycle started")
         await self._finish_held_clips()
+        step = self._steps.run
 
-        refreshed = await self._downloader.refresh_camera_state()
-        await self._battery_monitor.check_and_alert()
+        refreshed = await step("camera refresh", self._downloader.refresh_camera_state)
+        await step("battery check", self._battery_monitor.check_and_alert)
         # Only on fresh readings: stale ones say nothing about a camera now.
         if refreshed:
-            await self._camera_health.check()
+            await step("camera health check", self._camera_health.check)
 
         # Archiver runs BEFORE retention, not after: both are independent,
         # uncoordinated age cutoffs racing over the same clip, and retention
@@ -1623,33 +1633,24 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # archiver ever saw it, silently defeating archiving/Drive backup
         # for most of the library. See _warn_if_archive_after_retention
         # for the startup-time warning covering that same misconfiguration.
-        archived = await self._archiver.run()
+        archived = await step("archiving", self._archiver.run)
         self._health.beat()
         if archived:
             _LOGGER.info("Archiver compressed %d clip(s)", len(archived))
-            # Always enqueue — both backup policies cover archived clips (the
-            # policy only affects whether *regular* clips also get backed
-            # up, see _handle_downloaded_clip). Enqueueing doesn't require
-            # Drive to be connected yet: rows sit "pending" until the user
-            # eventually connects, so nothing archived is ever missed.
-            for clip in archived:
-                await self._gdrive_queue.enqueue(clip)
+            await step(
+                "Google Drive queueing",
+                partial(self._queue_archived_for_drive, archived),
+            )
 
-        deleted_paths = await self._apply_retention()
-        if deleted_paths:
-            _LOGGER.info("Retention removed %d file(s)", len(deleted_paths))
-            if self._config.enable_library_db:
-                # apply_retention_policy_paths() only touches the
-                # filesystem — without this, a deleted clip's row (and its
-                # tags/analysis results) would linger in the DB forever,
-                # pointing at a file that no longer exists.
-                for path in deleted_paths:
-                    await self._db.delete_clip_by_path(str(path))
+        if not self._retention_must_wait(archiving_failed=archived is None):
+            await step("retention", self._remove_expired_clips)
 
         # A full library pauses downloading and nothing else: the rest of the
         # cycle, the digest and the sensors included, carries on.
+        # The downloader asks about the limit again before each clip, so a
+        # check that fails here does not let it be overrun.
         downloaded: list[dict[str, Any]] = []
-        if not await self._pause_downloads_when_full():
+        if not await step("storage limit check", self._pause_downloads_when_full):
             downloaded = await self._download_from_blink()
 
         # Clips already present on disk get re-linked into the tracker (see
@@ -1677,24 +1678,75 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
         # Gradually fill in thumbnails for clips downloaded before
         # download_thumbnails was enabled (or re-imported after a reinstall).
-        backfilled = await self._downloader.backfill_thumbnails(
-            _THUMBNAIL_BACKFILL_BATCH
+        backfilled = await step(
+            "thumbnail backfill",
+            partial(self._downloader.backfill_thumbnails, _THUMBNAIL_BACKFILL_BATCH),
         )
         if backfilled:
             _LOGGER.debug("Generated %d missing thumbnail(s)", backfilled)
 
-        await self._digest.check_and_send()
+        await step("daily digest", self._digest.check_and_send)
+        await step("disk usage", self._refresh_disk_stats)
+        await step("stats file", self._write_stats)
+        await step(
+            "storage sensors",
+            lambda: self._publish_storage_sensors(
+                self._media_server.extra_status["disk"]
+            ),
+        )
+        await step("USB drive check", self._check_usb_drives)
+        _LOGGER.debug("Poll cycle finished (%d new clip(s))", len(downloaded))
 
-        # Always refresh disk stats so the web UI Storage section stays current
-        # even when no new clips were downloaded this cycle.
+    async def _refresh_disk_stats(self) -> None:
+        """Keep the web UI's Storage card current, new clips or not."""
         self._media_server.extra_status["disk"] = await asyncio.to_thread(
             self._storage.disk_stats
         )
 
-        await self._write_stats()
-        await self._publish_storage_sensors(self._media_server.extra_status["disk"])
-        await self._check_usb_drives()
-        _LOGGER.debug("Poll cycle finished (%d new clip(s))", len(downloaded))
+    async def _queue_archived_for_drive(self, archived: list[dict[str, Any]]) -> None:
+        """Queue newly archived clips for Google Drive.
+
+        Always: both backup policies cover archived clips (the policy only
+        affects whether *regular* clips also get backed up, see
+        _handle_downloaded_clip). Enqueueing doesn't require Drive to be
+        connected yet: rows sit "pending" until the user eventually connects,
+        so nothing archived is ever missed.
+        """
+        for clip in archived:
+            await self._gdrive_queue.enqueue(clip)
+
+    def _retention_must_wait(self, *, archiving_failed: bool) -> bool:
+        """Whether retention holds off because clips were to be archived first.
+
+        Retention deletes for good, so when clips become old enough to archive
+        before they expire, it does not run on a poll whose archiving failed.
+        """
+        wait = (
+            archiving_failed
+            and self._config.archive_enabled
+            and self._config.archive_after_days < self._config.retention_days
+        )
+        if wait and not self._retention_held:
+            _LOGGER.warning(
+                "Retention is paused until archiving works again, so that no "
+                "clip is deleted before it has been archived"
+            )
+        self._retention_held = wait
+        return wait
+
+    async def _remove_expired_clips(self) -> None:
+        """Delete expired clips and their library rows."""
+        deleted_paths = await self._apply_retention()
+        if not deleted_paths:
+            return
+        _LOGGER.info("Retention removed %d file(s)", len(deleted_paths))
+        if self._config.enable_library_db:
+            # apply_retention_policy_paths() only touches the filesystem —
+            # without this, a deleted clip's row (and its tags/analysis
+            # results) would linger in the DB forever, pointing at a file that
+            # no longer exists.
+            for path in deleted_paths:
+                await self._db.delete_clip_by_path(str(path))
 
     async def _apply_retention(self) -> list[Path]:
         """Delete expired clips, telling storage which files are the add-on's."""
