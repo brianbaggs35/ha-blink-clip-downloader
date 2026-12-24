@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import os
 import time
 import uuid
@@ -36,7 +37,12 @@ from .log_text import loggable
 from .sign_in import BlinkUnavailable, BlinkUnavailableAfterCode, SignInAuth
 from .snapshots import SnapshotKeeper
 from .storage import StorageManager
-from .tracker import GIVE_UP_AFTER, ClipTracker, as_utc
+from .tracker import (
+    FAILURE_RECORD_TTL,
+    GIVE_UP_AFTER,
+    ClipTracker,
+    as_utc,
+)
 from .usb_storage import (
     USB_FULL_STATUS,
     UsbStorageReader,
@@ -135,6 +141,11 @@ async def probe_clip_duration(video_path: Path) -> int:
     known duration) on any failure — a probe going wrong must never block
     a download or reconciling the rest of the library.
     """
+    return int(await _probe_seconds(video_path))
+
+
+async def _probe_seconds(video_path: Path) -> float:
+    """:func:`probe_clip_duration` before it is cut to whole seconds."""
     try:
         proc = await asyncio.create_subprocess_exec(
             "ffprobe",
@@ -150,7 +161,7 @@ async def probe_clip_duration(video_path: Path) -> int:
         )
     except OSError as exc:
         _LOGGER.warning("Could not run ffprobe on %s: %s", video_path, exc)
-        return 0
+        return 0.0
 
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PROBE_TIMEOUT)
@@ -158,13 +169,28 @@ async def probe_clip_duration(video_path: Path) -> int:
         _LOGGER.warning("ffprobe timed out probing duration for %s", video_path)
         proc.kill()
         await proc.wait()
-        return 0
+        return 0.0
 
     try:
-        return max(0, int(float(stdout.decode().strip())))
+        seconds = float(stdout.decode().strip())
     except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds):
         _LOGGER.warning("ffprobe gave no usable duration for %s", video_path)
-        return 0
+        return 0.0
+    return max(0.0, seconds)
+
+
+def _local_item_time(item: Any) -> datetime:
+    """When a Sync Module manifest item was recorded."""
+    # blinkpy stores created_at as a datetime.datetime object.
+    created = item.created_at
+    if isinstance(created, datetime):
+        return created
+    try:
+        return datetime.fromisoformat(created)
+    except (TypeError, ValueError):
+        return datetime.now(UTC)
 
 
 class TwoFARequired(Exception):
@@ -314,6 +340,12 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # before and are being retried, for the Status tab
         # (download_retry_status).
         self._retrying_count = 0
+        # max_clips_per_poll is shared by the cloud list and then local
+        # storage, whose retrying clips are counted on each of its passes.
+        self._cloud_batch_size = 0
+        self._local_slots = config.max_clips_per_poll
+        self._local_left = 0
+        self._local_retrying = 0
         # When Blink last listed a clip we would take (or, before one is
         # seen, when this run started), and when the quiet-list warning was
         # last logged. See _note_clip_list.
@@ -1411,6 +1443,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         due = [c for c in owed if self._tracker.retry_due(str(c.get("id", "")))]
         due.sort(key=lambda c: self._tracker.is_retrying(str(c.get("id", ""))))
         batch = due[: self._config.max_clips_per_poll]
+        self._cloud_batch_size = len(batch)
         if len(due) > len(batch):
             _LOGGER.info(
                 "Backlog remains after this poll (max_clips_per_poll=%d); "
@@ -1613,7 +1646,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         only in the log.
         """
         return {
-            "retrying": self._retrying_count,
+            # Local storage's share is from its latest pass.
+            "retrying": self._retrying_count + self._local_retrying,
             "given_up": self._tracker.given_up_count,
             # None until Blink has listed no clip for 12 hours (BCD-61).
             "quiet_hours": self._quiet_hours,
@@ -1642,6 +1676,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             return []
 
         results: list[dict[str, Any]] = []
+        # max_clips_per_poll covers both sources, and the cloud went first.
+        self._local_slots = max(
+            0, self._config.max_clips_per_poll - self._cloud_batch_size
+        )
+        self._cloud_batch_size = 0
+        self._local_left = 0
+        self._local_retrying = 0
 
         for sync_name, sync in self._blink.sync.items():
             manifest = await self._refresh_local_storage_manifest(sync_name, sync)
@@ -1664,6 +1705,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             if quota_hit:
                 return results
 
+        if self._local_left:
+            _LOGGER.info(
+                "Backlog remains after this poll (max_clips_per_poll=%d); "
+                "%d local-storage clip(s) left for the next poll",
+                self._config.max_clips_per_poll,
+                self._local_left,
+            )
         self._tracker.save()
         return results
 
@@ -1800,15 +1848,33 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     async def _download_local_storage_manifest(
         self, manifest: set, results: list[dict[str, Any]]
     ) -> bool:
-        """Download each not-yet-tracked clip in *manifest*, appending to *results*.
+        """Download the wanted clips in *manifest*, appending to *results*.
+
+        The same filters as the cloud clip list decide what is wanted, as far
+        as a manifest can say, and no more than this poll has room for is
+        tried. A clip that failed waits out its backoff and then goes after
+        the ones never tried, newest first.
 
         Returns True if the storage quota was hit and downloading should stop.
         """
-        for item in manifest:
-            # Prefix "local_" keeps these IDs disjoint from cloud IDs.
-            clip_id = f"local_{item.id}"
+        wanted = self._wanted_local_items(manifest)
+        try:
+            return await self._try_local_items(wanted, results)
+        finally:
+            self._local_retrying += sum(
+                1 for clip_id, _ in wanted if self._tracker.is_retrying(clip_id)
+            )
 
-            if self._tracker.is_downloaded(clip_id):
+    async def _try_local_items(
+        self, wanted: list[tuple[str, Any]], results: list[dict[str, Any]]
+    ) -> bool:
+        """Try each due item in *wanted*; True if the quota stopped it."""
+        for clip_id, item in wanted:
+            if not self._is_owed(clip_id) or not self._tracker.retry_due(clip_id):
+                continue
+
+            if self._local_slots <= 0:
+                self._local_left += 1
                 continue
 
             if await self.storage_full():
@@ -1818,25 +1884,77 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 self._tracker.save()
                 return True
 
-            result = await self._download_local_storage_item(clip_id, item)
+            try:
+                result = await self._download_local_storage_item(clip_id, item)
+            except AUTH_FATAL_EXCEPTIONS:
+                raise
+            except Exception:
+                _LOGGER.exception("Error saving local-storage clip %s", item.id)
+                # Downloaded already: nothing to fetch again.
+                if not self._tracker.is_downloaded(clip_id):
+                    self._note_local_failure(clip_id)
+                # So that a fault every clip hits (a disk that cannot be
+                # written) tries no more than a poll's worth of them.
+                self._local_slots -= 1
+                result = None
             self._note_progress()
             if result is not None:
                 results.append(result)
 
         return False
 
+    def _wanted_local_items(self, manifest: set) -> list[tuple[str, Any]]:
+        """The manifest items the filters allow, in the order to try them."""
+        # Prefix "local_" keeps these IDs disjoint from cloud IDs.
+        items = {f"local_{item.id}": item for item in manifest}
+        listed = []
+        for clip_id, item in items.items():
+            created = item.created_at
+            if isinstance(created, datetime):
+                created = created.isoformat()
+            listed.append(
+                {
+                    "id": clip_id,
+                    "device_name": item.name or "Unknown",
+                    "created_at": created,
+                }
+            )
+        wanted = [
+            (c["id"], items[c["id"]])
+            for c in self._apply_filters(listed, from_manifest=True)
+        ]
+        wanted.sort(key=lambda w: _local_item_time(w[1]).timestamp(), reverse=True)
+        wanted.sort(key=lambda w: self._tracker.is_retrying(w[0]))
+        return wanted
+
+    def _note_local_failure(self, clip_id: str) -> None:
+        """Count a failed local-storage download, which sets when it is retried."""
+        record = self._tracker.record_failed_attempt(clip_id)
+        if record.given_up:
+            # The clip stays on the drive, so it is wanted again once the
+            # tracker forgets the failures (FAILURE_RECORD_TTL).
+            _LOGGER.warning(
+                "Giving up on local-storage clip %s for now: it has kept "
+                "failing to download for over %d hours. It is tried again %d "
+                "days after its first failure",
+                loggable(clip_id),
+                int(GIVE_UP_AFTER.total_seconds() // 3600),
+                FAILURE_RECORD_TTL.days,
+            )
+        else:
+            _LOGGER.info(
+                "Local-storage clip %s failed to download (attempt %d); "
+                "trying again after %s",
+                loggable(clip_id),
+                record.attempts,
+                record.next_try.isoformat(timespec="seconds"),
+            )
+
     async def _download_local_storage_item(
         self, clip_id: str, item: Any
     ) -> dict[str, Any] | None:
         camera_name: str = item.name or "Unknown"
-
-        # blinkpy stores created_at as a datetime.datetime object.
-        ts = item.created_at
-        if isinstance(ts, str):
-            try:
-                ts = datetime.fromisoformat(ts)
-            except (ValueError, AttributeError):
-                ts = datetime.now(UTC)
+        ts = _local_item_time(item)
 
         destination = await self._destinations.claim(
             self._storage, self._db, Recording(clip_id, camera_name, ts)
@@ -1857,6 +1975,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # zero-byte) file at dest, and the dest.exists() check above would
         # treat it as a completed download forever.
         tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
+        # Only an actual download counts towards max_clips_per_poll, so this
+        # comes after the already-on-disk case above.
+        self._local_slots -= 1
         try:
             _LOGGER.info(
                 "Preparing local-storage clip %s from %r (~%.1f KB)",
@@ -1870,20 +1991,22 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 str(tmp_dest),
                 max_retries=self._config.retry_attempts,
             )
-        except Exception:
-            _LOGGER.exception("Error downloading local-storage clip %s", item.id)
-            if tmp_dest.exists():
-                tmp_dest.unlink(missing_ok=True)
+        except Exception as exc:
+            tmp_dest.unlink(missing_ok=True)
             self._destinations.release(destination)
+            if isinstance(exc, AUTH_FATAL_EXCEPTIONS):
+                raise
+            _LOGGER.exception("Error downloading local-storage clip %s", item.id)
+            self._note_local_failure(clip_id)
             return None
 
         if not success:
             _LOGGER.warning(
                 "Local-storage clip %s download failed (retries exhausted)", item.id
             )
-            if tmp_dest.exists():
-                tmp_dest.unlink(missing_ok=True)
+            tmp_dest.unlink(missing_ok=True)
             self._destinations.release(destination)
+            self._note_local_failure(clip_id)
             return None
 
         if not tmp_dest.exists():
@@ -1893,7 +2016,27 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 item.id,
             )
             self._destinations.release(destination)
+            self._note_local_failure(clip_id)
             return None
+
+        # A manifest has no durations, so the minimum is applied to the file.
+        seconds = None
+        if self._config.min_clip_duration > 0:
+            seconds = await _probe_seconds(tmp_dest)
+            # Rounded as the cloud list's durations are (see clip_list).
+            if not self._long_enough(round(seconds)):
+                tmp_dest.unlink(missing_ok=True)
+                self._destinations.release(destination)
+                self._tracker.never_fetch(clip_id)
+                _LOGGER.info(
+                    "Local-storage clip %s from %r is %.1f s, shorter than "
+                    "min_clip_duration=%ds; not keeping it",
+                    item.id,
+                    camera_name,
+                    seconds,
+                    self._config.min_clip_duration,
+                )
+                return None
         os.replace(tmp_dest, dest)
 
         size = dest.stat().st_size
@@ -1923,7 +2066,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # Local-storage items never carry a duration in their own API
         # metadata (unlike the cloud clip-list path above) — probe the
         # file we just downloaded instead, same fallback used there.
-        result["duration"] = await probe_clip_duration(dest)
+        result["duration"] = (
+            await probe_clip_duration(dest) if seconds is None else int(seconds)
+        )
         await self._record_download(result)
         return result
 
@@ -1992,8 +2137,15 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             unique.append(clip)
         return unique
 
-    def _apply_filters(self, clips: list[dict]) -> list[dict]:
-        """Apply camera whitelist, motion-only, time-window, and deleted filters."""
+    def _apply_filters(
+        self, clips: list[dict], *, from_manifest: bool = False
+    ) -> list[dict]:
+        """Apply camera whitelist, motion-only, time-window, and deleted filters.
+
+        A Sync Module manifest (*from_manifest*) says neither what triggered a
+        clip nor how long it is, so motion_only cannot apply to it and the
+        minimum duration is checked on the downloaded file instead.
+        """
         # Always skip clips marked as deleted by Blink.
         clips = [c for c in clips if not c.get("deleted", False)]
 
@@ -2001,13 +2153,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             allowed = {c.lower() for c in self._config.camera_filter}
             clips = [c for c in clips if c.get("device_name", "").lower() in allowed]
 
-        if self._config.motion_only:
+        if self._config.motion_only and not from_manifest:
             clips = [c for c in clips if c.get("source", "") == "pir"]
 
         if self._config.time_window_start or self._config.time_window_end:
             clips = [c for c in clips if self._in_time_window(c)]
 
-        if self._config.min_clip_duration > 0:
+        if self._config.min_clip_duration > 0 and not from_manifest:
             clips = [c for c in clips if self._meets_min_duration(c)]
 
         return clips
@@ -2041,7 +2193,11 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                     clip.get("id"),
                 )
             return True
-        return duration >= self._config.min_clip_duration
+        return self._long_enough(duration)
+
+    def _long_enough(self, duration: int) -> bool:
+        """Whether *duration* clears the minimum; 0 means unknown, so it does."""
+        return duration <= 0 or duration >= self._config.min_clip_duration
 
     def _in_time_window(self, clip: dict) -> bool:
         """Return True if the clip's creation time falls in the configured window.
@@ -2057,7 +2213,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # API returns created_at in UTC, so convert before comparing or
             # the window silently anchors to UTC instead of local wall-clock.
             clip_time = ts.astimezone().time().replace(second=0, microsecond=0)
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, TypeError):
             return True  # Keep clip if we can't parse the time.
 
         # Compared as times, never as text: "7:00" sorts after "22:00".
