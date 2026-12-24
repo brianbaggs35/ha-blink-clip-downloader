@@ -1096,6 +1096,18 @@ export interface ArchiveGroup {
   latest_timestamp: string
 }
 
+/** What the archive age limit deletes at the next check for new clips. */
+export interface ArchiveExpiry {
+  archives: number
+  clips: number
+  bytes: number
+  /** Months past the limit that stay, because one of their clips must. */
+  kept_archives: number
+}
+
+export type ArchiveAgeLimit =
+  { available: false } | { available: true; retention_days: number; keep_suspicious: boolean; due: ArchiveExpiry }
+
 export interface ArchiveClipsResponse {
   items: ClipListItem[]
   total: number

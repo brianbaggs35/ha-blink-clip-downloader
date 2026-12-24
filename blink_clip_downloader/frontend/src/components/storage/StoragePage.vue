@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArchiveAgeLimit from './ArchiveAgeLimit.vue'
 import ArchivedClipsSection from './ArchivedClipsSection.vue'
 import GoogleDriveCard from './GoogleDriveCard.vue'
 import ProtectedClipsSection from './ProtectedClipsSection.vue'
@@ -8,8 +9,8 @@ import ProtectedClipsSection from './ProtectedClipsSection.vue'
   <div class="storage-page">
     <h2>Storage</h2>
     <p class="page-intro">
-      See what cleanup keeps, manage clips that have been compressed into ZIP archives, and back them up to Google Drive
-      as an extra copy.
+      See what cleanup keeps, manage clips that have been moved into monthly ZIP archives, and back them up to Google
+      Drive as an extra copy.
     </p>
 
     <section class="storage-section">
@@ -19,6 +20,7 @@ import ProtectedClipsSection from './ProtectedClipsSection.vue'
 
     <section class="storage-section">
       <h3>Archived Clips</h3>
+      <ArchiveAgeLimit class="age-limit" />
       <ArchivedClipsSection />
     </section>
 
@@ -58,6 +60,10 @@ import ProtectedClipsSection from './ProtectedClipsSection.vue'
 
 .storage-section h3 {
   margin-bottom: 0.75rem;
+}
+
+.age-limit {
+  margin-bottom: 1rem;
 }
 
 .gdrive-disclaimer {

@@ -41,6 +41,7 @@ describe('StoragePage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Protected Clips')
     expect(wrapper.text()).toContain('Archived Clips')
+    expect(wrapper.text()).toContain('Archive Age Limit')
     expect(wrapper.text()).toContain('Google Drive Backup')
   })
 

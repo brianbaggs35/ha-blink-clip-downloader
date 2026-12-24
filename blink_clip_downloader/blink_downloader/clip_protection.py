@@ -1,9 +1,9 @@
 """Which clips cleanup must leave alone, and making room at the storage limit.
 
-Retention and ``storage_full_action: delete_oldest`` both remove footage for
-good, so both ask here first. A clip is kept if it is starred, if it counts
-as suspicious and ``retention_keep_suspicious`` is on, or if it still waits
-for its Google Drive upload.
+Retention, ``storage_full_action: delete_oldest`` and the archive age limit
+all remove footage for good, so each asks here first. A clip is kept if it is
+starred, if it counts as suspicious and ``retention_keep_suspicious`` is on, or
+if it still waits for its Google Drive upload.
 """
 
 from __future__ import annotations
@@ -76,9 +76,33 @@ class ClipProtection:
         """
         return self._delete_oldest and self._library
 
+    @property
+    def has_library(self) -> bool:
+        """Whether there is a clip library to say what is protected."""
+        return self._library
+
+    @property
+    def keeps_suspicious(self) -> bool:
+        return self._keep_suspicious
+
     async def protected_paths(self) -> set[str]:
         """The files of every clip cleanup must not delete."""
         return self._protected(await self._clips())
+
+    async def archived_clips(self) -> list[dict[str, Any]]:
+        """Every archived clip, with ``keep`` set on those whose month's ZIP
+        the archive age limit must not delete.
+
+        That is a protected clip, or one restored from a backup without its
+        ZIP (``media_missing``), whose record waits for the file to come back.
+        """
+        if not self._library:
+            return []
+        uploads = self._upload_waiting()
+        clips = await self._db.get_archived_cleanup_clips()
+        for clip in clips:
+            clip["keep"] = clip["media_missing"] or bool(self._reasons(clip, uploads))
+        return clips
 
     async def is_full(self) -> bool:
         """Whether the storage limit stops a download now.

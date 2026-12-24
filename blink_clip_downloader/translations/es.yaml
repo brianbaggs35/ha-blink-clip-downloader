@@ -236,15 +236,15 @@ configuration:
   archive_enabled:
     name: Activar archivado ZIP
     description: >-
-      Comprime los clips más antiguos que el umbral de archivado en
-      archivos ZIP mensuales para recuperar espacio en disco
-      conservando los metadatos.
+      Agrupa los clips más antiguos que el umbral de archivado en un archivo
+      ZIP por mes. No los hace más pequeños, así que no libera espacio; para
+      eso está el límite de antigüedad de los archivos, en la pestaña
+      «Storage» del complemento.
   archive_after_days:
     name: Archivar después de (días)
     description: >-
-      Los clips con más de este número de días de antigüedad se
-      comprimen en un archivo ZIP (solo cuando el archivado está
-      activado).
+      Los clips con más de este número de días de antigüedad se mueven a un
+      archivo ZIP mensual (solo cuando el archivado está activado).
   gdrive_batch_size:
     name: Tamaño de lote de subida a Google Drive
     description: >-

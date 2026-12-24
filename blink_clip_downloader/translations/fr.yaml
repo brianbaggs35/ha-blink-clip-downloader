@@ -243,14 +243,15 @@ configuration:
   archive_enabled:
     name: Activer l'archivage ZIP
     description: >-
-      Compresse les clips plus anciens que le seuil d'archivage dans des
-      fichiers ZIP mensuels afin de récupérer de l'espace disque tout en
-      conservant les métadonnées.
+      Regroupe les clips plus anciens que le seuil d'archivage dans un
+      fichier ZIP par mois. Cela ne les rend pas plus petits et ne libère
+      donc pas d'espace ; utilisez pour cela la limite d'âge des archives, dans
+      l'onglet « Storage » du module.
   archive_after_days:
     name: Archiver après (jours)
     description: >-
-      Les clips plus anciens que ce nombre de jours sont compressés dans
-      une archive ZIP (uniquement lorsque l'archivage est activé).
+      Les clips plus anciens que ce nombre de jours sont déplacés dans un
+      fichier ZIP mensuel (uniquement lorsque l'archivage est activé).
   gdrive_batch_size:
     name: Taille de lot d'envoi Google Drive
     description: >-

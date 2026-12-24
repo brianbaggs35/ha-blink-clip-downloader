@@ -1,17 +1,20 @@
-"""ZIP archiver — compresses old clips into dated archives to reclaim space."""
+"""ZIP archiver — groups old clips into monthly ZIPs and removes expired ones."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import zipfile
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from . import archive_cache
 from .database import ClipDatabase
+from .tracker import as_utc
 from .zip_journal import (
     JOURNAL_SUFFIX,
     PART_SUFFIX,
@@ -29,6 +32,9 @@ _LOGGER = logging.getLogger(__name__)
 # whole duration of one click — the automatic per-poll-cycle run benefits
 # too, it just rarely has enough backlog to notice.
 _YIELD_EVERY_N_CLIPS = 20
+
+# The ZIPs _writable_zip names, with the month their clips were recorded in.
+_ARCHIVE_NAME_RE = re.compile(r"blink_archive_(\d{4}-\d{2})(?:_\d+)?\.zip")
 
 
 def find_archive_member(
@@ -77,7 +83,7 @@ def extract_archive_member(archive_path: Path | str, member: str, dest: Path) ->
 
 
 class ClipArchiver:
-    """Groups clips by calendar month and compresses them into ZIP archives.
+    """Groups clips by calendar month into ZIP archives, stored uncompressed.
 
     Archived clips are removed from the download folder; their metadata stays in
     the database with ``archived=1`` and the path to the ZIP.
@@ -217,6 +223,138 @@ class ClipArchiver:
                 await self._report_damaged(Path(archive_path))
         return removed
 
+    async def remove_expired_archives(
+        self,
+        max_age_days: int,
+        archived_clips: Callable[[], Awaitable[list[dict[str, Any]]]],
+    ) -> int:
+        """Delete each monthly ZIP whose whole month is older than
+        *max_age_days*, with the records of its clips. 0 keeps every archive.
+
+        *archived_clips* gives every archived clip with ``keep`` set on those
+        that must stay (see ``ClipProtection.archived_clips``); one of them
+        keeps its whole ZIP. A ZIP is only deleted if it is in the archive
+        folder under a name this class gives, and the library has clips in it.
+        Returns the number of clip records removed.
+        """
+        if max_age_days <= 0:
+            return 0
+        removed = 0
+        async with self._lock:
+            # A journal left beside a deleted ZIP must not outlive it.
+            await asyncio.to_thread(self._finish_interrupted_writes)
+            expired, _held = await self._past_age_limit(max_age_days, archived_clips)
+            for archive_path, clips in expired:
+                removed += await self._delete_archive(archive_path, clips)
+        return removed
+
+    async def preview_expired_archives(
+        self,
+        max_age_days: int,
+        archived_clips: Callable[[], Awaitable[list[dict[str, Any]]]],
+    ) -> dict[str, int]:
+        """What ``remove_expired_archives`` would delete now, changing nothing.
+
+        ``kept_archives`` counts the months past the limit that stay because
+        one of their clips must.
+        """
+        expired: list[tuple[str, list[dict[str, Any]]]] = []
+        held = 0
+        if max_age_days > 0:
+            expired, held = await self._past_age_limit(max_age_days, archived_clips)
+        size = await asyncio.to_thread(_total_size, [path for path, _ in expired])
+        return {
+            "archives": len(expired),
+            "clips": sum(len(clips) for _, clips in expired),
+            "bytes": size,
+            "kept_archives": held,
+        }
+
+    async def _past_age_limit(
+        self,
+        max_age_days: int,
+        archived_clips: Callable[[], Awaitable[list[dict[str, Any]]]],
+    ) -> tuple[list[tuple[str, list[dict[str, Any]]]], int]:
+        """The ZIPs the age limit deletes, with their clips, and how many more
+        are old enough but hold a clip that must stay."""
+        cutoff = datetime.now(UTC) - timedelta(days=max_age_days)
+        by_archive: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for clip in await archived_clips():
+            by_archive[str(clip.get("archive_path") or "")].append(clip)
+        expired = []
+        held = 0
+        for archive_path, clips in by_archive.items():
+            if not self._is_old(Path(archive_path), clips, cutoff):
+                continue
+            if any(clip["keep"] for clip in clips):
+                held += 1
+            else:
+                expired.append((archive_path, clips))
+        return expired, held
+
+    def _is_old(
+        self, zip_path: Path, clips: list[dict[str, Any]], cutoff: datetime
+    ) -> bool:
+        """Whether *zip_path*, which holds *clips*, is past the age limit."""
+        named = _ARCHIVE_NAME_RE.fullmatch(zip_path.name)
+        # The month in the name has to be over too: the ZIP may hold clips
+        # the library has no record of.
+        if (
+            zip_path.parent != self._archive_dir
+            or named is None
+            or named[1] >= cutoff.strftime("%Y-%m")
+        ):
+            return False
+        return all(_recorded_before(clip, cutoff) for clip in clips)
+
+    async def _delete_archive(
+        self, archive_path: str, clips: list[dict[str, Any]]
+    ) -> int:
+        """Delete one expired ZIP, the thumbnails and playback copies of its
+        clips, then their records. Returns the number of records removed.
+
+        The file goes first: stopped part way, a record without its ZIP is
+        cleared by the next pass, while a ZIP without records would stay.
+        """
+        try:
+            Path(archive_path).unlink(missing_ok=True)
+        except OSError as exc:
+            _LOGGER.warning("Could not delete %s: %s", archive_path, exc)
+            return 0
+        for clip in clips:
+            self._delete_thumbnail(Path(str(clip.get("file_path") or "")))
+            archive_cache.remove_copy(clip)
+        try:
+            removed = await self._db.delete_clips_by_archive_path(archive_path)
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning(
+                "Deleted %s but could not remove its clip records; will retry: %s",
+                archive_path,
+                exc,
+            )
+            return 0
+        _LOGGER.info(
+            "Deleted %s and its %d clip(s): older than the archive age limit",
+            Path(archive_path).name,
+            removed,
+        )
+        return removed
+
+    def _delete_thumbnail(self, video: Path) -> None:
+        """Delete the thumbnail left behind by an archived clip's video."""
+        # Only inside the download folder, and only once the video has gone:
+        # until then the thumbnail belongs to it.
+        if (
+            ".." in video.parts
+            or not video.is_relative_to(self._archive_dir.parent)
+            or video.exists()
+        ):
+            return
+        try:
+            video.with_suffix(".jpg").unlink(missing_ok=True)
+        except OSError as exc:
+            _LOGGER.warning("Could not delete the thumbnail of %s: %s", video, exc)
+
     @staticmethod
     def _archive_member_exists(
         record: dict[str, Any], member_cache: dict[str, set[str] | None]
@@ -333,7 +471,7 @@ class ClipArchiver:
 
             src = Path(str(clip.get("file_path", "")))
             if not src.exists():
-                # File already gone before we ever got to compress it —
+                # File already gone before we ever got to archive it —
                 # there's nothing left to write into the ZIP. Marking this
                 # clip archived with zip_path here (the old behavior) was a
                 # data-integrity bug: zip_path is only ever actually created
@@ -366,8 +504,8 @@ class ClipArchiver:
                 # source is deleted; a stop part way through is rolled back
                 # (see zip_journal), so it can cost no earlier clip.
                 #
-                # In a thread: deflating a multi-megabyte video is real,
-                # uninterruptible CPU+IO work, and doing it inline held the
+                # In a thread: copying and syncing a multi-megabyte video is
+                # real, uninterruptible IO work, and doing it inline held the
                 # loop for the whole of it — the per-clip yield below only
                 # ever got a turn *between* files, which is precisely the
                 # blocking _YIELD_EVERY_N_CLIPS exists to avoid. The
@@ -411,3 +549,24 @@ class ClipArchiver:
             _LOGGER.debug("Archived %s → %s", src.name, zip_path.name)
 
         return archived
+
+
+def _total_size(paths: list[str]) -> int:
+    """The bytes the files at *paths* take; one that has gone takes none."""
+    total = 0
+    for path in paths:
+        try:
+            total += Path(path).stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _recorded_before(clip: dict[str, Any], cutoff: datetime) -> bool:
+    """Whether *clip* was recorded before *cutoff*; False if its time cannot
+    be read, since its age is then unknown."""
+    try:
+        taken = datetime.fromisoformat(str(clip.get("timestamp") or ""))
+    except ValueError:
+        return False
+    return as_utc(taken) < cutoff

@@ -1,5 +1,5 @@
-import { apiDelete, apiGet, apiPost } from './client'
-import type { ArchiveClipsResponse, ArchiveGroup } from './types'
+import { apiDelete, apiGet, apiPost, apiPut } from './client'
+import type { ArchiveAgeLimit, ArchiveClipsResponse, ArchiveExpiry, ArchiveGroup } from './types'
 
 export interface ArchiveGroupFilters {
   camera?: string
@@ -52,4 +52,19 @@ export function deleteArchive(archivePath: string): Promise<{
   gdrive_deleted: number
 }> {
   return apiDelete(`/api/storage/archive?archive_path=${encodeURIComponent(archivePath)}`)
+}
+
+/** The age limit for monthly archives, and what it will delete next. */
+export function getArchiveAgeLimit(): Promise<ArchiveAgeLimit> {
+  return apiGet('/api/storage/archive/retention')
+}
+
+/** What a limit of *days* would delete, saving nothing. */
+export function previewArchiveAgeLimit(days: number): Promise<ArchiveExpiry> {
+  return apiPost('/api/storage/archive/retention/preview', { retention_days: days })
+}
+
+/** Saves the limit; 0 keeps every archive. */
+export function saveArchiveAgeLimit(days: number): Promise<{ saved: boolean }> {
+  return apiPut('/api/storage/archive/retention', { retention_days: days })
 }

@@ -180,11 +180,11 @@ configuration:
   archive_enabled:
     name: 启用 ZIP 归档
     description: >-
-      将超过归档阈值的片段压缩为按月生成的 ZIP 文件，在保留元数据的同时释放磁盘空间。
+      将超过归档阈值的片段按月归入一个 ZIP 文件。这不会让片段变小，因此不会释放空间；如需释放空间，请在插件的“Storage”页面设置归档保留时限。
   archive_after_days:
     name: 归档时限（天）
     description: >-
-      超过此天数的片段将被压缩为 ZIP 归档文件（仅在启用归档时生效）。
+      超过此天数的片段会移入按月生成的 ZIP 文件（仅在启用归档时生效）。
   gdrive_batch_size:
     name: Google Drive 上传批量大小
     description: 每个检查周期上传到 Google Drive 的最大片段数量。

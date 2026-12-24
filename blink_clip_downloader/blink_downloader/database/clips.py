@@ -533,10 +533,10 @@ class ClipLibraryMixin(_DatabaseBase):
         return [_row_to_dict(r) for r in rows]
 
     async def get_clips_to_archive(self, older_than_days: int) -> list[dict[str, Any]]:
-        """Clips old enough to compress into a monthly ZIP.
+        """Clips old enough to move into a monthly ZIP.
 
         A clip restored from a backup without its video (``media_missing``) is
-        left out: there is nothing to compress, and the archiver deletes the
+        left out: there is nothing to archive, and the archiver deletes the
         row of any clip whose file has gone.
         """
         if self._pool is None:

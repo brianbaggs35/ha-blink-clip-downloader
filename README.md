@@ -179,7 +179,10 @@ is from, and offers **Show all time** and **Clear all filters**. Clicking a day 
 Status tab's activity chart opens that day's clips here, marked by a date chip you can
 remove. The camera counts in the
 sidebar always count every clip, whatever the filters are. Clips moved into a monthly ZIP are
-listed too (marked **Archived**) and play from there. The Storage tab lists the clips inside each
+listed too (marked **Archived**) and play from there. Archiving groups old clips into one file per
+month; it does not make them smaller. Archives are kept for ever unless you set an age limit on the
+Storage tab, which shows what it would delete and then removes a month once all of it is older than
+that, except months holding starred (or, if you keep those, suspicious) clips. The Storage tab lists the clips inside each
 ZIP 50, 100 or 200 to a page. Archiving is safe to interrupt, and a ZIP
 that will not open is reported and kept rather than deleted (see
 [ZIP Archiving](blink_clip_downloader/DOCS.md#zip-archiving)). If the newest clip is older than you

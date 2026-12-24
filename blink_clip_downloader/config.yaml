@@ -197,7 +197,7 @@ options:
   digest_time: "08:00"
 
   # --- ZIP archiving ---
-  # Move old clips into ZIP archives to save space while keeping records.
+  # Group old clips into one ZIP file per month. This does not make them smaller.
   archive_enabled: false
   # Archive clips that are older than this many days. Must stay below
   # retention_days above (default 30) — retention deletes a clip's file (and

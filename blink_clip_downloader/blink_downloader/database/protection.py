@@ -38,14 +38,14 @@ SUSPICIOUS_CLIP_IDS = """
 # Only the constant above is interpolated.
 _CLEANUP_CLIPS = f"""
     SELECT c.id, c.camera, c.file_path, c.timestamp, c.size_bytes,
-           c.starred, c.media_missing,
+           c.starred, c.media_missing, c.archive_path,
            EXISTS (
                SELECT 1 FROM gdrive_upload_queue q
                WHERE q.clip_id = c.id AND q.status IN ('pending', 'processing')
            ) AS upload_pending,
            c.id IN ({SUSPICIOUS_CLIP_IDS}) AS suspicious
     FROM clips c
-    WHERE c.archived = FALSE
+    WHERE c.archived = $1
 """
 
 
@@ -58,9 +58,16 @@ class ClipProtectionMixin(_DatabaseBase):
         Archived clips are left out: their video is inside a monthly ZIP,
         which neither retention nor the storage limit removes.
         """
+        return await self._cleanup_facts(archived=False)
+
+    async def get_archived_cleanup_clips(self) -> list[dict[str, Any]]:
+        """Every archived clip, with what may protect its month's ZIP."""
+        return await self._cleanup_facts(archived=True)
+
+    async def _cleanup_facts(self, archived: bool) -> list[dict[str, Any]]:
         if self._pool is None:
             return []
-        rows = await self._pool.fetch(_CLEANUP_CLIPS)
+        rows = await self._pool.fetch(_CLEANUP_CLIPS, archived)
         return [_row_to_dict(r) for r in rows]
 
     async def get_suspicious_clip_ids(self) -> set[str]:

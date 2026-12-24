@@ -1217,7 +1217,7 @@ const archiveWhenFull: Recipe = {
   group: 'Storage',
   icon: '🗜️',
   description:
-    'Compresses old clips into archives once storage passes a level you choose, instead of waiting for the next daily sweep or deleting anything.',
+    'Moves old clips into monthly ZIP archives once storage passes a level you choose, without waiting for the next poll. Archiving does not make clips smaller, so it frees no space.',
   target: 'automations.yaml',
   filename: 'blink-archive-when-full.yaml',
   fields: [
@@ -1253,7 +1253,7 @@ const archiveWhenFull: Recipe = {
     return joinLines([
       header(
         `Blink – archive when storage passes ${threshold}%`,
-        "Runs the add-on's archiver when local storage gets tight. Needs the rest_command from the Scripts & Helpers tab's \u201cArchive old clips now\u201d recipe.",
+        "Runs the add-on's archiver when local storage gets tight (this frees no space). Needs the rest_command from the Scripts & Helpers tab's \u201cArchive old clips now\u201d recipe.",
       ),
       'triggers:',
       '  - trigger: numeric_state',
@@ -1267,7 +1267,7 @@ const archiveWhenFull: Recipe = {
         ? notifyAction(
             stringValue(v, 'notify_service', 'notify.notify'),
             '🗜️ Blink is archiving old clips',
-            `Local storage passed ${threshold}% ({{ states('${LOCAL_STORAGE_SENSOR}') }}% now), so the archiver was asked to compress the oldest clips.`,
+            `Local storage passed ${threshold}% ({{ states('${LOCAL_STORAGE_SENSOR}') }}% now), so the archiver was asked to move old clips into ZIP archives. This does not free space.`,
           )
         : '',
     ])

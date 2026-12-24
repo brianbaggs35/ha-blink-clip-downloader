@@ -102,6 +102,7 @@ PICTURE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,250}\.jpg")
 #: everything beneath it.
 LEFT_OUT: dict[str, str] = {
     "options.json": "The add-on's own settings, which Home Assistant keeps and restores itself.",
+    "archive_settings.json": "The archive age limit deletes footage; set it again on the Storage tab, which shows what it would delete first.",
     "auth_credentials.json": "Your Blink sign-in. Credentials never go into a backup; sign in again.",
     "blink_hardware_id.txt": "The device identity Blink knows this install by; part of the Blink sign-in.",
     "two_fa_code.txt": "A one-time code, deleted as soon as it is used.",

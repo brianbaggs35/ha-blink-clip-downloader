@@ -242,14 +242,15 @@ configuration:
   archive_enabled:
     name: ZIP-Archivierung aktivieren
     description: >-
-      Komprimiert Clips, die älter als der Archivierungsschwellenwert
-      sind, in monatliche ZIP-Dateien, um Speicherplatz zurückzugewinnen
-      und dabei die Metadaten zu behalten.
+      Fasst Clips, die älter als die Archivierungsschwelle sind, in einer
+      ZIP-Datei pro Monat zusammen. Sie werden dadurch nicht kleiner, es
+      wird also kein Speicherplatz frei; dafür gibt es die Altersgrenze für
+      Archive auf dem Tab „Storage“ des Add-ons.
   archive_after_days:
     name: Archivieren nach (Tagen)
     description: >-
-      Clips, die älter als diese Anzahl an Tagen sind, werden in ein
-      ZIP-Archiv komprimiert (nur wenn Archivierung aktiviert ist).
+      Clips, die älter als diese Anzahl von Tagen sind, werden in eine
+      monatliche ZIP-Datei verschoben (nur bei aktivierter Archivierung).
   gdrive_batch_size:
     name: Batch-Größe für Google Drive-Upload
     description: >-

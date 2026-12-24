@@ -27,6 +27,7 @@ from .analyzer import (
     SecurityLayerSettings,
     create_analyzer,
 )
+from .archive_rules import load_retention_days
 from .archiver import ClipArchiver
 from .arming_schedule import ArmingScheduler
 from .atomic_write import write_atomic
@@ -1633,7 +1634,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         archived = await step("archiving", self._archiver.run)
         self._health.beat()
         if archived:
-            _LOGGER.info("Archiver compressed %d clip(s)", len(archived))
+            _LOGGER.info("Archiver moved %d clip(s) into ZIP files", len(archived))
             await step(
                 "Google Drive queueing",
                 partial(self._queue_archived_for_drive, archived),
@@ -1641,6 +1642,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
         if not self._retention_must_wait(archiving_failed=archived is None):
             await step("retention", self._remove_expired_clips)
+        # After the Drive queueing above: a waiting upload keeps its month.
+        await step("archive expiry", self._expire_archives)
 
         # A full library pauses downloading and nothing else: the rest of the
         # cycle, the digest and the sensors included, carries on.
@@ -1744,6 +1747,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             # no longer exists.
             for path in deleted_paths:
                 await self._db.delete_clip_by_path(str(path))
+
+    async def _expire_archives(self) -> None:
+        """Delete the monthly ZIPs past the age limit set on the Storage tab."""
+        await self._archiver.remove_expired_archives(
+            load_retention_days(), self._protection.archived_clips
+        )
 
     async def _apply_retention(self) -> list[Path]:
         """Delete expired clips, telling storage which files are the add-on's."""
@@ -1895,9 +1904,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             message += "Deleting the oldest unprotected clips cannot make enough room. "
         return message + (
             "To make room, delete clips in the Library or lower retention_days, "
-            "delete whole monthly archives on the Storage tab (deleting single "
-            "archived clips frees no space), or raise max_storage_gb in the "
-            "add-on configuration."
+            "delete whole monthly archives or set an archive age limit on the "
+            "Storage tab (deleting single archived clips frees no space), or "
+            "raise max_storage_gb in the add-on configuration."
         )
 
     async def _check_usb_drives(self) -> None:
@@ -2205,7 +2214,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
 
         # Regular (not-yet-archived) clips only get backed up under the
         # "all_clips" policy — "archived_only" clips are enqueued later by
-        # _poll_cycle once archiver.py compresses them. Deliberately *not*
+        # _poll_cycle once archiver.py archives them. Deliberately *not*
         # gated on `analyze`/the AI backlog limit above — that gate exists
         # to cap paid, per-token AI usage, which doesn't apply to Drive
         # uploads, so reusing it would silently skip legitimate backlog
