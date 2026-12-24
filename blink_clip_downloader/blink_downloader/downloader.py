@@ -28,6 +28,7 @@ from blinkpy.camera import BlinkCamera
 from blinkpy.sync_module import BlinkLotus, BlinkOwl
 
 from . import clip_list, sign_in
+from .atomic_write import write_atomic
 from .camera_health import CAMERA, SYNC_MODULE, DeviceReading
 from .clip_paths import ClipDestinations, Recording
 from .clock_time import parse_hhmm
@@ -1229,7 +1230,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         if self._pending_camera_renames or self._pending_camera_replacements:
             return
         try:
-            CAMERA_IDENTITIES_FILE.write_text(json.dumps(identities, indent=2))
+            write_atomic(CAMERA_IDENTITIES_FILE, json.dumps(identities, indent=2))
             self._known_camera_identities = identities
         except OSError as exc:
             _LOGGER.warning("Could not save Blink camera identities: %s", exc)
@@ -2726,12 +2727,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         if self._blink and self._blink.auth:
             try:
                 attrs = self._blink.auth.login_attributes
-                # Write to a temp file and rename over the target so a crash
-                # mid-write can't leave a truncated/corrupt AUTH_FILE behind —
-                # os.replace() is atomic on the same filesystem.
-                tmp_path = AUTH_FILE.with_suffix(AUTH_FILE.suffix + ".tmp")
-                tmp_path.write_text(json.dumps(attrs, indent=2))
-                os.replace(tmp_path, AUTH_FILE)
+                # It holds the password and tokens: readable by the add-on only.
+                write_atomic(AUTH_FILE, json.dumps(attrs, indent=2), mode=0o600)
             except Exception as exc:  # noqa: BLE001 pylint: disable=broad-exception-caught
                 _LOGGER.warning("Could not persist auth credentials: %s", exc)
 
@@ -2754,7 +2751,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
 
         if hardware_id != existing:
             try:
-                HARDWARE_ID_FILE.write_text(hardware_id, encoding="utf-8")
+                write_atomic(HARDWARE_ID_FILE, hardware_id)
             except OSError as exc:
                 _LOGGER.warning("Could not persist Blink hardware ID: %s", exc)
 

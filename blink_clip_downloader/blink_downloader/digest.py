@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from .atomic_write import write_atomic
 from .clock_time import parse_hhmm
 from .database import ClipDatabase
 from .library_scanner import IMPORTED_CLIP_ID_PREFIX
@@ -165,15 +165,9 @@ class DailyDigest:
         try:
             if self._last_sent is None:
                 return
-            # Write to a temp file and rename over the target so a crash
-            # mid-write can't leave a truncated/corrupt state file behind —
-            # os.replace() is atomic on the same filesystem. Mirrors
-            # BlinkDownloader._persist_auth() / ClipTracker.save().
-            tmp_path = self._state_file.with_suffix(self._state_file.suffix + ".tmp")
             state = {"last_sent": self._last_sent.isoformat()}
             if self._covered_until is not None:
                 state["covered_until"] = self._covered_until.isoformat()
-            tmp_path.write_text(json.dumps(state))
-            os.replace(tmp_path, self._state_file)
+            write_atomic(self._state_file, json.dumps(state))
         except OSError as exc:
             _LOGGER.warning("Could not save digest state: %s", exc)

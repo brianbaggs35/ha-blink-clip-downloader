@@ -616,6 +616,9 @@ Home Assistant's own backups include the add-on's data as well: the add-on is
 stopped for the moment it takes to copy it, so the database is copied whole, and
 clips recorded meanwhile are downloaded once it is back.
 
+The add-on's own settings files are each saved whole or not at all, so a power
+cut or a full disk during a save leaves the previous settings in place.
+
 A backup made on the tab never contains a password or sign-in, and it does not
 contain the clip videos, which are too large for it. See [Backup &
 Restore](blink_clip_downloader/DOCS.md#backup--restore) for what is and is not

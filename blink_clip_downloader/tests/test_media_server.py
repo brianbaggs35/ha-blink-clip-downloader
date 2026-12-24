@@ -2912,24 +2912,26 @@ async def test_rename_camera_creates_config_and_logs_settings_write_failures(
     with (
         patch.object(server, "_CAMERA_CONFIGS_FILE", cfg_file),
         patch.object(server, "_SECURITY_FEED_SETTINGS_FILE", feed_file),
-        patch.object(Path, "write_text", side_effect=OSError("disk full")),
+        patch("os.fsync", side_effect=OSError("disk full")),
         caplog.at_level("WARNING"),
         pytest.raises(OSError, match="disk full"),
     ):
         await server.rename_camera("Front Door", "Entryway")
 
     assert "Could not save camera configs" in caplog.text
+    assert json.loads(cfg_file.read_text()) == [{"camera": "Front Door"}]
 
     cfg_file.write_text("[]")
     with (
         patch.object(server, "_CAMERA_CONFIGS_FILE", cfg_file),
         patch.object(server, "_SECURITY_FEED_SETTINGS_FILE", feed_file),
-        patch.object(Path, "write_text", side_effect=OSError("disk full")),
+        patch("os.fsync", side_effect=OSError("disk full")),
         caplog.at_level("WARNING"),
         pytest.raises(OSError, match="disk full"),
     ):
         await server.rename_camera("Front Door", "Entryway")
     assert "Could not save security feed settings" in caplog.text
+    assert json.loads(feed_file.read_text()) == {"cameras": ["Front Door"]}
 
 
 async def test_rename_camera_migrates_vehicle_zone_snapshot(
@@ -7221,10 +7223,11 @@ async def test_vehicle_zone_delete_returns_500_on_camera_configs_write_failure(
                 "blink_downloader.media_server.MediaServer._CAMERA_CONFIGS_FILE",
                 new=cfg_file,
             ),
-            patch.object(Path, "write_text", side_effect=OSError("disk full")),
+            patch("os.fsync", side_effect=OSError("disk full")),
         ):
             resp = await tc.delete("/api/vehicle/zone/Driveway")
         assert resp.status == 500
+        assert json.loads(cfg_file.read_text())[0]["car_zone"] is not None
     finally:
         await tc.close()
 
@@ -7410,7 +7413,7 @@ async def test_vehicle_zone_snapshot_get_fallback_serves_even_if_persist_fails(
             new=snapshots_dir,
         ),
         patch(
-            "blink_downloader.media_server.vehicles.Path.write_bytes",
+            "blink_downloader.media_server.vehicles.write_atomic",
             side_effect=OSError("read-only filesystem"),
         ),
     ):
@@ -11112,6 +11115,8 @@ async def test_security_feed_settings_put_defaults_missing_fields(
 async def test_security_feed_settings_put_write_failure_logged_and_returns_500(
     db: ClipDatabase, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    settings_file = tmp_path / "security_feed_settings.json"
+    settings_file.write_text('{"cameras": ["Front Door"]}')
     server = MediaServer(db=db, port=0)
     tc = TestClient(TestServer(server._build_app()))
     await tc.start_server()
@@ -11119,9 +11124,9 @@ async def test_security_feed_settings_put_write_failure_logged_and_returns_500(
         with (
             patch(
                 "blink_downloader.media_server.MediaServer._SECURITY_FEED_SETTINGS_FILE",
-                new=tmp_path / "security_feed_settings.json",
+                new=settings_file,
             ),
-            patch.object(Path, "write_text", side_effect=OSError("disk full")),
+            patch("os.fsync", side_effect=OSError("disk full")),
             caplog.at_level("WARNING"),
         ):
             resp = await tc.put("/api/security-feed/settings", json={"cameras": []})
@@ -11130,6 +11135,7 @@ async def test_security_feed_settings_put_write_failure_logged_and_returns_500(
         # discarded rather than saved.
         assert resp.status == 500
         assert "Could not save Security Feed settings" in caplog.text
+        assert json.loads(settings_file.read_text()) == {"cameras": ["Front Door"]}
     finally:
         await tc.close()
 

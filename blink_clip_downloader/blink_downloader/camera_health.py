@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .atomic_write import write_atomic
 from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
@@ -219,9 +219,7 @@ class CameraHealthMonitor:
         if text == self._saved:
             return
         try:
-            tmp = STATE_FILE.with_suffix(".tmp")
-            tmp.write_text(text)
-            os.replace(tmp, STATE_FILE)
+            write_atomic(STATE_FILE, text)
         except OSError as exc:
             _LOGGER.warning("Could not save the camera health state: %s", exc)
             return

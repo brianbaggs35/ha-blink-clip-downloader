@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .atomic_write import write_atomic
 from .model_catalog import lookup_model_pricing
 
 if TYPE_CHECKING:
@@ -89,11 +90,9 @@ def _read_json(path: Path) -> Any:
 
 
 def _write_json(path: Path, data: Any) -> bool:
-    temporary = path.with_name(f"{path.name}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(json.dumps(data), encoding="utf-8")
-        temporary.replace(path)
+        write_atomic(path, json.dumps(data))
     except OSError:
         _LOGGER.warning("Could not write %s", path.name, exc_info=True)
         return False

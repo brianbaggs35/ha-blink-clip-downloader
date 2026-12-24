@@ -29,6 +29,7 @@ from .analyzer import (
 )
 from .archiver import ClipArchiver
 from .arming_schedule import ArmingScheduler
+from .atomic_write import write_atomic
 from .battery_monitor import BatteryMonitor
 from .camera_entities import CameraEntities, EntityOptions, EntitySources
 from .camera_health import CameraHealthMonitor
@@ -739,8 +740,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             for camera in self._auto_analysis_disabled_cameras
         }
         try:
-            CAMERA_NAME_ALIASES_FILE.write_text(
-                json.dumps(self._camera_name_aliases, indent=2)
+            write_atomic(
+                CAMERA_NAME_ALIASES_FILE,
+                json.dumps(self._camera_name_aliases, indent=2),
             )
         except OSError as exc:
             _LOGGER.warning("Could not save camera name aliases: %s", exc)
@@ -2308,13 +2310,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             "disk": self._storage.disk_stats(),
         }
         try:
-            # Write to a temp file and rename over the target so a crash
-            # mid-write can't leave a truncated/corrupt STATS_FILE behind —
-            # os.replace() is atomic on the same filesystem. Mirrors
-            # BlinkDownloader._persist_auth() / ClipTracker.save().
-            tmp_path = STATS_FILE.with_suffix(STATS_FILE.suffix + ".tmp")
-            tmp_path.write_text(json.dumps(payload, indent=2))
-            os.replace(tmp_path, STATS_FILE)
+            write_atomic(STATS_FILE, json.dumps(payload, indent=2))
         except OSError as exc:
             _LOGGER.warning("Could not write stats file: %s", exc)
 

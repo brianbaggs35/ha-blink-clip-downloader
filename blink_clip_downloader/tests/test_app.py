@@ -367,14 +367,17 @@ def test_load_camera_name_aliases_handles_invalid_files(tmp_path):
 async def test_camera_rename_alias_write_failure_is_retried(app, tmp_path):
     app._db.rename_camera = AsyncMock()
     app._media_server.rename_camera = AsyncMock()
+    aliases = tmp_path / "aliases.json"
+    aliases.write_text('{"Old": "Front Door"}')
     with (
-        patch(
-            "blink_downloader.app.CAMERA_NAME_ALIASES_FILE", tmp_path / "aliases.json"
-        ),
-        patch.object(Path, "write_text", side_effect=OSError("disk full")),
+        patch("blink_downloader.app.CAMERA_NAME_ALIASES_FILE", aliases),
+        patch("os.fsync", side_effect=OSError("disk full")),
         pytest.raises(OSError, match="disk full"),
     ):
         await app._handle_camera_renamed("Front Door", "Entryway")
+
+    assert json.loads(aliases.read_text()) == {"Old": "Front Door"}
+    assert list(tmp_path.glob(".*.tmp")) == []
 
 
 async def test_camera_replacement_resets_battery_history_and_ai_baselines(app):

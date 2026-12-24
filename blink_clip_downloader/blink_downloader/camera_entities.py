@@ -30,7 +30,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import re
 import time
 import unicodedata
@@ -42,6 +41,7 @@ from typing import Any
 
 from .alert_media import key_frame as alert_key_frame
 from .assistant import redact_names
+from .atomic_write import write_atomic
 from .entity_backends import NODE, Device, Entity, MqttEntities, RestEntities
 from .ha_core import HACoreClient
 
@@ -197,9 +197,7 @@ class CameraEntities:
             return
         path = self._path()
         try:
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(text)
-            os.replace(tmp, path)
+            write_atomic(path, text)
         except OSError as exc:
             _LOGGER.warning("Could not save the camera entity state: %s", exc)
             return

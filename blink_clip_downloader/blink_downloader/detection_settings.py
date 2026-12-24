@@ -18,11 +18,12 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from .atomic_write import write_atomic
 
 if TYPE_CHECKING:
     from .config import AppConfig
@@ -219,8 +220,8 @@ def save_changes(
     """Apply *changes* to the file and return what it now holds.
 
     A value equal to the default is not kept, so that setting follows the
-    add-on configuration again. Written to a temporary file first, so a power
-    cut cannot leave half a file. Raises ``OSError`` if it could not be saved.
+    add-on configuration again. A power cut or full disk
+    cannot leave half a file. Raises ``OSError`` if it could not be saved.
     """
     overrides = read_overrides()
     for key, value in changes.items():
@@ -228,7 +229,5 @@ def save_changes(
             overrides.pop(key, None)
         else:
             overrides[key] = value
-    temporary = SETTINGS_FILE.with_suffix(".tmp")
-    temporary.write_text(json.dumps(overrides, indent=2), encoding="utf-8")
-    os.replace(temporary, SETTINGS_FILE)
+    write_atomic(SETTINGS_FILE, json.dumps(overrides, indent=2))
     return overrides
