@@ -133,6 +133,15 @@ class ClipTracker:
         self._stats["total_downloaded"] += 1
         self._stats["total_bytes"] += size_bytes
 
+    def never_fetch(self, clip_id: str) -> None:
+        """Do not ask for *clip_id* again, though nothing of it is kept.
+
+        For a clip that had to be downloaded to find that the filters do not
+        want it. It is not counted as a download.
+        """
+        self._downloaded[clip_id] = None
+        self._failures.pop(clip_id, None)
+
     def merge_downloaded(self, clip_ids: Iterable[str]) -> int:
         """Record clips an earlier install already downloaded, and persist them.
 

@@ -1154,6 +1154,8 @@ async def test_download_new_clips_local_storage_does_not_undo_the_hold(
     sync.update_local_storage_manifest = AsyncMock()
     sync._local_storage = {"manifest": {item}}
     dl._blink.sync = {"Network": sync}
+    # The limit counts the cloud clip above too; leave room for this one.
+    dl._config.max_clips_per_poll = 2
 
     await dl.download_local_storage_clips()
 

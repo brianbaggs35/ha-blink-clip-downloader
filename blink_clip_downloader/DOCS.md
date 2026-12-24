@@ -339,7 +339,7 @@ copy is removed when they are identical.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `poll_interval` | `300` | Seconds between regular polls (30–3600) |
-| `max_clips_per_poll` | `50` | Maximum clips downloaded in one cycle |
+| `max_clips_per_poll` | `50` | Maximum clips downloaded in one cycle, from the cloud and [Sync Module local storage](#sync-module-local-storage) together |
 
 On a first-ever poll (fresh install, or reconnecting the Blink account after
 `/data` was wiped — e.g. an uninstall/reinstall), the initial download window
@@ -778,6 +778,25 @@ locally-stored clips each poll cycle.
 for a connected USB drive, fetches the clip list via the Blink cloud API (no direct LAN
 access is required), and downloads any new clips into the same folder structure as cloud
 clips. Local-storage clips are indexed in the database with `source = "local_storage"`.
+
+**Which clips on the drive are downloaded:** the same settings as for cloud clips, with two
+differences that come from the drive's clip list saying little about each clip:
+
+- `camera_filter`, `time_window_start` and `time_window_end` apply as they do to cloud
+  clips. A clip they leave out stays on the drive, so it is downloaded if you later change
+  the setting to include it.
+- `min_clip_duration` is checked after downloading, because the list has no durations. A
+  clip that is too short is deleted from the add-on's folder again (never from the drive)
+  and is not downloaded a second time, even if you lower the setting.
+- `motion_only` cannot apply, because the list does not say what triggered a clip.
+- `max_clips_per_poll` counts cloud and drive clips together. Cloud clips go first, then
+  drive clips, newest first; the rest follow on later polls, so the first sync of a full
+  drive is spread over several polls.
+
+A drive clip that fails to download is retried with the same growing delay as a cloud clip
+(see [How a clip is never skipped](#how-a-clip-is-never-skipped)) and does not hold up the
+others. After it is given up on, it is tried again a week after its first failure, since it
+is still on the drive.
 
 **A full USB drive:** when Blink reports a Sync Module's drive as full, the **Sync Module**
 tab shows **Local Storage full** with a warning. Blink may not save new clips to a full
