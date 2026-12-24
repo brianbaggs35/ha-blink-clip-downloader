@@ -1683,8 +1683,8 @@ async def test_moondream_local_call_model_later_unparseable_frame_does_not_overw
 async def test_moondream_local_call_model_worse_later_frame_does_not_overwrite_better_earlier_one() -> (
     None
 ):
-    """A later frame that _is_better_frame_result rejects (lower confidence,
-    same suspicious status) must not overwrite the already-winning frame."""
+    """A later frame that ranks lower (lower confidence, same suspicious
+    status) must not overwrite the already-winning frame."""
     mock_model = MagicMock()
     mock_model.detect.return_value = {
         "objects": [{"x_min": 0.2, "y_min": 0.1, "x_max": 0.4, "y_max": 0.9}]

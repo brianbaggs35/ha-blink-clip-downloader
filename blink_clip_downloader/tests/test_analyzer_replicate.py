@@ -446,6 +446,20 @@ async def test_frames_whose_answers_do_not_parse_still_beat_no_answer(
     assert json.loads(text)["suspicious"] is False
 
 
+@pytest.mark.parametrize("alarm_first", [True, False])
+async def test_a_prose_alarm_is_not_hidden_by_a_clear_verdict(
+    replicate: tuple[FakeReplicate, TestServer], alarm_first: bool
+) -> None:
+    fake, server = replicate
+    alarm = "Someone is attempting a break-in; this is theft of the parked car."
+    answers = iter([alarm, _CALM] if alarm_first else [_CALM, alarm])
+    fake.create_replies = [lambda _i: (201, _prediction(output=next(answers)))]
+    a = _analyzer(server, model="anthropic/claude-4.5-sonnet")
+    a._suspicious_keywords = ["theft"]
+
+    assert await a._call_model([_FRAME, _FRAME], "p") == alarm
+
+
 # A frame's answer with no verdict in it: nothing, or JSON cut off before one.
 _CUT_OFF = '{"description": "A person is'
 

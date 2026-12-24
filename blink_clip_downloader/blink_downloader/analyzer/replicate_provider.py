@@ -477,7 +477,7 @@ class ReplicateAnalyzer(BaseAnalyzer):
             ):
                 unjudged += 1
             else:
-                best.offer_unranked(text)
+                self._offer_prose(best, text)
         response = best.response
         if unjudged and not self.parse_response(response)[0]:
             _LOGGER.warning(

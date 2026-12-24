@@ -2951,11 +2951,28 @@ class BaseAnalyzer(abc.ABC):
                 )
                 self._sequential_frame_unanswered = True
             else:
-                best.offer_unranked(response, frame)
+                self._offer_prose(best, response, frame)
         clear = not self.parse_response(best.response)[0]
         if clear and self._sequential_frame_unanswered:
             return "", None
         return best.response, best.frame
+
+    def _offer_prose(
+        self, best: _MostAlarming, response: str, frame: bytes | None = None
+    ) -> None:
+        """Rank in *best* one frame's answer that no verdict could be read from.
+
+        It is read as :meth:`parse_response` would read it on its own, so one
+        that asserts a suspicious keyword cannot be hidden by a clear verdict
+        on another frame. Anything else is kept only if nothing better is.
+        """
+        # parse_response() raises for JSON that was cut off before its verdict.
+        if not looks_like_json(response) or self._is_well_formed_json_object(response):
+            suspicious, confidence, _ = self.parse_response(response)
+            if suspicious:
+                best.offer(True, confidence, response, frame)
+                return
+        best.offer_unranked(response, frame)
 
     def base_prompt_for_camera(self, camera: str) -> str:
         """Return the camera-scoped analysis prompt with no per-clip context.

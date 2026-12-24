@@ -873,7 +873,7 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         if description:
             best.offer(suspicious, confidence, resp)
         else:
-            best.offer_unranked(resp)
+            self._offer_prose(best, resp)
         return True
 
     async def _analyze_one_moondream_frame(
@@ -1443,9 +1443,7 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         camera = getattr(self, "_current_camera", "")
         car_applies = self._car_protection_applies(camera)
 
-        best_response = ""
-        best_is_suspicious = False
-        best_confidence = 0.0
+        best = _MostAlarming()
         unexamined = 0
 
         for frame in frames:
@@ -1454,19 +1452,13 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
                 unexamined += 1
                 continue
 
-            susp, conf, desc = self._read_verdict(resp)
-            if not desc:
-                if not best_response:
-                    best_response = resp
-                continue
-            if self._is_better_frame_result(
-                best_response, best_is_suspicious, best_confidence, susp, conf
-            ):
-                best_response = resp
-                best_is_suspicious = susp
-                best_confidence = conf
+            suspicious, confidence, description = self._read_verdict(resp)
+            if description:
+                best.offer(suspicious, confidence, resp)
+            else:
+                self._offer_prose(best, resp)
 
-        return _verdict_or_nothing(self, best_response, unexamined, len(frames))
+        return _verdict_or_nothing(self, best.response, unexamined, len(frames))
 
     async def _run_frame_inference(
         self, frame: bytes, prompt: str, car_applies: bool
@@ -1480,17 +1472,3 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
             reason = f"{type(exc).__name__}: {exc}"
             _LOGGER.exception("Moondream local inference failed: %s", reason)
             return ""
-
-    @staticmethod
-    def _is_better_frame_result(
-        best_response: str,
-        best_is_suspicious: bool,
-        best_confidence: float,
-        susp: bool,
-        conf: float,
-    ) -> bool:
-        return (
-            not best_response
-            or (susp and not best_is_suspicious)
-            or (susp == best_is_suspicious and conf > best_confidence)
-        )
