@@ -185,7 +185,8 @@ notification, when Blink lists no new clip for 12 hours.
 
 Your footage stays yours: clips and pictures are sent as private to your browser, so a proxy or
 CDN in front of Home Assistant is told not to keep them, and deleting a clip also deletes the
-copy made to play it from a ZIP.
+copy made to play it from a ZIP. Deleting a whole monthly archive also removes its clips'
+thumbnails.
 
 **Select** lets you star, delete, analyze or download several clips at once. A ZIP holds up to
 100 of them, archived ones included, and a bulk download or delete says how many worked and

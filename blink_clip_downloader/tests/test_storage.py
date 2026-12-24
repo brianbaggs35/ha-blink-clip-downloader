@@ -12,7 +12,11 @@ from unittest.mock import patch
 import pytest
 
 from blink_downloader.clip_paths import with_clip_id
-from blink_downloader.storage import StorageManager, _safe_name
+from blink_downloader.storage import (
+    StorageManager,
+    _safe_name,
+    remove_thumbnails,
+)
 
 
 def make_storage(
@@ -678,3 +682,43 @@ def test_delete_oldest_counts_a_clip_gone_whose_thumbnail_stays(tmp_path):
 
     assert deleted == [clip]
     assert thumb.exists()
+
+
+def test_remove_thumbnails_keeps_one_whose_video_is_still_on_disk(tmp_path):
+    """A download writes its files before the library records them."""
+    video = _sized(tmp_path, "a.mp4")
+    kept = _sized(tmp_path, "a.jpg", 10)
+    gone = _sized(tmp_path, "b.jpg", 10)
+
+    remove_thumbnails(
+        [{"file_path": str(video)}, {"file_path": str(gone.with_suffix(".mp4"))}], []
+    )
+
+    assert kept.exists()
+    assert not gone.exists()
+
+
+def test_remove_thumbnails_logs_a_failure_and_carries_on(tmp_path, caplog):
+    first = _sized(tmp_path, "a.jpg", 10)
+    second = _sized(tmp_path, "b.jpg", 10)
+    unlink = Path.unlink
+
+    def refuse(self, missing_ok=False):
+        if self == first:
+            raise OSError("in use")
+        unlink(self, missing_ok=missing_ok)
+
+    with patch.object(Path, "unlink", refuse):
+        remove_thumbnails(
+            [
+                {"file_path": str(first.with_suffix(".mp4"))},
+                {"file_path": ""},
+                {},
+                {"file_path": str(second.with_suffix(".mp4"))},
+            ],
+            [],
+        )
+
+    assert first.exists()
+    assert not second.exists()
+    assert caplog.messages == [f"Could not delete {first}: in use"]

@@ -913,7 +913,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     to play them (`/data/archive_cache`). Each is footage, so **whatever deletes
     a clip's record must call `remove_copy(clip)` after it** (single and bulk
     delete, deleting an archive, orphan pruning); the folder is also emptied at
-    start-up. Clip and picture responses are `Cache-Control: private`.
+    start-up. Clip and picture responses are `Cache-Control: private`. A thumbnail is
+    a frame of the footage too: deleting archived clips' records also calls
+    `storage.remove_thumbnails` (BCD-231), which keeps one that another record or
+    a video still on disk uses.
   - `event_watcher.py` + `ha_motion_sensors.py` (BCD-151) — fast poll on motion. Which
     Home Assistant entities are Blink motion sensors comes from the entity and device
     registries over the watcher's own WebSocket (platform `blink`, device class motion),
