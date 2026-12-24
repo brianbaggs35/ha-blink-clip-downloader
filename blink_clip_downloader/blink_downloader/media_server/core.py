@@ -50,6 +50,7 @@ class _MediaServerBase:
     _clip_storage_dir: Path
     _trigger_download: Callable[[], None] | None
     _two_fa_callback: Callable[[str], int] | None
+    _new_two_fa_code_callback: Callable[[], bool] | None
     _auth_state_getter: Callable[[], dict] | None
     _analyzer: BaseAnalyzer | None
     _analysis_queue: AnalysisQueue | None

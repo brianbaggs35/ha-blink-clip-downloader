@@ -151,6 +151,7 @@ class MediaServer(
         port: int,
         trigger_download: Callable[[], None] | None = None,
         two_fa_callback: Callable[[str], int] | None = None,
+        new_two_fa_code_callback: Callable[[], bool] | None = None,
         auth_state_getter: Callable[[], dict] | None = None,
         analyzer: BaseAnalyzer | None = None,
         analysis_queue: AnalysisQueue | None = None,
@@ -198,6 +199,7 @@ class MediaServer(
         self._clip_storage_dir = clip_storage_dir
         self._trigger_download = trigger_download
         self._two_fa_callback = two_fa_callback
+        self._new_two_fa_code_callback = new_two_fa_code_callback
         self._auth_state_getter = auth_state_getter
         self._analyzer = analyzer
         self._analysis_queue = analysis_queue

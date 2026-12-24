@@ -1434,6 +1434,25 @@ async def test_two_fa_submit_wrong_length_rejected(
         await tc.close()
 
 
+@pytest.mark.parametrize(("waiting", "status"), [(True, 200), (False, 409)])
+async def test_new_two_fa_code_request(
+    db: ClipDatabase, waiting: bool, status: int
+) -> None:
+    server = MediaServer(db=db, port=0, new_two_fa_code_callback=lambda: waiting)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        resp = await tc.post("/api/auth/2fa/new-code")
+        assert resp.status == status
+    finally:
+        await tc.close()
+
+
+async def test_new_two_fa_code_no_callback_returns_503(client: TestClient) -> None:
+    resp = await client.post("/api/auth/2fa/new-code")
+    assert resp.status == 503
+
+
 async def test_two_fa_no_callback_returns_503(client: TestClient) -> None:
     """Without a two_fa_callback the endpoint returns 503."""
     resp = await client.post("/api/auth/2fa", json={"code": "000000"})

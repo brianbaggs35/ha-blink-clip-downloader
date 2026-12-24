@@ -11,6 +11,8 @@ export interface AuthStatus {
   message?: string
   two_fa_result_seq?: number
   two_fa_result_ok?: boolean
+  // Counts the prompts for a code, so a new one can be told from the last.
+  two_fa_prompt?: number
 }
 
 // ---------------------------------------------------------------------

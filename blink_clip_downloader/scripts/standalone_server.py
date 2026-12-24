@@ -294,6 +294,7 @@ class _FakeBlinkAuth:
         self.message = ""
         self._result_seq = 0
         self._result_ok: bool | None = None
+        self._prompt = 0
 
     def status(self) -> dict[str, object]:
         return {
@@ -301,7 +302,14 @@ class _FakeBlinkAuth:
             "message": self.message,
             "two_fa_result_seq": self._result_seq,
             "two_fa_result_ok": self._result_ok,
+            "two_fa_prompt": self._prompt,
         }
+
+    def request_new_code(self) -> bool:
+        if self.state != "needs_2fa":
+            return False
+        self._prompt += 1
+        return True
 
     def submit_two_fa(self, code: str) -> int:
         self._result_seq += 1
@@ -1155,6 +1163,7 @@ async def _main() -> None:
         clip_storage_dir=data_dir,
         direct_access_login=signin_on,
         two_fa_callback=fake_auth.submit_two_fa,
+        new_two_fa_code_callback=fake_auth.request_new_code,
         auth_state_getter=fake_auth.status,
         analyzer=analyzer,
         ai_budget=AIBudget(db, analyzer),

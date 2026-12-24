@@ -58,7 +58,8 @@ TWO_FA_REQUIRED = Problem(
     TWO_FA_ID,
     "Blink Downloader: Verification code needed",
     "Blink wants a verification code, so no new clips are being downloaded. "
-    "Open the Blink Clips panel and enter the 6-digit code Blink sent you.",
+    "Open the Blink Clips panel and enter the 6-digit code Blink sent you. If it "
+    "has expired, press Send a new code there.",
 )
 
 

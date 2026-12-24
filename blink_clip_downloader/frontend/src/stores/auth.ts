@@ -18,9 +18,12 @@ export const useAuthStore = defineStore('auth', {
     twoFAMessage: '',
     twoFAMessageIsError: false,
     // 'idle': form usable. 'verifying': POST in flight. 'submitted': POST
-    // accepted, waiting on the next poll to confirm/reject — button stays
-    // disabled through both 'verifying' and 'submitted'.
-    twoFAPhase: 'idle' as 'idle' | 'verifying' | 'submitted',
+    // accepted, waiting on the next poll to confirm/reject. 'requesting': a
+    // new code was asked for, waiting for the prompt that goes with it. The
+    // buttons stay disabled through all but 'idle'.
+    twoFAPhase: 'idle' as 'idle' | 'verifying' | 'submitted' | 'requesting',
+    // Which prompt the form belongs to (see AuthStatus.two_fa_prompt).
+    twoFAPrompt: 0,
     // Suppresses the banner once the user dismisses it, until the message
     // actually changes (e.g. a fresh failure) — otherwise every 3s poll
     // while credentials remain bad would keep popping it back open.
@@ -45,11 +48,15 @@ export const useAuthStore = defineStore('auth', {
     // complexity limit; behavior is unchanged.
     _syncNeedsTwoFA(prev: TwoFAState, status: AuthStatus) {
       this.bannerVisible = false
-      if (prev !== 'needs_2fa') {
+      const prompt = status.two_fa_prompt ?? 0
+      const newCode = prompt !== this.twoFAPrompt
+      this.twoFAPrompt = prompt
+      if (prev !== 'needs_2fa' || newCode) {
         // An accepted code leaves the phase at 'submitted', which would keep
         // the button of this new prompt disabled.
         this.twoFAPhase = 'idle'
-        this.twoFAMessage = ''
+        this.twoFAMessage = prev === 'needs_2fa' ? 'Blink has sent a new code.' : ''
+        this.twoFAMessageIsError = false
         this.pendingSeq = 0
       }
       // If the submission we were waiting on came back rejected, let the
@@ -101,6 +108,22 @@ export const useAuthStore = defineStore('auth', {
     dismissBanner() {
       this.dismissedMessage = this.bannerMessage
       this.bannerVisible = false
+    },
+    async requestNewCode() {
+      this.twoFAPhase = 'requesting'
+      this.twoFAMessage = 'Asking Blink for a new code…'
+      this.twoFAMessageIsError = false
+      this.pendingSeq = 0
+      try {
+        const resp = await fetch(INGRESS_ROOT + '/api/auth/2fa/new-code', { method: 'POST' })
+        // Accepted: check() sees the new prompt and frees the form.
+        if (resp.ok) return
+        this.twoFAMessage = await resp.text().catch(() => 'Error')
+      } catch {
+        this.twoFAMessage = 'Network error — could not ask for a new code.'
+      }
+      this.twoFAMessageIsError = true
+      this.twoFAPhase = 'idle'
     },
     async submitTwoFA(rawCode: string): Promise<boolean> {
       const code = rawCode.trim().replace(/\s/g, '')
