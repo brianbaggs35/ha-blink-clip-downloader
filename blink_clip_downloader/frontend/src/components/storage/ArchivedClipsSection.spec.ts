@@ -75,7 +75,6 @@ function routedFetch(routes: Routes) {
         jsonResponse({
           deleted_clips: 1,
           gdrive_deleted: routes.gdriveDeleted ?? 0,
-          gdrive_folders_removed: 0,
         }),
       )
     }

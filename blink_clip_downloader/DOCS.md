@@ -3193,12 +3193,13 @@ moving between pages does not shift the surrounding Storage page.
 
 Deleting an archive also removes its clips' Google Drive backups, moving
 each to Drive's own trash (recoverable there for ~30 days) rather than
-erasing it outright, and then trashing the `<date>/<camera>` folders they
-came from — but only the ones Drive confirms are empty, so a folder holding
-anything else is left alone. The confirmation toast says how many backups
-went. If a backup could not be removed, the add-on log now carries Drive's
-own reason; this is not a permissions limit, since the `drive.file` scope
-the add-on uses covers deleting files it uploaded itself.
+erasing it outright. The `<date>/<camera>` folders they were in stay in Drive,
+even when empty: the add-on only sees files it made, so a folder holding files
+you put there yourself looks empty to it. Delete empty folders in Drive if you
+want them gone. The confirmation toast says how many backups went. If a
+backup could not be removed, the add-on log carries Drive's own reason; this is
+not a permissions limit, since the `drive.file` scope the add-on uses covers
+deleting files it uploaded itself.
 
 Each archive's header has a **Delete archive** button (next to the
 collapse/expand toggle) for removing every clip in that ZIP at once,

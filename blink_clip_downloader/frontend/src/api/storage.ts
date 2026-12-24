@@ -50,7 +50,6 @@ export function runArchiveNow(): Promise<{ archived: number }> {
 export function deleteArchive(archivePath: string): Promise<{
   deleted_clips: number
   gdrive_deleted: number
-  gdrive_folders_removed: number
 }> {
   return apiDelete(`/api/storage/archive?archive_path=${encodeURIComponent(archivePath)}`)
 }
