@@ -69,6 +69,10 @@ Cleanup never deletes a starred clip, a clip still waiting for its Google Drive 
 if you choose, a suspicious one (its Drive backup included), and the Storage tab shows what is
 protected.
 
+A housekeeping step that fails, such as archiving to an offline share, no longer stops
+clips from downloading (see
+[When a housekeeping step fails](blink_clip_downloader/DOCS.md#when-a-housekeeping-step-fails)).
+
 Retention only ever deletes the clips and thumbnails the add-on downloaded, so other videos
 and photos kept in the same folder are safe.
 
