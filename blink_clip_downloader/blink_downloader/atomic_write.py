@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import secrets
 import stat
+from functools import partial
 from pathlib import Path
 
 #: How much of the target's name a temporary file's name repeats, so that a
@@ -37,17 +38,13 @@ def write_atomic(path: Path, data: str | bytes, *, mode: int | None = None) -> N
     temporary = path.with_name(
         f".{path.name[:_NAME_PREFIX]}.{secrets.token_hex(4)}.tmp"
     )
-    # Created no wider than it will end up, so a secret is never readable by
-    # anyone else, even briefly.
-    handle = os.open(
-        temporary,
-        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-        0o644 if mode is None else mode,
-    )
+    # With permissions to set, it is created private and widened only then, so a
+    # secret is never readable by anyone else, even briefly.
+    opener = None if mode is None else partial(os.open, mode=0o600)
     try:
-        with os.fdopen(handle, "wb") as out:
+        with open(temporary, "xb", opener=opener) as out:
             if mode is not None:
-                os.fchmod(out.fileno(), mode)  # the umask may have narrowed it
+                os.fchmod(out.fileno(), mode)
             out.write(payload)
             out.flush()
             os.fsync(out.fileno())
