@@ -2450,7 +2450,8 @@ class BaseAnalyzer(abc.ABC):
           a tier-2 suspicious catch overrides a tier-1 "clear" just as much
           as a tier-1 suspicious catch survives a tier-2 "clear" — this
           mode exists specifically so one tier's disagreement can never
-          silently erase the other's catch.
+          silently erase the other's catch. A tier-2 catch counts however
+          it was written, in plain text or in JSON cut off after its verdict.
         - **Every other camera** keeps the original, cost-optimized
           behavior: tier 2 is only consulted to confirm/refute a tier-1
           suspicious call, and its well-formed response is authoritative. A
@@ -2461,11 +2462,12 @@ class BaseAnalyzer(abc.ABC):
         ``_call_model()`` call across all frames, or from
         ``_analyze_sequentially()``'s single winning frame/response, so
         tier-2 cost is bounded to at most one extra call regardless of frame
-        strategy. No-op when no escalation analyzer is attached. A
-        malformed/empty tier-2 response (e.g. a reasoning model's invisible
-        thinking tokens ate its completion budget before the JSON closed)
-        falls back to tier-1's own verdict rather than risk silently
-        overriding it with nothing.
+        strategy. No-op when no escalation analyzer is attached. Only a
+        tier-2 response that is a whole JSON object can lower a verdict:
+        anything else (e.g. a reasoning model's invisible thinking tokens ate
+        its completion budget before the JSON closed) falls back to tier-1's
+        own verdict rather than risk silently overriding it with nothing.
+        Either tier's answer is read as :meth:`parse_response` reads it.
         """
         if not response or self._escalation_analyzer is None:
             return response
@@ -2473,7 +2475,7 @@ class BaseAnalyzer(abc.ABC):
             _LOGGER.debug("Monthly AI budget spent: not asking the second model")
             return response
 
-        suspicious, _, _ = self._read_verdict(response)
+        suspicious = self._reports_suspicious(response)
         camera = getattr(self, "_current_camera", "")
         high_recall = self._asset_protection_applies(camera)
         if not suspicious and not high_recall:
@@ -2499,6 +2501,11 @@ class BaseAnalyzer(abc.ABC):
         # propagate it explicitly so tier-2 sees the same camera tier-1 did.
         tier2._current_camera = camera
         escalated = await tier2.run_tier_call(frames, prompt)
+        # On an asset-protection camera either tier's alarm wins, so tier 2's
+        # counts even when it is not the whole JSON object asked for.
+        if high_recall and not suspicious and self._reports_suspicious(escalated):
+            self._note_escalation_usage(tier2, True)
+            return escalated
         answered = bool(escalated) and self._is_well_formed_json_object(escalated)
         self._note_escalation_usage(tier2, answered)
         if not answered:
@@ -2511,25 +2518,22 @@ class BaseAnalyzer(abc.ABC):
                 )
             return response
 
-        if high_recall:
-            # Asset-protection camera: "if either tier says suspicious,
-            # that verdict wins" applies symmetrically, not just to the
-            # "tier 1 said clear" direction it was originally written for.
-            # A tier-1 suspicious catch on a protected-vehicle camera must
-            # not be silently erased just because tier 2 happened to
-            # disagree — that would be exactly the missed contact/
-            # proximity event this whole high-recall mode exists to catch,
-            # the same failure mode already guarded against below when the
-            # tiers disagree the other way around. Agreement (both
-            # suspicious or both clear) keeps tier 1's own response rather
-            # than swap in an equivalent one and lose its already-recorded
-            # frame/description pairing.
-            tier2_suspicious, _, _ = self._read_verdict(escalated)
-            if suspicious == tier2_suspicious:
-                return response
-            return escalated if tier2_suspicious else response
+        # Asset-protection camera: tier 1's catch must not be erased by tier 2
+        # disagreeing, which would be exactly the missed contact/proximity
+        # event this mode exists to catch (tier 2's own catch was taken
+        # above). Keeping tier 1's response when both agree also keeps its
+        # already-recorded frame/description pairing.
+        return response if high_recall else escalated
 
-        return escalated
+    def _reports_suspicious(self, response: str) -> bool:
+        """Whether :meth:`parse_response` reads *response* as suspicious.
+
+        An answer with no verdict it can read at all reports nothing.
+        """
+        try:
+            return self.parse_response(response)[0]
+        except RuntimeError:
+            return False
 
     # ------------------------------------------------------------------
     # Frame extraction (shared by all providers)
