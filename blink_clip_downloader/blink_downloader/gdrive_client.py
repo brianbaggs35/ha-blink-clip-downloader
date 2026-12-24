@@ -740,20 +740,9 @@ class GDriveClient:
                     params["orderBy"] = order_by
                 if page_token:
                     params["pageToken"] = page_token
-                async with session.get(
-                    f"{_DRIVE_API}/files",
-                    params=params,
-                    headers=self._auth_headers(),
-                    timeout=_HTTP_TIMEOUT,
-                ) as resp:
-                    if resp.status != 200:
-                        _LOGGER.warning(
-                            "Could not list Google Drive files: HTTP %d", resp.status
-                        )
-                        if doing:
-                            await self._note_refusal(resp, doing)
-                        return None
-                    data = await resp.json()
+                data = await self._list_page(session, params, doing)
+                if data is None:
+                    return None
                 found.extend(data.get("files", []))
                 page_token = str(data.get("nextPageToken", ""))
                 if not page_token:
@@ -765,6 +754,23 @@ class GDriveClient:
             return None
         _LOGGER.warning("Google Drive listing is too long to read in full")
         return None
+
+    async def _list_page(
+        self, session: aiohttp.ClientSession, params: dict[str, str], doing: str
+    ) -> dict[str, Any] | None:
+        """One page of a file listing, or None when Drive refused it."""
+        async with session.get(
+            f"{_DRIVE_API}/files",
+            params=params,
+            headers=self._auth_headers(),
+            timeout=_HTTP_TIMEOUT,
+        ) as resp:
+            if resp.status == 200:
+                return await resp.json()
+            _LOGGER.warning("Could not list Google Drive files: HTTP %d", resp.status)
+            if doing:
+                await self._note_refusal(resp, doing)
+            return None
 
     async def create_folder(
         self, name: str, parent_id: str = "root"
