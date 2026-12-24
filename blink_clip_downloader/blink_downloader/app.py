@@ -381,6 +381,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 if self._e2e_fixtures is not None
                 else self._downloader.submit_two_fa_code
             ),
+            new_two_fa_code_callback=(
+                self._e2e_fixtures.auth.request_new_code
+                if self._e2e_fixtures is not None
+                else self._downloader.request_new_two_fa_code
+            ),
             auth_state_getter=(
                 self._e2e_fixtures.auth.status
                 if self._e2e_fixtures is not None
@@ -389,6 +394,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                     "message": self._downloader.auth_message,
                     "two_fa_result_seq": self._downloader.two_fa_result_seq,
                     "two_fa_result_ok": self._downloader.two_fa_result_ok,
+                    "two_fa_prompt": self._downloader.two_fa_prompt,
                 }
             ),
             analyzer=self._analyzer,
@@ -1487,14 +1493,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 await self._problems.resolve(SIGN_IN_ID)
                 await self._problems.resolve(TWO_FA_ID)
                 return True
-            except TwoFARequired:
-                _LOGGER.error(
-                    "Blink 2FA timed out (attempt %d) — "
-                    "open the Blink Clips panel to enter the code, "
-                    "then the add-on will retry in %d s.",
-                    attempt,
-                    self._reconnect_interval,
-                )
+            except TwoFARequired as exc:
+                # The prompt has already done the waiting.
+                delay = 0
+                _LOGGER.warning("%s (attempt %d)", exc, attempt)
             except AuthenticationError:
                 await self._handle_invalid_credentials()
                 return False
@@ -2403,6 +2405,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     def _handle_shutdown(self) -> None:
         _LOGGER.info("Shutdown signal received")
         self._running = False
+        self._downloader.cancel_two_fa_wait()
 
     async def _shutdown_step(self, name: str, coro) -> None:
         # Each cleanup step is isolated so one failure (e.g. media_server.stop()

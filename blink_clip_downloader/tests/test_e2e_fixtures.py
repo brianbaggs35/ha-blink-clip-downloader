@@ -45,6 +45,10 @@ async def test_fake_auth_supports_success_retry_and_error_states() -> None:
     assert auth.submit_two_fa("999999") == 3
     assert auth.status()["state"] == "error"
     assert auth.status()["two_fa_result_ok"] is False
+    assert auth.request_new_code() is False
+    auth.submit_two_fa("000000")
+    assert auth.request_new_code() is True
+    assert auth.status()["two_fa_prompt"] == 1
 
 
 async def test_fake_sync_module_updates_module_and_camera_arming() -> None:

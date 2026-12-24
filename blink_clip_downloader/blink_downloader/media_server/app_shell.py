@@ -39,6 +39,7 @@ class AppShellMixin(_MediaServerBase):
         app.router.add_get("/health", self._handle_health)
         app.router.add_get("/api/auth/status", self._handle_auth_status)
         app.router.add_post("/api/auth/2fa", self._handle_two_fa)
+        app.router.add_post("/api/auth/2fa/new-code", self._handle_new_two_fa_code)
 
     async def _handle_index(self, request: web.Request) -> web.Response:  # NOSONAR
         # HA ingress sends X-Ingress-Path so the JS can prefix all API calls.
@@ -104,3 +105,12 @@ class AppShellMixin(_MediaServerBase):
             raise web.HTTPBadRequest(text="Code must be exactly 6 digits")
         seq = self._two_fa_callback(code)
         return web.json_response({"submitted": True, "seq": seq})
+
+    async def _handle_new_two_fa_code(  # NOSONAR
+        self, _request: web.Request
+    ) -> web.Response:
+        if not self._new_two_fa_code_callback:
+            raise web.HTTPServiceUnavailable(text="2FA not available")
+        if not self._new_two_fa_code_callback():
+            raise web.HTTPConflict(text="Blink isn't waiting for a code right now.")
+        return web.json_response({"requested": True})

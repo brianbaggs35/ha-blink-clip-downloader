@@ -17,7 +17,11 @@ import pytest
 from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
 
 from blink_downloader.app import BlinkClipDownloaderApp, _format_size
-from blink_downloader.downloader import AuthenticationError, TwoFARequired
+from blink_downloader.downloader import (
+    AuthenticationError,
+    BlinkTwoFARequiredError,
+    TwoFARequired,
+)
 from blink_downloader.poll_health import STALL_AFTER_SECONDS, PollHealth
 from blink_downloader.problem_notices import ProblemNotices
 from blink_downloader.sign_in import BlinkUnavailable
@@ -1560,6 +1564,56 @@ async def test_run_2fa_required_sends_notification_and_retries(app):
     assert attempt == 2  # retried at least once
 
 
+async def test_a_day_of_unanswered_2fa_prompts_sends_three_codes(app):
+    """Three password sign-ins (each sends a code), then none until asked."""
+    del app._downloader.connect  # the real one
+    sign_ins = 0
+
+    class _Blink:
+        def __init__(self, **_kwargs):
+            self.account_id = None
+            self.auth = MagicMock()
+
+        async def start(self):
+            nonlocal sign_ins
+            sign_ins += 1
+            raise BlinkTwoFARequiredError
+
+        async def send_2fa_code(self, _code):
+            self.account_id = 7
+            return True
+
+    async def _until(condition):
+        async with asyncio.timeout(5):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    app._running = True
+    app._reconnect_interval = 60  # not waited after a prompt
+    app._downloader._config.two_fa_timeout = 0.02
+    with (
+        patch("blink_downloader.downloader.Blink", _Blink),
+        patch("blink_downloader.downloader._SECOND_TWO_FA_PROMPT_SECONDS", 0.05),
+    ):
+        connecting = asyncio.create_task(app._connect_with_retry())
+        await _until(lambda: sign_ins == 3)
+        await asyncio.sleep(0.3)  # many times the two waits
+        assert sign_ins == 3
+        assert app._downloader.auth_state == "needs_2fa"
+
+        assert app._downloader.request_new_two_fa_code() is True
+        await _until(lambda: sign_ins == 4 and app._downloader.two_fa_prompt == 4)
+
+        app._downloader.submit_two_fa_code("123456")
+        assert await asyncio.wait_for(connecting, 5) is True
+    await app._downloader._session.close()
+
+
+async def test_shutting_down_stops_waiting_for_a_2fa_code(app):
+    app._handle_shutdown()
+    assert app._downloader._two_fa_wait_cancelled is True
+
+
 # ---------------------------------------------------------------------------
 # run() – connect error path: retries, never exits
 # ---------------------------------------------------------------------------
@@ -2528,6 +2582,7 @@ def test_ci_e2e_mode_replaces_only_external_media_server_collaborators(
     assert fixtures is not None
     assert app._live_view is fixtures.live_view
     assert app._media_server._two_fa_callback == fixtures.auth.submit_two_fa
+    assert app._media_server._new_two_fa_code_callback == fixtures.auth.request_new_code
     assert app._media_server._auth_state_getter == fixtures.auth.status
     assert app._media_server._list_camera_names == fixtures.list_camera_names
     assert app._media_server._get_camera_snapshot == fixtures.get_camera_snapshot

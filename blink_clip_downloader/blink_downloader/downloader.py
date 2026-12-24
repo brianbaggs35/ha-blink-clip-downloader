@@ -56,6 +56,10 @@ _LOGGER = logging.getLogger(__name__)
 
 AUTH_FILE = Path("/data/auth_credentials.json")
 TWO_FA_FILE = Path("/data/two_fa_code.txt")
+# Every unanswered 2FA prompt ends in another password sign-in, and so another
+# code. The first waits two_fa_timeout, the second this long, and the third
+# until somebody answers it or asks for a new code (BCD-194).
+_SECOND_TWO_FA_PROMPT_SECONDS = 3600.0
 HARDWARE_ID_FILE = Path("/data/blink_hardware_id.txt")
 CAMERA_IDENTITIES_FILE = Path("/data/camera_identities.json")
 
@@ -369,6 +373,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self.two_fa_seq: int = 0
         self.two_fa_result_seq: int = 0
         self.two_fa_result_ok: bool | None = None
+        # Counts the prompts, so the web UI can tell a new one from the last.
+        self.two_fa_prompt: int = 0
+        # Codes in a row that nobody answered -- see _two_fa_prompt_seconds().
+        self._two_fa_unanswered = 0
+        self._two_fa_waiting = False
+        self._new_code_wanted = False
+        self._two_fa_wait_cancelled = False
         # Set once min_clip_duration has been seen to drop a clip whose
         # duration the API never reported, so that warning is logged per
         # add-on run rather than per poll cycle.
@@ -413,6 +424,26 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             self._two_fa_event.set()
         return self.two_fa_seq
 
+    def request_new_two_fa_code(self) -> bool:
+        """Sign in again so that Blink sends another code.
+
+        Returns False when no prompt is waiting for one, which also stops a
+        second request from sending a second code.
+        """
+        if not self._two_fa_waiting or self._two_fa_event is None:
+            return False
+        self._two_fa_waiting = False
+        self._new_code_wanted = True
+        self.auth_message = "Asking Blink for a new code…"
+        self._two_fa_event.set()
+        return True
+
+    def cancel_two_fa_wait(self) -> None:
+        """Leave any 2FA prompt, so that the add-on can shut down."""
+        self._two_fa_wait_cancelled = True
+        if self._two_fa_event is not None:
+            self._two_fa_event.set()
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -424,8 +455,11 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         and BlinkUnavailable (keeping the cached tokens) when it could not be
         completed for a reason that may pass.
         """
-        self.auth_state = "authenticating"
-        self.auth_message = "Connecting to Blink…"
+        # Signing in only to send another code leaves the prompt on screen.
+        resending, self._new_code_wanted = self._new_code_wanted, False
+        if not resending:
+            self.auth_state = "authenticating"
+            self.auth_message = "Connecting to Blink…"
         session = self._get_session()
 
         login_data, use_cached = self._login_data()
@@ -505,6 +539,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
 
         self.auth_state = "connected"
         self.auth_message = ""
+        self._two_fa_unanswered = 0
         self._persist_auth()
         # The next poll performs the topology reconciliation immediately,
         # including persisted identity/rename checks, before battery monitoring.
@@ -2599,8 +2634,25 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     # Internal: auth helpers
     # ------------------------------------------------------------------
 
+    def _two_fa_prompt_seconds(self) -> float | None:
+        """How long to keep this prompt open before sending another code.
+
+        None means until it is answered: two codes have gone unanswered, and
+        more would only flood the owner and risk Blink locking the account.
+        """
+        waits = (
+            self._config.two_fa_timeout,
+            max(self._config.two_fa_timeout, _SECOND_TWO_FA_PROMPT_SECONDS),
+        )
+        unanswered = self._two_fa_unanswered
+        return waits[unanswered] if unanswered < len(waits) else None
+
     async def _handle_2fa(self) -> None:
-        """Wait for a 2FA code from the web UI or the fallback file."""
+        """Wait for a 2FA code from the web UI or the fallback file.
+
+        Raises TwoFARequired when it is time to sign in again for another
+        code: one was asked for, or the prompt went unanswered long enough.
+        """
         self.auth_state = "needs_2fa"
         self.auth_message = (
             "Enter the 6-digit verification code sent to your registered device."
@@ -2609,34 +2661,46 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             "Blink requires 2FA. Enter the code in the web UI or write it to: %s",
             TWO_FA_FILE,
         )
+        wait_seconds = self._two_fa_prompt_seconds()
+        if wait_seconds is None:
+            _LOGGER.warning(
+                "No more 2FA codes will be sent until you ask for one in the web UI "
+                "or restart the add-on."
+            )
 
         # Fresh event for this authentication attempt.
         self._two_fa_event = asyncio.Event()
         self._two_fa_code = None
+        self._new_code_wanted = False
         self.two_fa_result_seq = self.two_fa_seq
         self.two_fa_result_ok = None
-        if self._on_two_fa_required is not None:
-            await self._on_two_fa_required()
+        self.two_fa_prompt += 1
+        self._two_fa_waiting = True
+        try:
+            if self._on_two_fa_required is not None:
+                await self._on_two_fa_required()
+            await self._wait_for_two_fa_code(self._two_fa_event, wait_seconds)
+        finally:
+            self._two_fa_waiting = False
 
+    async def _wait_for_two_fa_code(
+        self, event: asyncio.Event, wait_seconds: float | None
+    ) -> None:
+        """Try each code entered at this prompt until Blink accepts one."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._config.two_fa_timeout
-        while loop.time() < deadline:
-            code: str | None = None
+        deadline = math.inf if wait_seconds is None else loop.time() + wait_seconds
+        while loop.time() < deadline and not self._two_fa_wait_cancelled:
+            if self._new_code_wanted:
+                self._two_fa_unanswered = 0
+                raise TwoFARequired("A new 2FA code was asked for.")
+
             seq = self.two_fa_seq
-
-            # --- Check web-UI submission first (code already set before event) ---
-            if self._two_fa_event.is_set():
-                code = self._two_fa_code or ""
-                self._two_fa_event.clear()
-                self._two_fa_code = None
-
-            # --- File fallback (CLI / backwards compat) ---
-            elif TWO_FA_FILE.exists():
-                code = TWO_FA_FILE.read_text(encoding="utf-8").strip()
-                TWO_FA_FILE.unlink(missing_ok=True)
-
+            code = self._take_two_fa_code(event)
             if code and self._blink:
+                # Somebody is there, so the waits start over.
+                self._two_fa_unanswered = 0
                 if await self._try_2fa_code(code, seq):
+                    self._new_code_wanted = False
                     return
                 continue
 
@@ -2644,21 +2708,32 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             remaining = deadline - loop.time()
             try:
                 await asyncio.wait_for(
-                    self._two_fa_event.wait(),
-                    timeout=min(2.0, max(0.01, remaining)),
+                    event.wait(), timeout=min(2.0, max(0.01, remaining))
                 )
             except TimeoutError:
                 # No answer in this slice; the loop checks the deadline and waits again.
                 pass
 
-        self.auth_state = "error"
-        self.auth_message = (
-            f"Verification code not provided within {self._config.two_fa_timeout:.0f}s."
-        )
-        raise TwoFARequired(
-            f"2FA code was not provided within {self._config.two_fa_timeout:.0f}s. "
-            f"Write the code to {TWO_FA_FILE} and restart the add-on."
-        )
+        if self._two_fa_wait_cancelled:
+            raise TwoFARequired("Stopped waiting for a 2FA code.")
+        self._two_fa_unanswered += 1
+        self._new_code_wanted = True
+        raise TwoFARequired("No 2FA code was entered.")
+
+    def _take_two_fa_code(self, event: asyncio.Event) -> str | None:
+        """The code entered since the last look, if any."""
+        # The web UI's first: it is stored before the event is set.
+        if event.is_set():
+            code = self._two_fa_code or ""
+            event.clear()
+            self._two_fa_code = None
+            return code
+        # File fallback (CLI / backwards compat).
+        if TWO_FA_FILE.exists():
+            code = TWO_FA_FILE.read_text(encoding="utf-8").strip()
+            TWO_FA_FILE.unlink(missing_ok=True)
+            return code
+        return None
 
     async def _try_2fa_code(self, code: str, seq: int) -> bool:
         """Submit one code and record for the web UI what came of it.

@@ -50,6 +50,18 @@ test('asks again with a usable form after an earlier code was accepted @standalo
   await expect(modal.getByRole('button', { name: 'Verify' })).toBeEnabled()
 })
 
+test('sends a new code on request and keeps the prompt open @standalone', async ({ page }) => {
+  await page.goto('/')
+  const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
+  await modal.locator('#two-fa-code').fill('111111')
+  await modal.getByRole('button', { name: 'Send a new code' }).click()
+
+  await expect(modal).toContainText('Blink has sent a new code.', { timeout: 5000 })
+  await expect(modal.locator('#two-fa-code')).toHaveValue('')
+  await expect(modal.getByRole('button', { name: 'Verify' })).toBeEnabled()
+  await expect(modal.getByRole('button', { name: 'Send a new code' })).toBeEnabled()
+})
+
 test('shows and dismisses an authentication error banner @standalone', async ({ page }) => {
   // The fake server reserves 999999 for a deterministic full-auth failure.
   await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '999999' } })

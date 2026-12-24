@@ -63,7 +63,11 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     a token refresh that failed for a passing reason (network, 408/425/429, 5xx)
     is never followed by a password sign-in; `tests/test_sign_in.py` runs the real
     blinkpy against a fake Blink server, so a blinkpy bump that renames it fails
-    there.
+    there. **Every 2FA prompt that is left is another password sign-in and another code**
+    (BCD-194), so only `BlinkDownloader._handle_2fa` decides when: 10 minutes, then an
+    hour, then never until **Send a new code** (`/api/auth/2fa/new-code`) is pressed.
+    `app._connect_with_retry` adds no wait of its own and the popup stays open
+    meanwhile; anything that leaves the prompt sooner sends a code sooner.
   - `database/` — clip library (`ClipDatabase`) against a **PostgreSQL 17
     server bundled and supervised inside this same container** (not SQLite —
     that was replaced in 5.0.0; see the Dockerfile and

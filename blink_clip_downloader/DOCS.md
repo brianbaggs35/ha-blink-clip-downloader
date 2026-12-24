@@ -260,6 +260,16 @@ page reload needed.
 Home Assistant also shows a notification saying a code is wanted (see
 [Problems that are always reported](#problems-that-are-always-reported)).
 
+### If nobody enters the code
+
+Each new code means signing in to Blink again, so the add-on doesn't keep sending
+them. The overlay waits 10 minutes, then the add-on sends a second code. After
+another hour with no answer it sends a third, and then no more. The overlay stays
+open, and a code you type is still tried at once.
+
+Press **Send a new code** in the overlay whenever you want another one, for
+example when the last one has expired. Restarting the add-on also sends one.
+
 After a successful login, auth tokens are cached in `/data/auth_credentials.json`
 and reused on subsequent starts. You will only be prompted for 2FA again if the
 refresh token expires (typically after 30+ days with the add-on stopped).
@@ -3934,6 +3944,9 @@ Downloaded clips are saved under the `share` folder, accessible via:
   and when the clip was recorded, so you can find it in the Blink app. It is
   usually a clip Blink deleted, or one whose video Blink never finished
   processing.
+
+**The 2FA code has expired or never arrived**
+- Press **Send a new code** in the overlay. See [If nobody enters the code](#if-nobody-enters-the-code).
 
 **2FA loop keeps triggering**
 - Your refresh token may have expired. Delete `/data/auth_credentials.json` and restart.

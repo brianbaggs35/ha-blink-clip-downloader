@@ -80,7 +80,8 @@ A failed Blink sign-in or a pending 2FA code, which both stop downloads, raises 
 Home Assistant notification even with routine notifications off, and goes out on your
 alert channels. Turn on the add-on's Watchdog switch to have a stuck
 add-on restarted. If Blink drops out just after accepting your 2FA code, the new
-sign-in is kept and no second code is needed.
+sign-in is kept and no second code is needed. If nobody enters a 2FA code, the add-on
+sends at most three and then waits until you press **Send a new code**.
 
 The Status tab shows which cameras and Sync Modules are offline or have weak Wi-Fi, a
 `sensor.blink_camera_health` sensor counts them, and an alert can be turned on for a problem

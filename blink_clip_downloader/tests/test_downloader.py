@@ -2000,7 +2000,7 @@ async def test_handle_2fa_sets_auth_state(dl, tmp_path):
     assert dl.auth_state == "needs_2fa"
 
 
-async def test_handle_2fa_sets_error_state_on_timeout(dl, tmp_path):
+async def test_handle_2fa_leaves_the_prompt_on_screen_on_timeout(dl, tmp_path):
     missing_file = tmp_path / "no.txt"
     dl._blink = AsyncMock()
     dl._config.two_fa_timeout = 0.05
@@ -2011,7 +2011,9 @@ async def test_handle_2fa_sets_error_state_on_timeout(dl, tmp_path):
     ):
         await dl._handle_2fa()
 
-    assert dl.auth_state == "error"
+    # The add-on signs in again at once, for a new code.
+    assert dl.auth_state == "needs_2fa"
+    assert dl._new_code_wanted is True
 
 
 # ---------------------------------------------------------------------------
@@ -2082,7 +2084,7 @@ async def test_handle_2fa_wrong_code_does_not_raise_and_keeps_waiting(dl, tmp_pa
     assert dl.two_fa_result_ok is False
     assert dl.two_fa_result_seq == 1
     # … but the loop kept running until the (short) timeout expired.
-    assert dl.auth_state == "error"
+    assert dl.auth_state == "needs_2fa"
 
 
 async def test_handle_2fa_wrong_code_returns_false_does_not_raise(dl, tmp_path):
@@ -2111,7 +2113,7 @@ async def test_handle_2fa_wrong_code_returns_false_does_not_raise(dl, tmp_path):
 
     assert dl.two_fa_result_ok is False
     assert dl.two_fa_result_seq == 1
-    assert dl.auth_state == "error"
+    assert dl.auth_state == "needs_2fa"
 
 
 async def test_handle_2fa_wrong_code_then_correct_code_succeeds(dl, tmp_path):
@@ -5870,3 +5872,129 @@ async def test_usb_drive_notices_are_tracked(dl: BlinkDownloader) -> None:
     assert dl.usb_drive_ended_warnings() == {55}
     dl.usb_drive_warning_dismissed(55)
     assert dl.usb_drive_ended_warnings() == set()
+
+
+# ---------------------------------------------------------------------------
+# 2FA: an unanswered prompt must not keep sending codes (BCD-194)
+# ---------------------------------------------------------------------------
+
+
+async def _until(condition) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def test_two_fa_prompts_stay_open_longer_each_time_then_stay_open(dl):
+    dl._config.two_fa_timeout = 600.0
+    waits = []
+    for unanswered in range(4):
+        dl._two_fa_unanswered = unanswered
+        waits.append(dl._two_fa_prompt_seconds())
+    assert waits == [600.0, 3600.0, None, None]
+
+
+def test_two_fa_second_prompt_is_never_shorter_than_the_first(dl):
+    dl._config.two_fa_timeout = 7200.0
+    dl._two_fa_unanswered = 1
+    assert dl._two_fa_prompt_seconds() == 7200.0
+
+
+async def test_third_unanswered_prompt_waits_until_a_new_code_is_asked_for(dl):
+    dl._blink = AsyncMock()
+    dl._config.two_fa_timeout = 0.02
+    with patch("blink_downloader.downloader._SECOND_TWO_FA_PROMPT_SECONDS", 0.02):
+        for _ in range(2):
+            with pytest.raises(TwoFARequired):
+                await dl._handle_2fa()
+
+        third = asyncio.create_task(dl._handle_2fa())
+        await asyncio.sleep(0.2)
+        assert not third.done()
+        assert dl.auth_state == "needs_2fa"
+
+        assert dl.request_new_two_fa_code() is True
+        assert dl.request_new_two_fa_code() is False  # one press, one code
+        with pytest.raises(TwoFARequired, match="asked for"):
+            await third
+
+    assert dl.two_fa_prompt == 3
+    assert dl._two_fa_prompt_seconds() == 0.02  # asking starts the waits over
+
+
+async def test_a_code_still_works_on_the_prompt_that_waits(dl):
+    dl._blink = AsyncMock()
+    dl._blink.send_2fa_code = AsyncMock(return_value=True)
+    dl._two_fa_unanswered = 2
+
+    prompt = asyncio.create_task(dl._handle_2fa())
+    await _until(lambda: dl._two_fa_waiting)
+    dl.submit_two_fa_code("123456")
+    await asyncio.wait_for(prompt, 5)
+
+    dl._blink.send_2fa_code.assert_awaited_once_with("123456")
+    assert dl._two_fa_unanswered == 0
+
+
+async def test_a_new_code_asked_for_while_one_is_being_accepted_is_dropped(dl):
+    dl._blink = AsyncMock()
+
+    async def _accept(_code):
+        assert dl.request_new_two_fa_code() is True
+        return True
+
+    dl._blink.send_2fa_code = _accept
+    prompt = asyncio.create_task(dl._handle_2fa())
+    await _until(lambda: dl._two_fa_waiting)
+    dl.submit_two_fa_code("123456")
+    await asyncio.wait_for(prompt, 5)
+
+    assert dl._new_code_wanted is False
+
+
+def test_request_new_two_fa_code_without_a_prompt(dl):
+    assert dl.request_new_two_fa_code() is False
+
+
+async def test_shutting_down_leaves_a_waiting_prompt(dl):
+    dl.cancel_two_fa_wait()  # before any prompt: must not raise
+    dl._blink = AsyncMock()
+    dl._two_fa_unanswered = 2
+    dl._two_fa_wait_cancelled = False
+
+    prompt = asyncio.create_task(dl._handle_2fa())
+    await _until(lambda: dl._two_fa_waiting)
+    dl.cancel_two_fa_wait()
+    with pytest.raises(TwoFARequired):
+        await asyncio.wait_for(prompt, 1)
+
+    assert dl._two_fa_unanswered == 2  # not a code nobody answered
+
+
+async def test_signing_in_for_a_new_code_keeps_the_prompt_on_screen(dl):
+    states = []
+
+    async def _start():
+        states.append(dl.auth_state)
+        raise BlinkTwoFARequiredError
+
+    mock_blink = AsyncMock()
+    mock_blink.start = _start
+    mock_blink.account_id = 7
+    mock_blink.auth = MagicMock()
+    dl._handle_2fa = AsyncMock()
+    dl._two_fa_unanswered = 1
+    dl._new_code_wanted = True
+    dl.auth_state = "needs_2fa"
+
+    with (
+        patch("blink_downloader.downloader.Blink", return_value=mock_blink),
+        patch("blink_downloader.downloader.SignInAuth"),
+    ):
+        await dl.connect()
+        assert states == ["needs_2fa"]
+        assert dl._two_fa_unanswered == 0  # signed in
+        await dl.connect()
+    await dl.disconnect()
+
+    assert states == ["needs_2fa", "authenticating"]
