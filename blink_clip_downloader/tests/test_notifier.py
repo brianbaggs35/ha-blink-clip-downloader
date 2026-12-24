@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
+import pytest
 
 from blink_downloader.notifier import HANotifier
 
@@ -367,3 +369,76 @@ async def test_dismiss_takes_down_the_notification_by_id():
 async def test_dismiss_without_a_token_returns_false():
     notifier = HANotifier("", enabled=True, title="Test")
     assert await notifier.dismiss("x") is False
+
+
+# ---------------------------------------------------------------------------
+# A webhook URL usually holds a secret: only its server is logged (BCD-172).
+# ---------------------------------------------------------------------------
+
+_SECRET_URL = "https://user:hunter2@hook.test:8443/api/webhook/s3cret?token=t0ken"
+_SECRETS = ("hunter2", "s3cret", "t0ken", "/api/webhook")
+
+
+def _webhook_that(url: str, **post: Any) -> HANotifier:
+    notifier = HANotifier("tok", enabled=True, title="T", webhook_url=url)
+    session = MagicMock()
+    session.post = MagicMock(**post)
+    session.closed = False
+    notifier._session = session
+    return notifier
+
+
+async def test_webhook_error_status_logs_only_the_server(caplog):
+    notifier = _webhook_that(
+        _SECRET_URL, return_value=_make_mock_session(_make_mock_resp(500)).post()
+    )
+
+    assert await notifier.call_webhook({}) is False
+    assert "Webhook https://hook.test:8443 returned HTTP 500" in caplog.text
+    assert not any(secret in caplog.text for secret in _SECRETS)
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (aiohttp.ClientError(f"Cannot connect to {_SECRET_URL}"), "Could not connect"),
+        (aiohttp.InvalidURL(_SECRET_URL), "not a valid URL"),
+        (ValueError(_SECRET_URL), "not a valid URL"),
+        (TimeoutError(_SECRET_URL), "Timed out"),
+    ],
+)
+async def test_webhook_failure_logs_no_exception_text(caplog, error, reason):
+    notifier = _webhook_that(_SECRET_URL, side_effect=error)
+
+    assert await notifier.call_webhook({}) is False
+    assert "https://hook.test:8443" in caplog.text
+    assert reason in caplog.text
+    assert not any(secret in caplog.text for secret in _SECRETS)
+
+
+@pytest.mark.parametrize(
+    ("url", "logged"),
+    [
+        ("http://[fd00::1]/hook/s3cret", "http://[fd00::1] failed"),
+        ("http://hook.test/s3cret", "http://hook.test failed"),
+        ("s3cret-without-a-scheme", "(unreadable address)"),
+        ("http://hook.test:s3cret/", "(unreadable address)"),
+    ],
+)
+async def test_webhook_server_of_any_address(caplog, url, logged):
+    notifier = _webhook_that(url, side_effect=aiohttp.ClientError())
+
+    assert await notifier.call_webhook({}) is False
+    assert logged in caplog.text
+    assert "s3cret" not in caplog.text
+
+
+async def test_webhook_url_aiohttp_cannot_parse_is_reported_not_raised(caplog):
+    notifier = HANotifier(
+        "tok", enabled=True, title="T", webhook_url="http://hook.test:s3cret/path"
+    )
+    try:
+        assert await notifier.call_webhook({}) is False
+    finally:
+        await notifier.close()
+    assert "s3cret" not in caplog.text

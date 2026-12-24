@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from . import archive_cache
 from .database import ClipDatabase
 from .zip_journal import (
     JOURNAL_SUFFIX,
@@ -198,6 +199,7 @@ class ClipArchiver:
                 try:
                     if await self._db.delete_clip(str(record["id"])):
                         removed += 1
+                        archive_cache.remove_copy(record)
                 except Exception as exc:  # noqa: BLE001
                     _LOGGER.warning(
                         "Could not remove orphaned archived clip %s: %s",

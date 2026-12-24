@@ -22,7 +22,7 @@ from typing import Any
 import aiofiles
 from aiohttp import web
 
-from .. import clip_export
+from .. import archive_cache, clip_export
 from ..archiver import extract_archive_member, find_archive_member
 from ..database import ClipFilters, local_date_bounds
 from ..log_text import loggable
@@ -41,11 +41,12 @@ _LOGGER = logging.getLogger(__name__)
 # Now when no trigger_download callback was wired in. A copy rather than an
 # import because app.py imports this package, not the other way round.
 _TRIGGER_FILE = Path("/data/trigger_download")
-# Clips taken out of a monthly ZIP so a player can seek in them (BCD-61), and
-# how many are kept: the oldest-opened are deleted past this, and the whole
-# folder is recreated by opening a clip again.
-ARCHIVE_CACHE_DIR = Path("/data/archive_cache")
+# How many clips taken out of a monthly ZIP are kept (see archive_cache.py):
+# the oldest-opened are deleted past this.
 _ARCHIVE_CACHE_KEEP = 20
+# Footage: the browser may keep it, a proxy or CDN in front of Home Assistant
+# may not.
+_CLIP_CACHE_CONTROL = "private, max-age=3600"
 
 
 class _FileNotRemoved(Exception):
@@ -210,19 +211,19 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         except OSError as exc:
             _LOGGER.warning("Could not delete file %s: %s", file_path, exc)
             raise _FileNotRemoved from exc
-        # The thumbnail, and the copy taken out of a ZIP to play it.
-        extras = [ARCHIVE_CACHE_DIR / f"{clip['id']}{file_path.suffix or '.mp4'}"]
         if file_path.name:
-            extras.append(file_path.with_suffix(".jpg"))
-        for extra in extras:
+            thumb = file_path.with_suffix(".jpg")
             try:
-                extra.unlink(missing_ok=True)
+                thumb.unlink(missing_ok=True)
             except OSError as exc:
-                _LOGGER.warning("Could not delete file %s: %s", extra, exc)
+                _LOGGER.warning("Could not delete file %s: %s", thumb, exc)
 
         # A Drive failure must not block the record's delete: it is reported.
         gdrive_deleted = await self._delete_gdrive_backup(clip)
         await self._db.delete_clip(clip["id"])
+        # After the record has gone, so a player cannot have the copy made
+        # again while the Drive delete is still running.
+        archive_cache.remove_copy(clip)
         return gdrive_deleted
 
     async def _handle_star_clip(self, request: web.Request) -> web.Response:
@@ -271,7 +272,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
                 "Content-Disposition": f'inline; filename="{file_path.name}"',
                 # Allow the browser to cache video segments so re-seeking an
                 # already-watched section never round-trips to the server.
-                "Cache-Control": "public, max-age=3600",
+                "Cache-Control": _CLIP_CACHE_CONTROL,
             },
         )
 
@@ -293,7 +294,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         )
         if member is None:
             raise missing
-        dest = ARCHIVE_CACHE_DIR / f"{clip['id']}{Path(member).suffix or '.mp4'}"
+        dest = archive_cache.copy_path(clip["id"], Path(member).suffix)
         if not dest.exists():
             try:
                 await asyncio.to_thread(
@@ -307,6 +308,10 @@ class LibraryRoutesMixin(StorageRoutesMixin):
                     exc,
                 )
                 raise missing from exc
+            # Deleted while it was being taken out: leave no copy behind.
+            if not await self._db.get_clip(clip["id"]):
+                dest.unlink(missing_ok=True)
+                raise missing
             await asyncio.to_thread(self._prune_archive_cache, dest)
         else:
             dest.touch()
@@ -316,7 +321,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
     def _prune_archive_cache(keep: Path) -> None:
         """Delete the oldest cached clips beyond ``_ARCHIVE_CACHE_KEEP``."""
         files = sorted(
-            (f for f in ARCHIVE_CACHE_DIR.iterdir() if f.is_file()),
+            (f for f in archive_cache.ARCHIVE_CACHE_DIR.iterdir() if f.is_file()),
             key=lambda f: f.stat().st_mtime,
             reverse=True,
         )
@@ -334,7 +339,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         if thumb.exists():
             return web.FileResponse(
                 thumb,
-                headers={"Cache-Control": "public, max-age=3600"},
+                headers={"Cache-Control": _CLIP_CACHE_CONTROL},
             )
 
         raise web.HTTPNotFound(text="Thumbnail not available")

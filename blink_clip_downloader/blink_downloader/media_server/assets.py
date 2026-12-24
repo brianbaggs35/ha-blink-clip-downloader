@@ -108,14 +108,18 @@ class AssetsRoutesMixin(_MediaServerBase):
         camera = request.match_info["camera"]
         snapshot = self._asset_snapshot_path(camera)
         if snapshot.exists():
-            return web.FileResponse(snapshot, headers={"Cache-Control": "no-cache"})
+            return web.FileResponse(
+                snapshot, headers={"Cache-Control": "private, no-cache"}
+            )
         clips = await self._db.get_clips(
             ClipFilters(camera=camera), limit=1, sort="newest"
         )
         fallback = Path(clips[0]["file_path"]).with_suffix(".jpg") if clips else None
         if fallback is None or not fallback.exists():
             raise web.HTTPNotFound(text="No frame available for this camera yet")
-        return web.FileResponse(fallback, headers={"Cache-Control": "no-cache"})
+        return web.FileResponse(
+            fallback, headers={"Cache-Control": "private, no-cache"}
+        )
 
     # -- writing ---------------------------------------------------------
 

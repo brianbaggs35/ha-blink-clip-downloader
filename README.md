@@ -179,6 +179,10 @@ that will not open is reported and kept rather than deleted (see
 expect, the add-on has not stored a newer one: the Status tab warns, and Home Assistant gets a
 notification, when Blink lists no new clip for 12 hours.
 
+Your footage stays yours: clips and pictures are sent as private to your browser, so a proxy or
+CDN in front of Home Assistant is told not to keep them, and deleting a clip also deletes the
+copy made to play it from a ZIP.
+
 **Select** lets you star, delete, analyze or download several clips at once. A ZIP holds up to
 100 of them, archived ones included, and a bulk download or delete says how many worked and
 why any did not.

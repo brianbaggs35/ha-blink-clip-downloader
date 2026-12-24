@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
+
+from .delivery import request_failure
+from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -13,6 +17,24 @@ _LOGGER = logging.getLogger(__name__)
 # exposed externally and does not terminate TLS, so http:// is correct here.
 _HA_API = "http://supervisor/core/api"  # NOSONAR
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
+
+
+def _server_only(url: str) -> str:
+    """The scheme, host and port of *url*, which is all of it safe to log.
+
+    A webhook's path, query and user name usually hold its secret.
+    """
+    try:
+        parts = urlsplit(url)
+        scheme, host, port = parts.scheme, parts.hostname, parts.port
+    except ValueError:
+        return "(unreadable address)"
+    if not scheme or not host:
+        return "(unreadable address)"
+    if ":" in host:
+        host = f"[{host}]"
+    server = f"{scheme}://{host}" if port is None else f"{scheme}://{host}:{port}"
+    return loggable(server)
 
 
 class HANotifier:
@@ -114,11 +136,19 @@ class HANotifier:
                 if resp.status < 400:
                     return True
                 _LOGGER.warning(
-                    "Webhook %s returned HTTP %d", self._webhook_url, resp.status
+                    "Webhook %s returned HTTP %d",
+                    _server_only(self._webhook_url),
+                    resp.status,
                 )
                 return False
-        except (aiohttp.ClientError, OSError) as exc:
-            _LOGGER.warning("Webhook request failed: %s", exc)
+        # ValueError too: aiohttp raises it for a URL it cannot parse.
+        except (aiohttp.ClientError, OSError, ValueError) as exc:
+            # Not the exception's text, which can hold the webhook URL.
+            _LOGGER.warning(
+                "Webhook request to %s failed: %s",
+                _server_only(self._webhook_url),
+                request_failure(exc).error,
+            )
             return False
 
     # ------------------------------------------------------------------

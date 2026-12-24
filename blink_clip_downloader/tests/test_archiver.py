@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from blink_downloader import zip_journal
+from blink_downloader import archive_cache, zip_journal
 from blink_downloader.archiver import ClipArchiver
 
 
@@ -561,6 +561,28 @@ async def test_prune_orphaned_archives_no_records(tmp_path: Path) -> None:
 
     assert removed == 0
     db.delete_clip.assert_not_awaited()
+
+
+async def test_prune_orphaned_archives_removes_a_lost_clips_played_copy(
+    tmp_path: Path,
+) -> None:
+    archive_cache.ARCHIVE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    copy = archive_cache.ARCHIVE_CACHE_DIR / "c1.mp4"
+    copy.write_bytes(b"footage")
+    archiver, db = _make_archiver(tmp_path, clips=[])
+    db.get_archived_clip_records = AsyncMock(
+        return_value=[
+            {
+                "id": "c1",
+                "archive_path": str(tmp_path / "gone.zip"),
+                "camera": "Front Door",
+                "file_path": "/share/blink-clips/c1.mp4",
+            }
+        ]
+    )
+
+    assert await archiver.prune_orphaned_archives() == 1
+    assert not copy.exists()
 
 
 async def test_prune_orphaned_archives_leaves_valid_archives_alone(

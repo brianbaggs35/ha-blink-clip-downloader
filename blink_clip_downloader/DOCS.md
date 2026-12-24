@@ -586,7 +586,7 @@ answer 200, so they never cause a restart loop. With the web UI turned off, port
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `webhook_url` | `""` | POST clip metadata to this URL after each download |
+| `webhook_url` | `""` | POST clip metadata to this URL after each download. A failed call logs only the server's address, never the path or query, which often hold a secret |
 | `create_clip_manifest` | `true` | Append metadata to `/data/clip_manifest.json` |
 
 ### Home Assistant Entities
@@ -628,7 +628,8 @@ so, rather than opening on an empty grid. The list is paged on the server (48 cl
 as a small one. Clips that have moved into a monthly ZIP (see `archive_after_days`) are listed
 too, marked **Archived**; opening one takes it out of its ZIP into `/data/archive_cache` (the
 20 most recently opened are kept) and plays it from there, so archiving never makes the Library
-look empty. The Storage tab still manages the ZIPs. Reconnecting Google Drive does not change
+look empty. Deleting a clip, or its whole monthly archive, deletes that copy too, and the folder
+is emptied each time the add-on starts. The Storage tab still manages the ZIPs. Reconnecting Google Drive does not change
 which clips the Library lists. If the newest clip is older than you expect, the add-on has not
 stored a newer one: the Status tab shows the newest clip's date, and a warning when Blink has
 listed no new clip for 12 hours (the add-on also sends a Home Assistant notification, once

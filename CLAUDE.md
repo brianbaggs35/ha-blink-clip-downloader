@@ -903,6 +903,11 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `ClipArchiver._lock`. A ZIP that will not open is neither written, moved
     nor pruned (its records are kept and it is reported); new clips go to
     `..._2.zip`.
+  - `archive_cache.py` (BCD-172, stdlib only) — the copies of archived clips made
+    to play them (`/data/archive_cache`). Each is footage, so **whatever deletes
+    a clip's record must call `remove_copy(clip)` after it** (single and bulk
+    delete, deleting an archive, orphan pruning); the folder is also emptied at
+    start-up. Clip and picture responses are `Cache-Control: private`.
   - `event_watcher.py` + `ha_motion_sensors.py` (BCD-151) — fast poll on motion. Which
     Home Assistant entities are Blink motion sensors comes from the entity and device
     registries over the watcher's own WebSocket (platform `blink`, device class motion),

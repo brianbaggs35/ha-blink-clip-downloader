@@ -17,6 +17,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from blinkpy.auth import TokenRefreshFailed
 
+from blink_downloader import archive_cache
 from blink_downloader.analyzer import AnalysisResult
 from blink_downloader.archiver import ClipArchiver
 from blink_downloader.database import ClipDatabase, local_date_bounds
@@ -503,7 +504,9 @@ async def test_the_archive_cache_is_reused_and_keeps_only_the_newest_clips(
             resp = await client.get(f"/api/clips/c{n}/stream")
             assert await resp.read() == f"clip-{n}".encode()
             # Distinct modification times, oldest first.
-            os.utime(library.ARCHIVE_CACHE_DIR / f"c{n}.mp4", (1000 + n, 1000 + n))
+            os.utime(
+                archive_cache.ARCHIVE_CACHE_DIR / f"c{n}.mp4", (1000 + n, 1000 + n)
+            )
         # Opening one again does not extract it again; it is now the newest.
         with patch.object(library, "extract_archive_member") as extract:
             resp = await client.get("/api/clips/c2/stream")
@@ -512,8 +515,27 @@ async def test_the_archive_cache_is_reused_and_keeps_only_the_newest_clips(
         # A fourth pushes the oldest out.
         await (await client.get("/api/clips/c3/stream")).read()
 
-    cached = sorted(f.name for f in library.ARCHIVE_CACHE_DIR.iterdir())
+    cached = sorted(f.name for f in archive_cache.ARCHIVE_CACHE_DIR.iterdir())
     assert cached == ["c2.mp4", "c3.mp4"]
+
+
+async def test_a_clip_deleted_while_being_taken_out_of_a_zip_leaves_no_copy(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    import zipfile
+
+    zip_path = tmp_path / "blink_archive_2024-05.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/gone.mp4", b"footage")
+    await db.add_clip(_make_clip("gone", path=str(tmp_path / "gone.mp4")))
+    await db.mark_archived("gone", str(zip_path))
+    clip = await db.get_clip("gone")
+
+    # Found when the request arrives, deleted by the time the copy is made.
+    with patch.object(db, "get_clip", AsyncMock(side_effect=[clip, None])):
+        assert (await client.get("/api/clips/gone/stream")).status == 404
+
+    assert not (archive_cache.ARCHIVE_CACHE_DIR / "gone.mp4").exists()
 
 
 def test_the_clip_just_taken_out_of_a_zip_survives_pruning_even_when_it_looks_oldest(
@@ -529,7 +551,7 @@ def test_the_clip_just_taken_out_of_a_zip_survives_pruning_even_when_it_looks_ol
         os.utime(f, (1000 + n, 1000 + n))
     just_written = tmp_path / "c0.mp4"  # oldest time, as on a coarse clock
     with (
-        patch.object(library, "ARCHIVE_CACHE_DIR", tmp_path),
+        patch.object(archive_cache, "ARCHIVE_CACHE_DIR", tmp_path),
         patch.object(library, "_ARCHIVE_CACHE_KEEP", 1),
     ):
         library.LibraryRoutesMixin._prune_archive_cache(just_written)
@@ -1467,33 +1489,51 @@ async def test_stats_no_disk_when_extra_status_empty(client: TestClient) -> None
 
 
 # ---------------------------------------------------------------------------
-# Streaming — Cache-Control header present for smooth video playback
+# Streaming — footage may be cached by the browser, never by a proxy
 # ---------------------------------------------------------------------------
 
 
 async def test_stream_full_has_cache_control(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
-    """Full-file stream response carries Cache-Control so the browser can cache
-    the video and avoid re-fetching on seek (reduces choppiness)."""
+    """The browser may keep the video, to seek without re-fetching it; a shared
+    cache may not (BCD-172)."""
     fp = tmp_path / "cc.mp4"
     fp.write_bytes(b"Y" * 512)
     await db.add_clip(_make_clip("cc1", path=str(fp)))
     resp = await client.get("/api/clips/cc1/stream")
     assert resp.status == 200
-    assert "cache-control" in {h.lower() for h in resp.headers}
+    assert resp.headers["Cache-Control"] == "private, max-age=3600"
+
+    again = await client.get(
+        "/api/clips/cc1/stream", headers={"If-None-Match": resp.headers["ETag"]}
+    )
+    assert again.status == 304
+    assert again.headers["Cache-Control"] == "private, max-age=3600"
 
 
 async def test_stream_range_has_cache_control(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
-    """Partial-content (range) response also carries Cache-Control."""
+    """A partial-content (range) response is private too."""
     fp = tmp_path / "ccr.mp4"
     fp.write_bytes(b"Z" * 512)
     await db.add_clip(_make_clip("ccr1", path=str(fp)))
     resp = await client.get("/api/clips/ccr1/stream", headers={"Range": "bytes=0-99"})
     assert resp.status == 206
-    assert "cache-control" in {h.lower() for h in resp.headers}
+    assert resp.headers["Cache-Control"] == "private, max-age=3600"
+
+
+async def test_thumbnail_is_not_publicly_cacheable(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    fp = tmp_path / "th.mp4"
+    fp.write_bytes(b"v")
+    fp.with_suffix(".jpg").write_bytes(b"\xff\xd8\xff")
+    await db.add_clip(_make_clip("th1", path=str(fp)))
+    resp = await client.get("/api/clips/th1/thumb")
+    assert resp.status == 200
+    assert resp.headers["Cache-Control"] == "private, max-age=3600"
 
 
 # ---------------------------------------------------------------------------
@@ -8789,6 +8829,27 @@ async def test_delete_archive_removes_all_clips_and_zip_file(
     assert await db.get_clip("a2") is None
     assert await db.get_clip("other") is not None
     assert not zip_path.exists()
+
+
+async def test_delete_archive_removes_the_played_copies(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    import zipfile
+
+    zip_path = tmp_path / "blink_archive_2024-06.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/a1.mp4", b"footage")
+    await db.add_clip(_make_clip("a1", path=str(tmp_path / "a1.mp4")))
+    await db.mark_archived("a1", str(zip_path))
+    assert await (await client.get("/api/clips/a1/stream")).read() == b"footage"
+    assert (archive_cache.ARCHIVE_CACHE_DIR / "a1.mp4").exists()
+
+    resp = await client.delete(
+        "/api/storage/archive", params={"archive_path": str(zip_path)}
+    )
+
+    assert resp.status == 200
+    assert not list(archive_cache.ARCHIVE_CACHE_DIR.iterdir())
 
 
 async def test_delete_archive_missing_zip_file_still_deletes_clips(

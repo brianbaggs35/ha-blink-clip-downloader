@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from blink_downloader import clip_export
+from blink_downloader import archive_cache, clip_export
 from blink_downloader.database import ClipDatabase
-from blink_downloader.media_server import MediaServer, library
+from blink_downloader.media_server import MediaServer
 
 
 @pytest.fixture
@@ -251,8 +251,8 @@ async def test_a_clip_with_no_path_recorded_can_be_deleted(
 async def test_deleting_an_archived_clip_removes_its_played_copy(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
-    library.ARCHIVE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cached = library.ARCHIVE_CACHE_DIR / "old.mp4"
+    archive_cache.ARCHIVE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached = archive_cache.ARCHIVE_CACHE_DIR / "old.mp4"
     cached.write_bytes(b"copy")
     await _add(db, "old", tmp_path / "old.mp4")
     await db.mark_archived("old", str(tmp_path / "a.zip"))
@@ -261,6 +261,47 @@ async def test_deleting_an_archived_clip_removes_its_played_copy(
 
     assert (await resp.json())["deleted"] == ["old"]
     assert not cached.exists()
+
+
+async def test_the_played_copy_is_removed_only_once_the_record_has_gone(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """A slow Drive delete must not leave time for a player to make it again."""
+    archive_cache.ARCHIVE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached = archive_cache.ARCHIVE_CACHE_DIR / "slow.mp4"
+    await _add(db, "slow", tmp_path / "slow.mp4")
+    await db.mark_gdrive_uploaded("slow", "file-1")
+
+    async def delete_file(_file_id: str) -> bool:
+        cached.write_bytes(b"made again during the delete")
+        return True
+
+    gdrive = MagicMock()
+    gdrive.delete_file = delete_file
+    tc = TestClient(
+        TestServer(MediaServer(db=db, port=0, gdrive_client=gdrive)._build_app())
+    )
+    await tc.start_server()
+    try:
+        assert (await tc.delete("/api/clips/slow")).status == 200
+    finally:
+        await tc.close()
+
+    assert not cached.exists()
+
+
+async def test_starting_the_server_empties_the_archive_cache(
+    db: ClipDatabase,
+) -> None:
+    archive_cache.ARCHIVE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    (archive_cache.ARCHIVE_CACHE_DIR / "deleted-long-ago.mp4").write_bytes(b"x")
+    server = MediaServer(db=db, port=0)
+
+    await server.start()
+    try:
+        assert not list(archive_cache.ARCHIVE_CACHE_DIR.iterdir())
+    finally:
+        await server.stop()
 
 
 async def test_bulk_delete_names_missing_clips_drive_failures_and_errors(
