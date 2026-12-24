@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .core import _DatabaseBase
+from .protection import SUSPICIOUS_CLIP_IDS
 from .sql import (
     _affected,
     _qm,
@@ -298,16 +299,20 @@ class QueuesMixin(_DatabaseBase):
         )
         return [dict(r) for r in rows]
 
-    async def get_protected_gdrive_file_ids(self) -> set[str] | None:
-        """Drive file ids the cleanup rules must never delete: starred clips'.
+    async def get_protected_gdrive_file_ids(
+        self, keep_suspicious: bool = False
+    ) -> set[str] | None:
+        """Drive file ids the cleanup rules must never delete.
 
-        None, not an empty set, when the database cannot be asked.
+        Starred clips', and suspicious clips' with *keep_suspicious*. None, not
+        an empty set, when the database cannot be asked.
         """
         if self._pool is None:
             return None
-        rows = await self._pool.fetch(
-            "SELECT gdrive_file_id FROM clips WHERE starred AND gdrive_file_id <> ''"
-        )
+        sql = "SELECT gdrive_file_id FROM clips WHERE gdrive_file_id <> '' AND "
+        suspicious = f"id IN ({SUSPICIOUS_CLIP_IDS})"
+        wanted = f"(starred OR {suspicious})" if keep_suspicious else "starred"
+        rows = await self._pool.fetch(sql + wanted)
         return {r["gdrive_file_id"] for r in rows}
 
     async def expire_gdrive_backup(self, file_id: str) -> None:

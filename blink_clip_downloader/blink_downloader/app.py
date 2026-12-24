@@ -275,6 +275,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             notifier=self._notifier,
             batch_size=config.gdrive_batch_size,
             check_interval=config.gdrive_check_interval,
+            keep_suspicious=config.retention_keep_suspicious,
         )
 
         # --- AI Analysis (optional) ---

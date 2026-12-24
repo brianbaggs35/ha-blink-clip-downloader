@@ -47,8 +47,8 @@ configuration:
     name: Verdächtige Clips behalten
     description: >-
       Als verdächtig markierte Clips werden nie gelöscht, weder wegen
-      ihres Alters noch um Platz zu schaffen. Clips mit Stern werden immer
-      behalten.
+      ihres Alters noch um Platz zu schaffen. Das gilt auch für ihre
+      Sicherungen in Google Drive. Clips mit Stern werden immer behalten.
   storage_full_action:
     name: Wenn der Speicher voll ist
     description: >-

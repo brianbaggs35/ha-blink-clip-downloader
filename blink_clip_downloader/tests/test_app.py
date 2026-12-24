@@ -4170,3 +4170,11 @@ async def test_the_poll_cycle_reads_the_usb_drives(app):
     await app._poll_cycle()
 
     app._downloader.check_usb_drives.assert_awaited_once()
+
+
+def test_keep_suspicious_reaches_the_drive_cleanup_rules(base_config):
+    base_config.retention_keep_suspicious = True
+
+    app = BlinkClipDownloaderApp(base_config)
+
+    assert app._gdrive_queue.retention._keep_suspicious

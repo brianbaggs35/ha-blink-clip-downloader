@@ -774,7 +774,8 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     listing**, never the library: local retention deletes the clips row (and the
     Drive file id) first. Rules that must not erode, pinned in
     `tests/test_gdrive_retention.py`: only files at `<backup folder>/<date>/<camera>/`;
-    a starred clip's backup is never deleted, and if the starred list, the
+    a starred clip's backup is never deleted (nor a suspicious one's with
+    `retention_keep_suspicious` on, BCD-228), and if the protected list, the
     database or any page of the listing cannot be read, nothing is deleted;
     files are trashed, never deleted outright; empty folders are left (under
     `drive.file` a folder holding the user's own files looks empty). The size

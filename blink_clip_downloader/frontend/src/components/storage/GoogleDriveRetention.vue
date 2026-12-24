@@ -43,7 +43,7 @@ const usageText = computed(() => {
   if (!usage) return ''
   const total = `Backups in this folder: ${usage.files} file(s), ${size(usage.bytes)}.`
   if (!usage.protected_files) return total
-  return `${total} ${usage.protected_files} of them (${size(usage.protected_bytes)}) belong to starred clips and are never deleted.`
+  return `${total} ${usage.protected_files} of them (${size(usage.protected_bytes)}) belong to protected clips and are never deleted.`
 })
 
 const lastCleanupText = computed(() => {
@@ -119,8 +119,9 @@ defineExpose({ reload: load })
   <Card class="gdrive-retention-card">
     <template #title>Backup Cleanup</template>
     <template #subtitle>
-      Limits for the clips this add-on uploaded to the backup folder. Nothing else in your Drive is touched, and a
-      starred clip's backup is never deleted. Both limits are off at 0.
+      Limits for the clips this add-on uploaded to the backup folder. Nothing else in your Drive is touched. A starred
+      clip's backup is never deleted, nor a suspicious one's while Keep Suspicious Clips is on. Both limits are off at
+      0.
     </template>
     <template #content>
       <div v-if="loading" class="retention-status"><LoadingIndicator /></div>
@@ -128,7 +129,7 @@ defineExpose({ reload: load })
       <template v-else>
         <Message v-if="limitReached" severity="warn" :closable="false">
           The size limit is reached, so new backups are waiting. Raise the limit or let it delete the oldest backups.
-          Backups of starred clips are never deleted, so if they fill the limit on their own, raise it or unstar some.
+          Protected backups are never deleted, so if they fill the limit on their own, raise it.
         </Message>
 
         <label class="field-label" for="gdrive-retention-days">Delete backups older than (days)</label>

@@ -93,7 +93,7 @@ describe('GoogleDriveRetention', () => {
     })
     const wrapper = await mountSection(true)
     expect(wrapper.text()).toContain('Backups in this folder: 4 file(s), 3.00 GB.')
-    expect(wrapper.text()).toContain('1 of them (5.0 MB) belong to starred clips and are never deleted.')
+    expect(wrapper.text()).toContain('1 of them (5.0 MB) belong to protected clips and are never deleted.')
     expect(wrapper.text()).toContain("Last cleanup moved 2 backup(s) (2.0 MB) to Drive's trash")
     expect(wrapper.text()).toContain('The size limit is reached')
   })
@@ -102,7 +102,7 @@ describe('GoogleDriveRetention', () => {
     server({ rules: { ...OFF, usage: { files: 0, bytes: 0, protected_files: 0, protected_bytes: 0 } } })
     const wrapper = await mountSection()
     expect(wrapper.text()).toContain('Backups in this folder: 0 file(s), 0 KB.')
-    expect(wrapper.text()).not.toContain('starred clips and are never deleted.')
+    expect(wrapper.text()).not.toContain('protected clips and are never deleted.')
   })
 
   it('reports rules that cannot be loaded', async () => {

@@ -242,6 +242,43 @@ def _problems() -> tuple[ProblemNotices, AsyncMock, AsyncMock]:
     return ProblemNotices(announce, dismiss, AsyncMock()), announce, dismiss
 
 
+async def _flag(db: ClipDatabase, clip_id: str) -> None:
+    await db.add_analysis_result(
+        {
+            "clip_id": clip_id,
+            "camera": "Front",
+            "is_suspicious": True,
+            "analyzed_at": "2026-06-02T12:00:00+00:00",
+        }
+    )
+
+
+@pytest.mark.parametrize("keep_suspicious", [True, False])
+async def test_a_suspicious_clips_backup_is_kept_while_the_option_is_on(
+    drive: FakeDrive,
+    client: GDriveClient,
+    db: ClipDatabase,
+    tmp_path: Path,
+    keep_suspicious: bool,
+) -> None:
+    drive.clip("flagged", "2026-01-01", days_old=90)
+    drive.clip("plain", "2026-01-01", days_old=90)
+    await _add_clip(db, tmp_path, "c-flagged", file_id="flagged")
+    await _add_clip(db, tmp_path, "c-plain", file_id="plain")
+    await _flag(db, "c-flagged")
+    client.set_cleanup_rules(CleanupRules(retention_days=30))
+    queue = GDriveUploadQueue(client, db, keep_suspicious=keep_suspicious)
+    doomed = 1 if keep_suspicious else 2
+
+    preview = await queue.retention.preview(client.cleanup_rules)
+    assert preview is not None
+    assert preview["delete_files"] == doomed
+    assert await queue.retention.run() == doomed
+
+    assert ("flagged" in drive.present()) is keep_suspicious
+    assert "plain" not in drive.present()
+
+
 # ------------------------------------------------------------------
 # Rules
 # ------------------------------------------------------------------

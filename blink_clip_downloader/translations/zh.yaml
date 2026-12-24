@@ -40,7 +40,7 @@ configuration:
   retention_keep_suspicious:
     name: 保留可疑片段
     description: >-
-      从不删除被标记为可疑的片段，无论是因为时间过长还是为了腾出空间。已加星标的片段始终保留。
+      从不删除被标记为可疑的片段，无论是因为时间过长还是为了腾出空间。这也适用于它们在 Google Drive 中的备份。已加星标的片段始终保留。
   storage_full_action:
     name: 存储已满时
     description: >-
