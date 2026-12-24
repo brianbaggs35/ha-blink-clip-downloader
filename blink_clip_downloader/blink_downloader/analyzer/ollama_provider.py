@@ -38,6 +38,10 @@ from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatError, ChatReply, describe_fail
 
 _LOGGER = logging.getLogger(__name__)
 _MODEL_DETAILS_CONCURRENCY = 4
+# Ollama's documented answers for a limit on the account rather than a problem
+# with the request: 429 is a request-rate or usage limit, 402 is used-up usage
+# credit or a failed payment. https://docs.ollama.com/api/errors
+_ACCOUNT_LIMIT_STATUSES = frozenset({402, 429})
 
 
 async def _log_http_error(resp: aiohttp.ClientResponse) -> None:
@@ -337,6 +341,10 @@ class ClipAnalyzer(BaseAnalyzer):
                 timeout=_API_TIMEOUT,
             ) as resp:
                 if resp.status != 200:
+                    if resp.status in _ACCOUNT_LIMIT_STATUSES:
+                        # Every clip would get the same answer, so the queue
+                        # pauses and keeps this one without using a retry.
+                        self._last_rate_limited = True
                     await _log_http_error(resp)
                     return ""
                 try:
