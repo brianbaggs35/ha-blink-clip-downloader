@@ -541,6 +541,10 @@ card with its reason and announced in a notification.
 A full Drive pauses uploads until you press **Resume Uploads**. It raises a
 notification that does not depend on `notify_ha`.
 
+Deleting a monthly archive moves its clips' backups to Drive's trash. The dated
+folders stay, even when empty, because the add-on cannot see files you put in
+them yourself.
+
 The **Backup Cleanup** card can delete backups older than a number of days and
 limit how much space they use, either by pausing uploads or by deleting the
 oldest first. Both limits are off until you set them, apply only to the clips

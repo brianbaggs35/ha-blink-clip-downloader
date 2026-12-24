@@ -810,7 +810,7 @@ test('deleting an archive says how many Google Drive backups went with it @stand
     route.request().method() === 'DELETE'
       ? route.fulfill({
           contentType: 'application/json',
-          body: JSON.stringify({ deleted_clips: 2, gdrive_deleted: 2, gdrive_folders_removed: 1 }),
+          body: JSON.stringify({ deleted_clips: 2, gdrive_deleted: 2 }),
         })
       : route.continue(),
   )

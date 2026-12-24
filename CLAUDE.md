@@ -785,8 +785,9 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     a starred clip's backup is never deleted (nor a suspicious one's with
     `retention_keep_suspicious` on, BCD-228), and if the protected list, the
     database or any page of the listing cannot be read, nothing is deleted;
-    files are trashed, never deleted outright; empty folders are left (under
-    `drive.file` a folder holding the user's own files looks empty). The size
+    files are trashed, never deleted outright; empty folders are left, here and
+    when an archive is deleted (BCD-221): under `drive.file` a folder holding the
+    user's own files looks empty, so nothing may trash a folder. The size
     limit's default only stops uploads. A trashed backup's queue row becomes
     `expired` so a bulk backup does not upload it again. The two limits
     themselves (`CleanupRules`) are in the leaf module `gdrive_rules.py`, because
