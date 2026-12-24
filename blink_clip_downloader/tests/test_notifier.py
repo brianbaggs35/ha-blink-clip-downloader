@@ -394,43 +394,48 @@ async def test_webhook_error_status_logs_only_the_server(caplog):
     )
 
     assert await notifier.call_webhook({}) is False
-    assert "Webhook https://hook.test:8443 returned HTTP 500" in caplog.text
+    assert caplog.messages == ["Webhook https://hook.test:8443 returned HTTP 500"]
     assert not any(secret in caplog.text for secret in _SECRETS)
 
 
 @pytest.mark.parametrize(
     ("error", "reason"),
     [
-        (aiohttp.ClientError(f"Cannot connect to {_SECRET_URL}"), "Could not connect"),
-        (aiohttp.InvalidURL(_SECRET_URL), "not a valid URL"),
-        (ValueError(_SECRET_URL), "not a valid URL"),
-        (TimeoutError(_SECRET_URL), "Timed out"),
+        (
+            aiohttp.ClientError(f"Cannot connect to {_SECRET_URL}"),
+            "Could not connect (ClientError)",
+        ),
+        (aiohttp.InvalidURL(_SECRET_URL), "The address is not a valid URL"),
+        (ValueError(_SECRET_URL), "The address is not a valid URL"),
+        (TimeoutError(_SECRET_URL), "Timed out waiting for an answer"),
     ],
 )
 async def test_webhook_failure_logs_no_exception_text(caplog, error, reason):
     notifier = _webhook_that(_SECRET_URL, side_effect=error)
 
     assert await notifier.call_webhook({}) is False
-    assert "https://hook.test:8443" in caplog.text
-    assert reason in caplog.text
+    assert caplog.messages == [
+        f"Webhook request to https://hook.test:8443 failed: {reason}"
+    ]
     assert not any(secret in caplog.text for secret in _SECRETS)
 
 
 @pytest.mark.parametrize(
-    ("url", "logged"),
+    ("url", "server"),
     [
-        ("http://[fd00::1]/hook/s3cret", "http://[fd00::1] failed"),
-        ("http://hook.test/s3cret", "http://hook.test failed"),
+        ("http://[fd00::1]/hook/s3cret", "http://[fd00::1]"),
+        ("http://hook.test/s3cret", "http://hook.test"),
         ("s3cret-without-a-scheme", "(unreadable address)"),
         ("http://hook.test:s3cret/", "(unreadable address)"),
     ],
 )
-async def test_webhook_server_of_any_address(caplog, url, logged):
+async def test_webhook_server_of_any_address(caplog, url, server):
     notifier = _webhook_that(url, side_effect=aiohttp.ClientError())
 
     assert await notifier.call_webhook({}) is False
-    assert logged in caplog.text
-    assert "s3cret" not in caplog.text
+    assert caplog.messages == [
+        f"Webhook request to {server} failed: Could not connect (ClientError)"
+    ]
 
 
 async def test_webhook_url_aiohttp_cannot_parse_is_reported_not_raised(caplog):
