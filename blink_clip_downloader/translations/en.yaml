@@ -215,13 +215,14 @@ configuration:
   archive_enabled:
     name: Enable ZIP Archiving
     description: >-
-      Compress clips older than the archive threshold into monthly ZIP files to
-      reclaim disk space while retaining metadata.
+      Group clips older than the archive threshold into one ZIP file per
+      month. This does not make them smaller, so it frees no space; set an
+      archive age limit on the add-on's Storage tab for that.
   archive_after_days:
     name: Archive After (days)
     description: >-
-      Clips older than this many days are compressed into a ZIP archive (only
-      when archiving is enabled).
+      Clips older than this many days are moved into a monthly ZIP file
+      (only when archiving is enabled).
   gdrive_batch_size:
     name: Google Drive Upload Batch Size
     description: >-

@@ -171,7 +171,7 @@ async def correct_imported_times(db: ClipDatabase) -> int:
 def clip_media_present(clip: Mapping[str, Any]) -> bool:
     """Whether the video behind a library row is on this install.
 
-    A clip compressed into a monthly ZIP lives in its ``archive_path``; any
+    A clip moved into a monthly ZIP lives in its ``archive_path``; any
     other clip is the file at ``file_path``. An empty location is not "the
     current directory", which ``Path("")`` would otherwise read as.
     """

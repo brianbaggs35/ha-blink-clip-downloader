@@ -454,8 +454,8 @@ Neither `retention_days` nor `delete_oldest` deletes a protected clip:
 
 The **Protected Clips** card on the Storage tab shows how many clips each rule
 is keeping and how much space they use. Archived clips are not counted there:
-cleanup never touches the monthly ZIPs. Protection needs the clip library
-(`enable_library_db`).
+of the cleanup rules, only the [archive age limit](#archive-age-limit) deletes
+monthly ZIPs. Protection needs the clip library (`enable_library_db`).
 
 #### Deleting the oldest clips to make room
 
@@ -480,7 +480,8 @@ close to the limit, which any "storage nearly full" automation of yours will see
 
 The monthly ZIPs in `archives/` count toward the limit, and `retention_days`
 does not remove them. To free that space, delete a whole monthly archive on the
-Storage tab; deleting single archived clips does not shrink the ZIP.
+Storage tab, or set an [archive age limit](#archive-age-limit); deleting single
+archived clips does not shrink the ZIP.
 
 #### What retention deletes
 
@@ -644,8 +645,9 @@ so, rather than opening on an empty grid. The list is paged on the server (48 cl
 as a small one. Clips that have moved into a monthly ZIP (see `archive_after_days`) are listed
 too, marked **Archived**; opening one takes it out of its ZIP into `/data/archive_cache` (the
 20 most recently opened are kept) and plays it from there, so archiving never makes the Library
-look empty. Deleting a clip, or its whole monthly archive, deletes that copy too, and the folder
-is emptied each time the add-on starts. The Storage tab still manages the ZIPs. Reconnecting Google Drive does not change
+look empty. Deleting a clip, or its whole monthly archive (by hand or by the
+[archive age limit](#archive-age-limit)), deletes that copy too, and the folder is emptied each
+time the add-on starts. The Storage tab still manages the ZIPs. Reconnecting Google Drive does not change
 which clips the Library lists. If the newest clip is older than you expect, the add-on has not
 stored a newer one: the Status tab shows the newest clip's date, and a warning when Blink has
 listed no new clip for 12 hours (the add-on also sends a Home Assistant notification, once
@@ -706,8 +708,14 @@ library total includes archived clips.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `archive_enabled` | `false` | Compress old clips into monthly ZIP files |
+| `archive_enabled` | `false` | Group old clips into monthly ZIP files |
 | `archive_after_days` | `21` | Clips older than N days are archived (1–365) |
+
+**Archiving does not make clips smaller.** Video is already compressed, so the
+clips are stored in the ZIP as they are. Archiving keeps old months tidy, one
+file each, but the space they use still counts toward `max_storage_gb`. ZIPs
+made by earlier releases used compression and keep working, also when new clips
+are added to them.
 
 **`archive_after_days` must be lower than `retention_days`** (see
 [Retention & Quota](#retention--quota) above, default `30`). Retention
@@ -734,6 +742,39 @@ everything currently eligible archived immediately rather than waiting for
 it to trickle in over the rest of the poll cycle's schedule, use **Run
 Archiving Now** on the Storage tab's Archived Clips section, which sweeps
 the full current backlog on demand.
+
+#### Archive age limit
+
+Monthly archives are kept for ever unless you set an age limit on the Storage
+tab, under **Archived Clips** (not on the add-on's Configuration tab). With a
+limit of 1 to 3650 days, each check for new clips deletes the monthly ZIPs whose
+**whole month** is older than that, together with their clips' Library records
+and thumbnails. With `30`, January's archive goes early in March, 30 days after
+the month ended, so a clip can be kept up to a month longer than the number
+says. **Clips deleted this way are gone for good.**
+
+Before a limit that would delete something is saved, the page shows how many
+archives and clips it covers and asks you to confirm. Nothing is deleted at that
+moment: it happens at the next check for new clips, so setting the limit back to
+`0` before then keeps everything. The card also says how many older months are
+being kept, and why. A change takes effect without a restart. The limit is not
+part of a [backup](#backup--restore), so set it again after restoring onto a
+new install.
+
+A month is kept, whole, while its ZIP holds any of these:
+
+- a **starred** clip;
+- a clip flagged as **suspicious**, with `retention_keep_suspicious` on;
+- a clip still **waiting for its Google Drive upload**;
+- a clip restored from a backup without its ZIP, until the file is back.
+
+The same rules decide what [counts as protected](#protected-clips). Copies
+already on Google Drive are not touched (Drive has its own limits on the Storage
+tab). A clip that was never queued for Drive is not waited for, so use **Back Up
+Existing Clips Now** first if you want copies. Only ZIPs the add-on made, in
+`download_path/archives/`, are deleted; an archive the Library has no clips for
+is left alone. The age limit works on existing archives also with
+`archive_enabled` off, and needs the clip library (`enable_library_db`).
 
 **Stopping the add-on while it is archiving is safe.** A power cut, an update
 or a restart part way through costs no clip: the month's ZIP is put back as
@@ -3176,7 +3217,7 @@ saw.
 ## Storage Tab — Google Drive Backup
 
 The Storage tab has two parts: an **Archived Clips** list (view/delete clips
-`archive_enabled` has already compressed into ZIP files), and a **Google
+`archive_enabled` has already moved into ZIP files), and a **Google
 Drive Backup** card that connects a Google account and uploads clips there
 as an extra copy.
 
@@ -3256,7 +3297,7 @@ Everything past that one-time registration happens in the app itself:
 
 Backup policy (also settable from the same card):
 
-- **Archived clips only** (default) — clips `archive_enabled` compresses
+- **Archived clips only** (default) — clips `archive_enabled` moves
   into a ZIP are automatically queued for backup once connected.
 - **All clips** — every downloaded clip is queued for backup, not just
   archived ones.
@@ -3898,7 +3939,8 @@ Downloaded clips are saved under the `share` folder, accessible via:
 
 **Storage keeps filling up**
 - Lower `retention_days` or `max_storage_gb`.
-- Enable `archive_enabled` to compress old clips into ZIP files.
+- With archiving on, set an [archive age limit](#archive-age-limit) on the Storage tab to delete
+  old monthly archives. Archiving alone frees no space.
 - Add cameras to `camera_filter` to limit which cameras are archived.
 
 **Clips are missing after motion events**

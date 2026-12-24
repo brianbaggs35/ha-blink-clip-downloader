@@ -1,5 +1,9 @@
 """Add a file to a ZIP so that a power cut or a forced stop never damages it.
 
+Files are stored as they are: video is already compressed, so deflating it
+would cost CPU and save next to nothing. A ZIP from an earlier release holds
+deflated members, and one ZIP may hold both.
+
 Appending to a ZIP writes over its index (the central directory, at the end of
 the file) and writes a new one after the added file. A process that dies in
 between leaves a ZIP that will not open, taking every earlier member with it.
@@ -67,7 +71,7 @@ def append_member(zip_path: Path, src: Path, arcname: str) -> None:
 
     _save_index(zip_path)
     try:
-        with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_STORED) as zf:
             zf.write(src, arcname)
         _sync(zip_path)
     except BaseException:
@@ -109,7 +113,7 @@ def roll_back_unfinished(zip_path: Path) -> None:
 def _write_new(zip_path: Path, src: Path, arcname: str) -> None:
     part = zip_path.with_name(zip_path.name + PART_SUFFIX)
     try:
-        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as zf:
             zf.write(src, arcname)
         _sync(part)
         part.replace(zip_path)

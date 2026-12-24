@@ -326,8 +326,9 @@ async function removeArchive(group: ArchiveGroup) {
 <template>
   <div class="archived-clips-section">
     <Message severity="info" :closable="false" class="archived-note">
-      Archived clips are stored in compressed monthly ZIP files and can't be played directly from here — delete them
-      from this list, or back them up to Google Drive below. Grouped below by the ZIP file each clip lives in.
+      Archived clips are grouped into monthly ZIP files, which does not make them smaller. They can't be played directly
+      from here — delete them from this list, or back them up to Google Drive below. Grouped below by the ZIP file each
+      clip lives in.
     </Message>
 
     <div class="archive-filters">
