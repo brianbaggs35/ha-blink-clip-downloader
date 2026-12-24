@@ -283,7 +283,8 @@ async def test_the_played_copy_is_removed_only_once_the_record_has_gone(
     )
     await tc.start_server()
     try:
-        assert (await tc.delete("/api/clips/slow")).status == 200
+        resp = await tc.delete("/api/clips/slow")
+        assert resp.status == 200
     finally:
         await tc.close()
 
