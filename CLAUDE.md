@@ -349,7 +349,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     full disk or a kill then loses the settings. `tests/test_atomic_write.py` walks
     the package and fails for any other `write_text`/`write_bytes`/`open(.., "w")`
     until it is listed there with a reason. A test simulating a failed save patches
-    `os.fsync` or `os.replace`, not `Path.write_text`.
+    `os.fsync` or `os.replace`, not `Path.write_text`. Two secret writers,
+    `gdrive_client._write_private` and `AccessControl._save`, keep their own
+    temporary-file-and-rename code on purpose: routed through the shared helper,
+    CodeQL's clear-text-storage query follows their secrets into it.
   - `ffmpeg_output.py` — reading what ffmpeg wrote: splitting its
     concatenated-JPEG stdout into frames, and condensing its stderr into
     one loggable line. A leaf module (stdlib only) because both

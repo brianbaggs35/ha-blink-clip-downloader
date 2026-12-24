@@ -29,13 +29,12 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import secrets
 import time
 from pathlib import Path
 
 import aiohttp
-
-from ..atomic_write import write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,16 +161,24 @@ class AccessControl:
         """Write the token and sessions atomically, readable by this process only."""
         assert self._secrets is not None
         path = ACCESS_FILE
-        data = {
-            **self._secrets,
-            "sessions": {
-                key: {"user": user, "expires": expires}
-                for key, (user, expires) in self._sessions.items()
-            },
-        }
+        tmp = path.with_name(path.name + ".tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic(path, json.dumps(data), mode=0o600)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                json.dump(
+                    {
+                        **self._secrets,
+                        "sessions": {
+                            key: {"user": user, "expires": expires}
+                            for key, (user, expires) in self._sessions.items()
+                        },
+                    },
+                    fh,
+                )
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
         except OSError as exc:
             _LOGGER.warning(
                 "Could not save sign-in details to %s (%s); sign-ins will "

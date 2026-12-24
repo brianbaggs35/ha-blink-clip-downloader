@@ -28,6 +28,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("backup/export.py", "_write_into"): "stages a backup in a temporary folder",
     ("clip_export.py", "write_export_zip"): "a new ZIP in a temporary file",
     ("downloader.py", "_stream_attempt"): "streams a clip to a temporary file",
+    # Secrets have writers of their own, so that CodeQL's clear-text-storage
+    # query does not follow every secret into the one shared helper.
+    ("gdrive_client.py", "_write_private"): "a 0600 temporary file, renamed",
+    ("media_server/access_control.py", "_save"): "a 0600 temporary file, renamed",
     ("live_view.py", "_append"): "a playlist in a throwaway temporary folder",
     ("vision/opencv_faces.py", "_download"): "streams a model to a .part file",
     ("zip_journal.py", "_write_new"): "writes a .part file, then renames it",
