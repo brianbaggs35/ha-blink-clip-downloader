@@ -888,8 +888,9 @@ A request that fails is never read as "nothing there". If Moondream cannot detec
 answer on a frame (a rejected key, a rate limit, a server error, a timeout or an
 unreadable reply), the clip is not marked as clear: the analysis fails, is retried like
 any other provider failure, and shows the reason under **Failed Analyses** if it keeps
-failing. A suspicious result from another frame of the same clip is still reported.
-The same applies to Moondream Local when the model fails on a frame.
+failing. An answer for a frame that was cut off before its verdict counts the same way.
+A suspicious result from another frame of the same clip is still reported. All of this
+applies to Moondream Local too, when the model fails on a frame or cuts off its answer.
 
 | Option | Default | Description |
 |--------|---------|-------------|

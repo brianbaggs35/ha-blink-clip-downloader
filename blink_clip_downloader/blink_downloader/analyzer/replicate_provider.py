@@ -47,7 +47,6 @@ from .base import (
     SecurityLayerSettings,
     _MostAlarming,
 )
-from .verdict_text import looks_like_json
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -469,15 +468,8 @@ class ReplicateAnalyzer(BaseAnalyzer):
         best = _MostAlarming()
         unjudged = 0
         for text, _, _ in answers:
-            suspicious, confidence, description = self._read_verdict(text)
-            if description:
-                best.offer(suspicious, confidence, text)
-            elif not text or (
-                looks_like_json(text) and not self._is_well_formed_json_object(text)
-            ):
+            if not self._offer_answer(best, text):
                 unjudged += 1
-            else:
-                self._offer_prose(best, text)
         response = best.response
         if unjudged and not self.parse_response(response)[0]:
             _LOGGER.warning(

@@ -838,9 +838,9 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
 
         Respects the 2 req/s rate limit with a 0.55 s delay between requests.
 
-        A frame whose detect or query request failed was not examined: the
-        other frames can still flag the clip, but cannot clear it (see
-        :func:`_verdict_or_nothing`).
+        A frame whose detect or query request failed, or whose answer was cut
+        off before any verdict, was not examined: the other frames can still
+        flag the clip, but cannot clear it (see :func:`_verdict_or_nothing`).
         """
         if not frames:
             return ""
@@ -875,12 +875,7 @@ class MoondreamCloudAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
         if kind == "no_subject":
             best.offer_unranked(self._no_subject_response())
             return True
-        suspicious, confidence, description = self._read_verdict(resp)
-        if description:
-            best.offer(suspicious, confidence, resp)
-        else:
-            self._offer_prose(best, resp)
-        return True
+        return self._offer_answer(best, resp)
 
     async def _analyze_one_moondream_frame(
         self, frame: bytes, prompt: str, camera: str, car_applies: bool
@@ -1454,15 +1449,8 @@ class MoondreamLocalAnalyzer(_MoondreamDetectionMixin, BaseAnalyzer):
 
         for frame in frames:
             resp = await self._run_frame_inference(frame, prompt, car_applies)
-            if not resp:
+            if not self._offer_answer(best, resp):
                 unexamined += 1
-                continue
-
-            suspicious, confidence, description = self._read_verdict(resp)
-            if description:
-                best.offer(suspicious, confidence, resp)
-            else:
-                self._offer_prose(best, resp)
 
         return _verdict_or_nothing(self, best.response, unexamined, len(frames))
 

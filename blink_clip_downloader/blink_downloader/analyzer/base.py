@@ -2949,27 +2949,38 @@ class BaseAnalyzer(abc.ABC):
         self._sequential_frame_unanswered = False
         for frame in frames:
             response = await self._call_model([frame], prompt)
-            if not response:
+            if not self._offer_answer(best, response, frame):
                 self._sequential_frame_unanswered = True
-                continue
-            suspicious, confidence, description = self._read_verdict(response)
-            if description:
-                best.offer(suspicious, confidence, response, frame)
-            elif looks_like_json(response) and not self._is_well_formed_json_object(
-                response
-            ):
-                _LOGGER.warning(
-                    "%s: the model's answer for a frame was cut off or malformed "
-                    "and gave no verdict",
-                    self.provider_name,
-                )
-                self._sequential_frame_unanswered = True
-            else:
-                self._offer_prose(best, response, frame)
         clear = not self.parse_response(best.response)[0]
         if clear and self._sequential_frame_unanswered:
             return "", None
         return best.response, best.frame
+
+    def _offer_answer(
+        self, best: _MostAlarming, response: str, frame: bytes | None = None
+    ) -> bool:
+        """Rank one frame's answer in *best*.
+
+        False when the frame got no verdict (no answer, or one cut off before
+        it), so the caller must not let the other frames clear the clip.
+        """
+        suspicious, confidence, description = self._read_verdict(response)
+        if description:
+            best.offer(suspicious, confidence, response, frame)
+        elif not response:
+            return False
+        elif looks_like_json(response) and not self._is_well_formed_json_object(
+            response
+        ):
+            _LOGGER.warning(
+                "%s: the model's answer for a frame was cut off or malformed "
+                "and gave no verdict",
+                self.provider_name,
+            )
+            return False
+        else:
+            self._offer_prose(best, response, frame)
+        return True
 
     def _offer_prose(
         self, best: _MostAlarming, response: str, frame: bytes | None = None
