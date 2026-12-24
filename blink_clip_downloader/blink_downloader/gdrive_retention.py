@@ -4,7 +4,8 @@ Both rules are off until someone turns them on in the Storage tab. They apply
 only to the clips the add-on uploaded into the connected backup folder, found
 by where the upload queue puts them: ``<backup folder>/<YYYY-MM-DD>/<camera>/``.
 Anything anywhere else in Drive is left alone, and a starred clip's backup is
-never deleted.
+never deleted, nor a suspicious clip's while ``retention_keep_suspicious`` is
+on.
 
 The files are read from Drive itself rather than from the library, because the
 local retention rules delete a clip's row (and with it the Drive file id) long
@@ -169,9 +170,13 @@ def backup_files(
 class DriveRetention:
     """Reads the backup folder and applies the cleanup rules to it."""
 
-    def __init__(self, client: GDriveClient, db: ClipDatabase) -> None:
+    def __init__(
+        self, client: GDriveClient, db: ClipDatabase, keep_suspicious: bool = False
+    ) -> None:
         self._client = client
         self._db = db
+        # The add-on's "Keep Suspicious Clips" option covers their backups too.
+        self._keep_suspicious = keep_suspicious
         # One run at a time: the queue's schedule and a person saving new
         # rules must not both be deleting from the same listing.
         self._lock = asyncio.Lock()
@@ -181,7 +186,7 @@ class DriveRetention:
         """What is in the backup folder, or None when that cannot be known.
 
         None for any failure, the database's included: without the list of
-        starred clips nothing may be deleted.
+        protected clips nothing may be deleted.
         """
         root_id = self._client.folder_id
         if not self._client.connected or not root_id:
@@ -197,10 +202,13 @@ class DriveRetention:
         )
         if files is None:
             return None
-        protected = await self._db.get_protected_gdrive_file_ids()
+        protected = await self._protected_ids()
         if protected is None:
             return None
         return Backups(backup_files(folders, files, root_id), frozenset(protected))
+
+    async def _protected_ids(self) -> set[str] | None:
+        return await self._db.get_protected_gdrive_file_ids(self._keep_suspicious)
 
     async def preview(self, rules: CleanupRules) -> dict[str, int] | None:
         """How many backups *rules* would delete now, without deleting any."""
@@ -249,8 +257,9 @@ class DriveRetention:
             # Rules changed while this was running: stop acting on the old ones.
             if self._client.cleanup_rules != rules:
                 break
-            # A run can take minutes, and a clip can be starred during it.
-            protected = await self._db.get_protected_gdrive_file_ids()
+            # A run can take minutes, and a clip can be starred, or found
+            # suspicious, during it.
+            protected = await self._protected_ids()
             if protected is None:
                 break
             if backup.file_id in protected:

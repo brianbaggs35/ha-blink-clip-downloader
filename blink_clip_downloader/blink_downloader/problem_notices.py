@@ -76,8 +76,9 @@ DRIVE_LIMIT = Problem(
     "Blink Downloader: Google Drive backup limit reached",
     "Google Drive backups have reached the size limit you set, so new backups "
     "are waiting. On the add-on's Storage tab, raise the limit or let it delete "
-    "the oldest backups. Backups of starred clips are never deleted, so if they "
-    "fill the limit on their own, raise it or unstar some.",
+    "the oldest backups. Backups of starred clips, and of suspicious ones while "
+    "Keep Suspicious Clips is on, are never deleted, so if they fill the limit "
+    "on their own, raise it.",
 )
 
 

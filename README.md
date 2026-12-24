@@ -66,7 +66,8 @@ folder. You can instead have the oldest unprotected clips deleted to make room
 (`storage_full_action`, off by default).
 
 Cleanup never deletes a starred clip, a clip still waiting for its Google Drive upload or,
-if you choose, a suspicious one, and the Storage tab shows what is protected.
+if you choose, a suspicious one (its Drive backup included), and the Storage tab shows what is
+protected.
 
 Retention only ever deletes the clips and thumbnails the add-on downloaded, so other videos
 and photos kept in the same folder are safe.
@@ -513,7 +514,7 @@ The **Backup Cleanup** card can delete backups older than a number of days and
 limit how much space they use, either by pausing uploads or by deleting the
 oldest first. Both limits are off until you set them, apply only to the clips
 the add-on uploaded to the backup folder, and never delete a starred clip's
-backup. See [Keeping backups in
+backup, nor a suspicious one's while `retention_keep_suspicious` is on. See [Keeping backups in
 check](blink_clip_downloader/DOCS.md#keeping-backups-in-check-retention-and-quota).
 
 See [Storage Tab — Google Drive

@@ -409,7 +409,7 @@ been deleted in the meantime is taken off the list.
 |--------|---------|-------------|
 | `retention_days` | `30` | Auto-delete clips older than N days (0 = keep forever) |
 | `max_storage_gb` | `10.0` | The size limit of the download folder in GB (0 = unlimited) |
-| `retention_keep_suspicious` | `false` | Never delete clips flagged as suspicious, by age or to make room |
+| `retention_keep_suspicious` | `false` | Never delete clips flagged as suspicious, by age or to make room, nor their Google Drive backups |
 | `storage_full_action` | `stop` | At the limit, `stop` pauses downloading; `delete_oldest` deletes the oldest unprotected clips |
 
 **By default, reaching the limit only pauses downloading.** The daily digest,
@@ -429,7 +429,9 @@ Neither `retention_days` nor `delete_oldest` deletes a protected clip:
 - clips **flagged as suspicious**, with `retention_keep_suspicious` on. The
   latest analysis of a clip decides, unless you answered it: a clip you marked
   **Not a threat** is no longer kept for that verdict, and one you reported as a
-  missed threat is;
+  missed threat is. The Google Drive [Backup
+  Cleanup](#keeping-backups-in-check-retention-and-quota) rules keep these
+  clips' backups too;
 - clips **still waiting for their Google Drive upload**, while Drive is
   connected or waiting to be signed in again. An upload that failed for good
   does not keep its clip, and neither does a disconnected account.
@@ -3246,11 +3248,13 @@ What the rules apply to:
   (`<folder>/<YYYY-MM-DD>/<camera>/`), which is where the add-on uploads
   clips. Your other Drive files, backups made by the Backup & Restore tab and
   clips you uploaded to another folder are never touched.
-- A backup whose clip is **starred** in the Library is never deleted. Starred
-  backups still count towards the size limit, so if they fill it on their own,
-  new uploads wait even with **Delete the oldest backups** chosen. The
-  protection follows the star in the Library, so a backup whose clip is no
-  longer in the Library is treated like any other.
+- A backup whose clip is **starred** in the Library is never deleted, nor one
+  whose clip is **flagged as suspicious** while `retention_keep_suspicious` is
+  on (decided as under [Protected clips](#protected-clips)). Protected backups
+  still count towards the size limit, so if they fill it on their own, new
+  uploads wait even with **Delete the oldest backups** chosen. The protection
+  follows the clip in the Library, so a backup whose clip is no longer in the
+  Library is treated like any other.
 
 Good to know:
 

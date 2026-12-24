@@ -50,8 +50,9 @@ configuration:
     name: Conserver les clips suspects
     description: >-
       Ne jamais supprimer les clips signalés comme suspects, ni à cause de
-      leur âge ni pour faire de la place. Les clips marqués d'une étoile
-      sont toujours conservés.
+      leur âge ni pour faire de la place. Cela vaut aussi pour leurs
+      sauvegardes Google Drive. Les clips marqués d'une étoile sont toujours
+      conservés.
   storage_full_action:
     name: Quand le stockage est plein
     description: >-

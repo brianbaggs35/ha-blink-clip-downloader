@@ -108,6 +108,7 @@ class GDriveUploadQueue:
         notifier: HANotifier | None = None,
         batch_size: int = 5,
         check_interval: int = 300,
+        keep_suspicious: bool = False,
     ) -> None:
         self._client = client
         self._db = db
@@ -130,7 +131,7 @@ class GDriveUploadQueue:
         self._reauth_announced = False
         self._reconnect_failures = 0
         self._reconnect_not_before = 0.0
-        self.retention = DriveRetention(client, db)
+        self.retention = DriveRetention(client, db, keep_suspicious)
         self._next_cleanup = 0.0
         self._cleanup_requested = False
         # Whether the backups' size limit is holding uploads back. None until
@@ -140,7 +141,7 @@ class GDriveUploadQueue:
         # Whether a size limit has been in play, so that an install which never
         # sets one is not asked to dismiss its notice.
         self._limit_in_play = False
-        # Bytes in use and bytes in starred clips, counted for the batch being
+        # Bytes in use and bytes in protected clips, counted for the batch being
         # uploaded. None when there is no size limit.
         self._budget: tuple[int, int] | None = None
 
@@ -324,7 +325,7 @@ class GDriveUploadQueue:
         size = int((clip or {}).get("size_bytes") or 0)
         used, protected = self._budget
         rules = self._client.cleanup_rules
-        # Deleting the oldest makes room out of anything but what starred
+        # Deleting the oldest makes room out of anything but what protected
         # clips have taken, so only those count against a new upload then.
         taken = protected if rules.limit_action == DELETE_OLDEST else used
         if taken + size > rules.max_bytes:

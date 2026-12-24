@@ -82,7 +82,7 @@ const card = (page: Page) => page.locator('.gdrive-retention-card')
 test('rules that would delete backups say how many and are only saved once agreed to', async ({ page }) => {
   const s = await openStorage(page)
   await expect(card(page)).toContainText('Backups in this folder: 12 file(s), 3.00 GB.')
-  await expect(card(page)).toContainText('2 of them (5.0 MB) belong to starred clips and are never deleted.')
+  await expect(card(page)).toContainText('2 of them (5.0 MB) belong to protected clips and are never deleted.')
 
   await card(page).locator('#gdrive-retention-days').fill('30')
   await card(page).getByRole('button', { name: 'Save Cleanup Rules' }).click()

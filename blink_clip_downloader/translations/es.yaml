@@ -47,8 +47,9 @@ configuration:
     name: Conservar clips sospechosos
     description: >-
       No borrar nunca los clips marcados como sospechosos, ni por su
-      antigüedad ni para hacer sitio. Los clips destacados con estrella se
-      conservan siempre.
+      antigüedad ni para hacer sitio. Esto incluye sus copias de seguridad
+      en Google Drive. Los clips destacados con estrella se conservan
+      siempre.
   storage_full_action:
     name: Cuando el almacenamiento está lleno
     description: >-

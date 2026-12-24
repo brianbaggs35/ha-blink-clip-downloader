@@ -44,7 +44,8 @@ configuration:
     name: Keep Suspicious Clips
     description: >-
       Never delete clips flagged as suspicious, either because of their
-      age or to make room. Starred clips are always kept.
+      age or to make room. This covers their Google Drive backups too.
+      Starred clips are always kept.
   storage_full_action:
     name: When Storage Is Full
     description: >-

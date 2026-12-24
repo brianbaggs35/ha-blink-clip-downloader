@@ -16,7 +16,7 @@ from .sql import _row_to_dict
 # or "Not a threat" on an alert) wins over the AI's verdict it was about: a
 # clip they called suspicious stays so, one they cleared does not count unless
 # a later run flagged it again.
-_SUSPICIOUS_CLIP_IDS = """
+SUSPICIOUS_CLIP_IDS = """
     SELECT latest.clip_id
     FROM (
         SELECT DISTINCT ON (clip_id) clip_id, id, is_suspicious
@@ -43,7 +43,7 @@ _CLEANUP_CLIPS = f"""
                SELECT 1 FROM gdrive_upload_queue q
                WHERE q.clip_id = c.id AND q.status IN ('pending', 'processing')
            ) AS upload_pending,
-           c.id IN ({_SUSPICIOUS_CLIP_IDS}) AS suspicious
+           c.id IN ({SUSPICIOUS_CLIP_IDS}) AS suspicious
     FROM clips c
     WHERE c.archived = FALSE
 """
@@ -67,5 +67,5 @@ class ClipProtectionMixin(_DatabaseBase):
         """The ids of every clip that counts as suspicious, archived included."""
         if self._pool is None:
             return set()
-        rows = await self._pool.fetch(_SUSPICIOUS_CLIP_IDS)
+        rows = await self._pool.fetch(SUSPICIOUS_CLIP_IDS)
         return {r["clip_id"] for r in rows}
