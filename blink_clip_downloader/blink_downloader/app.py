@@ -1468,7 +1468,6 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         failures = 0
         while self._running:
             attempt += 1
-            delay = self._reconnect_interval
             try:
                 await self._downloader.connect()
                 if attempt > 1:
