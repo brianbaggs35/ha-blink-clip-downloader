@@ -684,49 +684,45 @@ class GDriveClient:
 
         Defaults to the Drive root, so the folder browser can drill down one
         level at a time (breadcrumb navigation) rather than showing every
-        folder in the account flattened into one list.
+        folder in the account flattened into one list. Empty when the listing
+        could not be read.
         """
-        if not await self._ensure_valid_token():
-            return []
-        try:
-            session = self._get_session()
-            async with session.get(
-                f"{_DRIVE_API}/files",
-                params={
-                    "q": (
-                        f"mimeType='{_FOLDER_MIME_TYPE}' and trashed=false "
-                        f"and '{parent_id}' in parents"
-                    ),
-                    "fields": "files(id,name,modifiedTime)",
-                    "pageSize": "200",
-                    "orderBy": "name",
-                },
-                headers=self._auth_headers(),
-                timeout=_HTTP_TIMEOUT,
-            ) as resp:
-                if resp.status != 200:
-                    await self._note_refusal(resp, "listing folders")
-                    return []
-                data = await resp.json()
-        except _JSON_ERRORS as exc:
-            _LOGGER.warning("Could not list Google Drive folders: %s", exc)
-            self._note_error(exc)
-            return []
+        return await self._child_folders(parent_id) or []
 
+    async def _child_folders(self, parent_id: str) -> list[DriveFolder] | None:
+        """Every folder directly inside *parent_id*, or None.
+
+        None unless every page was read: get_or_create_folder_path would
+        otherwise make a second copy of a folder it did not see.
+        """
+        found = await self.list_files(
+            f"mimeType='{_FOLDER_MIME_TYPE}' and trashed=false "
+            f"and '{parent_id}' in parents",
+            "id,name,modifiedTime",
+            order_by="name",
+            doing="listing folders",
+        )
+        if found is None:
+            return None
         return [
             DriveFolder(
                 id=str(f["id"]),
                 name=str(f.get("name", "")),
                 modified_time=str(f.get("modifiedTime", "")),
             )
-            for f in data.get("files", [])
+            for f in found
         ]
 
-    async def list_files(self, query: str, fields: str) -> list[dict[str, Any]] | None:
+    async def list_files(
+        self, query: str, fields: str, order_by: str = "", doing: str = ""
+    ) -> list[dict[str, Any]] | None:
         """Every file matching *query* that this add-on can see, or None.
 
         None unless the whole listing was read: a caller deciding what to
         delete must not mistake part of it for all of it.
+
+        *doing* says the listing is a step of an upload, so a failure is noted
+        for the upload queue to decide whether trying again can help.
         """
         if not await self._ensure_valid_token():
             return None
@@ -740,6 +736,8 @@ class GDriveClient:
                     "fields": f"nextPageToken,files({fields})",
                     "pageSize": "1000",
                 }
+                if order_by:
+                    params["orderBy"] = order_by
                 if page_token:
                     params["pageToken"] = page_token
                 async with session.get(
@@ -752,6 +750,8 @@ class GDriveClient:
                         _LOGGER.warning(
                             "Could not list Google Drive files: HTTP %d", resp.status
                         )
+                        if doing:
+                            await self._note_refusal(resp, doing)
                         return None
                     data = await resp.json()
                 found.extend(data.get("files", []))
@@ -760,6 +760,8 @@ class GDriveClient:
                     return found
         except _JSON_ERRORS as exc:
             _LOGGER.warning("Could not list Google Drive files: %s", exc)
+            if doing:
+                self._note_error(exc)
             return None
         _LOGGER.warning("Google Drive listing is too long to read in full")
         return None
@@ -844,9 +846,10 @@ class GDriveClient:
                 cache_prefix = cache_key
                 continue
 
-            existing = next(
-                (f for f in await self.list_folders(parent) if f.name == part), None
-            )
+            folders = await self._child_folders(parent)
+            if folders is None:
+                return None
+            existing = next((f for f in folders if f.name == part), None)
             if existing is not None:
                 parent = existing.id
             else:
