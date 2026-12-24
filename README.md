@@ -543,6 +543,8 @@ created in another open tab appears without reloading the page.
 Uploads interrupted by a network outage or a temporary Drive error stay queued
 and are retried on their own; a clip that cannot be uploaded is listed on the
 card with its reason and announced in a notification.
+A date or camera folder that already exists is used again, however many folders
+the backup folder holds.
 
 A full Drive pauses uploads until you press **Resume Uploads**. It raises a
 notification that does not depend on `notify_ha`.

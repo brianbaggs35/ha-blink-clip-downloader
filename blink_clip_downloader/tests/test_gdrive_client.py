@@ -926,6 +926,55 @@ async def test_list_folders_network_error_returns_empty(client: GDriveClient) ->
     assert await client.list_folders() == []
 
 
+async def test_list_folders_reads_every_page(client: GDriveClient) -> None:
+    """A date folder past the first page was not found, so a second folder
+    of the same name was made."""
+    _connect(client)
+    session = _mock_session()
+    session.get = MagicMock(
+        side_effect=[
+            _mock_response(
+                200,
+                {
+                    "files": [{"id": "f1", "name": "2025-01-01"}],
+                    "nextPageToken": "page-2",
+                },
+            ),
+            _mock_response(200, {"files": [{"id": "f2", "name": "2026-12-24"}]}),
+        ]
+    )
+    client._session = session
+
+    folders = await client.list_folders("root")
+
+    assert [f.id for f in folders] == ["f1", "f2"]
+    first, second = (c.kwargs["params"] for c in session.get.call_args_list)
+    assert first["orderBy"] == second["orderBy"] == "name"
+    assert "pageToken" not in first
+    assert second["pageToken"] == "page-2"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_mock_response(500, {}), _RaiseOnCall(aiohttp.ClientConnectionError("down"))],
+    ids=["refused", "unreachable"],
+)
+async def test_an_unreadable_listing_never_makes_a_folder(
+    client: GDriveClient, answer: Any
+) -> None:
+    """The folder may well be there: creating one now would duplicate it."""
+    _connect(client)
+    session = _mock_session(get=answer, post=_mock_response(200, {}))
+    client._session = session
+
+    assert (
+        await client.get_or_create_folder_path(["2026-06-05"], root_id="root") is None
+    )
+    session.post.assert_not_called()
+    # Noted, so the upload queue keeps the clip and tries it again.
+    assert client.temporary_failure is True
+
+
 async def test_create_folder_not_connected_returns_none(client: GDriveClient) -> None:
     assert await client.create_folder("New Folder") is None
 
@@ -979,7 +1028,7 @@ def test_select_folder_persists(client: GDriveClient) -> None:
 # ------------------------------------------------------------------
 # get_or_create_folder_path
 #
-# list_folders/create_folder are exercised at the HTTP level above — these
+# _child_folders/create_folder are exercised at the HTTP level above — these
 # tests mock the client's own already-tested methods instead, to isolate
 # what's actually new here: the path-walking/caching orchestration.
 # ------------------------------------------------------------------
@@ -997,7 +1046,7 @@ async def test_get_or_create_folder_path_uses_connected_folder_as_default_root(
     client: GDriveClient,
 ) -> None:
     client.select_folder("connected-root", "Blink Clips")
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         return_value=DriveFolder(id="new-id", name="2026-06-05", modified_time="")
     )
@@ -1005,7 +1054,7 @@ async def test_get_or_create_folder_path_uses_connected_folder_as_default_root(
     result = await client.get_or_create_folder_path(["2026-06-05"])
 
     assert result == "new-id"
-    client.list_folders.assert_awaited_once_with("connected-root")
+    client._child_folders.assert_awaited_once_with("connected-root")
     client.create_folder.assert_awaited_once_with(
         "2026-06-05", parent_id="connected-root"
     )
@@ -1015,14 +1064,14 @@ async def test_get_or_create_folder_path_explicit_root_overrides_connected(
     client: GDriveClient,
 ) -> None:
     client.select_folder("connected-root", "Blink Clips")
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         return_value=DriveFolder(id="new-id", name="2026-06-05", modified_time="")
     )
 
     await client.get_or_create_folder_path(["2026-06-05"], root_id="explicit-root")
 
-    client.list_folders.assert_awaited_once_with("explicit-root")
+    client._child_folders.assert_awaited_once_with("explicit-root")
 
 
 async def test_get_or_create_folder_path_reuses_existing_folder(
@@ -1030,7 +1079,7 @@ async def test_get_or_create_folder_path_reuses_existing_folder(
 ) -> None:
     """A folder with the target name already exists under the parent — must
     not create a duplicate."""
-    client.list_folders = AsyncMock(
+    client._child_folders = AsyncMock(
         return_value=[
             DriveFolder(id="other-id", name="Not It", modified_time=""),
             DriveFolder(id="existing-id", name="Driveway", modified_time=""),
@@ -1049,7 +1098,7 @@ async def test_get_or_create_folder_path_creates_nested_path_in_order(
 ) -> None:
     """A multi-part path (date/camera) walks one level at a time, each new
     folder created under the previous level's freshly-created id."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date-id", name="2026-06-05", modified_time=""),
@@ -1071,7 +1120,7 @@ async def test_get_or_create_folder_path_creates_nested_path_in_order(
 async def test_get_or_create_folder_path_create_failure_returns_none(
     client: GDriveClient,
 ) -> None:
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(return_value=None)
 
     result = await client.get_or_create_folder_path(["2026-06-05"], root_id="root")
@@ -1084,7 +1133,7 @@ async def test_get_or_create_folder_path_create_failure_on_second_level_returns_
 ) -> None:
     """The first level resolves fine; the second (camera) level fails to
     create — the whole call must fail rather than return a partial path."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date-id", name="2026-06-05", modified_time=""),
@@ -1104,7 +1153,7 @@ async def test_get_or_create_folder_path_caches_repeat_lookups(
 ) -> None:
     """The same date/camera pair resolved twice (two clips backed up the
     same day) must hit the cache on the second call, not Drive again."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date-id", name="2026-06-05", modified_time=""),
@@ -1120,7 +1169,7 @@ async def test_get_or_create_folder_path_caches_repeat_lookups(
     )
 
     assert first == second == "camera-id"
-    assert client.list_folders.await_count == 2  # only the first call's two levels
+    assert client._child_folders.await_count == 2  # only the first call's two levels
     assert client.create_folder.await_count == 2
 
 
@@ -1129,7 +1178,7 @@ async def test_get_or_create_folder_path_cache_scoped_per_parent(
 ) -> None:
     """Same camera name under two different dates must not collide in the
     cache — each date's "Driveway" subfolder is a distinct Drive folder."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date1-id", name="2026-06-05", modified_time=""),

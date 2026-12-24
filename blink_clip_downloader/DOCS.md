@@ -3439,6 +3439,9 @@ Good to know:
   but not the bytes inside its shared monthly ZIP file (a ZIP can't have a
   single member removed without rewriting the whole archive) — local disk
   space for that ZIP isn't reclaimed by deleting one clip from it.
+- The folder browser lists every folder, however many there are. Before an
+  upload makes a date or camera folder it looks for one of that name; if Drive
+  cannot be asked, the upload waits instead of making a second one.
 - The folder browser only ever lists and creates **folders**. The only other
   files the add-on reads are the ones it uploaded to the backup folder, to
   count them and apply the cleanup rules above. A file you drop into that
