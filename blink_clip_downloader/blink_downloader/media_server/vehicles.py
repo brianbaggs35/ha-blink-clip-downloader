@@ -263,11 +263,15 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
                     loggable(camera),
                     loggable(exc),
                 )
-                return web.FileResponse(fallback, headers={"Cache-Control": "no-cache"})
+                return web.FileResponse(
+                    fallback, headers={"Cache-Control": "private, no-cache"}
+                )
         # Always revalidate rather than a max-age cache: the filename is
         # stable per camera, so a stale browser cache would otherwise keep
         # showing the previous zone's frame after a new save overwrites it.
-        return web.FileResponse(snapshot_path, headers={"Cache-Control": "no-cache"})
+        return web.FileResponse(
+            snapshot_path, headers={"Cache-Control": "private, no-cache"}
+        )
 
     @classmethod
     def _vehicle_zone_snapshot_path(cls, camera: str) -> Path:

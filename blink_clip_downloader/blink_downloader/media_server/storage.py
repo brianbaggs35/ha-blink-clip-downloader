@@ -17,6 +17,7 @@ from typing import Any
 
 from aiohttp import web
 
+from .. import archive_cache
 from ..gdrive_rules import CleanupRules
 from ..log_text import loggable
 from .core import _MediaServerBase
@@ -228,6 +229,8 @@ class StorageRoutesMixin(_MediaServerBase):
                 )
 
         deleted_clips = await self._db.delete_clips_by_archive_path(archive_path)
+        for clip in clips:
+            archive_cache.remove_copy(clip)
         return web.json_response(
             {
                 "deleted_clips": deleted_clips,

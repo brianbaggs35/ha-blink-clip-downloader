@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from .. import archive_cache
 from ..arming_schedule import ArmingScheduler
 from ..backup import RestoreStaging
 from ..database import ClipDatabase
@@ -304,6 +305,9 @@ class MediaServer(
         return self._access.load_or_create()
 
     async def start(self) -> None:
+        # Copies made to play archived clips: none is needed across a restart,
+        # and one may be of a clip deleted before this release (BCD-172).
+        archive_cache.clear()
         app = self._build_app()
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
