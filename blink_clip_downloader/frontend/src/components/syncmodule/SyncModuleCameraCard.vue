@@ -5,6 +5,7 @@ import Tag from 'primevue/tag'
 import { isBatteryLow as isLow } from '../../api/constants'
 import type { SyncModuleCamera } from '../../api/types'
 import AppIcon from '../icons/AppIcon.vue'
+import { onlineBadge } from './onlineBadge'
 
 defineProps<{ camera: SyncModuleCamera; pending: boolean }>()
 const emit = defineEmits<{ 'update:armed': [armed: boolean] }>()
@@ -17,7 +18,7 @@ const emit = defineEmits<{ 'update:armed': [armed: boolean] }>()
   >
     <div class="sm-cam-header">
       <span class="sm-cam-name">{{ camera.name }}</span>
-      <Tag :severity="camera.online ? 'success' : 'secondary'" :value="camera.online ? 'Online' : 'Offline'" />
+      <Tag v-bind="onlineBadge(camera.online)" />
     </div>
 
     <div v-if="camera.battery_state" class="sm-cam-battery">

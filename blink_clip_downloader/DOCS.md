@@ -2980,6 +2980,11 @@ detection per camera — the same arm/disarm state as the Blink app itself.
   serial number, online/offline status, and whether Local Storage is
   active. Each camera card shows its own arm switch plus online/offline and
   battery status.
+- A Blink Mini or doorbell with no Sync Module appears as its own module, and
+  both its module and camera cards show what Blink reports for the device
+  itself. Where Blink reports no status, or lists one of these as offline with
+  no firmware version (which is how some newer models appear while working),
+  the card says **Status unknown** rather than Offline.
 - Disarming the entire system (via the hero button or a sync module's own
   switch, if it's the last one still armed) asks for confirmation first,
   since it stops every camera on that module from recording on motion.

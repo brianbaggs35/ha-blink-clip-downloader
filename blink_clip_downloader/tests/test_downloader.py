@@ -23,8 +23,8 @@ from blinkpy.auth import (
     UnauthorizedError,
 )
 from blinkpy.blinkpy import Blink
-from blinkpy.camera import BlinkCamera, BlinkCameraMini
-from blinkpy.sync_module import BlinkOwl, BlinkSyncModule
+from blinkpy.camera import BlinkCamera, BlinkCameraMini, BlinkDoorbell
+from blinkpy.sync_module import BlinkLotus, BlinkOwl, BlinkSyncModule
 from requests.structures import CaseInsensitiveDict
 
 from blink_downloader import clip_list
@@ -3775,7 +3775,9 @@ def _make_fake_sync_camera(**overrides: object) -> MagicMock:
     camera = MagicMock()
     camera.camera_id = "11"
     camera.arm = True
-    camera.online = True
+    camera.status = "done"
+    camera.camera_type = ""
+    camera.version = "10.0"
     camera.battery_state = "ok"
     camera.battery_level = 3
     camera.wifi_strength = -55
@@ -4050,6 +4052,75 @@ def _real_mini_blink() -> Blink:
     blink.sync["Mini"] = owl
     blink.cameras = blink.merge_cameras()
     return blink
+
+
+def _sync_less_blink(module_cls: type, camera_cls: type, **config: object) -> Blink:
+    """A real Blink holding one Mini or doorbell with no Sync Module."""
+    blink = Blink(session=MagicMock())
+    blink.urls = MagicMock(base_url="https://rest.example")
+    blink.auth = MagicMock()
+    blink.auth.account_id = 1
+    module = module_cls(
+        blink, "Porch", "300", {"id": 7, "serial": "S1", "enabled": True}
+    )
+    camera = camera_cls(module)
+    camera.extract_config_info(
+        {"name": "Porch", "id": 7, "network_id": "300", "enabled": True, **config}
+    )
+    module.cameras["Porch"] = camera
+    blink.sync["Porch"] = module
+    blink.cameras = blink.merge_cameras()
+    return blink
+
+
+@pytest.mark.parametrize(
+    ("module_cls", "camera_cls"),
+    [(BlinkOwl, BlinkCameraMini), (BlinkLotus, BlinkDoorbell)],
+)
+@pytest.mark.parametrize(
+    ("config", "online", "status"),
+    [
+        ({"status": "online"}, True, "online"),
+        ({"status": "offline", "fw_version": "9.1"}, False, "offline"),
+        ({}, None, "unknown"),
+        # A newer model the older home screen lists as offline while it works.
+        ({"status": "offline"}, None, "unknown"),
+    ],
+)
+def test_sync_less_module_takes_its_online_state_from_the_device(
+    dl: BlinkDownloader,
+    caplog: pytest.LogCaptureFixture,
+    module_cls: type,
+    camera_cls: type,
+    config: dict,
+    online: bool | None,
+    status: str,
+) -> None:
+    """blinkpy gives a sync-less module the device's "enabled" flag as its
+    status, which its own ``online`` reads as Offline and logs an error for."""
+    dl._blink = _sync_less_blink(module_cls, camera_cls, **config)
+
+    with caplog.at_level(logging.ERROR):
+        (module,) = dl.get_sync_module_snapshot()
+
+    assert (module["online"], module["status"]) == (online, status)
+    assert module["cameras"][0]["online"] is online
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("status", [None, "napping"])
+def test_camera_blink_says_nothing_clear_about_is_not_called_offline(
+    dl: BlinkDownloader, status: str | None
+) -> None:
+    camera = _make_fake_sync_camera(status=status)
+    sync = _make_fake_sync_module(cameras=CaseInsensitiveDict({"Yard": camera}))
+    dl._blink = MagicMock(sync=CaseInsensitiveDict({"Home": sync}))
+
+    (module,) = dl.get_sync_module_snapshot()
+
+    assert module["cameras"][0]["online"] is None
+    # A real Sync Module still answers for itself.
+    assert (module["online"], module["status"]) == (True, "online")
 
 
 @pytest.fixture

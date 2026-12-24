@@ -992,7 +992,8 @@ export interface SyncModuleCamera {
   /** Per-camera arm state (blinkpy's motion_enabled) — whether this camera
    * records on motion while the system is armed. */
   armed: boolean
-  online: boolean
+  /** null when Blink does not say. */
+  online: boolean | null
   /** Normalized lowercase ("ok"/"low"), or null for a wired camera with no
    * battery at all (still shown — it can still be armed/disarmed). */
   battery_state: string | null
@@ -1010,7 +1011,9 @@ export interface SyncModuleInfo {
   /** Sync module firmware version, e.g. "2.13.30". */
   version: string | null
   status: string
-  online: boolean
+  /** null when Blink does not say (a Mini or doorbell with no Sync Module
+   * takes this from the device itself). */
+  online: boolean | null
   /** Whole-system arm state for this sync module. */
   armed: boolean | null
   region_id: string | null

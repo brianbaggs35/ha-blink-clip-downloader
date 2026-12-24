@@ -124,6 +124,28 @@ test('shows the sync module info and every one of its cameras @standalone', asyn
   await expect(garageCard.getByText('Offline', { exact: true })).toBeVisible()
 })
 
+test('does not call a Mini that Blink says nothing about offline @standalone', async ({ page }) => {
+  // What the add-on sends for a Mini with no Sync Module when Blink reports no
+  // status for it: its stand-in module and its one camera are both unknown.
+  const mini = {
+    ...LOCAL_STORAGE_MODULE,
+    name: 'Porch Mini',
+    status: 'unknown',
+    online: null,
+    local_storage: false,
+    cameras: [{ ...LOCAL_STORAGE_MODULE.cameras[0], name: 'Porch Mini', online: null, battery_state: null }],
+  }
+  await page.route('**/api/sync-modules', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([mini]) }),
+  )
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
+
+  const tab = page.locator('#page-syncmodule')
+  await expect(tab.getByText('Status unknown')).toHaveCount(2)
+  await expect(tab.getByText('Offline', { exact: true })).toHaveCount(0)
+})
+
 test('starts with the system fully armed @standalone', async ({ page }) => {
   await expect(page.locator('.system-hero-title')).toHaveText('System Armed')
   await expect(page.locator('.system-hero')).toHaveClass(/system-hero-armed/)

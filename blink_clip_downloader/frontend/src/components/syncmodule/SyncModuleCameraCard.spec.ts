@@ -40,6 +40,12 @@ describe('SyncModuleCameraCard', () => {
     expect(wrapper.find('.sm-cam-card').classes()).toContain('sm-cam-disarmed')
   })
 
+  it('says the status is unknown rather than Offline when Blink does not say', () => {
+    const wrapper = mountCard(makeCamera({ online: null }))
+    expect(wrapper.text()).toContain('Status unknown')
+    expect(wrapper.text()).not.toContain('Offline')
+  })
+
   it('shows "Battery OK" for a normal battery state', () => {
     const wrapper = mountCard(makeCamera({ battery_state: 'ok' }))
     expect(wrapper.text()).toContain('Battery OK')

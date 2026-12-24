@@ -8,6 +8,7 @@ import ToggleSwitch from 'primevue/toggleswitch'
 import ClipCard from '../library/ClipCard.vue'
 import type { ClipListItem, SyncModuleCamera, SyncModuleInfo } from '../../api/types'
 import { cameraKey } from './cameraKey'
+import { onlineBadge } from './onlineBadge'
 import SyncModuleCameraCard from './SyncModuleCameraCard.vue'
 
 defineProps<{
@@ -36,7 +37,7 @@ const emit = defineEmits<{
       <div class="sm-module-header">
         <div class="sm-module-title">
           <strong>{{ module.name }}</strong>
-          <Tag :severity="module.online ? 'success' : 'secondary'" :value="module.online ? 'Online' : 'Offline'" />
+          <Tag v-bind="onlineBadge(module.online)" />
         </div>
         <div class="sm-module-arm">
           <span v-if="pending" class="sm-module-pending-label">
