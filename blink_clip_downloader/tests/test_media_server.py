@@ -8854,6 +8854,31 @@ async def test_delete_archive_removes_the_played_copies(
     assert not list(archive_cache.ARCHIVE_CACHE_DIR.iterdir())
 
 
+async def test_delete_archive_removes_the_thumbnails(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    """A thumbnail is a frame of the footage that was asked to be deleted."""
+    zip_path = tmp_path / "blink_archive_2024-06.zip"
+    zip_path.write_bytes(b"fake zip")
+    for clip_id in ("a1", "a2", "shared", "other"):
+        await db.add_clip(_make_clip_with_thumb(tmp_path, clip_id))
+        (tmp_path / f"{clip_id}.mp4").unlink()  # as the archiver leaves it
+    # A record outside the archive that uses the same video file as one in it.
+    await db.add_clip(_make_clip("twin", path=str(tmp_path / "shared.mp4")))
+    for clip_id in ("a1", "a2", "shared"):
+        await db.mark_archived(clip_id, str(zip_path))
+
+    resp = await client.delete(
+        "/api/storage/archive", params={"archive_path": str(zip_path)}
+    )
+
+    assert resp.status == 200
+    assert sorted(p.name for p in tmp_path.glob("*.jpg")) == [
+        "other.jpg",
+        "shared.jpg",
+    ]
+
+
 async def test_delete_archive_missing_zip_file_still_deletes_clips(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:

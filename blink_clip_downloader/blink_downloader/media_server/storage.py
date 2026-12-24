@@ -20,6 +20,7 @@ from aiohttp import web
 from .. import archive_cache
 from ..gdrive_rules import CleanupRules
 from ..log_text import loggable
+from ..storage import remove_thumbnails
 from .core import _MediaServerBase
 from .support import (
     _ARCHIVE_CLIPS_PAGE_SIZE,
@@ -222,6 +223,10 @@ class StorageRoutesMixin(_MediaServerBase):
         deleted_clips = await self._db.delete_clips_by_archive_path(archive_path)
         for clip in clips:
             archive_cache.remove_copy(clip)
+        # Off the loop: an archive can hold a month of clips on a network share.
+        await asyncio.to_thread(
+            remove_thumbnails, clips, await self._db.get_all_file_paths()
+        )
         return web.json_response(
             {
                 "deleted_clips": deleted_clips,

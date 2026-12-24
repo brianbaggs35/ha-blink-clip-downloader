@@ -12,6 +12,7 @@ from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from .log_text import loggable
 from .tracker import as_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -399,6 +400,35 @@ class StorageManager:
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
+
+
+def remove_thumbnails(
+    removed: Iterable[Mapping[str, object]], remaining_files: Iterable[str]
+) -> None:
+    """Delete the thumbnails of the *removed* clip records.
+
+    A thumbnail is kept while something else still needs it: one of
+    *remaining_files* (the video paths still in the library), or a video
+    still on disk, which a download may not have recorded yet. A failure is
+    logged, never raised.
+    """
+    kept = {_thumbnail_of(Path(file_path)) for file_path in remaining_files}
+    for clip in removed:
+        video = Path(str(clip.get("file_path") or ""))
+        thumbnail = _thumbnail_of(video)
+        if thumbnail is None or thumbnail in kept or video.exists():
+            continue
+        try:
+            thumbnail.unlink(missing_ok=True)
+        except OSError as exc:
+            _LOGGER.warning(
+                "Could not delete %s: %s", loggable(thumbnail), loggable(exc)
+            )
+
+
+def _thumbnail_of(video: Path) -> Path | None:
+    """Where the thumbnail of *video* is kept."""
+    return video.with_suffix(".jpg") if video.name else None
 
 
 def bytes_under(directory: Path) -> int:
