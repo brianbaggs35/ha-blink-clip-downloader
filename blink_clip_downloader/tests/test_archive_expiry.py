@@ -106,7 +106,8 @@ def test_an_older_deflated_archive_takes_new_clips_and_still_plays(
 
     for name in ("old.mp4", "new.mp4"):
         member = find_archive_member(zip_path, "Front", tmp_path / name)
-        assert member is not None and member == f"Front/{name}"
+        assert member is not None
+        assert member == f"Front/{name}"
         extract_archive_member(zip_path, member, tmp_path / "out" / name)
         assert (tmp_path / "out" / name).read_bytes() == VIDEO
     with zipfile.ZipFile(zip_path) as zf:
