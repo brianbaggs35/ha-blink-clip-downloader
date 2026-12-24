@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -9842,6 +9842,54 @@ async def test_archive_run_now_returns_archived_count(db: ClipDatabase) -> None:
         await tc.close()
 
 
+@pytest.mark.parametrize("policy", ["archived_only", "all_clips"])
+async def test_archive_run_now_queues_the_archived_clips_for_drive(
+    db: ClipDatabase, policy: str
+) -> None:
+    archiver = MagicMock(spec=ClipArchiver)
+    archiver.run = AsyncMock(return_value=[{"id": "c1"}, {"id": "c2"}])
+    gdrive_queue = MagicMock(spec=GDriveUploadQueue)
+    gdrive_queue.enqueue = AsyncMock()
+    server = MediaServer(
+        db=db,
+        port=0,
+        archiver=archiver,
+        gdrive_client=_make_gdrive_client_mock(backup_policy=policy),
+        gdrive_queue=gdrive_queue,
+    )
+    tc = await _start_server(server)
+    try:
+        resp = await tc.post("/api/storage/archive/run-now")
+        assert resp.status == 200
+    finally:
+        await tc.close()
+
+    assert gdrive_queue.enqueue.await_args_list == [
+        call({"id": "c1"}),
+        call({"id": "c2"}),
+    ]
+
+
+async def test_archive_run_now_succeeds_when_queueing_fails(
+    db: ClipDatabase, caplog
+) -> None:
+    archiver = MagicMock(spec=ClipArchiver)
+    archiver.run = AsyncMock(return_value=[{"id": "c1"}, {"id": "c2"}])
+    gdrive_queue = MagicMock(spec=GDriveUploadQueue)
+    gdrive_queue.enqueue = AsyncMock(side_effect=[OSError("down"), True])
+    server = MediaServer(db=db, port=0, archiver=archiver, gdrive_queue=gdrive_queue)
+    tc = await _start_server(server)
+    try:
+        resp = await tc.post("/api/storage/archive/run-now")
+        assert resp.status == 200
+        assert (await resp.json())["archived"] == 2
+    finally:
+        await tc.close()
+
+    assert gdrive_queue.enqueue.await_count == 2
+    assert "Could not queue clip c1" in caplog.text
+
+
 async def test_archive_run_now_zero_when_nothing_eligible(db: ClipDatabase) -> None:
     archiver = MagicMock(spec=ClipArchiver)
     archiver.run = AsyncMock(return_value=[])
@@ -10150,8 +10198,8 @@ async def test_gdrive_upload_enqueues_existing_clips_with_folder(
         data = await resp.json()
         assert data["enqueued"] == 2  # "ghost" doesn't exist, skipped
         assert gdrive_queue.enqueue.await_count == 2
-        for call in gdrive_queue.enqueue.call_args_list:
-            assert call.kwargs["folder_id"] == "f1"
+        for queued in gdrive_queue.enqueue.call_args_list:
+            assert queued.kwargs["folder_id"] == "f1"
     finally:
         await tc.close()
 
