@@ -1884,24 +1884,28 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 self._tracker.save()
                 return True
 
-            try:
-                result = await self._download_local_storage_item(clip_id, item)
-            except AUTH_FATAL_EXCEPTIONS:
-                raise
-            except Exception:
-                _LOGGER.exception("Error saving local-storage clip %s", item.id)
-                # Downloaded already: nothing to fetch again.
-                if not self._tracker.is_downloaded(clip_id):
-                    self._note_local_failure(clip_id)
-                # So that a fault every clip hits (a disk that cannot be
-                # written) tries no more than a poll's worth of them.
-                self._local_slots -= 1
-                result = None
+            result = await self._try_local_item(clip_id, item)
             self._note_progress()
             if result is not None:
                 results.append(result)
 
         return False
+
+    async def _try_local_item(self, clip_id: str, item: Any) -> dict[str, Any] | None:
+        """Download one item, counting a failure against its backoff."""
+        try:
+            return await self._download_local_storage_item(clip_id, item)
+        except AUTH_FATAL_EXCEPTIONS:
+            raise
+        except Exception:
+            _LOGGER.exception("Error saving local-storage clip %s", item.id)
+            # Downloaded already: nothing to fetch again.
+            if not self._tracker.is_downloaded(clip_id):
+                self._note_local_failure(clip_id)
+            # So that a fault every clip hits (a disk that cannot be
+            # written) tries no more than a poll's worth of them.
+            self._local_slots -= 1
+            return None
 
     def _wanted_local_items(self, manifest: set) -> list[tuple[str, Any]]:
         """The manifest items the filters allow, in the order to try them."""
