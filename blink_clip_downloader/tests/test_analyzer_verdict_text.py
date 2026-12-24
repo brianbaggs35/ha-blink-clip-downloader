@@ -13,7 +13,10 @@ import pytest
 
 from blink_downloader.analyzer import ClipAnalyzer
 from blink_downloader.analyzer.anthropic_provider import AnthropicAnalyzer
-from blink_downloader.analyzer.moondream_provider import MoondreamCloudAnalyzer
+from blink_downloader.analyzer.moondream_provider import (
+    MoondreamCloudAnalyzer,
+    MoondreamLocalAnalyzer,
+)
 from blink_downloader.analyzer.verdict_text import (
     NO_DESCRIPTION,
     asserted_keywords,
@@ -265,3 +268,113 @@ async def test_moondream_keeps_a_prose_frame_until_a_verdict_arrives() -> None:
     )
     with patch("asyncio.sleep", new_callable=AsyncMock):
         assert await analyzer._call_model([b"1", b"2"], "prompt") == verdict
+
+
+# A frame answered in prose beside one with a clear verdict (BCD-212).
+_PROSE_ALARM = "Someone is attempting a break-in; this is theft of the parked car."
+_PROSE_CALM = "A person walks past the car. No sign of theft or a break-in."
+_CLEAR_VERDICT = '{"suspicious": false, "confidence": 0.9, "description": "Cat"}'
+
+
+async def _sequential(*answers: str) -> tuple[str, bytes | None]:
+    """Run the sequential strategy over one numbered frame per answer."""
+    analyzer = _analyzer()
+    analyzer._call_model = AsyncMock(side_effect=answers)  # type: ignore[method-assign]
+    frames = [str(n).encode() for n in range(len(answers))]
+    return await analyzer._analyze_sequentially(frames, "prompt")
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [(_CLEAR_VERDICT, _PROSE_ALARM), (_PROSE_ALARM, _CLEAR_VERDICT)],
+)
+async def test_sequential_reports_a_prose_alarm_beside_a_clear_verdict(
+    answers: tuple[str, str],
+) -> None:
+    response, frame = await _sequential(*answers)
+
+    assert response == _PROSE_ALARM
+    assert frame == str(answers.index(_PROSE_ALARM)).encode()
+    assert _analyzer().parse_response(response)[:2] == (True, 0.6)
+
+
+async def test_sequential_clip_with_a_prose_alarm_is_stored_suspicious() -> None:
+    analyzer = ClipAnalyzer(
+        ollama_url="http://localhost:11434",
+        model="llava",
+        prompt="test",
+        suspicious_keywords=list(_DEFAULT_SUSPICIOUS_KEYWORDS),
+        frame_strategy="sequential",
+    )
+    analyzer.extract_frames = AsyncMock(  # type: ignore[method-assign]
+        return_value=[_FAKE_JPEG, _FAKE_JPEG]
+    )
+    analyzer._call_model = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[_CLEAR_VERDICT, _PROSE_ALARM]
+    )
+
+    result = await analyzer.analyze_clip("/clips/c1.mp4", "c1", "Porch")
+
+    assert result.is_suspicious is True
+    assert result.summary == _PROSE_ALARM
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [(_CLEAR_VERDICT, _PROSE_CALM), (_PROSE_CALM, _CLEAR_VERDICT)],
+)
+async def test_sequential_prose_that_denies_the_keywords_does_not_flag(
+    answers: tuple[str, str],
+) -> None:
+    response, _ = await _sequential(*answers)
+
+    assert _analyzer().parse_response(response)[0] is False
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [(_PROSE_ALARM, _PROSE_ALARM), (_PROSE_CALM, _CLEAR_VERDICT)],
+)
+async def test_moondream_cloud_reads_a_prose_frame_beside_a_clear_one(
+    answer: str, expected: str
+) -> None:
+    analyzer = MoondreamCloudAnalyzer(
+        api_key="key",
+        prompt="test",
+        suspicious_keywords=list(_DEFAULT_SUSPICIOUS_KEYWORDS),
+    )
+    analyzer._analyze_one_moondream_frame = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[("result", _CLEAR_VERDICT), ("result", answer)]
+    )
+    with patch("asyncio.sleep", new_callable=AsyncMock):
+        assert await analyzer._call_model([b"1", b"2"], "prompt") == expected
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [(_PROSE_ALARM, _PROSE_ALARM), (_PROSE_CALM, _CLEAR_VERDICT)],
+)
+async def test_moondream_local_reads_a_prose_frame_beside_a_clear_one(
+    answer: str, expected: str
+) -> None:
+    analyzer = MoondreamLocalAnalyzer(
+        prompt="test", suspicious_keywords=list(_DEFAULT_SUSPICIOUS_KEYWORDS)
+    )
+    analyzer._model_ready = True
+    analyzer._run_frame_inference = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[_CLEAR_VERDICT, answer]
+    )
+
+    assert await analyzer._call_model([b"1", b"2"], "prompt") == expected
+
+
+async def test_moondream_cut_off_answer_is_not_judged_by_its_words() -> None:
+    analyzer = MoondreamLocalAnalyzer(
+        prompt="test", suspicious_keywords=list(_DEFAULT_SUSPICIOUS_KEYWORDS)
+    )
+    analyzer._model_ready = True
+    analyzer._run_frame_inference = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[_CLEAR_VERDICT, '{"description": "Theft of the']
+    )
+
+    assert await analyzer._call_model([b"1", b"2"], "prompt") == _CLEAR_VERDICT

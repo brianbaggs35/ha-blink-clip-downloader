@@ -1133,6 +1133,11 @@ off by its token limit. The add-on reads such an answer in this order:
 JSON that gives a verdict but no description is accepted, and the clip's summary
 says that the model gave none.
 
+This also holds when a clip is analyzed one frame at a time (the `sequential`
+frame strategy, a one-image Replicate model, and the Moondream providers). A
+frame answered in prose that uses a suspicious keyword flags the clip, even if
+the other frames are clear.
+
 ### Frame Extraction
 
 | Option | Default | Description |

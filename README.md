@@ -329,7 +329,8 @@ and [pricing](https://replicate.com/pricing). Billed to your Replicate account.
 
 A model that takes one image per request (Claude) is asked about each frame of a
 clip in turn. If any frame gets no verdict, the other frames cannot clear the
-clip and the analysis is retried.
+clip and the analysis is retried. A frame answered in plain text that uses one
+of your suspicious keywords flags the clip, even if the other frames are clear.
 
 ## Protecting your car
 

@@ -167,6 +167,8 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     it and the denial is on an allow-list, so unfamiliar wording still counts -- keep it
     that way, a wrong denial is a missed alert. A JSON-looking answer with no readable
     verdict raises (a failed clip), and `_model_confidence` reads only whole JSON.
+    Every frame-by-frame path ranks a prose answer through
+    `BaseAnalyzer._offer_prose` (BCD-212), so a clear frame cannot hide it.
   - `assistant.py` (BCD-9) — the Security Assistant's brain, behind the
     Security Assistant tab: `ContextBuilder` writes a **text activity report**
     (system status, library, cameras and sync modules, battery health,
