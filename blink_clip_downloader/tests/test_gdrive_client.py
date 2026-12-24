@@ -8,7 +8,7 @@ import stat
 import time
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import aiohttp
 import pytest
@@ -1676,6 +1676,25 @@ def test_write_private_tightens_a_file_that_was_already_wider(
 
     assert target.read_text() == "new"
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("step", ["fsync", "replace"])
+def test_write_private_keeps_the_old_file_when_saving_fails(
+    tmp_path: Path, step: str
+) -> None:
+    from blink_downloader.gdrive_client import _write_private
+
+    target = tmp_path / "secret.json"
+    target.write_text("old")
+
+    with (
+        patch(f"os.{step}", side_effect=OSError("No space left on device")),
+        pytest.raises(OSError, match="No space left"),
+    ):
+        _write_private(target, "new")
+
+    assert target.read_text() == "old"
+    assert not target.with_suffix(".json.tmp").exists()
 
 
 def test_saved_settings_and_credentials_are_owner_only(client: GDriveClient) -> None:
