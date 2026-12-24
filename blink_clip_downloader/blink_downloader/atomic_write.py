@@ -42,7 +42,7 @@ def write_atomic(path: Path, data: str | bytes, *, mode: int | None = None) -> N
     handle = os.open(
         temporary,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-        0o666 if mode is None else mode,
+        0o644 if mode is None else mode,
     )
     try:
         with os.fdopen(handle, "wb") as out:

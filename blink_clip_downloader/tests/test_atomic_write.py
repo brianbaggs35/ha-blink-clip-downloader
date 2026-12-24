@@ -12,12 +12,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import blink_downloader
 from blink_downloader import downloader as downloader_module
 from blink_downloader.atomic_write import write_atomic
 from blink_downloader.config import AppConfig
 
-PACKAGE = Path(blink_downloader.__file__).parent
+PACKAGE = Path(downloader_module.__file__).parent
 
 #: Writers that do not go through ``write_atomic``, by file and function, with
 #: why that is safe. A new one needs a reason here, or the helper.
