@@ -31,6 +31,7 @@ from .base import (
     SecurityLayerSettings,
     _MostAlarming,
 )
+from .verdict_text import NO_DESCRIPTION, recover_verdict
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -447,17 +448,28 @@ class _MoondreamDetectionMixin:
         answer suspicious=false in this case, but small vision-language
         models don't reliably follow negative instructions, so this enforces
         the policy in code instead of trusting the model's own fields.
-        Returns *response* unchanged if it isn't parseable JSON or is already
-        not suspicious.
+        An answer that is not whole JSON is rewritten too when it still states
+        "suspicious". Returns *response* unchanged if it states no verdict or
+        is already not suspicious.
         """
         start = response.find("{")
         end = response.rfind("}")
-        if start == -1 or end == -1 or end <= start:
-            return response
-        try:
-            obj = json.loads(response[start : end + 1])
-        except json.JSONDecodeError:
-            return response
+        obj: dict[str, Any] | None = None
+        if -1 < start < end:
+            try:
+                obj = json.loads(response[start : end + 1])
+            except json.JSONDecodeError:
+                obj = None
+        if obj is None:
+            recovered = recover_verdict(response)
+            if recovered is None:
+                return response
+            suspicious, confidence, description = recovered
+            obj = {
+                "suspicious": suspicious,
+                "confidence": confidence,
+                "description": description or NO_DESCRIPTION,
+            }
         if not obj.get("suspicious"):
             return response
         obj["suspicious"] = False

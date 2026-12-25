@@ -35,6 +35,7 @@ from blink_downloader.analyzer.moondream_provider import (
     _MOONDREAM_CLOUD_PRICING,
     _MoondreamRequestFailed,
 )
+from blink_downloader.analyzer.verdict_text import NO_DESCRIPTION
 from blink_downloader.model_catalog import (
     _ANTHROPIC_FALLBACK_MODELS,
     _OPENAI_FALLBACK_MODELS,
@@ -1944,9 +1945,17 @@ def test_analyze_frame_sync_nothing_detected_skips_query() -> None:
     mock_model.query.assert_not_called()
 
 
-def test_analyze_frame_sync_car_camera_multiple_vehicles_uses_vehicle_proximity_hint() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"suspicious": true, "confidence": 0.5, "description": "Another car parked beside it."}',
+        '{"suspicious": true, "confidence": 0.5, "description": "Another car parked beside it.',
+    ],
+    ids=["whole", "cut off"],
+)
+def test_analyze_frame_sync_car_camera_multiple_vehicles_uses_vehicle_proximity_hint(
+    answer: str,
+) -> None:
     """Car camera: another vehicle near the protected car uses the
     conservative vehicle-proximity hint, not the person/animal one."""
     car_boxes = [
@@ -1965,9 +1974,7 @@ def test_analyze_frame_sync_car_camera_multiple_vehicles_uses_vehicle_proximity_
     mock_model.encode_image.return_value = "encoded"
     mock_model.detect.side_effect = fake_detect
     mock_model.caption.return_value = {"caption": "Two cars in the driveway."}
-    mock_model.query.return_value = {
-        "answer": '{"suspicious": true, "confidence": 0.5, "description": "Another car parked beside it."}'
-    }
+    mock_model.query.return_value = {"answer": answer}
 
     a = MoondreamLocalAnalyzer(prompt="p", car_description="Silver Kia")
     a._md_model = mock_model
@@ -9154,7 +9161,46 @@ def test_force_not_suspicious_leaves_malformed_braces_untouched() -> None:
     """Braces are present (so start/end are found) but the contents aren't
     valid JSON — hits the JSONDecodeError branch rather than the "no braces"
     early return."""
-    response = "{suspicious: true, not valid json}"
+    response = "{not valid json}"
+    assert MoondreamCloudAnalyzer._force_not_suspicious(response) == response
+
+
+@pytest.mark.parametrize(
+    ("response", "description", "confidence"),
+    [
+        (
+            '{"suspicious": true, "confidence": 0.8, "description": "Two cars',
+            "Two cars",
+            0.3,
+        ),
+        (
+            '{"suspicious": true, "description": "Two cars", "confidence": 0.2',
+            "Two cars",
+            0.2,
+        ),
+        ('{"suspicious": true, "description": "a {car}', "a {car}", 0.0),
+        ("{suspicious: true, not valid json}", NO_DESCRIPTION, 0.0),
+    ],
+)
+def test_force_not_suspicious_overrides_a_cut_off_verdict(
+    response: str, description: str, confidence: float
+) -> None:
+    rewritten = MoondreamCloudAnalyzer._force_not_suspicious(response)
+
+    assert json.loads(rewritten) == {
+        "suspicious": False,
+        "confidence": confidence,
+        "description": description,
+    }
+
+
+@pytest.mark.parametrize(
+    "response",
+    ['{"suspicious": false, "confidence": 0.9', '{"description": "Two cars'],
+)
+def test_force_not_suspicious_leaves_a_cut_off_answer_with_no_alarm(
+    response: str,
+) -> None:
     assert MoondreamCloudAnalyzer._force_not_suspicious(response) == response
 
 
