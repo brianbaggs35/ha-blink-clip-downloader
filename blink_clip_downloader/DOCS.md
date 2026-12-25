@@ -3167,8 +3167,9 @@ Under the sync modules, the **Schedules** card arms or disarms on set days and t
   straight away and stays until the next poll has asked Blink, so a switch
   does not jump back to its old position while you wait for that poll.
 - A switch only says **armed** or **disarmed** once Blink has accepted the
-  command. If Blink could not be reached, you get an error toast and the
-  tab reloads what the add-on knows instead.
+  command. If Blink could not be reached, you get an error toast, the
+  switch goes back to where it was and the tab reloads what the add-on knows
+  instead. Cancelling the disarm question leaves the switch on.
 - Renaming a camera in the Blink app: from 6.2.3 on, clips recorded before the
   rename keep the name the camera had then (the Library's camera list still
   shows it for those clips), while settings, battery history, enrolled faces and

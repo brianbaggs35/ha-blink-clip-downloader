@@ -473,6 +473,8 @@ runs at most once a day, only close to its time, and the tab shows what each one
 If Blink refuses the request the add-on retries for a few minutes and then tells you with a
 Home Assistant notification; if the add-on was not running at that time it does not run
 late. See [Scheduled arming](blink_clip_downloader/DOCS.md#scheduled-arming).
+If a change to arming or to a schedule is refused or cancelled, its switch keeps showing
+what is really set.
 
 The tab also shows whether each module and camera is online. A Blink Mini or doorbell with
 no Sync Module is judged by what Blink reports for the device itself, and reads **Status
