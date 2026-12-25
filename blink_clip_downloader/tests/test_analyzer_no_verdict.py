@@ -39,8 +39,9 @@ def _analyzer() -> ClipAnalyzer:
     ],
 )
 def test_json_with_no_verdict_is_not_read_as_clear(response: str) -> None:
+    analyzer = _analyzer()
     with pytest.raises(RuntimeError, match="gives no verdict"):
-        _analyzer().parse_response(response)
+        analyzer.parse_response(response)
 
 
 @pytest.mark.parametrize(
@@ -58,24 +59,26 @@ def test_json_under_other_names_that_names_a_keyword_still_flags(
 
 
 @pytest.mark.parametrize(
-    ("response", "expected"),
+    ("response", "confidence", "summary"),
     [
-        ('{"suspicious": false}', (False, 0.0, NO_DESCRIPTION)),
-        ('{"suspicious": "False", "confidence": 0.9}', (False, 0.9, NO_DESCRIPTION)),
+        ('{"suspicious": false}', 0.0, NO_DESCRIPTION),
+        ('{"suspicious": "False", "confidence": 0.9}', 0.9, NO_DESCRIPTION),
         (
             '{"suspicious": false, "confidence": 0.9, "description": "A cat."}',
-            (False, 0.9, "A cat."),
+            0.9,
+            "A cat.",
         ),
-        ('{"result": {"suspicious": false}}', (False, 0.0, NO_DESCRIPTION)),
     ],
 )
 def test_a_real_clear_verdict_is_still_saved(
-    response: str, expected: tuple[bool, float, str]
+    response: str, confidence: float, summary: str
 ) -> None:
-    analyzer = _analyzer()
-    suspicious, confidence, summary = analyzer.parse_response(response)
-    assert (suspicious, confidence) == expected[:2]
-    assert summary in (expected[2], response)
+    assert _analyzer().parse_response(response) == (False, confidence, summary)
+
+
+def test_a_clear_verdict_nested_in_another_object_is_still_read() -> None:
+    result = _analyzer().parse_response('{"result": {"suspicious": false}}')
+    assert result[:2] == (False, 0.0)
 
 
 async def test_one_frame_with_no_verdict_stops_the_others_clearing_the_clip() -> None:
