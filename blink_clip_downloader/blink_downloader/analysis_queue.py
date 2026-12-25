@@ -147,29 +147,7 @@ class AnalysisQueue:
 
         while self._running:
             try:
-                # health_check() is a real authenticated API call for every
-                # cloud provider (OpenAI, Anthropic, Ollama Cloud, Moondream
-                # Cloud) — its own cache (_HEALTH_CHECK_CACHE_SECONDS, 30s)
-                # is shorter than this loop's default 60s check_interval, so
-                # it never actually avoided a call here; every single idle
-                # cycle (nothing queued) was still hitting the provider just
-                # to immediately find no work. A pending-count check is one
-                # cheap local DB query, versus a real network round-trip on
-                # every cycle regardless of whether there's anything to do.
-                # Checked even with nothing queued or outside the schedule:
-                # this is also what sends the budget's notices for spending
-                # the queue did not do itself.
-                held = await self._held_by_budget()
-                counts = await self._db.get_queue_counts()
-                active = not held and self._is_in_schedule()
-                waiting = bool(counts.get("pending"))
-                if active and waiting:
-                    if await self._analyzer.health_check():
-                        await self._process_pending()
-                    elif self._watch is not None:
-                        self._watch.note_unreachable()
-                if self._watch is not None:
-                    await self._watch.check(active=active, waiting=waiting)
+                await self._run_cycle()
             except asyncio.CancelledError:
                 _LOGGER.info("Analysis queue stopped")
                 raise
@@ -182,6 +160,32 @@ class AnalysisQueue:
                 await asyncio.sleep(1)
 
         _LOGGER.info("Analysis queue stopped")
+
+    async def _run_cycle(self) -> None:
+        """Analyze what is waiting, if analysis may run now."""
+        # health_check() is a real authenticated API call for every
+        # cloud provider (OpenAI, Anthropic, Ollama Cloud, Moondream
+        # Cloud) — its own cache (_HEALTH_CHECK_CACHE_SECONDS, 30s)
+        # is shorter than this loop's default 60s check_interval, so
+        # it never actually avoided a call here; every single idle
+        # cycle (nothing queued) was still hitting the provider just
+        # to immediately find no work. A pending-count check is one
+        # cheap local DB query, versus a real network round-trip on
+        # every cycle regardless of whether there's anything to do.
+        # Checked even with nothing queued or outside the schedule:
+        # this is also what sends the budget's notices for spending
+        # the queue did not do itself.
+        held = await self._held_by_budget()
+        counts = await self._db.get_queue_counts()
+        active = not held and self._is_in_schedule()
+        waiting = bool(counts.get("pending"))
+        if active and waiting:
+            if await self._analyzer.health_check():
+                await self._process_pending()
+            elif self._watch is not None:
+                self._watch.note_unreachable()
+        if self._watch is not None:
+            await self._watch.check(active=active, waiting=waiting)
 
     def stop(self) -> None:
         self._running = False
@@ -269,6 +273,14 @@ class AnalysisQueue:
             return {"allow_escalation": False}
         return {}
 
+    def _note_success(self) -> None:
+        if self._watch is not None:
+            self._watch.note_success()
+
+    def _note_failure(self, clip_id: str) -> None:
+        if self._watch is not None:
+            self._watch.note_failure(clip_id, refused=self._analyzer.rate_limited)
+
     async def _process_one(self, item: dict[str, Any]) -> None:
         clip_id = item["clip_id"]
         await self._db.update_queue_status(clip_id, "processing")
@@ -301,13 +313,11 @@ class AnalysisQueue:
             await self._db.save_analysis(result)
             await self._db.update_queue_status(clip_id, "completed")
             self._log_result(clip_id, result)
-            if self._watch is not None:
-                self._watch.note_success()
+            self._note_success()
 
         except Exception as exc:  # noqa: BLE001
             retry_count = int(item.get("retry_count") or 0)
-            if self._watch is not None:
-                self._watch.note_failure(clip_id, refused=self._analyzer.rate_limited)
+            self._note_failure(clip_id)
             if self._analyzer.rate_limited:
                 # A rate limit or an empty account balance is a fact about
                 # the provider, not about this clip — it would have failed
