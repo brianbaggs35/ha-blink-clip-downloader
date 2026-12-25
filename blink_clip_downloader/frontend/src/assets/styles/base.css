@@ -1420,6 +1420,12 @@ body.nav-collapsed {
   color: var(--text-dim);
   box-shadow: 0 1px 0 var(--border-strong);
 }
+/* Nothing to press them with on a touch screen. */
+@media (hover: none) and (pointer: coarse) {
+  .shortcut-hints {
+    display: none;
+  }
+}
 .modal-options {
   display: flex;
   gap: 1.1rem;

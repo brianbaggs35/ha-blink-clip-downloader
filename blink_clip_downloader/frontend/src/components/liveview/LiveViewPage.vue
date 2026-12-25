@@ -541,9 +541,12 @@ onUnmounted(() => {
   margin-bottom: 1rem;
 }
 
-.camera-toggle :deep(.p-selectbutton) {
+/* The class lands on the SelectButton's own root, so it is styled directly:
+   with many cameras, or a narrow phone, the choices wrap. */
+.camera-toggle {
   flex-wrap: wrap;
   row-gap: 0.4rem;
+  max-width: 100%;
 }
 
 .status-banner {
