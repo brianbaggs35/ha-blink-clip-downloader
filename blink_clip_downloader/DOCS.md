@@ -2947,6 +2947,10 @@ time, directly in the web UI — no separate app or RTSP client needed.
 
 - Open the **Live View** tab and pick a camera; the stream starts within a
   few seconds.
+- Blink sometimes turns a live view request down (usually because it is busy
+  with another command) or does not answer it. The add-on then asks up to two
+  more times, a couple of seconds apart, before saying the live view could not
+  be started. The add-on log records when this happens.
 - Uses blinkpy's live-view session API against your existing, already
   logged-in Blink account — no second sign-in, no extra port, and nothing
   about the normal clip-download/AI-analysis pipeline is affected.

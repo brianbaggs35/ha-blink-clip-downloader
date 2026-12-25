@@ -168,6 +168,7 @@ def manager(camera_registry: dict[str, Any]) -> LiveViewManager:
         startup_timeout=0.3,
         terminate_timeout=0.05,
         feed_shutdown_timeout=0.2,
+        start_retry_delay=0,
     )
 
 
@@ -427,8 +428,48 @@ async def test_start_session_malformed_blink_response(
     camera.init_livestream = AsyncMock(side_effect=KeyError("server"))
     camera_registry["Front Door"] = camera
 
-    with pytest.raises(LiveViewError, match="did not return a valid live view"):
+    with pytest.raises(LiveViewError, match="did not start a live view"):
         await manager.start_session("Front Door")
+    assert camera.init_livestream.await_count == 3
+
+
+@pytest.mark.parametrize(
+    "refusal", [KeyError("server"), TypeError("'NoneType' is not subscriptable")]
+)
+async def test_a_live_view_blink_refused_is_asked_for_again(
+    manager: LiveViewManager,
+    camera_registry: dict[str, Any],
+    refusal: Exception,
+) -> None:
+    camera = MagicMock()
+    camera.init_livestream = AsyncMock(side_effect=[refusal, _FakeStream()])
+    camera_registry["Front Door"] = camera
+
+    with _mock_exec(_FakeProcess()):
+        status = await manager.start_session("Front Door")
+
+    assert status.active
+    assert camera.init_livestream.await_count == 2
+    await manager.stop_session()
+
+
+async def test_refusals_stop_being_retried_once_the_time_is_used_up(
+    camera_registry: dict[str, Any],
+) -> None:
+    camera = MagicMock()
+    camera.init_livestream = AsyncMock(side_effect=KeyError("server"))
+    camera_registry["Front Door"] = camera
+    mgr = LiveViewManager(
+        get_camera=_get_camera_from(camera_registry),
+        list_camera_names=lambda: list(camera_registry),
+        init_timeout=1.0,
+        start_retry_delay=2.0,
+    )
+
+    with pytest.raises(LiveViewError, match="did not start a live view"):
+        await mgr.start_session("Front Door")
+
+    camera.init_livestream.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -488,7 +529,10 @@ def test_every_sentence_the_module_raises_can_be_shown() -> None:
             "time — check that it's online."
         ),
         "This camera does not support live view.",
-        "Blink did not return a valid live view session for this camera.",
+        (
+            "Blink did not start a live view. The camera may be busy or offline; "
+            "try again in a moment."
+        ),
         "Could not open a local port for the live view relay.",
         "ffmpeg is not available on this system.",
     ):

@@ -72,7 +72,10 @@ _TIMEOUT = (
     "time — check that it's online."
 )
 _UNSUPPORTED = "This camera does not support live view."
-_NO_SESSION = "Blink did not return a valid live view session for this camera."
+_NO_SESSION = (
+    "Blink did not start a live view. The camera may be busy or offline; "
+    "try again in a moment."
+)
 _NO_PORT = "Could not open a local port for the live view relay."
 _NO_FFMPEG = "ffmpeg is not available on this system."
 PUBLIC_MESSAGES: tuple[str, ...] = (
@@ -91,6 +94,10 @@ _HLS_PLAYLIST_NAME = "stream.m3u8"
 # _drain_stderr) — folded into the error message a crashed session reports,
 # since real-hardware behavior here is otherwise unverifiable in tests.
 _STDERR_TAIL_LINES = 20
+
+# How often Blink is asked for a live view before giving up, when it refuses
+# (busy with another command) or does not answer at all.
+_START_ATTEMPTS = 3
 
 
 class _AuthenticatingStream(Protocol):
@@ -250,6 +257,7 @@ class LiveViewManager:
         startup_timeout: float = 20.0,
         terminate_timeout: float = 5.0,
         feed_shutdown_timeout: float = 3.0,
+        start_retry_delay: float = 2.0,
     ) -> None:
         self._get_camera = get_camera
         self._list_camera_names = list_camera_names
@@ -260,6 +268,7 @@ class LiveViewManager:
         self._startup_timeout = startup_timeout
         self._terminate_timeout = terminate_timeout
         self._feed_shutdown_timeout = feed_shutdown_timeout
+        self._start_retry_delay = start_retry_delay
         self._session: _LiveViewSession | None = None
         self._lock = asyncio.Lock()
         self._running = False
@@ -404,17 +413,19 @@ class LiveViewManager:
         self, camera_name: str, camera: BlinkCamera
     ) -> _LiveViewSession:
         try:
-            stream = await asyncio.wait_for(
-                camera.init_livestream(), timeout=self._init_timeout
-            )
+            stream = await self._request_stream(camera_name, camera)
         except TimeoutError as exc:
             raise LiveViewError(_TIMEOUT) from exc
         except NotImplementedError as exc:
             # blinkpy raises this when the liveview response isn't an
             # immis:// URL — see BlinkCamera.init_livestream().
             raise LiveViewError(_UNSUPPORTED) from exc
-        except KeyError as exc:
-            # Defensive: a malformed Blink response missing server/command_id.
+        except (KeyError, TypeError) as exc:
+            _LOGGER.warning(
+                "Live view: Blink did not start a live view for %r",
+                loggable(camera_name),
+                exc_info=True,
+            )
             raise LiveViewError(_NO_SESSION) from exc
         except AUTH_FATAL_EXCEPTIONS:
             # Let TokenRefreshFailed/LoginError/UnauthorizedError through
@@ -481,6 +492,39 @@ class LiveViewManager:
             self._drain_stderr(session), name=f"liveview-stderr-{session.session_id}"
         )
         return session
+
+    async def _request_stream(
+        self, camera_name: str, camera: BlinkCamera
+    ) -> BlinkLiveStream:
+        """Ask Blink for a live view, again if it refuses or says nothing.
+
+        blinkpy reads ``response["server"]`` without checking the answer: a
+        refusal such as code 307, "System is busy", raises ``KeyError``, and a
+        request that got no answer returns ``None``, which raises
+        ``TypeError``. Both usually pass within seconds. Attempts stop once
+        they have used up the time one request is allowed, so a Blink that is
+        down does not keep the tab (and this manager's lock) waiting.
+        """
+        deadline = time.monotonic() + self._init_timeout
+        for attempt in range(1, _START_ATTEMPTS):
+            try:
+                return await asyncio.wait_for(
+                    camera.init_livestream(), timeout=self._init_timeout
+                )
+            except (KeyError, TypeError):
+                if time.monotonic() + self._start_retry_delay >= deadline:
+                    raise
+                _LOGGER.info(
+                    "Live view: Blink did not start a live view for %r; "
+                    "trying again (attempt %d of %d)",
+                    loggable(camera_name),
+                    attempt + 1,
+                    _START_ATTEMPTS,
+                )
+                await asyncio.sleep(self._start_retry_delay)
+        return await asyncio.wait_for(
+            camera.init_livestream(), timeout=self._init_timeout
+        )
 
     async def _spawn_ffmpeg(
         self, hls_dir: Path, source_url: str
