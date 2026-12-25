@@ -22,9 +22,9 @@ test.describe('Page headings', () => {
   })
 
   test('a long introduction is cut short on a phone and can be opened', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     await page.locator('[data-tab="assets"]').click()
+    await page.setViewportSize({ width: 390, height: 844 })
 
     const text = page.locator('#page-assets .page-intro-text')
     const height = () => text.evaluate((element) => element.getBoundingClientRect().height)
