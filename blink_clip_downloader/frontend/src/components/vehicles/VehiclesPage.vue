@@ -13,6 +13,7 @@ import { useToastStore } from '../../stores/toast'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import VehicleSignatureCard from './VehicleSignatureCard.vue'
 import VehicleZonePicker from './VehicleZonePicker.vue'
+import PageIntro from '../layout/PageIntro.vue'
 
 const toast = useToastStore()
 const refresh = useRefreshStore()
@@ -130,11 +131,11 @@ const showInactiveWarning = computed(() => carCameras.value.length > 0 && !prote
 <template>
   <div class="vehicles-page">
     <h2>Vehicles</h2>
-    <p class="page-intro">
+    <PageIntro>
       Set up protected-vehicle monitoring: describe the vehicle you want watched, mark which camera(s) can see it, and
       precisely mark where it normally sits in each frame — sharpens proximity/contact detection and lets you pick out
       your specific car when several are parked close together (e.g. shared parking, apartment lots).
-    </p>
+    </PageIntro>
 
     <Message v-if="showInactiveWarning" severity="warn" size="small" :closable="false" class="status-banner">
       A camera below is marked as seeing the protected vehicle, but no description is set yet — car-proximity rules
@@ -202,7 +203,7 @@ const showInactiveWarning = computed(() => carCameras.value.length > 0 && !prote
 
 <style scoped>
 .vehicles-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   max-width: 900px;
   /* Flex items default to min-width:auto, refusing to shrink below their
@@ -211,11 +212,6 @@ const showInactiveWarning = computed(() => carCameras.value.length > 0 && !prote
      the same fix .auto-content (Automations/AI/Models) already has. */
   min-width: 0;
   width: 100%;
-}
-
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
 }
 
 .status-banner {

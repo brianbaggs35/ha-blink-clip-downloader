@@ -19,6 +19,7 @@ import { groupPeople, isResolutionMismatch, type Person } from './people'
 import PersonCard from './PersonCard.vue'
 import PersonPhotosDialog from './PersonPhotosDialog.vue'
 import RecognitionResultsCard from './RecognitionResultsCard.vue'
+import PageIntro from '../layout/PageIntro.vue'
 
 const toast = useToastStore()
 const confirm = useConfirm()
@@ -161,11 +162,11 @@ function scanReportedClip(clipId: string) {
         @click="showSettings = true"
       />
     </div>
-    <p class="page-intro">
+    <PageIntro>
       Enroll household members so clips of them can be recognized as routine. An approved, recognized person can
       automatically clear a clip's suspicious flag — but only when nobody unrecognized appears in the same clip.
       Entirely optional: with face recognition off, everything else works exactly the same.
-    </p>
+    </PageIntro>
 
     <Message v-if="!available" severity="warn" size="small" :closable="false" class="status-banner">
       Face-recognition dependencies are not available on this system, so faces can't be found or enrolled.
@@ -309,7 +310,7 @@ function scanReportedClip(clipId: string) {
 
 <style scoped>
 .biometrics-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   max-width: 1000px;
   /* Flex items default to min-width:auto, refusing to shrink below their
@@ -324,16 +325,15 @@ function scanReportedClip(clipId: string) {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.5rem;
+}
+
+.page-title-row h2 {
+  margin-bottom: 0;
 }
 
 .settings-button {
   margin-left: auto;
-}
-
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
 }
 
 .status-banner,
@@ -385,9 +385,6 @@ function scanReportedClip(clipId: string) {
 }
 
 @media (max-width: 600px) {
-  .biometrics-page {
-    padding: 1rem;
-  }
   /* Cards inside cards: at full padding each, a person card's actions had
      under 300px of a phone's width and wrapped onto a third line. */
   .people-card :deep(.p-card-body) {

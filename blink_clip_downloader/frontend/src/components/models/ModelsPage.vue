@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Button from 'primevue/button'
 import Card from 'primevue/card'
+import PageIntro from '../layout/PageIntro.vue'
 
 interface ProviderInfo {
   key: string
@@ -135,11 +136,11 @@ const PROVIDERS: ProviderInfo[] = [
 <template>
   <div class="auto-content">
     <h2>AI Providers &amp; Models</h2>
-    <p>
+    <PageIntro>
       Eight AI providers are supported for clip analysis — set the AI Provider option in the add-on's Configuration tab
       to one of the values below. Use <strong>Fetch Models</strong> on the AI tab to browse live model availability and
       pricing for the provider you've configured; this page is a reference for choosing between them.
-    </p>
+    </PageIntro>
 
     <div
       style="
