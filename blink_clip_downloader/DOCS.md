@@ -1281,11 +1281,12 @@ off by its token limit. The add-on reads such an answer in this order:
    broken JSON, or on a line of its own such as `Suspicious: no`, is used, with
    the confidence and description if those are there too.
 2. **A failed analysis**, when the answer was meant to be JSON and no verdict can
-   be read from it: cut off or broken, or whole but saying nothing either way,
-   such as an empty object or an error message. It is retried, and the clip is
-   marked failed if it keeps happening, instead of being recorded as clear or
-   given a guessed verdict. A whole JSON answer under other field names is still
-   flagged if it uses one of your suspicious keywords.
+   be read from it: cut off or broken, or whole but saying neither yes nor no,
+   such as an empty object, an error message or a description alone. It is
+   retried, and the clip is marked failed if it keeps happening, instead of being
+   recorded as clear or given a guessed verdict. A whole JSON answer with no
+   verdict is still flagged if it uses one of your suspicious keywords: in its
+   description when it has one, or under other field names when it does not.
 3. **The suspicious keywords**, for prose. A keyword the answer denies does not
    count: "not suspicious", "no signs of theft or vandalism" and "nothing
    suspicious" raise no flag. Only plain denials are recognised, so an unusual
