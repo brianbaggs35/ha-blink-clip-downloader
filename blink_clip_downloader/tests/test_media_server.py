@@ -7,7 +7,6 @@ import contextlib
 import json
 import logging
 import sys
-import zipfile
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -12147,6 +12146,8 @@ async def _archive_server(
     db: ClipDatabase, tmp_path: Path, *clip_ids: str
 ) -> tuple[TestClient, Path]:
     """A server with a real archiver, and June's ZIP holding *clip_ids*."""
+    import zipfile
+
     archive_dir = tmp_path / "archives"
     archive_dir.mkdir()
     zip_path = archive_dir / "blink_archive_2024-06.zip"
@@ -12166,9 +12167,11 @@ async def test_deleting_the_last_clip_of_an_archive_removes_the_zip(
 ) -> None:
     tc, zip_path = await _archive_server(db, tmp_path, "one", "two")
     try:
-        assert (await tc.delete("/api/clips/one")).status == 200
+        first = await tc.delete("/api/clips/one")
+        assert first.status == 200
         assert zip_path.exists()
-        assert (await tc.delete("/api/clips/two")).status == 200
+        second = await tc.delete("/api/clips/two")
+        assert second.status == 200
         assert not zip_path.exists()
     finally:
         await tc.close()
@@ -12207,7 +12210,8 @@ async def test_a_left_over_archive_is_listed_and_can_be_deleted(
 
         # Deleting by path alone still means "an archive with clips".
         params = {"archive_path": str(zip_path)}
-        assert (await tc.delete("/api/storage/archive", params=params)).status == 404
+        by_path = await tc.delete("/api/storage/archive", params=params)
+        assert by_path.status == 404
         assert zip_path.exists()
 
         resp = await tc.delete(
