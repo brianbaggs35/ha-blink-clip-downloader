@@ -4,7 +4,7 @@ Kept in :data:`SETTINGS_FILE` rather than in the add-on options, and read each
 time it is needed, so a change takes effect without a restart. It deletes
 footage, so anything that cannot be read as a limit means "keep for ever".
 
-Stdlib only.
+Stdlib only, apart from :mod:`.atomic_write` (stdlib only itself).
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ import json
 import logging
 from pathlib import Path
 from typing import Any
+
+from .atomic_write import write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +55,4 @@ def load_retention_days() -> int:
 def save_retention_days(days: int) -> None:
     """Save the age limit. Raises OSError if it cannot be written."""
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SETTINGS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"retention_days": days}), encoding="utf-8")
-    tmp.replace(SETTINGS_FILE)
+    write_atomic(SETTINGS_FILE, json.dumps({"retention_days": days}))
