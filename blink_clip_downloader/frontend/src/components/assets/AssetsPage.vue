@@ -20,6 +20,7 @@ import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
 import AssetCameraCard from './AssetCameraCard.vue'
 import AssetEditorDialog from './AssetEditorDialog.vue'
+import PageIntro from '../layout/PageIntro.vue'
 import { ASSET_TYPES, assetTypeInfo, zoneColor } from './assetTypes'
 import type { OverlayZone } from './assetZoneGeometry'
 
@@ -178,12 +179,12 @@ async function remove(asset: ProtectedAsset) {
 <template>
   <div class="assets-page">
     <h2>Assets</h2>
-    <p class="page-intro">
+    <PageIntro>
       Mark the things you most want protected on each camera's view — a front door, a spot where parcels are left, a
       bike, a gate. Clips from that camera are then analyzed with them in mind: the AI is told what and where they are,
       the frames it's shown are chosen for activity at them, and — with a second-opinion model set up — a clip it calls
       quiet is double-checked. Cameras with nothing marked are analyzed exactly as before.
-    </p>
+    </PageIntro>
 
     <Message v-if="!loading && !analysisEnabled" severity="warn" size="small" :closable="false" class="status-banner">
       AI analysis isn't set up, so nothing is reading these assets yet. Choose an AI provider in the add-on's
@@ -299,18 +300,13 @@ async function remove(asset: ProtectedAsset) {
 
 <style scoped>
 .assets-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   max-width: 1000px;
   /* Flex items default to min-width:auto, refusing to shrink below their
      content's natural width — the same fix every settings page has. */
   min-width: 0;
   width: 100%;
-}
-
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
 }
 
 .status-banner {
@@ -414,9 +410,6 @@ async function remove(asset: ProtectedAsset) {
 }
 
 @media (max-width: 600px) {
-  .assets-page {
-    padding: 1rem;
-  }
   /* Cards inside the page: at full padding a phone's width leaves too
      little room for each asset row's switch and buttons. */
   .camera-list :deep(.p-card-body) {

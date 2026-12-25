@@ -33,6 +33,7 @@ import type { LiveViewStatus } from '../../api/types'
 import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
+import PageIntro from '../layout/PageIntro.vue'
 
 // Two independent timers while a session is active: a status poll (drives
 // the starting -> live transition, surfaces errors, and detects the server
@@ -456,11 +457,11 @@ onUnmounted(() => {
 <template>
   <div class="liveview-page">
     <h2>Live View</h2>
-    <p class="page-intro">
+    <PageIntro>
       Watch a live stream from one of your Blink cameras, right in the browser. Only one camera streams at a time —
       picking a different camera switches the stream, and the session stops automatically after a period of inactivity
       or when you navigate away.
-    </p>
+    </PageIntro>
 
     <div v-if="loadingCameras" style="padding: 1rem"><LoadingIndicator /></div>
     <Message v-else-if="!cameras.length" severity="info" size="small" :closable="false">
@@ -517,7 +518,7 @@ onUnmounted(() => {
 
 <style scoped>
 .liveview-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   max-width: 900px;
   /* Flex items default to min-width:auto, refusing to shrink below their
@@ -526,11 +527,6 @@ onUnmounted(() => {
      the same fix VehiclesPage/StoragePage already have. */
   min-width: 0;
   width: 100%;
-}
-
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
 }
 
 .camera-picker {

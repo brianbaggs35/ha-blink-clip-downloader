@@ -15,6 +15,7 @@ import AppIcon from '../icons/AppIcon.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import SecurityEventDetail from './SecurityEventDetail.vue'
 import SecurityStatsBar from './SecurityStatsBar.vue'
+import PageIntro from '../layout/PageIntro.vue'
 import { assetOf, formatEventType, formatOffset, severityColor, severityTag } from './severity'
 
 const PAGE_SIZE = 25
@@ -278,10 +279,10 @@ const days = computed(() => {
 <template>
   <div class="security-page">
     <h2>Security Events</h2>
-    <p class="page-intro">
+    <PageIntro>
       What object detection and tracking observed across your cameras, most recent first. This is code-computed evidence
       — the AI model's own verdict on each clip is shown in the Library.
-    </p>
+    </PageIntro>
 
     <SecurityStatsBar :stats="stats" />
 
@@ -428,7 +429,7 @@ const days = computed(() => {
   /* The same gutter every other tab uses (Storage, Vehicles, Live View,
      Security Feed, Biometrics) — without it the heading sat against the
      very top of the viewport and the timeline rail against the sidebar. */
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   /* Wider than the 900px those pages settle on: a row here is a thumbnail,
      a heading, two lines of prose and a risk pill on one line, and 900px
@@ -439,19 +440,7 @@ const days = computed(() => {
      page wider than the screen instead of wrapping its text. */
   min-width: 0;
   width: 100%;
-}
-.security-page h2 {
-  font-size: 1.35rem;
-  margin-bottom: 0.25rem;
-}
-.page-intro {
-  color: var(--muted);
-  font-size: 0.85rem;
-  max-width: 78ch;
-  margin-bottom: 1rem;
-}
-
-/* ── Filter bar ─────────────────────────────────────────── */
+} /* ── Filter bar ─────────────────────────────────────────── */
 .security-toolbar {
   display: flex;
   flex-wrap: wrap;

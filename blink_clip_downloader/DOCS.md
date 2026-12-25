@@ -31,6 +31,9 @@ After starting, the clip library is accessible two ways:
   sign in over an encrypted connection too, see
   [HTTPS on the direct port](#https-on-the-direct-port).
 
+On a phone, the introduction at the top of a tab is cut to three lines. Press
+**Show more** to read the rest of it.
+
 ### Changing the direct port
 
 If something else on your Home Assistant host already uses port 8099, or you
