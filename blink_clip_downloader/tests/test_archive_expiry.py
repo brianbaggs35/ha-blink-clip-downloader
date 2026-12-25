@@ -371,6 +371,18 @@ def test_there_is_no_limit_until_one_is_saved() -> None:
     assert archive_rules.load_retention_days() == 365
 
 
+def test_a_save_that_fails_keeps_the_old_limit() -> None:
+    archive_rules.save_retention_days(365)
+
+    with (
+        patch("os.replace", side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        archive_rules.save_retention_days(30)
+
+    assert archive_rules.load_retention_days() == 365
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -482,7 +494,7 @@ async def test_without_the_library_there_is_no_age_limit(
 
 async def test_a_limit_that_cannot_be_written_is_reported(db, tmp_path: Path) -> None:
     async with _client(_server(db, tmp_path)) as client:
-        with patch.object(Path, "replace", side_effect=OSError("read only")):
+        with patch("os.replace", side_effect=OSError("read only")):
             saved = await client.put(_URL, json={"retention_days": 30})
 
     assert saved.status == 500
