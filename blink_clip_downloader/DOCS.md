@@ -2963,6 +2963,8 @@ of thousands of clips.
   cannot be included is counted in the message and listed in `not-included.txt`
   inside the ZIP. A bulk delete reports how many clips were really deleted; one
   whose video file cannot be removed stays in the library and stays selected.
+- **Readable in both themes** — status colours, labels and buttons keep a contrast
+  of at least 4.5:1 against their background in the light and the dark theme.
 - **Tag management** — add/remove freeform tags per clip; filter the library by tag.
 - **Browser notifications** — opt-in desktop notifications when new clips arrive.
 - **Dark/Light theme** — automatically follows the OS/browser preference; a ☀/🌙

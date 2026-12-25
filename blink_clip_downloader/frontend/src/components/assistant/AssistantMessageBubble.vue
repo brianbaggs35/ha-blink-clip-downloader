@@ -66,8 +66,9 @@ const tokens = computed(() => (props.message.prompt_tokens || 0) + (props.messag
   box-shadow: var(--shadow-sm);
 }
 .user .bubble {
-  background: var(--accent);
-  border-color: var(--accent);
+  /* --accent2: white on --accent is under 4.5:1 in the dark theme. */
+  background: var(--accent2);
+  border-color: var(--accent2);
   color: var(--btn-text);
   border-bottom-right-radius: 4px;
 }

@@ -219,7 +219,7 @@ onMounted(load)
   display: block;
   margin-top: 0.2rem;
   font-size: 0.72rem;
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
 }
 

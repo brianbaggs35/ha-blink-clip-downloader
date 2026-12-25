@@ -576,4 +576,9 @@ onUnmounted(() => {
   color: var(--muted);
   font-size: 0.85rem;
 }
+
+/* The player area is black in both themes, so its note is light in both. */
+.player-placeholder.muted-note {
+  color: #a5a5b0;
+}
 </style>
