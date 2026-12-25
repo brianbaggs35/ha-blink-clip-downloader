@@ -54,7 +54,7 @@ const composer = ref<{ $el: HTMLTextAreaElement } | null>(null)
 
 // The chat list moves into a drawer on a phone, where a permanent sidebar
 // would leave the conversation a sliver.
-const narrowQuery = window.matchMedia('(max-width: 820px)')
+const narrowQuery = window.matchMedia('(max-width: 820px), (max-height: 500px)')
 const narrow = ref(narrowQuery.matches)
 function onNarrowChange(e: MediaQueryListEvent) {
   narrow.value = e.matches
@@ -481,6 +481,24 @@ onUnmounted(() => narrowQuery.removeEventListener('change', onNarrowChange))
 @media (max-width: 820px) {
   .assistant-page {
     padding: 1rem;
+  }
+}
+/* A phone turned sideways: less spacing, and the conversation keeps a usable
+   height, with the page scrolling if the rest does not fit above it. */
+@media (max-height: 500px) {
+  .assistant-page {
+    padding: 0.6rem 1rem;
+    gap: 0.5rem;
+    overflow-y: auto;
+  }
+  .assistant-layout {
+    flex: 1 0 12.5rem;
+  }
+  .assistant-scroll {
+    padding: 0.6rem 0.8rem;
+  }
+  .assistant-composer {
+    padding: 0.5rem 0.8rem;
   }
 }
 </style>

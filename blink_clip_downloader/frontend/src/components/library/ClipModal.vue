@@ -634,7 +634,7 @@ onUnmounted(() => {
                 </li>
               </ul>
             </div>
-            <span style="font-size: 0.72rem; color: var(--muted)">
+            <span class="shortcut-hints" style="font-size: 0.72rem; color: var(--muted)">
               <span class="kbd">Space</span> play &nbsp; <span class="kbd">←→</span> ±10s &nbsp;
               <span class="kbd">F</span> full &nbsp; <span class="kbd">M</span> mute &nbsp;
               <span class="kbd">↑↓</span> prev/next
