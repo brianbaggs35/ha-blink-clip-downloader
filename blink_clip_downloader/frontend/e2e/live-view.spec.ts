@@ -375,6 +375,7 @@ test('switching cameras while a session is active tears down the old one and sta
 
 test('the server ending a session with an error surfaces it and resets to the picker', async ({ page }) => {
   let sessionState: 'live' | 'error' | null = null
+  let statusRequests = 0
   await page.route('**/api/liveview/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -389,11 +390,19 @@ test('the server ending a session with an error surfaces it and resets to the pi
       return
     }
     if (appPathname(url.toString()) === '/api/liveview/status') {
+      statusRequests += 1
       let body: unknown = { active: false }
       if (sessionState === 'live') {
         body = { active: true, session_id: 'mock-session', camera: 'Front Door', state: 'live' }
       } else if (sessionState === 'error') {
-        body = { active: false, state: 'error', error: 'ffmpeg exited unexpectedly (simulated E2E error).' }
+        // As the add-on reports it until it tears the session down.
+        body = {
+          active: true,
+          session_id: 'mock-session',
+          camera: 'Front Door',
+          state: 'error',
+          error: 'ffmpeg exited unexpectedly (simulated E2E error).',
+        }
       }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
       return
@@ -431,6 +440,12 @@ test('the server ending a session with an error surfaces it and resets to the pi
   await expect(page.getByText('ffmpeg exited unexpectedly (simulated E2E error).')).toBeVisible({ timeout: 6000 })
   await expect(page.getByText('Select a camera above to start watching.')).toBeVisible()
   await expect(page.getByRole('button', { name: '■ Stop' })).toHaveCount(0)
+
+  // The ended session is not polled again, and the reason stays on screen.
+  const polled = statusRequests
+  await page.waitForTimeout(2000)
+  expect(statusRequests).toBe(polled)
+  await expect(page.getByText('ffmpeg exited unexpectedly (simulated E2E error).')).toBeVisible()
 })
 
 // What the stream is, not what plays it here: live_view.py writes an H.264

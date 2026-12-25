@@ -63,6 +63,9 @@ const status = ref<LiveViewStatus>({ active: false })
 const starting = ref(false)
 const sessionFailureCount = ref(0)
 const playbackError = ref<string | null>(null)
+// Why the last session ended. Kept here because the add-on drops an ended
+// session, and its message with it, within seconds.
+const endedReason = ref<string | null>(null)
 
 // The <hlsjs-video> element: a native media element (play, pause, error,
 // the usual events) that plays the playlist through hls.js.
@@ -257,7 +260,16 @@ function startTimers() {
   heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS)
 }
 
-function applyStatus(s: LiveViewStatus) {
+function applyStatus(reported: LiveViewStatus) {
+  let s = reported
+  // An errored session is over: remember why and treat it as gone, rather than
+  // polling it until the add-on tears it down.
+  if (s.state === 'error') {
+    endedReason.value = s.error || 'Live view stopped unexpectedly.'
+    s = { active: false }
+  } else if (s.active) {
+    endedReason.value = null
+  }
   const previousSessionId = status.value.session_id
   status.value = s
 
@@ -326,7 +338,7 @@ async function resumeAfterFailedStart(generation: number) {
   const s = await getLiveViewStatus().catch((): LiveViewStatus => ({ active: false }))
   if (unmounted || generation !== selectGeneration) return
   applyStatus(s)
-  if (!s.active) return
+  if (!status.value.active) return
   startTimers()
   // Heartbeats stopped for the whole failed attempt, so don't wait for the next.
   void sendHeartbeat()
@@ -337,6 +349,7 @@ async function selectCamera(camera: string | null) {
   const generation = ++selectGeneration
   sessionFailureCount.value = 0
   playbackError.value = null
+  endedReason.value = null
   // The backend tears down whatever session was previously active as soon
   // as a *different* camera is requested, even if this new start attempt
   // goes on to fail — so a still-running poll/heartbeat timer for the old
@@ -366,7 +379,7 @@ async function selectCamera(camera: string | null) {
       return
     }
     applyStatus(s)
-    startTimers()
+    if (status.value.active) startTimers()
   } catch (err) {
     if (!unmounted && generation === selectGeneration) {
       // Unselected so the same camera can be tried again (see applyStatus).
@@ -420,7 +433,7 @@ onMounted(async () => {
     if (unmounted) return
     if (s.active) {
       applyStatus(s)
-      startTimers()
+      if (status.value.active) startTimers()
     }
   } catch {
     // Picker is still usable even if this initial check fails.
@@ -465,8 +478,8 @@ onUnmounted(() => {
       <Button v-if="status.active" size="small" severity="secondary" @click="stop">■ Stop</Button>
     </div>
 
-    <Message v-if="status.state === 'error'" severity="error" size="small" :closable="false" class="status-banner">
-      {{ status.error || 'Live view stopped unexpectedly.' }}
+    <Message v-if="endedReason" severity="error" size="small" :closable="false" class="status-banner">
+      {{ endedReason }}
     </Message>
     <Message v-else-if="playbackError" severity="error" size="small" :closable="false" class="status-banner">
       {{ playbackError }}

@@ -2963,6 +2963,9 @@ time, directly in the web UI — no separate app or RTSP client needed.
 - If the camera you switch to can't start, a message says why and the tab goes
   back to the camera picker. If the request never reached the add-on, the stream
   you were watching stays on screen.
+- Blink limits how long one live view runs. When a stream ends or fails, the
+  tab goes back to the camera picker and keeps the reason on screen until you
+  pick a camera again.
 - A session stops automatically after a period of inactivity, always after
   a 30-minute safety cap, and immediately when you navigate away from the
   tab — there's also a **Stop** button for stopping it manually at any

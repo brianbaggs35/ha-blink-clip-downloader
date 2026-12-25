@@ -767,6 +767,73 @@ describe('LiveViewPage', () => {
     expect(wrapper.text()).toContain('ffmpeg exited unexpectedly')
   })
 
+  describe('a session that has ended with a reason', () => {
+    const ENDED: LiveViewStatus = {
+      active: true,
+      session_id: 's1',
+      camera: 'Front Door',
+      state: 'error',
+      error: 'The live view stream ended.',
+    }
+
+    async function mountThenEnd() {
+      vi.useFakeTimers()
+      const routes: Routes = {
+        cameras: ['Front Door'],
+        status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+      }
+      const fetchMock = routedFetch(routes)
+      vi.stubGlobal('fetch', fetchMock)
+      const wrapper = mountPage()
+      await flushPromises()
+      routes.status = ENDED
+      await vi.advanceTimersByTimeAsync(4000)
+      await flushPromises()
+      return { wrapper, routes, fetchMock }
+    }
+
+    const calls = (fetchMock: ReturnType<typeof routedFetch>, url: string) =>
+      fetchMock.mock.calls.filter((c) => c[0] === url).length
+
+    it('goes back to the picker and stops asking about it', async () => {
+      const { wrapper, fetchMock } = await mountThenEnd()
+      const polls = calls(fetchMock, '/api/liveview/status')
+
+      await vi.advanceTimersByTimeAsync(30000)
+      await flushPromises()
+
+      expect(calls(fetchMock, '/api/liveview/status')).toBe(polls)
+      expect(calls(fetchMock, '/api/liveview/heartbeat')).toBe(0)
+      expect(wrapper.findComponent(SelectButton).props('modelValue')).toBeNull()
+      expect(wrapper.text()).toContain('The live view stream ended.')
+      expect(wrapper.text()).toContain('Select a camera above to start watching.')
+    })
+
+    it('clears the reason when a camera is picked', async () => {
+      const { wrapper, routes } = await mountThenEnd()
+      routes.startResult = { active: true, session_id: 's2', camera: 'Front Door', state: 'starting' }
+      routes.status = routes.startResult
+
+      await wrapper.findComponent(SelectButton).vm.$emit('update:modelValue', 'Front Door')
+      await flushPromises()
+
+      expect(wrapper.text()).not.toContain('The live view stream ended.')
+    })
+
+    it('shows the reason for one already ended when the tab opens, without polling it', async () => {
+      vi.useFakeTimers()
+      const fetchMock = routedFetch({ cameras: ['Front Door'], status: { ...ENDED, error: undefined } })
+      vi.stubGlobal('fetch', fetchMock)
+      const wrapper = mountPage()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(5000)
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('Live view stopped unexpectedly.')
+      expect(calls(fetchMock, '/api/liveview/status')).toBe(1)
+    })
+  })
+
   describe("a session's stream once the session is over", () => {
     // A paused hls.js live source keeps reloading its playlist, which 404s
     // once the session is gone; its final error used to land on the next
