@@ -76,8 +76,10 @@ async function run(action: () => Promise<unknown>, success: string, failure: str
   } catch (e) {
     toast.show(`${failure}: ${describeApiError(e, 'check your connection and try again')}`, true)
   } finally {
-    busy.value = false
+    // Free again only once the list shows what was saved, so an approval
+    // switch does not flip back for a moment in between.
     await load()
+    busy.value = false
   }
 }
 
@@ -273,6 +275,7 @@ function scanReportedClip(clipId: string) {
               v-for="person in people"
               :key="person.name"
               :person="person"
+              :busy="busy"
               @set-approved="setApproved(person, $event)"
               @rename="rename(person, $event)"
               @remove="remove(person)"

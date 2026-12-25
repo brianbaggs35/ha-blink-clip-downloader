@@ -4,7 +4,7 @@ import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import ProgressSpinner from 'primevue/progressspinner'
 import Tag from 'primevue/tag'
-import ToggleSwitch from 'primevue/toggleswitch'
+import StateSwitch from '../layout/StateSwitch.vue'
 import ClipCard from '../library/ClipCard.vue'
 import type { ClipListItem, SyncModuleCamera, SyncModuleInfo } from '../../api/types'
 import { cameraKey } from './cameraKey'
@@ -45,11 +45,11 @@ const emit = defineEmits<{
             Updating…
           </span>
           <Tag v-else :severity="module.armed ? 'success' : 'danger'" :value="module.armed ? 'Armed' : 'Disarmed'" />
-          <ToggleSwitch
-            :model-value="!!module.armed"
-            :disabled="pending"
+          <StateSwitch
+            :checked="!!module.armed"
+            :busy="pending"
             :aria-label="`${module.armed ? 'Disarm' : 'Arm'} ${module.name}`"
-            @update:model-value="emit('toggle-module', $event as boolean)"
+            @change="emit('toggle-module', $event)"
           />
         </div>
       </div>

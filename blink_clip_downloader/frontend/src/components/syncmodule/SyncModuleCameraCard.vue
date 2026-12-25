@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import ProgressSpinner from 'primevue/progressspinner'
-import ToggleSwitch from 'primevue/toggleswitch'
 import Tag from 'primevue/tag'
 import { isBatteryLow as isLow } from '../../api/constants'
 import type { SyncModuleCamera } from '../../api/types'
 import AppIcon from '../icons/AppIcon.vue'
+import StateSwitch from '../layout/StateSwitch.vue'
 import { onlineBadge } from './onlineBadge'
 
 defineProps<{ camera: SyncModuleCamera; pending: boolean }>()
@@ -37,11 +37,11 @@ const emit = defineEmits<{ 'update:armed': [armed: boolean] }>()
         :severity="camera.armed ? 'success' : 'danger'"
         :value="camera.armed ? 'Armed' : 'Disarmed'"
       />
-      <ToggleSwitch
-        :model-value="camera.armed"
-        :disabled="pending"
+      <StateSwitch
+        :checked="!!camera.armed"
+        :busy="pending"
         :aria-label="`${camera.armed ? 'Disarm' : 'Arm'} ${camera.name}`"
-        @update:model-value="emit('update:armed', $event as boolean)"
+        @change="emit('update:armed', $event)"
       />
     </div>
   </div>

@@ -13,12 +13,12 @@ import Message from 'primevue/message'
 // belongs to the label beside it.
 import PvSelect from 'primevue/select'
 import SelectButton from 'primevue/selectbutton'
-import ToggleSwitch from 'primevue/toggleswitch'
 import { describeApiError } from '../../api/client'
 import { getArmingSchedules, saveArmingSchedules } from '../../api/syncModule'
 import type { ArmingSchedule, ArmingScheduleOutcome, ArmingSchedulesResponse, SyncModuleInfo } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
 import { useToastStore } from '../../stores/toast'
+import StateSwitch from '../layout/StateSwitch.vue'
 
 const props = defineProps<{ modules: SyncModuleInfo[] }>()
 
@@ -257,11 +257,11 @@ onMounted(load)
     </p>
     <ul v-else class="as-list">
       <li v-for="schedule in schedules" :key="schedule.id" class="as-row" :class="{ 'as-off': !schedule.enabled }">
-        <ToggleSwitch
-          :model-value="schedule.enabled"
-          :disabled="saving"
+        <StateSwitch
+          :checked="schedule.enabled"
+          :busy="saving"
           :aria-label="`${schedule.enabled ? 'Turn off' : 'Turn on'} ${schedule.name || summary(schedule)}`"
-          @update:model-value="setEnabled(schedule, $event as boolean)"
+          @change="setEnabled(schedule, $event)"
         />
         <div class="as-body">
           <div class="as-title">{{ schedule.name || summary(schedule) }}</div>
