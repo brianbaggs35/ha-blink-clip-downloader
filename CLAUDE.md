@@ -1160,6 +1160,10 @@ removed in 5.0.0.
   references must be something the add-on really publishes — see
   `ha_entities.py` above. `App.vue`'s `?kiosk=1&tab=<id>` mode exists for
   the Dashboards builder's iframe-card route.
+- **On a phone (600px and under) the sidebar is a header bar** (BCD-254): the
+  tabs, cameras and utility buttons show only in the full-screen menu, so a
+  phone-width Playwright test opens **Menu** before clicking `[data-tab]`.
+  `AppSidebar.vue`'s media query and the one in `base.css` must stay the same.
 - **Nav wiring**: adding/removing a tab touches four places —
   `components/layout/tabs.ts`'s `TabName` type + `TABS` array (a plain
   module, not a named export of `AppSidebar.vue`: `TABS` and the

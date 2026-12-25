@@ -15,6 +15,21 @@ function jsonResponse(body: unknown, ok = true) {
   return { ok, json: () => Promise.resolve(body), text: () => Promise.resolve('') } as Response
 }
 
+function stubAccess(via: string) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string) =>
+      Promise.resolve(
+        jsonResponse(
+          url === '/api/access'
+            ? { login_enabled: via !== 'open', via, user: 'brian', access_token: 'tok' }
+            : { connected: true, available: true, faces: [] },
+        ),
+      ),
+    ),
+  )
+}
+
 function mountSidebar(modelValue: TabName = 'library') {
   return mount(AppSidebar, {
     props: { modelValue },
@@ -568,6 +583,140 @@ describe('AppSidebar', () => {
     })
   })
 
+  describe('on a phone', () => {
+    let widthChanged: (event: { matches: boolean }) => void
+    const removeListener = vi.fn()
+
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 600px)',
+        media: query,
+        addListener() {},
+        removeListener() {},
+        addEventListener: (_type: string, listener: typeof widthChanged) => {
+          if (query === '(max-width: 600px)') widthChanged = listener
+        },
+        removeEventListener: removeListener,
+      }))
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      // The About dialog teleports to <body>; don't leave it for the next test.
+      document.body.innerHTML = ''
+    })
+
+    function toggle(wrapper: ReturnType<typeof mountSidebar>) {
+      return wrapper.find('.app-nav-menu-toggle')
+    }
+
+    async function openMenu(wrapper: ReturnType<typeof mountSidebar>) {
+      await toggle(wrapper).trigger('click')
+      expect(wrapper.find('.app-nav').classes()).toContain('menu-open')
+    }
+
+    const isOpen = (wrapper: ReturnType<typeof mountSidebar>) => wrapper.find('.app-nav').classes('menu-open')
+
+    it('names the current tab and opens and closes the menu with one button', async () => {
+      const wrapper = mountSidebar('security')
+      expect(wrapper.find('.app-nav-current').text()).toBe('Security Events')
+      expect(isOpen(wrapper)).toBe(false)
+      expect(toggle(wrapper).attributes('aria-label')).toBe('Menu')
+      expect(toggle(wrapper).attributes('aria-expanded')).toBe('false')
+
+      await openMenu(wrapper)
+      expect(toggle(wrapper).attributes('aria-label')).toBe('Close menu')
+      expect(toggle(wrapper).attributes('aria-expanded')).toBe('true')
+
+      await toggle(wrapper).trigger('click')
+      expect(isOpen(wrapper)).toBe(false)
+    })
+
+    it('closes the menu when a tab, a camera, the shortcuts or About is chosen', async () => {
+      const library = useLibraryStore()
+      library.setCameras([{ camera: 'Front Door', total: 5, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
+      const wrapper = mountSidebar()
+
+      for (const selector of [
+        '[data-tab="library"]',
+        '[data-camera="Front Door"]',
+        '[title="Keyboard shortcuts (?)"]',
+        '[title="About this app"]',
+      ]) {
+        await openMenu(wrapper)
+        await wrapper.find(selector).trigger('click')
+        expect(isOpen(wrapper), selector).toBe(false)
+      }
+      expect(wrapper.emitted('help')).toHaveLength(1)
+    })
+
+    it('closes on Escape and gives the button the focus back', async () => {
+      const wrapper = mountSidebar()
+      document.body.appendChild(wrapper.element)
+
+      // Escape with nothing open is left alone.
+      await wrapper.find('.app-nav').trigger('keydown', { key: 'Escape' })
+      expect(document.activeElement).not.toBe(toggle(wrapper).element)
+
+      await openMenu(wrapper)
+      await wrapper.find('[data-tab="status"]').trigger('keydown', { key: 'Escape' })
+      expect(isOpen(wrapper)).toBe(false)
+      expect(document.activeElement).toBe(toggle(wrapper).element)
+      wrapper.unmount()
+    })
+
+    it('closes when focus moves out of the menu, not when it moves within it', async () => {
+      const wrapper = mountSidebar()
+      await openMenu(wrapper)
+      const tab = wrapper.find('[data-tab="status"]')
+
+      await tab.trigger('focusout', { relatedTarget: wrapper.find('[data-tab="ai"]').element })
+      expect(isOpen(wrapper)).toBe(true)
+      await tab.trigger('focusout', { relatedTarget: null })
+      expect(isOpen(wrapper)).toBe(true)
+      await tab.trigger('focusout', { relatedTarget: document.body })
+      expect(isOpen(wrapper)).toBe(false)
+    })
+
+    it('names every button in the menu and ignores a collapsed sidebar', () => {
+      localStorage.setItem('blink_nav_collapsed', '1')
+      const wrapper = mountSidebar()
+      expect(wrapper.find('.app-nav').classes()).not.toContain('collapsed')
+      expect(wrapper.find('[data-tab="status"]').text()).toBe('Status')
+      expect(wrapper.find('[title="Toggle dark/light theme"]').text()).toBe('Light theme')
+      expect(wrapper.find('[title="Keyboard shortcuts (?)"]').text()).toBe('Shortcuts')
+      expect(wrapper.find('[title="About this app"]').text()).toBe('About')
+      expect(wrapper.find('.app-nav-conn-dot').exists()).toBe(true)
+    })
+
+    it('labels the theme, notification and sign-out buttons too', async () => {
+      vi.stubGlobal('Notification', { requestPermission: vi.fn() })
+      stubAccess('session')
+      const theme = useThemeStore()
+      theme.toggle()
+      const wrapper = mountSidebar()
+      await flushPromises()
+
+      expect(wrapper.find('[title="Toggle dark/light theme"]').text()).toBe('Dark theme')
+      expect(wrapper.find('[aria-label="Enable browser notifications"]').text()).toBe('Notifications')
+      expect(wrapper.find('[data-testid="sign-out"]').text()).toBe('Sign out')
+      wrapper.unmount()
+    })
+
+    it('goes back to the sidebar when the screen gets wide, and stops listening', async () => {
+      const wrapper = mountSidebar()
+      await openMenu(wrapper)
+
+      widthChanged({ matches: false })
+      await flushPromises()
+
+      expect(isOpen(wrapper)).toBe(false)
+      expect(wrapper.find('[title="About this app"]').text()).toBe('')
+      wrapper.unmount()
+      expect(removeListener).toHaveBeenCalledWith('change', widthChanged)
+    })
+  })
+
   describe('About dialog', () => {
     it('is not shown until the About button is clicked', () => {
       mountSidebar()
@@ -614,21 +763,6 @@ describe('AppSidebar sign-out', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
-
-  function stubAccess(via: string) {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) =>
-        Promise.resolve(
-          jsonResponse(
-            url === '/api/access'
-              ? { login_enabled: via !== 'open', via, user: 'brian', access_token: 'tok' }
-              : { connected: true, available: true, faces: [] },
-          ),
-        ),
-      ),
-    )
-  }
 
   it('offers Sign out to a browser signed in on the direct port', async () => {
     stubAccess('session')
