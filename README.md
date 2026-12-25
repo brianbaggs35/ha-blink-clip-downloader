@@ -260,6 +260,8 @@ No model selection is needed; the cloud always uses the latest Moondream model.
 Moondream is asked about each frame in turn. A frame it could not be asked about, or
 whose answer was cut off before its verdict, cannot be cleared by the other frames: the
 analysis is retried, unless another frame has already shown something suspicious.
+A frame showing only another vehicle beside your protected one is not flagged, even if
+the answer was cut off after saying it was suspicious.
 
 ### Moondream Local
 

@@ -943,6 +943,10 @@ failing. An answer for a frame that was cut off before its verdict counts the sa
 A suspicious result from another frame of the same clip is still reported. All of this
 applies to Moondream Local too, when the model fails on a frame or cuts off its answer.
 
+With a protected vehicle, a frame showing another vehicle beside it and no person or
+animal is not flagged, whether Moondream's answer is whole or cut off after saying it is
+suspicious. Cars parking near yours are routine.
+
 | Option | Default | Description |
 |--------|---------|-------------|
 | `moondream_api_key` | `""` | API key from moondream.ai |
