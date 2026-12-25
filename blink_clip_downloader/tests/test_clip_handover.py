@@ -301,6 +301,18 @@ async def test_a_held_clip_the_library_still_refuses_is_logged_at_startup(
     assert "Could not add a downloaded clip" in caplog.text
 
 
+async def test_a_held_clip_with_no_video_is_not_recorded_at_startup(app, db):
+    with patch.object(
+        db, "add_clip", AsyncMock(side_effect=OSError("database restarting"))
+    ):
+        await _poll(app, _listed(1))
+    Path(app._tracker.held_clips()[0].clip["path"]).unlink()
+
+    await app._record_held_clips()
+
+    assert await db.get_clip("1") is None
+
+
 async def test_an_error_while_finishing_earlier_downloads_does_not_stop_the_poll(
     app, caplog
 ):
