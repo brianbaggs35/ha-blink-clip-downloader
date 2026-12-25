@@ -8,13 +8,16 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from blinkpy import api
 from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
+from blinkpy.livestream import BlinkLiveStream
 
 from blink_downloader.live_view import (
     PUBLIC_MESSAGES,
     CameraNotFoundError,
     LiveViewError,
     LiveViewManager,
+    _follow_relay_end,
     _patch_short_reads,
 )
 
@@ -113,6 +116,9 @@ class _FakeStream:
         self.auth = AsyncMock(side_effect=self._do_auth)
         self.target_reader: _FakeTargetReader | None = None
         self._feed_event = asyncio.Event()
+        self.recv = AsyncMock()
+        self.poll = AsyncMock()
+        self.aclose = AsyncMock()
 
     async def _do_start(self, port: int = 0) -> None:
         del port  # required to match BlinkLiveStream.start()'s signature
@@ -1478,3 +1484,131 @@ async def test_teardown_cancels_a_relay_that_overstays_its_grace_period(
     assert await mgr.stop_session(status.session_id) is True
     assert feed_task is not None
     assert feed_task.cancelled()
+
+
+# ---------------------------------------------------------------------------
+# _follow_relay_end — a real BlinkLiveStream, with only Blink's cloud faked
+# ---------------------------------------------------------------------------
+
+
+class _Relay:
+    """A real BlinkLiveStream whose relay is a plain reader we feed by hand."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, *, command_state: str = "running"
+    ) -> None:
+        self.done: list[int] = []
+        self.polls = 0
+
+        async def _status(blink: Any, network: Any, command_id: int) -> dict:
+            self.polls += 1
+            command = {"id": command_id, "state_condition": command_state}
+            return {"status_code": 908, "commands": [command]}
+
+        async def _done(blink: Any, network: Any, command_id: int) -> None:
+            self.done.append(command_id)
+
+        monkeypatch.setattr(api, "request_command_status", _status)
+        monkeypatch.setattr(api, "request_command_done", _done)
+        self.stream = BlinkLiveStream(
+            MagicMock(),
+            {
+                "server": "immis://relay.invalid:443/abc__IMDS?client_id=1",
+                "command_id": 7,
+                "polling_interval": 15,
+            },
+        )
+        self.reader = asyncio.StreamReader()
+
+        async def _auth() -> None:
+            self.stream.target_reader = self.reader
+            writer = MagicMock()
+            writer.drain = AsyncMock()
+            writer.is_closing = MagicMock(side_effect=lambda: writer.close.called)
+            self.stream.target_writer = writer
+
+        monkeypatch.setattr(self.stream, "auth", _auth)
+
+
+async def test_feed_finishes_when_the_relay_does_not_after_the_next_poll(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay = _Relay(monkeypatch)
+    _follow_relay_end(relay.stream)
+    feed = asyncio.create_task(relay.stream.feed())
+    await asyncio.sleep(0.05)  # recv is reading, poll is in its 15s sleep
+    assert relay.polls == 1
+
+    relay.reader.feed_eof()
+    await asyncio.wait_for(feed, timeout=3)
+
+    assert relay.done == [7]
+
+
+async def test_the_video_keeps_coming_after_blink_calls_the_command_finished(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay = _Relay(monkeypatch, command_state="done")
+    _follow_relay_end(relay.stream)
+    feed = asyncio.create_task(relay.stream.feed())
+    await asyncio.sleep(0.05)
+
+    assert relay.done == [7]
+    assert not feed.done()
+
+    relay.reader.feed_eof()
+    await asyncio.wait_for(feed, timeout=3)
+    assert relay.done == [7]
+
+
+async def test_a_relay_that_cannot_be_reached_is_still_marked_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay = _Relay(monkeypatch)
+    monkeypatch.setattr(
+        relay.stream, "auth", AsyncMock(side_effect=ConnectionRefusedError)
+    )
+    _follow_relay_end(relay.stream)
+
+    with pytest.raises(ConnectionRefusedError):
+        await relay.stream.feed()
+
+    assert relay.done == [7]
+
+
+async def test_cancelling_feed_stops_the_poll_and_marks_the_command_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay = _Relay(monkeypatch)
+    _follow_relay_end(relay.stream)
+    feed = asyncio.create_task(relay.stream.feed())
+    await asyncio.sleep(0.05)
+
+    feed.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await feed
+    await asyncio.sleep(0.05)
+
+    assert relay.done == [7]
+    assert relay.polls == 1
+
+
+@pytest.mark.parametrize("fails", ["relay", "ffmpeg"])
+async def test_a_start_that_fails_tells_blink_the_live_view_is_over(
+    manager: LiveViewManager, camera_registry: dict[str, Any], fails: str
+) -> None:
+    stream = _FakeStream()
+    if fails == "relay":
+        stream.start = AsyncMock(side_effect=OSError("no port"))
+    # Releasing is best effort: its own failure must not replace the real one.
+    stream.aclose.side_effect = RuntimeError("Blink unreachable")
+    camera_registry["Front Door"] = _make_camera(stream)
+
+    with (
+        patch(_SUBPROCESS_EXEC, AsyncMock(side_effect=OSError("no ffmpeg"))),
+        pytest.raises(LiveViewError),
+    ):
+        await manager.start_session("Front Door")
+
+    stream.aclose.assert_awaited_once()
+    assert stream.stopped

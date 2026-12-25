@@ -2950,6 +2950,8 @@ time, directly in the web UI — no separate app or RTSP client needed.
 - Uses blinkpy's live-view session API against your existing, already
   logged-in Blink account — no second sign-in, no extra port, and nothing
   about the normal clip-download/AI-analysis pipeline is affected.
+- When Blink ends or drops a stream, the add-on notices at once and tells
+  Blink the live view is over, so it does not stay open on Blink's side.
 - Only one camera streams at a time across the whole install — picking a
   different camera (from any browser tab) stops the previous stream first.
   A second tab watching the *same* camera joins the existing stream instead
