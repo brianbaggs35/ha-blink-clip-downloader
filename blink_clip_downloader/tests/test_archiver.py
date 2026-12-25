@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ def _make_archiver(
     db.mark_archived = AsyncMock()
     db.delete_clip = AsyncMock(return_value=True)
     db.get_archived_clip_records = AsyncMock(return_value=[])
+    db.get_archive_groups = AsyncMock(return_value=[])
 
     archiver = ClipArchiver(
         db=db,
@@ -255,7 +257,8 @@ async def test_run_appends_to_existing_zip(tmp_path: Path) -> None:
         "file_path": str(src),
         "timestamp": "2024-06-15T00:00:00+00:00",
     }
-    archiver, _ = _make_archiver(tmp_path, clips=[clip])
+    archiver, db = _make_archiver(tmp_path, clips=[clip])
+    db.get_archive_groups.return_value = [{"archive_path": str(zip_path)}]
     await archiver.run()
 
     with zipfile.ZipFile(zip_path) as zf:
@@ -867,3 +870,169 @@ def test_extract_archive_member_cleans_up_when_the_member_is_missing(tmp_path):
         extract_archive_member(zp, "Cam/c2.mp4", dest)
     assert not dest.exists()
     assert not list(dest.parent.glob("*.part"))
+
+
+# ------------------------------------------------------------------
+# A ZIP without records: emptied by deleting clips, or left behind
+# ------------------------------------------------------------------
+
+
+def _june_zip(tmp_path: Path, name: str = "blink_archive_2024-06.zip") -> Path:
+    zip_path = tmp_path / "archives" / name
+    _write_real_zip(zip_path, {"Cam/old.mp4": b"old"})
+    return zip_path
+
+
+async def test_run_does_not_add_to_a_zip_without_records(tmp_path: Path) -> None:
+    """What it holds is unknown, and a clip added now would let deleting that
+    clip take the whole ZIP with it."""
+    left_over = _june_zip(tmp_path)
+    before = left_over.read_bytes()
+    archiver, db = _make_archiver(tmp_path, clips=_june_clips(tmp_path, 1))
+
+    await archiver.run()
+
+    assert left_over.read_bytes() == before
+    beside = tmp_path / "archives" / "blink_archive_2024-06_2.zip"
+    assert db.mark_archived.await_args_list == [call("c0", str(beside))]
+
+
+@pytest.mark.parametrize(
+    "name", ["blink_archive_2024-06.zip", "blink_archive_unknown.zip"]
+)
+async def test_remove_if_emptied_deletes_a_zip_no_record_points_at(
+    tmp_path: Path, name: str
+) -> None:
+    zip_path = _june_zip(tmp_path, name)
+    archiver, _ = _make_archiver(tmp_path, clips=[])
+
+    await archiver.remove_if_emptied(str(zip_path))
+
+    assert not zip_path.exists()
+
+
+async def test_remove_if_emptied_keeps_a_zip_that_still_has_records(
+    tmp_path: Path,
+) -> None:
+    zip_path = _june_zip(tmp_path)
+    archiver, db = _make_archiver(tmp_path, clips=[])
+    # The same file, recorded under another spelling of the folder.
+    db.get_archive_groups.return_value = [
+        {"archive_path": f"/elsewhere/{zip_path.name}"}
+    ]
+
+    await archiver.remove_if_emptied(str(zip_path))
+
+    assert zip_path.exists()
+
+
+@pytest.mark.parametrize(
+    "relative", ["archives/holiday.zip", "blink_archive_2024-06.zip", ""]
+)
+async def test_remove_if_emptied_only_touches_its_own_zips(
+    tmp_path: Path, relative: str
+) -> None:
+    other = tmp_path / relative if relative else Path("")
+    if relative:
+        _write_real_zip(other, {"a.mp4": b"a"})
+    archiver, _ = _make_archiver(tmp_path, clips=[])
+
+    await archiver.remove_if_emptied(str(other) if relative else "")
+
+    assert other.exists()
+
+
+async def test_remove_if_emptied_only_warns_when_it_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    zip_path = _june_zip(tmp_path)
+    archiver, db = _make_archiver(tmp_path, clips=[])
+    db.get_archive_groups.side_effect = RuntimeError("database away")
+
+    await archiver.remove_if_emptied(str(zip_path))
+
+    assert zip_path.exists()
+    assert "Could not remove the emptied archive" in caplog.text
+
+
+async def test_remove_if_emptied_waits_for_the_month_being_written(
+    tmp_path: Path,
+) -> None:
+    """A clip is in the ZIP before it is recorded: judging the ZIP in between
+    would delete the only copy."""
+    zip_path = _june_zip(tmp_path)
+    archiver, db = _make_archiver(tmp_path, clips=_june_clips(tmp_path, 1))
+    recorded = [{"archive_path": str(zip_path)}]
+    db.get_archive_groups.side_effect = lambda: list(recorded)
+    deletions: list[asyncio.Task[None]] = []
+
+    async def mark_archived(_clip_id: str, archive_path: str) -> None:
+        # The last older clip is deleted just before this one is recorded.
+        recorded.clear()
+        deletions.append(asyncio.create_task(archiver.remove_if_emptied(archive_path)))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        recorded.append({"archive_path": archive_path})
+
+    db.mark_archived.side_effect = mark_archived
+
+    await archiver.run()
+    await asyncio.gather(*deletions)
+
+    with zipfile.ZipFile(zip_path) as zf:
+        assert "Cam/clip0.mp4" in zf.namelist()
+
+
+async def test_unrecorded_archives_lists_only_left_over_zips(tmp_path: Path) -> None:
+    left_over = _june_zip(tmp_path)
+    used = _june_zip(tmp_path, "blink_archive_2024-07.zip")
+    _june_zip(tmp_path, "holiday.zip")
+    # A name it would have given, but nothing that can be measured.
+    (tmp_path / "archives" / "blink_archive_2024-05.zip").symlink_to(
+        tmp_path / "gone.zip"
+    )
+    archiver, db = _make_archiver(tmp_path, clips=[])
+    db.get_archive_groups.return_value = [{"archive_path": str(used)}]
+
+    assert await archiver.unrecorded_archives() == [
+        {"archive_path": str(left_over), "size": left_over.stat().st_size}
+    ]
+
+
+async def test_remove_unrecorded_archive_deletes_only_a_left_over(
+    tmp_path: Path,
+) -> None:
+    left_over = _june_zip(tmp_path)
+    used = _june_zip(tmp_path, "blink_archive_2024-07.zip")
+    archiver, db = _make_archiver(tmp_path, clips=[])
+    db.get_archive_groups.return_value = [{"archive_path": str(used)}]
+
+    assert await archiver.remove_unrecorded_archive(str(used)) is False
+    assert await archiver.remove_unrecorded_archive(str(left_over)) is True
+    assert used.exists()
+    assert not left_over.exists()
+
+
+async def test_remove_if_emptied_says_nothing_about_a_zip_already_gone(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    archiver, _ = _make_archiver(tmp_path, clips=[])
+
+    with caplog.at_level(logging.INFO):
+        await archiver.remove_if_emptied(
+            str(tmp_path / "archives" / "blink_archive_2024-06.zip")
+        )
+
+    assert caplog.text == ""
+
+
+async def test_no_zip_counts_as_left_over_while_the_library_is_off(
+    tmp_path: Path,
+) -> None:
+    zip_path = _june_zip(tmp_path)
+    archiver, db = _make_archiver(tmp_path, clips=[])
+    db.is_open = False
+
+    assert await archiver.unrecorded_archives() == []
+    assert await archiver.remove_unrecorded_archive(str(zip_path)) is False
+    assert zip_path.exists()

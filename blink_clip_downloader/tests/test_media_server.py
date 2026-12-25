@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import sys
+import zipfile
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -12122,3 +12123,128 @@ async def test_the_clip_list_searches_descriptions_and_sorts_by_relevance(
     ).json()
     assert [c["id"] for c in best_first] == ["best", "newest"]
     assert {"text": "package", "hit": True} in best_first[0]["search_snippet"]
+
+
+# ------------------------------------------------------------------
+# Archives left without clips (BCD-199)
+# ------------------------------------------------------------------
+
+
+async def _archive_server(
+    db: ClipDatabase, tmp_path: Path, *clip_ids: str
+) -> tuple[TestClient, Path]:
+    """A server with a real archiver, and June's ZIP holding *clip_ids*."""
+    archive_dir = tmp_path / "archives"
+    archive_dir.mkdir()
+    zip_path = archive_dir / "blink_archive_2024-06.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for clip_id in clip_ids or ("old",):
+            zf.writestr(f"Front Door/{clip_id}.mp4", b"video")
+    for clip_id in clip_ids:
+        await db.add_clip(_make_clip(clip_id, path=str(tmp_path / f"{clip_id}.mp4")))
+        await db.mark_archived(clip_id, str(zip_path))
+    archiver = ClipArchiver(db, archive_dir, archive_after_days=30, enabled=False)
+    server = MediaServer(db=db, port=0, archiver=archiver)
+    return await _start_server(server), zip_path
+
+
+async def test_deleting_the_last_clip_of_an_archive_removes_the_zip(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path, "one", "two")
+    try:
+        assert (await tc.delete("/api/clips/one")).status == 200
+        assert zip_path.exists()
+        assert (await tc.delete("/api/clips/two")).status == 200
+        assert not zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_bulk_deleting_every_clip_of_an_archive_removes_the_zip(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path, "one", "two")
+    try:
+        resp = await tc.post("/api/clips/bulk-delete", json={"ids": ["one", "two"]})
+        assert resp.status == 200
+        assert not zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_a_left_over_archive_is_listed_and_can_be_deleted(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path)
+    try:
+        listed = await (await tc.get("/api/storage/archives")).json()
+        assert listed == [
+            {
+                "archive_path": str(zip_path),
+                "clip_count": 0,
+                "total_size": zip_path.stat().st_size,
+                "latest_timestamp": "",
+            }
+        ]
+        # It has no camera or date, so no filter can match it.
+        for query in ("camera=Front+Door", "since=2024-01-01", "until=2030-01-01"):
+            resp = await tc.get(f"/api/storage/archives?{query}")
+            assert await resp.json() == []
+
+        # Deleting by path alone still means "an archive with clips".
+        params = {"archive_path": str(zip_path)}
+        assert (await tc.delete("/api/storage/archive", params=params)).status == 404
+        assert zip_path.exists()
+
+        resp = await tc.delete(
+            "/api/storage/archive", params={**params, "unrecorded": "true"}
+        )
+        assert resp.status == 200
+        assert await resp.json() == {"deleted_clips": 0, "gdrive_deleted": 0}
+        assert not zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_an_archive_that_gained_clips_is_not_deleted_as_left_over(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """A restore can add the records between the listing and the click."""
+    tc, zip_path = await _archive_server(db, tmp_path, "one")
+    try:
+        resp = await tc.delete(
+            "/api/storage/archive",
+            params={"archive_path": str(zip_path), "unrecorded": "true"},
+        )
+        assert resp.status == 404
+        assert zip_path.exists()
+        assert await db.get_clip("one") is not None
+    finally:
+        await tc.close()
+
+
+async def test_deleting_a_left_over_archive_reports_a_failed_unlink(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path)
+    try:
+        with patch.object(Path, "unlink", side_effect=PermissionError("read only")):
+            resp = await tc.delete(
+                "/api/storage/archive",
+                params={"archive_path": str(zip_path), "unrecorded": "true"},
+            )
+        assert resp.status == 500
+        assert zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_deleting_a_left_over_archive_without_an_archiver_is_refused(
+    client: TestClient,
+) -> None:
+    resp = await client.delete(
+        "/api/storage/archive",
+        params={"archive_path": "/archives/x.zip", "unrecorded": "true"},
+    )
+    assert resp.status == 503

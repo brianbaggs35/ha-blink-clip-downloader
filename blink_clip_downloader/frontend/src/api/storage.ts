@@ -46,12 +46,17 @@ export function runArchiveNow(): Promise<{ archived: number }> {
 }
 
 /** Deletes an entire archive ZIP: every clip stored in it, their Google
- * Drive backups, and the ZIP file itself. */
-export function deleteArchive(archivePath: string): Promise<{
+ * Drive backups, and the ZIP file itself. `unrecorded` deletes a ZIP listed
+ * with no clips, and is refused if it has gained some since. */
+export function deleteArchive(
+  archivePath: string,
+  unrecorded = false,
+): Promise<{
   deleted_clips: number
   gdrive_deleted: number
 }> {
-  return apiDelete(`/api/storage/archive?archive_path=${encodeURIComponent(archivePath)}`)
+  const flag = unrecorded ? '&unrecorded=true' : ''
+  return apiDelete(`/api/storage/archive?archive_path=${encodeURIComponent(archivePath)}${flag}`)
 }
 
 /** The age limit for monthly archives, and what it will delete next. */

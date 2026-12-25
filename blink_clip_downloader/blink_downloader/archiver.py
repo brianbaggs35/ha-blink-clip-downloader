@@ -14,6 +14,7 @@ from typing import Any
 
 from . import archive_cache
 from .database import ClipDatabase
+from .log_text import loggable
 from .tracker import as_utc
 from .zip_journal import (
     JOURNAL_SUFFIX,
@@ -35,6 +36,8 @@ _YIELD_EVERY_N_CLIPS = 20
 
 # The ZIPs _writable_zip names, with the month their clips were recorded in.
 _ARCHIVE_NAME_RE = re.compile(r"blink_archive_(\d{4}-\d{2})(?:_\d+)?\.zip")
+# Those, and the one for clips with no recorded time.
+_OWN_ZIP_RE = re.compile(r"blink_archive_(?:\d{4}-\d{2}|unknown)(?:_\d+)?\.zip")
 
 
 def find_archive_member(
@@ -92,6 +95,10 @@ class ClipArchiver:
     clips, so it can be repaired; *on_damaged* is told about it and new clips
     for that month go into a numbered ZIP beside it.
 
+    A ZIP goes when the last record of a clip in it is deleted. One found with
+    no records at all may still hold videos, so it is neither added to nor
+    deleted until the user asks.
+
     *leave_alone* gives the paths of library clips whose files are not the
     add-on's, which stay where they are.
     """
@@ -106,6 +113,10 @@ class ClipArchiver:
         leave_alone: Callable[[], Awaitable[set[str]]] | None = None,
     ) -> None:
         self._db = db
+        # Held while a month's clips are written and recorded, and while a
+        # ZIP is judged to have no records, so one gaining a clip is never
+        # taken for empty. Not _lock, which a run keeps for every month.
+        self._zip_lock = asyncio.Lock()
         self._leave_alone = leave_alone
         self._on_damaged = on_damaged
         # Damaged ZIPs already logged, and those on_damaged has passed on.
@@ -222,6 +233,79 @@ class ClipArchiver:
             if members is None:
                 await self._report_damaged(Path(archive_path))
         return removed
+
+    async def remove_if_emptied(self, archive_path: str) -> None:
+        """Delete a monthly ZIP once no record points into it.
+
+        Call it after deleting an archived clip's record. A failure leaves the
+        ZIP to be listed by ``unrecorded_archives``.
+        """
+        zip_path = Path(archive_path)
+        try:
+            async with self._zip_lock:
+                if not self._is_own_zip(zip_path):
+                    return
+                if zip_path.name in await self._recorded_names():
+                    return
+                await asyncio.to_thread(zip_path.unlink)
+        except FileNotFoundError:
+            return
+        except Exception as exc:  # noqa: BLE001 -- the clip is already deleted
+            _LOGGER.warning(
+                "Could not remove the emptied archive %s: %s",
+                loggable(zip_path),
+                loggable(exc),
+            )
+            return
+        _LOGGER.info("Deleted %s: its last clip was deleted", loggable(zip_path.name))
+
+    async def unrecorded_archives(self) -> list[dict[str, Any]]:
+        """``{archive_path, size}`` of each monthly ZIP no clip record points at."""
+        async with self._zip_lock:
+            return await self._left_over_zips()
+
+    async def remove_unrecorded_archive(self, archive_path: str) -> bool:
+        """Delete one of ``unrecorded_archives``; False if *archive_path* is
+        not one of them. Raises ``OSError`` if it cannot be deleted."""
+        async with self._zip_lock:
+            for found in await self._left_over_zips():
+                if found["archive_path"] == archive_path:
+                    # The listed path, not the caller's text.
+                    Path(found["archive_path"]).unlink(missing_ok=True)
+                    return True
+        return False
+
+    def _is_own_zip(self, zip_path: Path) -> bool:
+        """Whether *zip_path* is in the archive folder under a name given here."""
+        return (
+            zip_path.parent == self._archive_dir
+            and _OWN_ZIP_RE.fullmatch(zip_path.name) is not None
+        )
+
+    async def _recorded_names(self) -> set[str]:
+        """The file names of the ZIPs that clip records point at. Names, not
+        paths, so a folder spelled another way cannot make a ZIP look unused."""
+        groups = await self._db.get_archive_groups()
+        return {Path(str(group["archive_path"])).name for group in groups}
+
+    async def _left_over_zips(self) -> list[dict[str, Any]]:
+        # With the library off there are no records to judge a ZIP by.
+        if not self._db.is_open:
+            return []
+        recorded = await self._recorded_names()
+        return await asyncio.to_thread(self._zips_not_named, recorded)
+
+    def _zips_not_named(self, recorded: set[str]) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        for zip_path in sorted(self._archive_dir.glob("*.zip"), reverse=True):
+            if not self._is_own_zip(zip_path) or zip_path.name in recorded:
+                continue
+            try:
+                size = zip_path.stat().st_size
+            except OSError:
+                continue
+            found.append({"archive_path": str(zip_path), "size": size})
+        return found
 
     async def remove_expired_archives(
         self,
@@ -426,17 +510,19 @@ class ClipArchiver:
 
     async def _writable_zip(self, month: str) -> Path:
         """The month's ZIP, or the next numbered one beside it while it is
-        damaged or still waiting to be rolled back."""
+        damaged, still waiting to be rolled back, or without any records."""
+        recorded = await self._recorded_names()
         number = 1
         while True:
             suffix = f"_{number}" if number > 1 else ""
             zip_path = self._archive_dir / f"blink_archive_{month}{suffix}.zip"
             if not journal_path(zip_path).exists():
-                if not zip_path.exists() or await asyncio.to_thread(
-                    is_readable, zip_path
-                ):
+                if not zip_path.exists():
                     return zip_path
-                await self._report_damaged(zip_path)
+                if not await asyncio.to_thread(is_readable, zip_path):
+                    await self._report_damaged(zip_path)
+                elif zip_path.name in recorded:
+                    return zip_path
             number += 1
 
     async def _report_damaged(self, zip_path: Path) -> None:
@@ -460,6 +546,10 @@ class ClipArchiver:
     async def _archive_month(
         self, month: str, clips: list[dict]
     ) -> list[dict[str, Any]]:
+        async with self._zip_lock:
+            return await self._write_month(month, clips)
+
+    async def _write_month(self, month: str, clips: list[dict]) -> list[dict[str, Any]]:
         zip_path = await self._writable_zip(month)
         archived: list[dict[str, Any]] = []
 

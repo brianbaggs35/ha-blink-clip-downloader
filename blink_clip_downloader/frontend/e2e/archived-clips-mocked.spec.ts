@@ -5,8 +5,8 @@ import { test, expect } from './coverage-fixtures'
 // list on real and on long data. This scripts the add-on's answers for what
 // those cannot reach: a list that fails, archiving that fails, a filter with
 // no match, a clip backed up in Drive, the last clip of an archive, a clip the
-// add-on will not delete, and an archive deleted with and without a Drive
-// backup.
+// add-on will not delete, an archive deleted with and without a Drive backup,
+// and a ZIP the library has no clips in.
 
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
@@ -59,7 +59,9 @@ async function openStorage(page: Page, over: Partial<Script> = {}) {
     json(route, s.runNow.body ?? {}, s.runNow.status ?? 200),
   )
   await page.route(/\/api\/storage\/archive\?/, (route) => {
-    s.requests.push(`DELETE archive ${new URL(route.request().url()).searchParams.get('archive_path')}`)
+    const query = new URL(route.request().url()).searchParams
+    const flag = query.get('unrecorded') ? ' unrecorded' : ''
+    s.requests.push(`DELETE archive ${query.get('archive_path')}${flag}`)
     return s.deleteArchive.status
       ? route.fulfill({ status: s.deleteArchive.status, body: '' })
       : json(route, s.deleteArchive.body)
@@ -166,4 +168,30 @@ test('deleting a whole archive names the clips, reports Drive backups moved to t
   await section(page).getByRole('button', { name: 'Delete archive' }).click()
   await page.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByText("Archive deleted — 2 Google Drive backup(s) moved to Drive's trash")).toBeVisible()
+})
+
+const UNRECORDED = [{ archive_path: ZIP, clip_count: 0, total_size: 2000, latest_timestamp: '' }]
+
+test('a ZIP the library has no clips in is shown as such and can be deleted', async ({ page }) => {
+  const s = await openStorage(page, { groups: UNRECORDED })
+  const panel = page.locator('.archive-panel', { hasText: '2025-06.zip' })
+  await expect(panel).toContainText('No clips in the library')
+  await expect(panel).toContainText('It may still hold videos')
+  await expect(panel.getByRole('button', { name: 'Toggle 2025-06.zip' })).toHaveCount(0)
+
+  await panel.getByRole('button', { name: 'Delete archive' }).click()
+  await expect(page.getByText('Any videos still inside it are deleted for good')).toBeVisible()
+  await page.getByRole('button', { name: 'Confirm' }).click()
+
+  await expect(page.locator('.archive-panel')).toHaveCount(0)
+  expect(s.requests).toEqual([`DELETE archive ${ZIP} unrecorded`])
+})
+
+test('a ZIP the library has no clips in stays when the add-on refuses to delete it', async ({ page }) => {
+  await openStorage(page, { groups: UNRECORDED, deleteArchive: { status: 404 } })
+  await page.locator('.archive-panel').getByRole('button', { name: 'Delete archive' }).click()
+  await page.getByRole('button', { name: 'Confirm' }).click()
+
+  await expect(page.getByText('Could not delete archive')).toBeVisible()
+  await expect(page.locator('.archive-panel')).toHaveCount(1)
 })

@@ -687,6 +687,43 @@ describe('ArchivedClipsSection', () => {
     expect(wrapper.findAll('.archive-panel')).toHaveLength(1)
   })
 
+  it('lists a ZIP with no clips in the library without a way to open it', async () => {
+    const fetchMock = routedFetch({ groups: [makeGroup({ clip_count: 0, latest_timestamp: '' })] })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountSection()
+    await flushPromises()
+
+    expect(wrapper.find('.archive-panel-header').text()).toContain('No clips in the library')
+    expect(wrapper.find('button.archive-panel-header').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="Toggle 2026-06.zip"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('It may still hold videos')
+    await wrapper.find('.archive-panel-header').trigger('click')
+    await flushPromises()
+    expect(fetchMock.mock.calls.some((c) => (c[0] as string).startsWith('/api/storage/archive-clips'))).toBe(false)
+  })
+
+  it('deletes a ZIP with no clips only as one, after warning about the videos inside', async () => {
+    const group = makeGroup({ clip_count: 0, latest_timestamp: '' })
+    const fetchMock = routedFetch({ groups: [group] })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountSection()
+    await flushPromises()
+
+    const confirm = useConfirmStore()
+    const clickPromise = wrapper.find('[aria-label="Delete archive"]').trigger('click')
+    await flushPromises()
+    expect(confirm.message).toContain('Any videos still inside it are deleted for good')
+    confirm.settle(true)
+    await clickPromise
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/storage/archive?archive_path=${encodeURIComponent(group.archive_path)}&unrecorded=true`,
+      { method: 'DELETE' },
+    )
+    expect(wrapper.findAll('.archive-panel')).toHaveLength(0)
+  })
+
   it('disables the delete-archive button while the deletion is in flight', async () => {
     const group = makeGroup()
     let resolveDelete: (v: Response) => void = () => {}

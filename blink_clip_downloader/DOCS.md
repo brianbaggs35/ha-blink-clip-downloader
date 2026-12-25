@@ -491,7 +491,8 @@ close to the limit, which any "storage nearly full" automation of yours will see
 The monthly ZIPs in `archives/` count toward the limit, and `retention_days`
 does not remove them. To free that space, delete a whole monthly archive on the
 Storage tab, or set an [archive age limit](#archive-age-limit); deleting single
-archived clips does not shrink the ZIP.
+archived clips does not shrink the ZIP, though deleting the last one
+[removes it](#deleting-archived-clips).
 
 #### What retention deletes
 
@@ -752,6 +753,20 @@ everything currently eligible archived immediately rather than waiting for
 it to trickle in over the rest of the poll cycle's schedule, use **Run
 Archiving Now** on the Storage tab's Archived Clips section, which sweeps
 the full current backlog on demand.
+
+#### Deleting archived clips
+
+Deleting one archived clip removes its Library record; its video stays inside the
+month's ZIP. When you delete the **last** clip the Library has in a ZIP, the ZIP
+is deleted too.
+
+A ZIP in `download_path/archives/` that the Library has no clips for, such as one
+emptied this way by an earlier release, or one kept from before a reinstall, is
+listed on the Storage tab as **No clips in the library** when no filter is set.
+The add-on never deletes it on its own, because it cannot tell what is inside: copy
+it somewhere else if you might want it, then delete it from the list. New clips
+are not added to such a ZIP; they go into a numbered one beside it
+(`blink_archive_YYYY-MM_2.zip`).
 
 #### Archive age limit
 

@@ -72,6 +72,11 @@ class _DatabaseBase:
     _pool: asyncpg.Pool | None
     _camera_resolver: Callable[[str], str] | None
 
+    @property
+    def is_open(self) -> bool:
+        """False while the library is off: every query then answers as if empty."""
+        return self._pool is not None
+
     def set_camera_resolver(self, resolver: Callable[[str], str] | None) -> None:
         """Say how to find which camera a name now belongs to (see
         :func:`~blink_downloader.camera_names.current_camera_name`)."""
