@@ -47,7 +47,8 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     A new housekeeping step in `_poll_cycle` goes through `self._steps.run`
     (`poll_steps.py`, BCD-168) so its failure cannot skip the downloads. Retention
     is the one step that waits for another: it is skipped while a failing archiver
-    had first claim on the clips.
+    had first claim on the clips, and it always leaves alone the clips the last
+    archiving run could not archive (`ClipArchiver.unarchived_paths`, BCD-234).
   - `config.py` — `AppConfig` dataclass; loads `/data/options.json` (HA
     add-on options) into typed config. Also defines per-camera config schema
     (`ai_camera_prompts`, `ai_camera_descriptions`, `ai_car_cameras`).

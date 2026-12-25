@@ -184,7 +184,8 @@ month; it does not make them smaller. Archives are kept for ever unless you set 
 Storage tab, which shows what it would delete and then removes a month once all of it is older than
 that, except months holding starred (or, if you keep those, suspicious) clips. The Storage tab lists the clips inside each
 ZIP 50, 100 or 200 to a page. Archiving is safe to interrupt, and a ZIP
-that will not open is reported and kept rather than deleted (see
+that will not open is reported and kept rather than deleted. A clip that cannot be added to
+its ZIP is kept until it can, even past `retention_days` (see
 [ZIP Archiving](blink_clip_downloader/DOCS.md#zip-archiving)). If the newest clip is older than you
 expect, the add-on has not stored a newer one: the Status tab warns, and Home Assistant gets a
 notification, when Blink lists no new clip for 12 hours.

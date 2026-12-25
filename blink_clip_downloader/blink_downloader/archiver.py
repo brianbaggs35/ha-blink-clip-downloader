@@ -120,6 +120,16 @@ class ClipArchiver:
         # await points (get_clips_to_archive/mark_archived/delete_clip),
         # risking duplicate ZIP entries from processing the same clip twice.
         self._lock = asyncio.Lock()
+        self._unarchived: frozenset[str] = frozenset()
+
+    @property
+    def unarchived_paths(self) -> frozenset[str]:
+        """The files of the clips the last run had to archive and did not.
+
+        Retention must leave these alone, or a clip that cannot be added to
+        its ZIP would be deleted without ever having been archived.
+        """
+        return self._unarchived
 
     async def run(self) -> list[dict[str, Any]]:
         """Archive clips older than *archive_after_days*. Returns the archived clips."""
@@ -139,6 +149,7 @@ class ClipArchiver:
                     or not Path(str(clip.get("file_path"))).exists()
                 ]
             if not clips:
+                self._unarchived = frozenset()
                 return []
 
             _LOGGER.info(
@@ -155,8 +166,16 @@ class ClipArchiver:
                 by_month[month].append(clip)
 
             archived: list[dict[str, Any]] = []
-            for month, month_clips in by_month.items():
-                archived.extend(await self._archive_month(month, month_clips))
+            try:
+                for month, month_clips in by_month.items():
+                    archived.extend(await self._archive_month(month, month_clips))
+            finally:
+                done = {str(clip["id"]) for clip in archived}
+                self._unarchived = frozenset(
+                    str(clip.get("file_path"))
+                    for clip in clips
+                    if str(clip["id"]) not in done
+                )
 
             _LOGGER.info("Archive run complete: %d file(s) archived", len(archived))
             return archived

@@ -8,7 +8,7 @@ import logging
 import os
 import time
 import time as _time
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,6 +17,7 @@ import pytest
 from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
 
 from blink_downloader.app import BlinkClipDownloaderApp, _format_size
+from blink_downloader.archiver import ClipArchiver
 from blink_downloader.downloader import (
     AuthenticationError,
     BlinkTwoFARequiredError,
@@ -25,7 +26,9 @@ from blink_downloader.downloader import (
 from blink_downloader.poll_health import STALL_AFTER_SECONDS, PollHealth
 from blink_downloader.problem_notices import ProblemNotices
 from blink_downloader.sign_in import BlinkUnavailable
+from blink_downloader.storage import StorageManager
 from blink_downloader.usb_storage import UsbUsage
+from blink_downloader.zip_journal import append_member
 from tests.snapshot_helpers import whole_jpeg
 
 # ---------------------------------------------------------------------------
@@ -706,6 +709,65 @@ async def test_poll_cycle_archiver_runs_before_retention(app):
     await app._poll_cycle()
 
     assert call_order == ["archive", "retention"]
+
+
+async def test_retention_keeps_a_clip_that_could_not_be_archived(app, tmp_path):
+    """One clip failing to go into its ZIP does not fail the run, so without
+    this retention would delete it with no copy of it anywhere."""
+    old = datetime.now(UTC) - timedelta(days=45)
+    folder = app._config.download_path / "Cam" / f"{old:%Y-%m-%d}"
+    folder.mkdir(parents=True)
+    stuck, fine = (folder / f"Cam_{old:%Y%m%d}_{n}.mp4" for n in ("010000", "020000"))
+    clips = []
+    for number, path in enumerate((stuck, fine)):
+        path.write_bytes(b"video")
+        clips.append(
+            {
+                "id": str(number),
+                "camera": "Cam",
+                "file_path": str(path),
+                "timestamp": old.isoformat(),
+            }
+        )
+    thumbnail = stuck.with_suffix(".jpg")
+    thumbnail.write_bytes(b"picture")
+
+    app._config.enable_library_db = True
+    app._archiver = ClipArchiver(app._db, tmp_path / "archives", 10, enabled=True)
+    app._storage = StorageManager(
+        app._config.download_path, 0, 30, True, True, "{camera}_{timestamp}"
+    )
+    app._db.get_clips_to_archive = AsyncMock(return_value=clips)
+    app._db.mark_archived = AsyncMock()
+    app._db.get_recorded_clip_times = AsyncMock(return_value=clips)
+    app._db.get_cleanup_clips = AsyncMock(return_value=[])
+    app._db.delete_clip_by_path = AsyncMock()
+
+    def _no_room_for_the_stuck_one(zip_path, src, arcname):
+        if src == stuck:
+            raise OSError("No space left on device")
+        append_member(zip_path, src, arcname)
+
+    with patch("blink_downloader.archiver.append_member", _no_room_for_the_stuck_one):
+        await app._archiver.run()
+    # The other clip is gone from disk already, into the ZIP.
+    assert not fine.exists()
+
+    await app._remove_expired_clips()
+
+    assert stuck.exists()
+    assert thumbnail.exists()
+    app._db.delete_clip_by_path.assert_not_awaited()
+
+    # Once it can be archived it leaves the folder through the ZIP.
+    app._db.get_clips_to_archive.return_value = clips[:1]
+    await app._archiver.run()
+    await app._remove_expired_clips()
+
+    assert not stuck.exists()
+    app._db.mark_archived.assert_awaited_with(
+        "0", str(tmp_path / "archives" / f"blink_archive_{old:%Y-%m}.zip")
+    )
 
 
 # ---------------------------------------------------------------------------

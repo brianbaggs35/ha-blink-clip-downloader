@@ -1762,6 +1762,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         keep: set[str] = set()
         if self._config.retention_days:
             keep = await self._protection.protected_paths()
+            keep |= self._archiver.unarchived_paths
         return await asyncio.to_thread(
             self._storage.apply_retention_policy_paths,
             {str(r["file_path"]): str(r["timestamp"]) for r in records},
