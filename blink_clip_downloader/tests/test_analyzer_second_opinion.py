@@ -73,7 +73,6 @@ _NO_VERDICT = [
     '{"description": "A cat on the path"}',
     '{"suspicious": null}',
     '{"suspicious": "unsure", "description": "Hard to tell"}',
-    '{"suspicious": "yes", "description": "Man forcing the door"}',
     '{"result": {"suspicious": false}}',
 ]
 
@@ -110,6 +109,16 @@ async def test_a_second_opinion_that_states_clear_still_clears_a_flag(
 
     assert result == second
     assert analyzer.parse_response(result)[0] is False
+
+
+@pytest.mark.parametrize("protected", [True, False])
+async def test_a_second_opinion_of_yes_keeps_the_flag(protected: bool) -> None:
+    second = '{"suspicious": "yes", "description": "Man forcing the door"}'
+    analyzer, _ = _tiers(_ALARM, second, protected=protected)
+
+    result = await analyzer._call_model_with_escalation([b"frame"], "prompt")
+
+    assert analyzer.parse_response(result)[0] is True
 
 
 @pytest.mark.parametrize("second", [_PROSE_CALM, _CUT_OFF])

@@ -1278,7 +1278,8 @@ off by its token limit. The add-on reads such an answer in this order:
    wording still counts.
 
 JSON that gives a verdict but no description is accepted, and the clip's summary
-says that the model gave none.
+says that the model gave none. A verdict written as a word is read too: `"yes"`
+or `"true"` flags the clip and `"no"` or `"false"` does not.
 
 This also holds when a clip is analyzed one frame at a time (the `sequential`
 frame strategy, a one-image Replicate model, and the Moondream providers). A

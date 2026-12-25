@@ -3589,8 +3589,9 @@ class BaseAnalyzer(abc.ABC):
             # "suspicious": "false" as a JSON *string* rather than a
             # boolean. bool("false") is True in Python, which would flip a
             # model's clearly-intended "not suspicious" into a false
-            # positive. Only the string "true" (case-insensitive) counts.
-            suspicious = raw_suspicious.strip().lower() == "true"
+            # positive. Only "true" and "yes" (any case) count, the words
+            # recover_verdict() counts in an answer cut off.
+            suspicious = raw_suspicious.strip().lower() in ("true", "yes")
         else:
             suspicious = bool(raw_suspicious)
         try:
@@ -3626,12 +3627,12 @@ class BaseAnalyzer(abc.ABC):
         the clip is suspicious.
 
         ``{}`` or ``{"error": "..."}`` is well formed and says neither, though
-        :meth:`_try_parse_json` reads it as not suspicious. So is a value it
-        would misread, such as ``"suspicious": "yes"`` or ``null``.
+        :meth:`_try_parse_json` reads it as not suspicious. So is a value that
+        says neither yes nor no, such as ``"suspicious": "maybe"`` or ``null``.
         """
         value = (cls._json_object(response) or {}).get("suspicious")
         if isinstance(value, str):
-            return value.strip().lower() in ("true", "false", "no")
+            return value.strip().lower() in ("true", "yes", "false", "no")
         return isinstance(value, (bool, int, float))
 
     @staticmethod

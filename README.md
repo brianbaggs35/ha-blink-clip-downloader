@@ -235,6 +235,9 @@ Runs a vision model on a machine inside your network — no cloud fees.
    - `ollama_url: http://<your-ollama-host>:11434`
    - `ollama_model: llama3.2-vision` (or use **Fetch Models** in the web UI to pick one)
 
+Some local models write their verdict as a word: `"yes"` or `"true"` flags the clip,
+`"no"` or `"false"` does not.
+
 ### Ollama Cloud
 
 Uses the hosted [Ollama Cloud API](https://ollama.com/cloud) — no local GPU required.
