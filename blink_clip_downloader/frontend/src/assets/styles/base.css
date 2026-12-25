@@ -38,6 +38,8 @@
   --starred: #fbbf24;
   --nav-h: 60px;
   --nav-w: 264px;
+  /* The space around a tab's content. */
+  --page-gutter: 1.75rem;
   --btn-text: #ffffff;
   --badge-ok-bg: rgba(34, 197, 94, 0.14);
   --badge-err-bg: rgba(244, 63, 94, 0.14);
@@ -521,9 +523,6 @@ body.nav-collapsed {
 
 /* ── Page headings and introductions ──────────────────── */
 /* One look for the top of every tab. */
-:root {
-  --page-gutter: 1.75rem;
-}
 .page h2 {
   font-size: 1.35rem;
   font-weight: 800;
