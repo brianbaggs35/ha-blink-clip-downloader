@@ -2983,8 +2983,11 @@ of thousands of clips.
   of at least 4.5:1 against their background in the light and the dark theme.
 - **Tag management** — add/remove freeform tags per clip; filter the library by tag.
 - **Browser notifications** — opt-in desktop notifications when new clips arrive.
-- **Dark/Light theme** — automatically follows the OS/browser preference; a ☀/🌙
-  toggle in the nav bar lets you override. Preference is saved across page loads.
+- **Dark/Light theme** — inside Home Assistant the add-on takes the light or dark
+  look Home Assistant is showing and changes with it; on the direct port (and in a
+  dashboard card that points at it) it follows the phone or computer. The
+  light/dark button picks the other look, and that pick is remembered by the
+  browser. Press the button back to the surrounding look to start following again.
 
 ### Keyboard shortcuts
 

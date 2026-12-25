@@ -7,10 +7,9 @@
    in the component's own <style scoped> block instead of growing this file
    further; this file is the shared/global design system only. */
 
-/* Dark theme — the default as of v4.0.0 (this add-on ships dark-first).
-   :root itself now holds the dark palette; body.light is the explicit
-   opt-out below. There is no prefers-color-scheme fallback — see the theme
-   store for why (a deliberate product default, not OS-driven).
+/* :root holds the dark palette, and body.light the light one. There is no
+   prefers-color-scheme rule here: which of the two <body> gets is decided by
+   the theme store, which follows Home Assistant or the device.
 
    v5.0.0 design system: a refined "modern SaaS dashboard" palette (cool
    near-black dark surface, indigo accent) plus a tiered radius/shadow/

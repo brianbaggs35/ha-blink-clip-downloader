@@ -8,8 +8,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('theme toggle switches the dark/light aria-label back and forth', async ({ page }) => {
-  // Defaults to dark (theme.ts: unset localStorage means dark, not a
-  // prefers-color-scheme lookup), so the toggle starts offering light.
+  // With nothing picked the app follows the device, which these specs set to
+  // dark (playwright.config.ts), so the toggle starts offering light.
   await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Switch to light theme' }).click()

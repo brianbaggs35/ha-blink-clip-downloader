@@ -17,8 +17,11 @@ describe('App', () => {
     // an unhandled error reported against whichever test ran next.
     mockArrayAwareFetch()
     document.body.className = ''
+    // A picked look, so the class asserted below does not depend on the device.
+    localStorage.setItem('blink_theme', 'dark')
   })
   afterEach(() => {
+    localStorage.removeItem('blink_theme')
     vi.unstubAllGlobals()
     // The kiosk tests below drive the URL through history.replaceState;
     // put it back so nothing inherits a query string.
