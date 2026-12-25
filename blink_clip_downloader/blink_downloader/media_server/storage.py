@@ -133,11 +133,19 @@ class StorageRoutesMixin(_MediaServerBase):
         response at all).
         """
         q = request.rel_url.query
-        groups = await self._db.get_archive_groups(
-            camera=q.get("camera") or None,
-            since=q.get("since") or None,
-            until=q.get("until") or None,
-        )
+        filters = {key: q.get(key) or None for key in ("camera", "since", "until")}
+        groups = await self._db.get_archive_groups(**filters)
+        # A ZIP with no records has no camera or date to filter on.
+        if self._archiver is not None and not any(filters.values()):
+            groups += [
+                {
+                    "archive_path": found["archive_path"],
+                    "clip_count": 0,
+                    "total_size": found["size"],
+                    "latest_timestamp": "",
+                }
+                for found in await self._archiver.unrecorded_archives()
+            ]
         return web.json_response(groups)
 
     async def _handle_storage_archive_clips(self, request: web.Request) -> web.Response:
@@ -211,6 +219,8 @@ class StorageRoutesMixin(_MediaServerBase):
         archive_path = request.rel_url.query.get("archive_path", "")
         if not archive_path:
             raise web.HTTPBadRequest(text="archive_path is required")
+        if request.rel_url.query.get("unrecorded") == "true":
+            return await self._delete_unrecorded_archive(archive_path)
 
         clips = await self._db.get_clips_by_archive_path(archive_path)
         if not clips:
@@ -250,6 +260,26 @@ class StorageRoutesMixin(_MediaServerBase):
                 "gdrive_deleted": gdrive_deleted,
             }
         )
+
+    async def _delete_unrecorded_archive(self, archive_path: str) -> web.Response:
+        """Delete a ZIP the Storage tab listed as having no clips. If records
+        have turned up since, it is no longer one and nothing is deleted."""
+        if self._archiver is None:
+            raise web.HTTPServiceUnavailable(text="Archiving is not available")
+        try:
+            removed = await self._archiver.remove_unrecorded_archive(archive_path)
+        except OSError as exc:
+            _LOGGER.warning(
+                "Could not delete archive file %s: %s",
+                loggable(archive_path),
+                loggable(exc),
+            )
+            raise web.HTTPInternalServerError(
+                text="Could not delete the archive file"
+            ) from exc
+        if not removed:
+            raise web.HTTPNotFound(text=_ARCHIVE_NOT_FOUND)
+        return web.json_response({"deleted_clips": 0, "gdrive_deleted": 0})
 
     async def _handle_gdrive_settings_get(  # NOSONAR
         self, _request: web.Request

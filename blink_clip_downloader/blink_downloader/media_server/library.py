@@ -224,6 +224,8 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         # After the record has gone, so a player cannot have the copy made
         # again while the Drive delete is still running.
         archive_cache.remove_copy(clip)
+        if self._archiver is not None and clip.get("archived"):
+            await self._archiver.remove_if_emptied(str(clip.get("archive_path") or ""))
         return gdrive_deleted
 
     async def _handle_star_clip(self, request: web.Request) -> web.Response:

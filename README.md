@@ -182,7 +182,8 @@ Status tab's activity chart opens that day's clips here, marked by a date chip y
 remove. The camera counts in the
 sidebar always count every clip, whatever the filters are. Clips moved into a monthly ZIP are
 listed too (marked **Archived**) and play from there. Archiving groups old clips into one file per
-month; it does not make them smaller. Archives are kept for ever unless you set an age limit on the
+month; it does not make them smaller. Deleting the last clip of a ZIP deletes the ZIP too, and a
+ZIP the Library has no clips for is listed on the Storage tab so you can delete it. Archives are kept for ever unless you set an age limit on the
 Storage tab, which shows what it would delete and then removes a month once all of it is older than
 that, except months holding starred (or, if you keep those, suspicious) clips. The Storage tab lists the clips inside each
 ZIP 50, 100 or 200 to a page. Archiving is safe to interrupt, and a ZIP

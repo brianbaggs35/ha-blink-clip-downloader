@@ -301,15 +301,25 @@ function driveOutcome(deleted: number): string {
   return ` — ${deleted} Google Drive backup(s) moved to Drive's trash`
 }
 
-async function removeArchive(group: ArchiveGroup) {
+/** A ZIP the library has no clips in is listed with a count of 0. */
+function archiveQuestion(group: ArchiveGroup): string {
+  const name = archiveLabel(group.archive_path)
+  if (!group.clip_count) {
+    return `Delete ${name}? Any videos still inside it are deleted for good. This cannot be undone.`
+  }
   const clipWord = group.clip_count === 1 ? 'clip' : 'clips'
-  const question =
+  return (
     `Delete this entire archive? This permanently removes all ${group.clip_count} ${clipWord} in ` +
-    `${archiveLabel(group.archive_path)}, including any Google Drive backups. This cannot be undone.`
+    `${name}, including any Google Drive backups. This cannot be undone.`
+  )
+}
+
+async function removeArchive(group: ArchiveGroup) {
+  const question = archiveQuestion(group)
   if (!(await confirm(question, 'Delete archive?'))) return
   deletingArchivePath.value = group.archive_path
   try {
-    const result = await deleteArchive(group.archive_path)
+    const result = await deleteArchive(group.archive_path, !group.clip_count)
     // Says what happened in Drive rather than leaving "Archive deleted" to
     // imply something it might not have done: whether the backups actually
     // went is the one part of this a user cannot see from here.
@@ -379,7 +389,7 @@ async function removeArchive(group: ArchiveGroup) {
         v-for="group in pagedGroups"
         :key="group.archive_path"
         class="archive-panel"
-        toggleable
+        :toggleable="group.clip_count > 0"
         :collapsed="!expandedArchives.has(group.archive_path)"
         :toggle-button-props="{ ariaLabel: `Toggle ${archiveLabel(group.archive_path)}` }"
         @update:collapsed="() => toggleArchive(group.archive_path)"
@@ -405,7 +415,13 @@ async function removeArchive(group: ArchiveGroup) {
               accname algorithm), announcing a confusing "...Delete archive"
               on the expand control itself.
             -->
+            <div v-if="!group.clip_count" class="archive-panel-header archive-panel-header-static">
+              <Tag severity="warn" value="ZIP" />
+              <span class="archive-name">{{ archiveLabel(group.archive_path) }}</span>
+              <span class="archive-meta">No clips in the library · {{ fmtSize(group.total_size) }}</span>
+            </div>
             <button
+              v-else
               type="button"
               class="archive-panel-header"
               :aria-expanded="expandedArchives.has(group.archive_path)"
@@ -433,7 +449,11 @@ async function removeArchive(group: ArchiveGroup) {
         </template>
 
         <div class="archive-clips-content">
-          <div v-if="loadingArchive[group.archive_path]" class="archive-clips-state">
+          <Message v-if="!group.clip_count" severity="warn" :closable="false">
+            The library has no clips in this ZIP, so what it holds cannot be listed here. It may still hold videos, for
+            example from before a reinstall. Copy it somewhere else first if you might want them.
+          </Message>
+          <div v-else-if="loadingArchive[group.archive_path]" class="archive-clips-state">
             <LoadingIndicator />
           </div>
           <Message v-else-if="archiveLoadError[group.archive_path]" severity="error" :closable="false">
@@ -621,6 +641,11 @@ async function removeArchive(group: ArchiveGroup) {
 .archive-panel-header:hover,
 .archive-panel-header:focus-visible {
   background: var(--card-hover);
+}
+
+.archive-panel-header.archive-panel-header-static {
+  cursor: default;
+  background: none;
 }
 
 .archive-delete-btn {
