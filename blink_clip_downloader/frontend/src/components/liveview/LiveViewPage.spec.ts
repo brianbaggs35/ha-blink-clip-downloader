@@ -683,6 +683,38 @@ describe('LiveViewPage', () => {
     expect(fetchMock.mock.calls.find(([url]) => url === '/api/liveview/heartbeat')).toBeFalsy()
   })
 
+  // A camera left mid-start and picked again from the reopened tab: the server
+  // answers both requests with one session, so the old page must leave it be.
+  it.each([
+    { next: 'Front Door', stopped: [] as string[], what: 'leaves alone the session a reopened tab joined' },
+    { next: 'Backyard', stopped: ['s1'], what: 'stops its session when the reopened tab asked for another camera' },
+  ])('a start that lands after the tab was reopened $what', async ({ next, stopped }) => {
+    const starts: Array<(v: LiveViewStatus) => void> = []
+    const stops: string[] = []
+    const fetchMock = vi.fn((url: string, opts?: RequestInit) => {
+      if (url === '/api/liveview/cameras') return Promise.resolve(jsonResponse({ cameras: ['Front Door', 'Backyard'] }))
+      if (url === '/api/liveview/status') return Promise.resolve(jsonResponse(INACTIVE))
+      if (url === '/api/liveview/start')
+        return new Promise<LiveViewStatus>((resolve) => starts.push(resolve)).then((v) => jsonResponse(v))
+      if (url === '/api/liveview/stop') stops.push(JSON.parse(opts!.body as string).session_id)
+      return Promise.resolve(jsonResponse({ stopped: true }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const first = mountPage()
+    await flushPromises()
+    await first.findComponent(SelectButton).vm.$emit('update:modelValue', 'Front Door')
+    first.unmount()
+
+    const reopened = mountPage()
+    await flushPromises()
+    await reopened.findComponent(SelectButton).vm.$emit('update:modelValue', next)
+
+    starts[0]({ active: true, session_id: 's1', camera: 'Front Door', state: 'starting' })
+    await flushPromises()
+    expect(stops).toEqual(stopped)
+  })
+
   it('a status poll transitions starting to live and sets the player source', async () => {
     vi.useFakeTimers()
     const routes: Routes = {
