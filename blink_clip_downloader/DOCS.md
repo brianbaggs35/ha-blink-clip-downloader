@@ -649,6 +649,14 @@ answer 200, so they never cause a restart loop. With the web UI turned off, port
 | `certfile` | `fullchain.pem` | Certificate (chain) file name inside `/ssl`. Only used with `ssl` on. |
 | `keyfile` | `privkey.pem` | Private key file name inside `/ssl`. Only used with `ssl` on. |
 
+#### On a phone
+
+On a narrow screen, such as the Home Assistant app on a phone, the sidebar
+becomes one bar at the top: the name of the tab you are on, the connection dot,
+**Refresh**, **Sync** and a menu button. The menu button opens every tab by
+name, the camera list and the theme, shortcuts, notification, About and sign-out
+buttons. Choosing a tab or a camera closes it, as does Escape.
+
 #### An empty Library
 
 The Library tab opens on **This week**, and its **Today**, **This week** and

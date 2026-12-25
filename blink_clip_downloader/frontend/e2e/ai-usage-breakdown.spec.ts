@@ -316,8 +316,9 @@ test('a failed rollup says so instead of showing an empty table', async ({ page 
 })
 
 test('the granularity control stays usable at phone width', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
   await showUsageWithPeriods(page)
+  // Narrowed afterwards: on a phone the tabs are behind the menu button.
+  await page.setViewportSize({ width: 390, height: 844 })
 
   const week = granularity(page).filter({ hasText: 'Week' })
   await expect(week).toBeVisible()

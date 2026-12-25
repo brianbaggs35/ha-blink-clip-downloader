@@ -46,7 +46,8 @@ async function setup(page: Page, analysis: Record<string, unknown> | null = resu
 
 async function open(page: Page, id = CLIP) {
   await page.goto('/')
-  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
+  // Attached, not visible: on a phone the tabs are behind the menu button.
+  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]', { state: 'attached' })
   await page.locator(`.clip-card[data-id="${id}"]`).click()
   const modal = page.locator('.modal-bg.open')
   await expect

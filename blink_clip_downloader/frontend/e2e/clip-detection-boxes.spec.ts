@@ -46,7 +46,8 @@ async function openWithBoxes(page: Page, width: number, height: number) {
   )
   await serveClips(page, clipOf(width, height))
   await page.goto('/')
-  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
+  // Attached, not visible: on a phone the tabs are behind the menu button.
+  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]', { state: 'attached' })
   await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
   const modal = page.locator('.modal-bg.open')
   await expect

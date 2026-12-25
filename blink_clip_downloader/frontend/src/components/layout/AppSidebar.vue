@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { TABS, type TabName } from './tabs'
 import { readLocal, removeLocal, writeLocal } from '../../localStorage'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import Tag from 'primevue/tag'
@@ -29,6 +29,48 @@ const library = useLibraryStore()
 const refresh = useRefreshStore()
 const capabilities = useCapabilitiesStore()
 const nav = useNavCollapsedStore()
+
+// On a phone the sidebar is a header bar, with the tabs, cameras and the other
+// buttons behind one menu button. The same width as base.css's phone layout.
+const phoneQuery = window.matchMedia('(max-width: 600px)')
+const isPhone = ref(phoneQuery.matches)
+const menuOpen = ref(false)
+const menuToggle = useTemplateRef<InstanceType<typeof Button>>('menuToggle')
+// Collapsing is a sidebar affordance: a phone's menu always has its names.
+const collapsed = computed(() => nav.collapsed && !isPhone.value)
+const currentLabel = computed(() => TABS.find((tab) => tab.name === activeTab.value)?.label)
+
+function onPhoneChange(event: MediaQueryListEvent) {
+  isPhone.value = event.matches
+  menuOpen.value = false
+}
+
+function openTab(tab: TabName) {
+  activeTab.value = tab
+  menuOpen.value = false
+}
+
+function closeMenuOnEscape() {
+  if (!menuOpen.value) return
+  menuOpen.value = false
+  ;(menuToggle.value as unknown as { $el: HTMLElement }).$el.focus()
+}
+
+// The open menu covers the page, so tabbing out of it closes it.
+function onFocusOut(event: FocusEvent) {
+  const next = event.relatedTarget as Node | null
+  if (next && !(event.currentTarget as HTMLElement).contains(next)) menuOpen.value = false
+}
+
+function showHelp() {
+  menuOpen.value = false
+  emit('help')
+}
+
+function openAbout() {
+  menuOpen.value = false
+  showAbout.value = true
+}
 
 // Biometrics is the one tab that's entirely unusable when face recognition
 // can't run (a Raspberry Pi 4's Cortex-A72 CPU, missing dependencies, ...)
@@ -107,7 +149,7 @@ const cameraTotal = computed(() => library.cameras.reduce((sum, c) => sum + (c.t
 // there too — otherwise the click has no visible effect at all.
 function selectCamera(camera: string) {
   library.selectCamera(camera)
-  activeTab.value = 'library'
+  openTab('library')
 }
 
 const syncing = ref(false)
@@ -187,6 +229,7 @@ async function pollCameras() {
 }
 
 onMounted(() => {
+  phoneQuery.addEventListener('change', onPhoneChange)
   void access.load()
   void pollConnection()
   void pollCameras()
@@ -195,6 +238,7 @@ onMounted(() => {
   cameraPollTimer = setInterval(pollCameras, CONNECTION_POLL_INTERVAL_MS)
 })
 onUnmounted(() => {
+  phoneQuery.removeEventListener('change', onPhoneChange)
   // Both timers are always assigned synchronously inside onMounted before
   // any unmount can occur, so the falsy branch here is unreachable -- kept
   // only as a defensive guard against a future refactor that might change
@@ -209,11 +253,30 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <nav class="app-nav" :class="{ collapsed: nav.collapsed }">
+  <nav
+    class="app-nav"
+    :class="{ collapsed, 'menu-open': menuOpen }"
+    @keydown.esc="closeMenuOnEscape"
+    @focusout="onFocusOut"
+  >
     <div class="app-nav-brand">
       <span class="app-nav-brand-mark"><AppIcon name="brand" /></span>
-      <span v-if="!nav.collapsed" class="app-nav-brand-text">Blink <strong>Clips</strong></span>
+      <span v-if="!collapsed" class="app-nav-brand-text">Blink <strong>Clips</strong></span>
+      <span class="app-nav-current">{{ currentLabel }}</span>
     </div>
+
+    <Button
+      ref="menuToggle"
+      text
+      rounded
+      severity="secondary"
+      class="app-nav-menu-toggle"
+      :icon="menuOpen ? 'pi pi-times' : 'pi pi-bars'"
+      :title="menuOpen ? 'Close menu' : 'Menu'"
+      :aria-label="menuOpen ? 'Close menu' : 'Menu'"
+      :aria-expanded="menuOpen"
+      @click="menuOpen = !menuOpen"
+    />
 
     <div class="app-nav-tabs">
       <button
@@ -223,15 +286,15 @@ onUnmounted(() => {
         class="app-nav-tab"
         :class="{ active: activeTab === tab.name }"
         :data-tab="tab.name"
-        :title="nav.collapsed ? tab.label : undefined"
-        @click="activeTab = tab.name"
+        :title="collapsed ? tab.label : undefined"
+        @click="openTab(tab.name)"
       >
         <AppIcon :name="tab.icon" />
-        <span v-if="!nav.collapsed">{{ tab.label }}</span>
+        <span v-if="!collapsed">{{ tab.label }}</span>
       </button>
     </div>
 
-    <template v-if="!nav.collapsed && library.cameras.length">
+    <template v-if="!collapsed && library.cameras.length">
       <div class="app-nav-section-label">Cameras</div>
       <div class="app-nav-cameras">
         <button
@@ -263,7 +326,7 @@ onUnmounted(() => {
 
     <div class="app-nav-utility">
       <Tag
-        v-if="!nav.collapsed"
+        v-if="!collapsed && !isPhone"
         :severity="connSeverity"
         :value="connLabel"
         :icon="connIcon"
@@ -280,6 +343,7 @@ onUnmounted(() => {
           rounded
           size="small"
           severity="secondary"
+          class="app-nav-collapse"
           :title="nav.collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
           :aria-label="nav.collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
           data-testid="nav-collapse-toggle"
@@ -293,6 +357,7 @@ onUnmounted(() => {
           size="small"
           severity="secondary"
           title="Toggle dark/light theme"
+          :label="isPhone ? (theme.isDark ? 'Light theme' : 'Dark theme') : undefined"
           :aria-label="theme.isDark ? 'Switch to light theme' : 'Switch to dark theme'"
           @click="theme.toggle()"
         >
@@ -305,7 +370,8 @@ onUnmounted(() => {
           severity="secondary"
           title="Keyboard shortcuts (?)"
           aria-label="Keyboard shortcuts"
-          @click="emit('help')"
+          :label="isPhone ? 'Shortcuts' : undefined"
+          @click="showHelp"
         >
           <template #icon><AppIcon name="help" /></template>
         </Button>
@@ -317,6 +383,7 @@ onUnmounted(() => {
           severity="secondary"
           :title="notifEnabled ? 'Notifications ON (click to disable)' : 'Enable browser notifications'"
           :aria-label="notifEnabled ? 'Notifications on' : 'Enable browser notifications'"
+          :label="isPhone ? 'Notifications' : undefined"
           @click="toggleNotifications"
         >
           <template #icon><AppIcon :name="notifEnabled ? 'notif-on' : 'notif-off'" /></template>
@@ -329,7 +396,8 @@ onUnmounted(() => {
           icon="pi pi-info-circle"
           title="About this app"
           aria-label="About this app"
-          @click="showAbout = true"
+          :label="isPhone ? 'About' : undefined"
+          @click="openAbout"
         />
         <Button
           v-if="access.signedIn"
@@ -340,6 +408,7 @@ onUnmounted(() => {
           :title="`Sign out (${access.user})`"
           :aria-label="`Sign out ${access.user}`"
           data-testid="sign-out"
+          :label="isPhone ? 'Sign out' : undefined"
           @click="access.signOut()"
         >
           <template #icon><AppIcon name="sign-out" /></template>
@@ -350,7 +419,7 @@ onUnmounted(() => {
           size="small"
           severity="secondary"
           outlined
-          :label="nav.collapsed ? undefined : 'Refresh'"
+          :label="collapsed ? undefined : 'Refresh'"
           title="Refresh"
           @click="onRefreshClick"
         >
@@ -358,7 +427,7 @@ onUnmounted(() => {
         </Button>
         <Button
           size="small"
-          :label="nav.collapsed ? undefined : syncing ? 'Syncing…' : 'Sync'"
+          :label="collapsed ? undefined : syncing ? 'Syncing…' : 'Sync'"
           title="Sync"
           :disabled="syncing"
           @click="sync"
