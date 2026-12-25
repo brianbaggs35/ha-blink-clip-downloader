@@ -87,8 +87,15 @@ useKeyboardShortcuts(helpOpen)
 // the Library's own, whose clip-viewer watcher has to exist to hear it.
 useClipDeepLink()
 
-onMounted(() => auth.startPolling())
-onUnmounted(() => auth.stopPolling())
+let stopFollowingTheme: (() => void) | undefined
+onMounted(() => {
+  auth.startPolling()
+  stopFollowingTheme = theme.follow()
+})
+onUnmounted(() => {
+  auth.stopPolling()
+  stopFollowingTheme?.()
+})
 </script>
 
 <template>

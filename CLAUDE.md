@@ -1202,6 +1202,14 @@ removed in 5.0.0.
   helpers (thin `fetch` wrappers, ingress-path-aware via `env.ts`). Add new
   endpoint bindings there, typed against `api/types.ts`, rather than calling
   `fetch` directly from a component.
+- **Light or dark follows the surroundings** (BCD-258, `hostTheme.ts` +
+  `stores/theme.ts`). Home Assistant tells a frame nothing about its theme, so
+  under ingress the app reads the background colour Home Assistant paints on the
+  parent page's `<html>` (its own `meta[name=color-scheme]`, then
+  `prefers-color-scheme`, as fallbacks; a cross-origin parent is unreadable).
+  Only a pick that differs from the surroundings is stored (`blink_theme`).
+  The specs pin a dark device (`playwright.config.ts`); a unit test that
+  asserts a look stores one, since jsdom's device is light.
 - **Pinia stores** (`stores/`): only used for state genuinely shared across
   tabs/components (theme, auth polling, toast queue, confirm-dialog,
   library camera selection, cross-tab refresh signal). Page-owned data

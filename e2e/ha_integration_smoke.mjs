@@ -220,6 +220,7 @@ try {
     .locator('.app-nav-tab[data-tab="library"]')
     .waitFor({ state: "visible", timeout: 20000 });
   console.log("Real app content rendered inside the ingress iframe.");
+  await checkThemeFollowsHa(page, frame, issues);
 
   for (const tab of TABS_TO_VERIFY) {
     const check = TAB_CHECKS[tab];
@@ -301,6 +302,43 @@ try {
   process.exitCode = 1;
 } finally {
   await browser.close();
+}
+
+/**
+ * The app takes Home Assistant's light or dark look, which it can only read
+ * from the page around its frame. The browser stays on light throughout, so
+ * a dark app can only have come from Home Assistant's own setting.
+ */
+async function checkThemeFollowsHa(page, frame, issuesList) {
+  // The same event Home Assistant's profile page sends; null is "auto".
+  const setHaTheme = (dark) =>
+    page.evaluate((value) => {
+      document.querySelector("home-assistant").dispatchEvent(
+        new CustomEvent("settheme", {
+          detail: { dark: value === null ? undefined : value },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    }, dark);
+  try {
+    for (const [dark, expected] of [
+      [true, "dark"],
+      [false, "light"],
+    ]) {
+      await setHaTheme(dark);
+      await frame
+        .locator(`body.${expected}`)
+        .waitFor({ state: "attached", timeout: 10000 });
+    }
+    console.log("The app follows Home Assistant's light and dark setting.");
+  } catch (err) {
+    issuesList.push(
+      `the app did not follow Home Assistant's theme: ${err.message}`,
+    );
+  } finally {
+    await setHaTheme(null).catch(() => {});
+  }
 }
 
 /**

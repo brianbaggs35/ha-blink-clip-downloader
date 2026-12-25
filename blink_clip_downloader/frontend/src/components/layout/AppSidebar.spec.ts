@@ -58,6 +58,8 @@ function body() {
 describe('AppSidebar', () => {
   beforeEach(() => {
     localStorage.clear()
+    // Start in the dark look, so what the theme button offers is known.
+    localStorage.setItem('blink_theme', 'dark')
     setActivePinia(createPinia())
   })
 
