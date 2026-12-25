@@ -27,12 +27,14 @@
   --accent: #7c5cff;
   --accent2: #6d47f5;
   --accent-glow: rgba(124, 92, 255, 0.35);
+  /* Accent used as text: --accent itself is under 4.5:1 on the dark cards. */
+  --accent-text: #a18bff;
   --success: #22c55e;
   --danger: #f43f5e;
   --warn: #f5a524;
   --text: #f2f2f7;
   --text-dim: #c6c6d3;
-  --muted: #83838f;
+  --muted: #9696a4;
   --starred: #fbbf24;
   --nav-h: 60px;
   --nav-w: 264px;
@@ -64,12 +66,13 @@ body.dark {
   --accent: #7c5cff;
   --accent2: #6d47f5;
   --accent-glow: rgba(124, 92, 255, 0.35);
+  --accent-text: #a18bff;
   --success: #22c55e;
   --danger: #f43f5e;
   --warn: #f5a524;
   --text: #f2f2f7;
   --text-dim: #c6c6d3;
-  --muted: #83838f;
+  --muted: #9696a4;
   --starred: #fbbf24;
   --btn-text: #ffffff;
   --badge-ok-bg: rgba(34, 197, 94, 0.14);
@@ -92,12 +95,13 @@ body.light {
   --accent: #6d47f5;
   --accent2: #5b39d1;
   --accent-glow: rgba(109, 71, 245, 0.2);
-  --success: #16a34a;
-  --danger: #e11d48;
-  --warn: #d97706;
+  --accent-text: #5b39d1;
+  --success: #14733a;
+  --danger: #be123c;
+  --warn: #a34a08;
   --text: #16161f;
   --text-dim: #3f3f4d;
-  --muted: #6b6b78;
+  --muted: #62626f;
   --starred: #d97706;
   --btn-text: #ffffff;
   --badge-ok-bg: #dcfce7;
@@ -169,7 +173,7 @@ select {
   font: inherit;
 }
 a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
 }
 code {
@@ -375,7 +379,7 @@ h3 {
 }
 .app-nav-cam.active {
   background: var(--card2);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .app-nav-cam-count {
@@ -387,7 +391,7 @@ h3 {
   flex-shrink: 0;
 }
 .app-nav-cam.active .app-nav-cam-count {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--card-hover);
 }
 .app-nav-spacer {
@@ -1783,7 +1787,7 @@ body.nav-collapsed {
 .auto-content h3 {
   font-size: 0.9rem;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
   margin: 1rem 0 0.4rem;
   display: flex;
   align-items: center;
@@ -1877,7 +1881,7 @@ body.nav-collapsed {
   transition: color 0.15s var(--ease);
 }
 .ai-panel-hdr:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .ai-panel-hdr .chevron {
   margin-left: auto;

@@ -1188,6 +1188,11 @@ removed in 5.0.0.
   (`data-tab="security"`, `#page-security`, `components/security/`) —
   6.0.1 renamed only the label and the page heading, deliberately leaving
   the id alone so no selector, route or persisted state had to migrate.
+- **Text colours meet 4.5:1 in both themes** (BCD-251).
+  `src/theme-contrast.spec.ts` reads the tokens out of `base.css` and checks
+  each text token against each surface. Accent-coloured *text* uses
+  `--accent-text`: `--accent` is for fills and borders and is under 4.5:1 as
+  text on the dark cards.
 - **API client**: every backend call goes through `api/<area>.ts` modules
   built on `api/client.ts`'s `apiGet`/`apiPost`/`apiPut`/`apiPatch`/`apiDelete`
   helpers (thin `fetch` wrappers, ingress-path-aware via `env.ts`). Add new
