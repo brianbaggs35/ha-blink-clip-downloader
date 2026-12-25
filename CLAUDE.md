@@ -169,6 +169,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     The e2e specs' hand-run analyses of seeded clips with no video go through
     `e2e_fixtures.stand_in_analysis` (frames and provider reply only, listed clip ids only).
     See **AI provider architecture** below.
+    An analysis that raises has still been billed (BCD-217): `analyze_clip` records its
+    token counters in `ai_spend` and `failed_analysis_usage` (the AI Usage tab's "failed
+    attempts"), so a provider must count a reply's tokens as soon as it has them, never
+    after the last request of a clip.
     `verdict_text.py` (BCD-157, stdlib only) reads an answer that is not the clean
     JSON asked for: `recover_verdict` takes the `suspicious`/`confidence` still stated
     in broken JSON, and `asserted_keywords` drops a keyword only when every word between

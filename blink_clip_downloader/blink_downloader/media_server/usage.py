@@ -120,8 +120,10 @@ class UsageRoutesMixin(_MediaServerBase):
         a local/free provider from being shown an invented $0.00.
 
         Escalation rows carry the same clip count as the tier-1 row they came
-        from, and an assistant row counts questions, not clips, so only tier-1
-        rows add to ``analyses`` — the others' tokens still count. Returned newest bucket first.
+        from, an assistant row counts questions and a failed row counts attempts
+        that analyzed nothing, so only completed tier-1 rows add to
+        ``analyses`` — the others' tokens still count. Returned newest bucket
+        first.
         """
         totals: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -139,7 +141,7 @@ class UsageRoutesMixin(_MediaServerBase):
             )
             tp = int(row.get("tokens_prompt") or 0)
             tc = int(row.get("tokens_completion") or 0)
-            if not row.get("escalated") and not row.get("assistant"):
+            if not any(row.get(k) for k in ("escalated", "assistant", "failed")):
                 entry["analyses"] += int(row.get("analyses") or 0)
             entry["tokens_prompt"] += tp
             entry["tokens_completion"] += tc

@@ -45,6 +45,7 @@ _NUMBERED = {
     "face_enrollments",
     "battery_history",
     "assistant_usage",
+    "failed_analysis_usage",
 }
 
 

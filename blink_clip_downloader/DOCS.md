@@ -1200,8 +1200,10 @@ provider's list price. The provider's billing page has the actual charge.
   budget.
 - A model the add-on has no price for (Ollama Cloud, or an unlisted model name)
   cannot be budgeted, and the card says so instead of showing $0.
-- Not counted: an analysis that failed part way, object detection run on Hugging
-  Face, and Moondream fine-tuning.
+- An analysis that fails counts for the tokens its requests reported before it
+  failed, and so does every retry.
+- Not counted: a request that got no reply, so no token count (a timeout, for
+  instance), object detection run on Hugging Face, and Moondream fine-tuning.
 - Local providers cost nothing and are never paused.
 
 ### Analysis Prompt & Behaviour
@@ -2892,7 +2894,10 @@ of thousands of clips.
   spend. Moondream Cloud shows request count with a billing note.
   A clip's tokens are the total of every request made for it: one per frame with the
   `sequential` frame strategy (or a one-image Replicate model), plus the escalation
-  model's. An analysis that fails is not recorded.
+  model's. An analysis that fails still counts the tokens its requests reported:
+  they are in the totals and the daily, weekly and monthly figures, and the
+  per-model breakdown lists them on their own **(failed attempts)** rows, where
+  the Analyses column counts attempts. They never count as clips analyzed.
   When `ai_escalation_enabled` is on, escalated analyses appear as their own row
   and count toward a separate "Escalations" total.
   Questions asked on the Security Assistant tab show as their own tiles (questions, tokens,
@@ -3547,6 +3552,7 @@ and may not restore to a working library, so make a new one after updating.
 | The clip library | Clips, their AI analyses, object detections, security events, your thumbs-up/down feedback and face-match reports |
 | Security Assistant | Your chats and the tokens they used (what the AI Usage tab shows for the assistant) |
 | AI spending | What the monthly budget has counted |
+| Failed analyses' usage | The tokens billed for analyses that failed, as the AI Usage tab shows them |
 | Enrolled faces | Photos and face data for the people on the Biometrics tab (optional, see below) |
 | What each camera has learned | Where the protected vehicle parks, hourly activity baselines, clip-length statistics, scene backgrounds, battery history, the AI Usage reset point |
 | Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window, the Biometrics tab's detection and alert settings, the monthly AI budget |

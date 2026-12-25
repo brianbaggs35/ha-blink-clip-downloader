@@ -212,6 +212,21 @@ CREATE TABLE IF NOT EXISTS ai_spend (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_spend_recorded ON ai_spend (recorded_at);
 
+-- Tokens a provider billed for an analysis that then failed, so no
+-- analysis_results row holds them. Read by the AI Usage tab. One row per model
+-- asked: ``escalated`` marks the second one.
+CREATE TABLE IF NOT EXISTS failed_analysis_usage (
+    id                INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    provider          TEXT    NOT NULL DEFAULT '',
+    model             TEXT    NOT NULL,
+    tokens_prompt     BIGINT  NOT NULL DEFAULT 0,
+    tokens_completion BIGINT  NOT NULL DEFAULT 0,
+    escalated         BOOLEAN NOT NULL DEFAULT FALSE,
+    recorded_at       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_failed_analysis_usage_recorded
+    ON failed_analysis_usage (recorded_at);
+
 -- The Security Assistant tab's saved chats (see blink_downloader/assistant.py).
 -- One row per chat; ``messages`` is a JSON array of {role, content, at, ...}
 -- so a chat is read and deleted as one unit and nothing else points at it.

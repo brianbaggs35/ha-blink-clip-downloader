@@ -1924,6 +1924,19 @@ def test_bucket_usage_rows_counts_escalation_tokens_but_not_its_analyses() -> No
     assert out[0]["tokens_total"] == 1500
 
 
+def test_bucket_usage_rows_counts_failed_tokens_but_no_clip() -> None:
+    base = {"day": "2026-03-01", "model": "gpt-4o-mini", "tokens_completion": 0}
+    rows = [
+        {**base, "analyses": 2, "tokens_prompt": 100},
+        {**base, "analyses": 3, "tokens_prompt": 50, "failed": True},
+    ]
+
+    out = MediaServer._bucket_usage_rows(rows, _price, lambda d: d)
+
+    assert out[0]["analyses"] == 2
+    assert out[0]["tokens_prompt"] == 150
+
+
 def test_bucket_usage_rows_leaves_an_entirely_unpriced_bucket_as_none() -> None:
     """A free/local provider must not be shown a fabricated $0.00."""
     rows = [

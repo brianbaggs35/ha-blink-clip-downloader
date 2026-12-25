@@ -9,6 +9,7 @@ runs.
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -159,10 +160,18 @@ def _replicate() -> BaseAnalyzer:
         max_tokens_field="",
     )
     analyzer._load_plan = AsyncMock(return_value=plan)  # type: ignore[method-assign]
-    analyzer._ask = AsyncMock(  # type: ignore[method-assign]
-        side_effect=[(_CLEAR, *u) for u in _USAGE]
+    analyzer._create = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[_prediction(*u) for u in _USAGE]
     )
     return analyzer
+
+
+def _prediction(prompt: int, completion: int, text: str = _CLEAR) -> dict[str, Any]:
+    return {
+        "status": "succeeded",
+        "output": text,
+        "metrics": {"input_token_count": prompt, "output_token_count": completion},
+    }
 
 
 async def _analyze(analyzer: BaseAnalyzer) -> Any:
@@ -187,7 +196,7 @@ async def test_one_clips_tokens_never_carry_into_the_next(build: Any) -> None:
     analyzer = build()
     first = await _analyze(analyzer)
     if isinstance(analyzer, ReplicateAnalyzer):
-        analyzer._ask.side_effect = [(_CLEAR, 1, 1)] * 3  # type: ignore[attr-defined]
+        analyzer._create.side_effect = [_prediction(1, 1)] * 3  # type: ignore[attr-defined]
     else:
         _with_session(
             analyzer, MagicMock(side_effect=[_ollama_reply(1, 1) for _ in _FRAMES])
@@ -288,3 +297,136 @@ async def test_cached_tokens_add_up_over_every_call() -> None:
 
     assert result.tokens_prompt == _TOTAL[0]
     assert analyzer._cache_summary_token() == " cache=150r/0w"
+
+
+# ---------------------------------------------------------------------------
+# A failed analysis was still paid for
+# ---------------------------------------------------------------------------
+
+
+def _tier(
+    *replies: MagicMock, frame_strategy: str = "all", model: str = "llava"
+) -> ClipAnalyzer:
+    analyzer = ClipAnalyzer(
+        ollama_url="http://localhost:11434",
+        model=model,
+        prompt="p",
+        frame_strategy=frame_strategy,
+    )
+    _with_session(analyzer, MagicMock(side_effect=list(replies)))
+    return analyzer
+
+
+def _spy_database(analyzer: BaseAnalyzer) -> AsyncMock:
+    database = AsyncMock()
+    analyzer._db = database
+    analyzer._lookup_scene_baseline = AsyncMock(  # type: ignore[method-assign]
+        return_value=(None, None, False)
+    )
+    analyzer.extract_frames = AsyncMock(return_value=list(_FRAMES))  # type: ignore[method-assign]
+    database.current_camera_name = lambda camera: camera
+    return database
+
+
+async def test_an_answer_with_no_verdict_records_what_it_cost() -> None:
+    analyzer = _tier(_ollama_reply(100, 10, '{"description": "A person is'))
+    database = _spy_database(analyzer)
+
+    with pytest.raises(RuntimeError, match="gave no verdict"):
+        await analyzer.analyze_clip("/clips/a.mp4", "a", "Front Door")
+
+    assert database.add_failed_analysis_usage.await_args_list[0].args == (
+        "ollama",
+        "llava",
+        100,
+        10,
+    )
+
+
+async def test_one_unanswered_frame_records_every_frames_tokens() -> None:
+    replies = [
+        _ollama_reply(100, 10),
+        _ollama_reply(200, 20, ""),
+        _ollama_reply(400, 40),
+    ]
+    analyzer = _tier(*replies, frame_strategy="sequential")
+    database = _spy_database(analyzer)
+
+    with pytest.raises(RuntimeError, match="empty response"):
+        await analyzer.analyze_clip("/clips/a.mp4", "a", "Front Door")
+
+    assert database.add_failed_analysis_usage.await_args_list[0].args[2:] == _TOTAL
+
+
+async def test_a_failure_after_the_second_opinion_records_both_models() -> None:
+    analyzer = _tier(_ollama_reply(100, 10, _SUSPICIOUS))
+    analyzer._escalation_analyzer = _tier(_ollama_reply(500, 50), model="qwen")
+    database = _spy_database(analyzer)
+    analyzer._adjust_verdict = MagicMock(side_effect=OSError("disk"))  # type: ignore[method-assign]
+
+    with pytest.raises(OSError, match="disk"):
+        await analyzer.analyze_clip("/clips/a.mp4", "a", "Front Door")
+
+    first, second = database.add_failed_analysis_usage.await_args_list
+    assert first.args == ("ollama", "llava", 100, 10)
+    assert first.kwargs == {}
+    assert second.args == ("ollama", "qwen", 500, 50)
+    assert second.kwargs == {"escalated": True}
+
+
+async def test_a_cancelled_analysis_records_what_it_cost() -> None:
+    analyzer = _tier(_ollama_reply(100, 10))
+    database = _spy_database(analyzer)
+    analyzer._adjust_verdict = MagicMock(side_effect=asyncio.CancelledError)  # type: ignore[method-assign]
+
+    with pytest.raises(asyncio.CancelledError):
+        await analyzer.analyze_clip("/clips/a.mp4", "a", "Front Door")
+
+    assert database.add_failed_analysis_usage.await_args_list[0].args[2:] == (100, 10)
+
+
+async def test_a_successful_analysis_records_no_failed_usage() -> None:
+    analyzer = _tier(_ollama_reply(100, 10))
+    database = _spy_database(analyzer)
+
+    await analyzer.analyze_clip("/clips/a.mp4", "a", "Front Door")
+
+    database.add_failed_analysis_usage.assert_not_awaited()
+
+
+async def test_failing_to_record_does_not_hide_why_the_analysis_failed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    analyzer = _tier(_ollama_reply(100, 10, ""))
+    database = _spy_database(analyzer)
+    database.add_failed_analysis_usage.side_effect = OSError("database gone")
+
+    with pytest.raises(RuntimeError, match="empty response"):
+        await analyzer.analyze_clip("/clips/a.mp4", "a", "Front Door")
+
+    assert "database gone" in caplog.text
+
+
+async def test_one_failed_replicate_frame_does_not_lose_the_others_tokens() -> None:
+    """A one-image model is asked once per frame: the frames answered before one
+    request fails have been billed."""
+    analyzer = ReplicateAnalyzer(api_key="key", model="owner/model", prompt="p")
+    plan = ReplicateInputPlan(
+        images_field="image",
+        images_are_list=False,
+        prompt_field="prompt",
+        system_field="",
+        max_tokens_field="",
+    )
+    analyzer._load_plan = AsyncMock(return_value=plan)  # type: ignore[method-assign]
+    analyzer._create = AsyncMock(  # type: ignore[method-assign]
+        side_effect=[
+            _prediction(100, 10),
+            _prediction(200, 20),
+            {"status": "failed", "error": "boom"},
+        ]
+    )
+
+    assert await analyzer._call_model(list(_FRAMES), "p") == ""
+
+    assert (analyzer.last_prompt_tokens, analyzer.last_completion_tokens) == (300, 30)
