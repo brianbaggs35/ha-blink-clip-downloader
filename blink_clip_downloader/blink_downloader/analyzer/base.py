@@ -3484,32 +3484,45 @@ class BaseAnalyzer(abc.ABC):
             raise RuntimeError(f"{self.provider_name}: the model's answer {problem}")
 
         # Fallback: keyword matching
-        matched = asserted_keywords(response, self._suspicious_keywords)
+        words = self._words_to_judge(response)
+        matched = asserted_keywords(words, self._suspicious_keywords)
         is_suspicious = len(matched) > 0
         confidence = min(1.0, len(matched) * 0.3) if matched else 0.1
 
-        summary = self._clean_summary(response)
+        summary = self._clean_summary(words)
 
         return is_suspicious, confidence, summary
 
     def _unjudgeable(self, response: str) -> str:
-        """Why *response*, which gave no verdict and no description, cannot be
-        judged by its words either; ``""`` when it can.
+        """Why *response*, from which no verdict was read, cannot be judged by
+        its words either; ``""`` when it can.
 
         That is an answer meant as JSON which is cut off or malformed, or one
-        such as ``{}`` or an error object: it asserts no suspicious keyword, or
-        it leaves ``suspicious`` without a value that says yes or no.
+        with no verdict whose words (see :meth:`_words_to_judge`) assert no
+        suspicious keyword, such as ``{}``, an error object or a description
+        alone.
         """
         if not looks_like_json(response):
             return ""
-        obj = self._json_object(response)
-        if obj is None:
+        if self._json_object(response) is None:
             return "was cut off or malformed and gave no verdict"
-        if "suspicious" not in obj and asserted_keywords(
-            response, self._suspicious_keywords
-        ):
+        words = self._words_to_judge(response)
+        if asserted_keywords(words, self._suspicious_keywords):
             return ""
         return "was JSON that gives no verdict"
+
+    @classmethod
+    def _words_to_judge(cls, response: str) -> str:
+        """What the suspicious keywords are looked for in when *response* states
+        no verdict: a JSON answer's description, else the whole answer.
+
+        Nothing for an answer with a ``suspicious`` field and no description,
+        whose field name would otherwise count as the keyword.
+        """
+        obj = cls._json_object(response) or {}
+        if description := str(obj.get("description") or ""):
+            return description
+        return "" if "suspicious" in obj else response
 
     @classmethod
     def _read_verdict(cls, response: str) -> tuple[bool, float, str]:
@@ -3585,18 +3598,15 @@ class BaseAnalyzer(abc.ABC):
 
     @staticmethod
     def _try_parse_json(response: str) -> tuple[bool, float, str]:
-        """Attempt to extract a JSON object from the response."""
-        start = response.find("{")
-        end = response.rfind("}")
-        if start == -1 or end == -1 or end <= start:
+        """The verdict in the JSON object in *response*, as
+        ``(suspicious, confidence, description)``. The description is empty when
+        there is no whole object that states a verdict.
+        """
+        obj = BaseAnalyzer._json_object(response)
+        if obj is None or not BaseAnalyzer._states_verdict(response):
             return False, 0.0, ""
 
-        try:
-            obj = json.loads(response[start : end + 1])
-        except json.JSONDecodeError:
-            return False, 0.0, ""
-
-        raw_suspicious = obj.get("suspicious", False)
+        raw_suspicious = obj["suspicious"]
         if isinstance(raw_suspicious, str):
             # A looser vision model (Ollama-local, Moondream) can emit
             # "suspicious": "false" as a JSON *string* rather than a
@@ -3616,10 +3626,8 @@ class BaseAnalyzer(abc.ABC):
         confidence = (
             0.0 if math.isnan(raw_confidence) else max(0.0, min(1.0, raw_confidence))
         )
-        description = str(obj.get("description", "") or "")
-        if not description and BaseAnalyzer._states_verdict(response):
-            # A verdict with nothing to show is still the model's verdict.
-            description = NO_DESCRIPTION
+        # A verdict with nothing to show is still the model's verdict.
+        description = str(obj.get("description", "") or "") or NO_DESCRIPTION
         return suspicious, confidence, description
 
     @staticmethod
@@ -3649,7 +3657,7 @@ class BaseAnalyzer(abc.ABC):
         return isinstance(value, (bool, int, float))
 
     @staticmethod
-    def _json_object(response: str) -> dict[str, object] | None:
+    def _json_object(response: str) -> dict[str, Any] | None:
         """The complete JSON object in *response*, or ``None``."""
         start = response.find("{")
         end = response.rfind("}")

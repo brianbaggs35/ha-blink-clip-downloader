@@ -224,8 +224,9 @@ The add-on can analyse each downloaded clip using an AI vision model to detect
 suspicious activity. Enable this by setting `ai_analysis_enabled: true` and choosing
 a provider below.
 
-A reply that gives no verdict, such as an empty JSON object or an error message, is
-never recorded as a clear clip: the analysis fails and is retried.
+A JSON reply that gives no yes or no verdict, such as an empty object, an error
+message or a description alone, is never recorded as a clear clip. It is flagged if it
+uses one of your suspicious keywords, and otherwise the analysis fails and is retried.
 
 ### Ollama (Local LAN)
 
