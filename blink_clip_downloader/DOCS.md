@@ -426,8 +426,12 @@ One step waits for another. When `archive_after_days` is lower than
 `retention_days`, **retention is skipped on a poll whose archiving run failed**,
 so an archive folder that is away does not get clips deleted unarchived. The
 download folder then keeps growing until archiving works again, and the storage
-limit applies as usual. This covers a run that fails as a whole. A single clip
-that cannot be added to its ZIP is logged, and retention still runs.
+limit applies as usual.
+
+A single clip that cannot be archived, for example because the archive disk is
+full, is logged and kept in the same way: retention leaves that clip alone until
+it has been archived, and deletes the other expired clips as usual. The
+storage limit's `delete_oldest` can still remove it, so that downloads go on.
 
 ### Retention & Quota
 

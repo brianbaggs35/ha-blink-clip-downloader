@@ -527,6 +527,91 @@ async def test_archive_month_mark_archived_failure_does_not_abort_batch(
     assert any("clip2.mp4" in n for n in names)
 
 
+# ------------------------------------------------------------------
+# Clips left unarchived, which retention must keep
+# ------------------------------------------------------------------
+
+
+async def test_a_clip_that_cannot_be_written_stays_unarchived_until_it_is(
+    tmp_path: Path,
+) -> None:
+    clips = _june_clips(tmp_path, 2)
+    archiver, db = _make_archiver(tmp_path, clips=clips)
+    write = zipfile.ZipFile.write
+
+    def _no_room_for_the_first(self, filename, arcname=None, *args, **kwargs):
+        if Path(filename) == Path(clips[0]["file_path"]):
+            raise OSError("No space left on device")
+        return write(self, filename, arcname, *args, **kwargs)
+
+    with patch("zipfile.ZipFile.write", _no_room_for_the_first):
+        await archiver.run()
+
+    assert archiver.unarchived_paths == {clips[0]["file_path"]}
+
+    db.get_clips_to_archive.return_value = clips[:1]
+    await archiver.run()
+
+    assert archiver.unarchived_paths == set()
+
+
+async def test_a_clip_not_recorded_as_archived_stays_unarchived(
+    tmp_path: Path,
+) -> None:
+    clips = _june_clips(tmp_path, 2)
+    archiver, db = _make_archiver(tmp_path, clips=clips)
+    db.mark_archived.side_effect = [RuntimeError("connection dropped"), None]
+
+    await archiver.run()
+
+    assert archiver.unarchived_paths == {clips[0]["file_path"]}
+
+
+async def test_a_run_that_fails_part_way_leaves_the_rest_unarchived(
+    tmp_path: Path,
+) -> None:
+    clips = _june_clips(tmp_path, 1)
+    july = tmp_path / "july.mp4"
+    july.write_bytes(b"data")
+    clips.append(
+        {
+            "id": "july",
+            "camera": "Cam",
+            "file_path": str(july),
+            "timestamp": "2024-07-01T00:00:00+00:00",
+        }
+    )
+    archiver, _db = _make_archiver(tmp_path, clips=clips)
+
+    with (
+        patch.object(
+            archiver,
+            "_writable_zip",
+            AsyncMock(
+                side_effect=[tmp_path / "archives" / "june.zip", OSError("gone")]
+            ),
+        ),
+        pytest.raises(OSError, match="gone"),
+    ):
+        await archiver.run()
+
+    assert archiver.unarchived_paths == {str(july)}
+
+
+async def test_nothing_is_left_unarchived_once_no_clip_is_due(tmp_path: Path) -> None:
+    clips = _june_clips(tmp_path, 1)
+    archiver, db = _make_archiver(tmp_path, clips=clips)
+    with patch("zipfile.ZipFile.write", side_effect=OSError("write failed")):
+        await archiver.run()
+    assert archiver.unarchived_paths
+
+    # Deleted or starred and archived by hand since: no longer due.
+    db.get_clips_to_archive.return_value = []
+    await archiver.run()
+
+    assert archiver.unarchived_paths == set()
+
+
 async def test_archive_month_missing_file_delete_failure_is_logged(
     tmp_path: Path,
 ) -> None:
