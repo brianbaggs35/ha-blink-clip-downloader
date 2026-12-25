@@ -331,7 +331,8 @@ async function clearUsage() {
                 <td>
                   {{ m.model || '—'
                   }}<span v-if="m.escalated" style="color: var(--muted); font-size: 0.75em"> (escalated)</span
-                  ><span v-if="m.assistant" style="color: var(--muted); font-size: 0.75em"> (assistant questions)</span>
+                  ><span v-if="m.assistant" style="color: var(--muted); font-size: 0.75em"> (assistant questions)</span
+                  ><span v-if="m.failed" style="color: var(--muted); font-size: 0.75em"> (failed attempts)</span>
                 </td>
                 <td style="text-align: right">{{ fmtNum(m.analyses || 0) }}</td>
                 <template v-if="showTokens">

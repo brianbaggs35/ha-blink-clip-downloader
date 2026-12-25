@@ -242,5 +242,15 @@ async def seed_library(db: Any, media_dir: Path) -> dict[str, Any]:
         tokens_completion=60,
         recorded_at="2026-10-02T08:05:00+00:00",
     )
+    await insert(
+        db,
+        "failed_analysis_usage",
+        provider="openai",
+        model="gpt-4o",
+        tokens_prompt=800,
+        tokens_completion=40,
+        escalated=True,
+        recorded_at="2026-10-02T08:06:00+00:00",
+    )
     await insert(db, "ai_usage_reset", id=1, reset_at="2026-09-15T00:00:00+00:00")
     return {"c1": c1, "first_analysis": first, "feedback": feedback}

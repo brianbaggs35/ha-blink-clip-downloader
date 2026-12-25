@@ -286,6 +286,16 @@ describe('UsagePage', () => {
       wrapper.unmount()
     })
 
+    it('names what failed analyses were billed as failed attempts', async () => {
+      const failed = { ...ASSISTANT_ROW, assistant: false, failed: true }
+      const wrapper = await mountWith({
+        by_model: [...baseUsage().by_model, failed, { ...failed, escalated: true }],
+      })
+      expect(wrapper.text()).toContain('claude-sonnet-x (failed attempts)')
+      expect(wrapper.text()).toContain('claude-sonnet-x (escalated) (failed attempts)')
+      wrapper.unmount()
+    })
+
     it('keeps the assistant out of the average cost per clip', async () => {
       const wrapper = await mountWith({
         assistant: ASSISTANT,

@@ -346,7 +346,7 @@ _ALL_TABLES = (
     "gdrive_upload_queue, "
     "camera_baselines, camera_duration_stats, camera_scene_baselines, "
     "analysis_feedback, face_enrollments, battery_history, "
-    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage, ai_spend, "
+    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage, ai_spend, failed_analysis_usage, "
     "alert_deliveries"
 )
 

@@ -406,6 +406,8 @@ export interface TokenUsageModelRow {
   escalated: boolean
   /** A Security Assistant row: `analyses` counts questions, not clips. */
   assistant?: boolean
+  /** Billed for analyses that failed: `analyses` counts attempts, not clips. */
+  failed?: boolean
   cost: number | null
 }
 

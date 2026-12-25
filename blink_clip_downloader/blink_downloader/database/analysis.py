@@ -257,6 +257,9 @@ class AnalysisResultsMixin(_DatabaseBase):
         ``escalation_provider`` differed across rows for the same model.
         ``MAX(escalation_provider)`` picks a representative non-empty
         provider for the row's label when one is available.
+
+        Tokens billed for analyses that failed are rows tagged ``"failed":
+        True``, whose ``analyses`` counts failed attempts, not clips.
         """
         empty: dict[str, Any] = {
             "total_analyses": 0,
@@ -355,6 +358,28 @@ class AnalysisResultsMixin(_DatabaseBase):
             d["escalated"] = False
             d["assistant"] = True
             by_model.append(d)
+        failed_rows = await self._pool.fetch(
+            _qm(
+                f"""
+                SELECT model,
+                       escalated,
+                       MAX(provider)                        AS provider,
+                       COUNT(*)                             AS analyses,
+                       COALESCE(SUM(tokens_prompt), 0)::BIGINT      AS tokens_prompt,
+                       COALESCE(SUM(tokens_completion), 0)::BIGINT  AS tokens_completion
+                FROM failed_analysis_usage
+                {"WHERE recorded_at > ?" if reset_at else ""}
+                GROUP BY model, escalated
+                ORDER BY analyses DESC
+                """
+            ),
+            *since_params,
+        )
+        for r in failed_rows:
+            d = dict(r)
+            d["assistant"] = False
+            d["failed"] = True
+            by_model.append(d)
 
         total_prompt = sum(int(m["tokens_prompt"]) for m in by_model)
         total_completion = sum(int(m["tokens_completion"]) for m in by_model)
@@ -362,7 +387,8 @@ class AnalysisResultsMixin(_DatabaseBase):
         total_escalations = sum(int(m["analyses"]) for m in escalation_rows)
         total_escalation_tokens = sum(
             int(m["tokens_prompt"]) + int(m["tokens_completion"])
-            for m in escalation_rows
+            for m in by_model
+            if m["escalated"]
         )
 
         assistant_prompt = sum(int(m["tokens_prompt"]) for m in assistant_rows)
@@ -394,7 +420,8 @@ class AnalysisResultsMixin(_DatabaseBase):
         ``"escalated"``) rather than merged, so callers can price each
         model's tokens at that model's own rate before summing to a per-day
         total (mirrors how :meth:`get_token_usage_stats` prices ``by_model``
-        rows). Days with no analysis activity are simply absent — this method
+        rows). Tokens billed for failed analyses are further rows, tagged
+        ``"failed"``. Days with no analysis activity are simply absent — this method
         does not zero-fill the range, keeping the result small.
         """
         if self._pool is None:
@@ -452,13 +479,13 @@ class AnalysisResultsMixin(_DatabaseBase):
             *params,
         )
 
-        assistant_conditions = [
+        recorded_conditions = [
             f"to_char(recorded_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') >= ?"
         ]
-        assistant_params: list[str] = [cutoff]
+        recorded_params: list[str] = [cutoff]
         if reset_at:
-            assistant_conditions.append("recorded_at > ?")
-            assistant_params.append(reset_at)
+            recorded_conditions.append("recorded_at > ?")
+            recorded_params.append(reset_at)
         assistant_rows = await self._pool.fetch(
             _qm(
                 f"""
@@ -468,14 +495,36 @@ class AnalysisResultsMixin(_DatabaseBase):
                        COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
                        COALESCE(SUM(tokens_completion), 0)  AS tokens_completion
                 FROM assistant_usage
-                WHERE {" AND ".join(assistant_conditions)}
+                WHERE {" AND ".join(recorded_conditions)}
                 GROUP BY day, model
                 """
             ),
-            *assistant_params,
+            *recorded_params,
+        )
+
+        failed_rows = await self._pool.fetch(
+            _qm(
+                f"""
+                SELECT to_char(recorded_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day,
+                       model,
+                       escalated,
+                       COUNT(*)                             AS analyses,
+                       COALESCE(SUM(tokens_prompt), 0)::BIGINT      AS tokens_prompt,
+                       COALESCE(SUM(tokens_completion), 0)::BIGINT  AS tokens_completion
+                FROM failed_analysis_usage
+                WHERE {" AND ".join(recorded_conditions)}
+                GROUP BY day, model, escalated
+                """
+            ),
+            *recorded_params,
         )
 
         daily: list[dict[str, Any]] = []
+        for r in failed_rows:
+            d = dict(r)
+            d["assistant"] = False
+            d["failed"] = True
+            daily.append(d)
         for r in primary_rows:
             d = dict(r)
             d["escalated"] = False

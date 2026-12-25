@@ -177,6 +177,30 @@ test('escalation spend is broken out rather than folded into the primary model',
   await expect(page.locator('#page-usage')).toContainText('gpt-4o-mini')
 })
 
+test('tokens billed for failed analyses are listed apart from the clips analyzed', async ({ page }) => {
+  await showUsage(
+    page,
+    usage({
+      by_model: [
+        ...usage().by_model,
+        {
+          model: 'gpt-4o-mini',
+          provider: 'openai',
+          analyses: 3,
+          tokens_prompt: 9000,
+          tokens_completion: 600,
+          escalated: false,
+          failed: true,
+          cost: 0.0017,
+        },
+      ],
+    }),
+  )
+  const row = page.locator('#page-usage .usage-table tbody tr', { hasText: '(failed attempts)' })
+  await expect(row).toContainText('gpt-4o-mini')
+  await expect(row).toContainText('$0.0017')
+})
+
 test('a local provider that costs nothing shows no invented cost figure', async ({ page }) => {
   await showUsage(
     page,

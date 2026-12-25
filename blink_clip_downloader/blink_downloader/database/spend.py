@@ -19,6 +19,35 @@ from .sql import _qm
 class SpendMixin(_DatabaseBase):
     """The ``ai_spend`` ledger."""
 
+    async def add_failed_analysis_usage(
+        self,
+        provider: str,
+        model: str,
+        tokens_prompt: int,
+        tokens_completion: int,
+        *,
+        escalated: bool = False,
+    ) -> None:
+        """Record what an analysis that failed had already been billed, for the
+        budget's ledger and the AI Usage tab. Nothing to record when no tokens
+        were counted."""
+        if self._pool is None or (tokens_prompt <= 0 and tokens_completion <= 0):
+            return
+        await self.add_ai_spend(provider, model, tokens_prompt, tokens_completion)
+        await self._pool.execute(
+            _qm(
+                "INSERT INTO failed_analysis_usage "
+                "(provider, model, tokens_prompt, tokens_completion, escalated, "
+                "recorded_at) VALUES (?, ?, ?, ?, ?, ?)"
+            ),
+            provider,
+            model,
+            max(0, int(tokens_prompt)),
+            max(0, int(tokens_completion)),
+            escalated,
+            datetime.now(UTC).isoformat(),
+        )
+
     async def add_ai_spend(
         self, provider: str, model: str, tokens_prompt: int, tokens_completion: int
     ) -> None:

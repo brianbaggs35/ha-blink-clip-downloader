@@ -1326,18 +1326,48 @@ class BaseAnalyzer(abc.ABC):
         current = self._db.current_camera_name(camera) if self._db else camera
         async with self._get_analyze_lock():
             self._allow_escalation = allow_escalation
-            result = await self._analyze_clip_locked(
-                clip_path=clip_path,
-                clip_id=clip_id,
-                camera=current,
-                anomaly_score=anomaly_score,
-                clip_timestamp=clip_timestamp,
-                clip_duration=clip_duration,
-                recent_corrections=recent_corrections,
-                learn_scene=learn_scene,
-            )
+            try:
+                result = await self._analyze_clip_locked(
+                    clip_path=clip_path,
+                    clip_id=clip_id,
+                    camera=current,
+                    anomaly_score=anomaly_score,
+                    clip_timestamp=clip_timestamp,
+                    clip_duration=clip_duration,
+                    recent_corrections=recent_corrections,
+                    learn_scene=learn_scene,
+                )
+            except BaseException:
+                # Inside the lock: the next clip zeroes these counters.
+                await self._record_failed_usage()
+                raise
         result.camera = camera
         return result
+
+    async def _record_failed_usage(self) -> None:
+        """Record the tokens a failed analysis was billed for: with no result
+        to save, nothing else would."""
+        if self._db is None:
+            return
+        try:
+            await self._db.add_failed_analysis_usage(
+                self.provider_name,
+                self.model_name(),
+                self._last_prompt_tokens,
+                self._last_completion_tokens,
+            )
+            await self._db.add_failed_analysis_usage(
+                self._last_escalation_provider,
+                self._last_escalation_model,
+                self._last_escalation_prompt_tokens,
+                self._last_escalation_completion_tokens,
+                escalated=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # The analysis failure is what the caller has to hear about.
+            _LOGGER.warning(
+                "Could not record what a failed analysis cost: %s", loggable(exc)
+            )
 
     async def _analyze_clip_locked(
         self,

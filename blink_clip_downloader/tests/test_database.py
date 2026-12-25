@@ -3601,6 +3601,72 @@ async def test_clear_ai_usage_stats_without_init() -> None:
 
 
 # ------------------------------------------------------------------
+# Tokens billed for analyses that failed
+# ------------------------------------------------------------------
+
+
+async def test_failed_analysis_usage_joins_the_totals_but_not_the_clips(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip("c1"))
+    await db.add_analysis_result(_make_analysis_tokens("c1", "llava:7b", 100, 50))
+    await db.add_failed_analysis_usage("ollama", "llava:7b", 200, 20)
+    await db.add_failed_analysis_usage("ollama", "llava:7b", 300, 30)
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 40, 4, escalated=True)
+
+    stats = await db.get_token_usage_stats()
+
+    assert stats["total_analyses"] == 1
+    assert stats["total_escalations"] == 0
+    assert stats["total_escalation_tokens"] == 44
+    assert (stats["total_tokens_prompt"], stats["total_tokens_completion"]) == (
+        640,
+        104,
+    )
+    failed = [m for m in stats["by_model"] if m.get("failed")]
+    assert [(m["model"], m["escalated"], m["analyses"]) for m in failed] == [
+        ("llava:7b", False, 2),
+        ("gpt-4o", True, 1),
+    ]
+    assert failed[0]["provider"] == "ollama"
+    assert failed[0]["tokens_prompt"] == 500
+
+    daily = await db.get_daily_usage_stats()
+    assert sum(r["tokens_prompt"] for r in daily if r.get("failed")) == 540
+
+
+async def test_failed_analysis_usage_counts_toward_the_budget_ledger(
+    db: ClipDatabase,
+) -> None:
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 1_000_000, 0)
+
+    rows = await db.get_unpriced_ai_spend("0", "9999")
+
+    assert [(r["provider"], r["model"], r["tokens_prompt"]) for r in rows] == [
+        ("openai", "gpt-4o", 1_000_000)
+    ]
+
+
+async def test_failed_analysis_usage_with_no_tokens_is_not_recorded(
+    db: ClipDatabase,
+) -> None:
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 0, 0)
+    await ClipDatabase().add_failed_analysis_usage("openai", "gpt-4o", 1, 1)
+
+    assert (await db.get_token_usage_stats())["by_model"] == []
+    assert await db.get_unpriced_ai_spend("0", "9999") == []
+
+
+async def test_clear_stats_hides_earlier_failed_usage(db: ClipDatabase) -> None:
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 10, 1)
+
+    await db.clear_ai_usage_stats()
+
+    assert (await db.get_token_usage_stats())["by_model"] == []
+    assert await db.get_daily_usage_stats() == []
+
+
+# ------------------------------------------------------------------
 # Daily usage history (AI Usage tab's "last 14 days" table)
 # ------------------------------------------------------------------
 
