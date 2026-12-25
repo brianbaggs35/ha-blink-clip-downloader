@@ -20,6 +20,7 @@ from .alert_actions import AlertActionHandler, AlertActionSigner
 from .alert_media import AlertImageStore
 from .alert_outbox import AlertOutbox
 from .analysis_queue import AnalysisQueue, local_day, local_hour
+from .analysis_watch import AnalysisWatch, forget_outage
 from .analyzer import (
     AnalyzerSettings,
     BaseAnalyzer,
@@ -288,6 +289,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # --- AI Analysis (optional) ---
         self._analyzer: BaseAnalyzer | None = None
         self._analysis_queue: AnalysisQueue | None = None
+        self._analysis_watch: AnalysisWatch | None = None
         self._ai_budget: AIBudget | None = None
         self._auto_analysis_disabled_cameras: set[str] = set()
         # The "Not a threat" button on phone alerts: signed per clip so only
@@ -1050,6 +1052,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             dismiss=self._notifier.dismiss,
             send_to_channels=self._alert_dispatcher.dispatch_system_alert,
         )
+        if config.ai_outage_alert_minutes:
+            self._analysis_watch = AnalysisWatch(
+                self._problems, config.ai_outage_alert_minutes
+            )
         self._analysis_queue = AnalysisQueue(
             analyzer=self._analyzer,
             db=self._db,
@@ -1061,6 +1067,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             min_confidence=self._detection_settings.alert_min_confidence,
             on_analyzed=self._on_clip_analyzed,
             budget=self._ai_budget,
+            watch=self._analysis_watch,
         )
 
     def _build_camera_health(self, config: AppConfig) -> CameraHealthMonitor:
@@ -1431,6 +1438,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                     self._reimport_library_in_turn(), name="library_reimport_signed_in"
                 )
             )
+
+        if self._analysis_watch is None:
+            await forget_outage(self._notifier.dismiss)
 
         if self._analysis_queue:
             _model_by_provider = {

@@ -890,6 +890,27 @@ default**; set `ai_analysis_enabled: true` to turn it on.
 | `ai_check_interval` | `60` | Seconds between analysis batch runs |
 | `ai_schedule_start` | `""` | Only run analysis after this time (`HH:MM`; empty = always) |
 | `ai_schedule_end` | `""` | Only run analysis before this time (`HH:MM`; empty = always) |
+| `ai_outage_alert_minutes` | `60` | Say so when analysis has not worked for this many minutes (see [When analysis stops working](#when-analysis-stops-working); `0` = off) |
+
+### When analysis stops working
+
+An expired API key, a provider outage or an empty balance leaves clips waiting or
+marked failed, and suspicious-activity alerts stop. After
+`ai_outage_alert_minutes` of that, one notice says so: a Home Assistant
+notification (even with `notify_ha` off), plus the mobile app, email and Discord
+channels that are turned on. Another follows once a clip is analyzed again, and it
+replaces the first in Home Assistant.
+
+The notice goes out when, for that long:
+
+- the provider has not answered, or has refused requests (a rate limit or an
+  empty balance), with clips waiting; or
+- at least three clips have failed and none has been analyzed.
+
+Only time when analysis was meant to run counts. Nothing is counted or sent
+outside `ai_schedule_start` / `ai_schedule_end`, with AI analysis turned off, or
+while the [monthly budget](#monthly-ai-budget) has paused it, which has a notice
+of its own. Clips marked failed stay that way until you retry them on the AI tab.
 
 ### AI Providers
 

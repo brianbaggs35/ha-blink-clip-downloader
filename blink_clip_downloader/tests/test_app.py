@@ -4236,3 +4236,33 @@ def test_keep_suspicious_reaches_the_drive_cleanup_rules(base_config):
     app = BlinkClipDownloaderApp(base_config)
 
     assert app._gdrive_queue.retention._keep_suspicious
+
+
+# ---------------------------------------------------------------------------
+# The AI outage notice
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("minutes", "watched"), [(60, True), (0, False)])
+def test_the_outage_watcher_follows_its_option(base_config, minutes, watched):
+    import dataclasses
+
+    config = dataclasses.replace(
+        base_config,
+        ai_analysis_enabled=True,
+        ollama_url="http://localhost:11434",
+        ai_outage_alert_minutes=minutes,
+    )
+
+    built = BlinkClipDownloaderApp(config)
+
+    assert built._analysis_queue is not None
+    assert (built._analysis_watch is not None) is watched
+    assert built._analysis_queue._watch is built._analysis_watch
+
+
+async def test_a_leftover_outage_notice_is_taken_down_with_analysis_off(app):
+    with patch("blink_downloader.app.forget_outage", AsyncMock()) as forget:
+        await app._finish_startup()
+
+    forget.assert_awaited_once_with(app._notifier.dismiss)

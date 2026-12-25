@@ -488,6 +488,14 @@ configuration:
       de enviar una alerta de clip sospechoso. Los resultados siempre
       se almacenan sin importar este ajuste. 0,0 = alertar en todos los
       resultados; 0,5 = solo cuando la IA está razonablemente segura.
+  ai_outage_alert_minutes:
+    name: Espera del aviso de análisis de IA detenido (minutos)
+    description: >-
+      Enviar un aviso cuando el análisis de IA lleve este tiempo sin
+      funcionar, por ejemplo por una clave de API caducada, una caída del
+      proveedor o un saldo agotado, y otro cuando vuelva a funcionar. Llega a
+      Home Assistant y a los canales de alerta activados. El tiempo fuera del
+      horario de análisis no cuenta. 0 lo desactiva.
   ai_camera_prompts:
     name: Instrucciones de IA por cámara
     description: >-

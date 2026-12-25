@@ -12,6 +12,7 @@ from .clock_time import parse_hhmm
 
 if TYPE_CHECKING:
     from .ai_budget import AIBudget
+    from .analysis_watch import AnalysisWatch
     from .analyzer import BaseAnalyzer
     from .database import ClipDatabase
     from .notification_channels import NotificationDispatcher
@@ -113,6 +114,7 @@ class AnalysisQueue:
         on_analyzed: Callable[[Any, dict[str, Any] | None], Awaitable[Any]]
         | None = None,
         budget: AIBudget | None = None,
+        watch: AnalysisWatch | None = None,
     ) -> None:
         self._analyzer = analyzer
         self._db = db
@@ -130,6 +132,8 @@ class AnalysisQueue:
         self._on_analyzed = on_analyzed
         # The monthly AI budget, which can hold paid calls back.
         self._budget = budget
+        # Says so when analysis stops working (see analysis_watch.py).
+        self._watch = watch
         self._running = False
 
     # ------------------------------------------------------------------
@@ -157,13 +161,15 @@ class AnalysisQueue:
                 # the queue did not do itself.
                 held = await self._held_by_budget()
                 counts = await self._db.get_queue_counts()
-                if (
-                    not held
-                    and counts.get("pending")
-                    and self._is_in_schedule()
-                    and await self._analyzer.health_check()
-                ):
-                    await self._process_pending()
+                active = not held and self._is_in_schedule()
+                waiting = bool(counts.get("pending"))
+                if active and waiting:
+                    if await self._analyzer.health_check():
+                        await self._process_pending()
+                    elif self._watch is not None:
+                        self._watch.note_unreachable()
+                if self._watch is not None:
+                    await self._watch.check(active=active, waiting=waiting)
             except asyncio.CancelledError:
                 _LOGGER.info("Analysis queue stopped")
                 raise
@@ -295,9 +301,13 @@ class AnalysisQueue:
             await self._db.save_analysis(result)
             await self._db.update_queue_status(clip_id, "completed")
             self._log_result(clip_id, result)
+            if self._watch is not None:
+                self._watch.note_success()
 
         except Exception as exc:  # noqa: BLE001
             retry_count = int(item.get("retry_count") or 0)
+            if self._watch is not None:
+                self._watch.note_failure(clip_id, refused=self._analyzer.rate_limited)
             if self._analyzer.rate_limited:
                 # A rate limit or an empty account balance is a fact about
                 # the provider, not about this clip — it would have failed

@@ -18,6 +18,7 @@ from blink_downloader.analysis_queue import (
     local_day,
     local_hour,
 )
+from blink_downloader.analysis_watch import AnalysisWatch
 from blink_downloader.analyzer import AnalysisResult, ClipAnalyzer
 from blink_downloader.database import ClipDatabase
 
@@ -1183,3 +1184,79 @@ async def test_a_failed_clip_stores_the_whole_error_for_the_details(
 
     failed = await db.get_failed_analysis_queue()
     assert failed[0]["error_message"] == f"RuntimeError: {message}"
+
+
+# ---------------------------------------------------------------------------
+# Telling the AI outage watcher what happened
+# ---------------------------------------------------------------------------
+
+
+async def _run_one_cycle(queue: AnalysisQueue) -> None:
+    async def stop_instead(_seconds: float) -> None:
+        queue.stop()
+
+    with patch("asyncio.sleep", stop_instead):
+        await queue.start()
+
+
+def _watched_queue(analyzer: MagicMock, db: ClipDatabase) -> tuple[Any, MagicMock]:
+    watch = MagicMock(spec=AnalysisWatch)
+    queue = AnalysisQueue(
+        analyzer=analyzer,
+        db=db,
+        dispatcher=None,
+        check_interval=1,
+        watch=watch,
+    )
+    return queue, watch
+
+
+async def test_a_failed_health_check_is_noted(db: ClipDatabase) -> None:
+    queue, watch = _watched_queue(_make_analyzer_mock(healthy=False), db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    await _run_one_cycle(queue)
+
+    watch.note_unreachable.assert_called_once_with()
+    watch.check.assert_awaited_once_with(active=True, waiting=True)
+
+
+async def test_a_success_is_noted(db: ClipDatabase) -> None:
+    queue, watch = _watched_queue(_make_analyzer_mock(), db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    await _run_one_cycle(queue)
+
+    watch.note_success.assert_called_once_with()
+    watch.note_failure.assert_not_called()
+    watch.note_unreachable.assert_not_called()
+
+
+@pytest.mark.parametrize("rate_limited", [True, False])
+async def test_a_failure_is_noted(db: ClipDatabase, rate_limited: bool) -> None:
+    analyzer = _make_analyzer_mock(rate_limited=rate_limited)
+    analyzer.analyze_clip = AsyncMock(side_effect=RuntimeError("no"))
+    queue, watch = _watched_queue(analyzer, db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    await _run_one_cycle(queue)
+
+    watch.note_failure.assert_called_once_with("c1", refused=rate_limited)
+    watch.note_success.assert_not_called()
+
+
+async def test_the_watcher_is_told_when_analysis_is_not_meant_to_run(
+    db: ClipDatabase,
+) -> None:
+    queue, watch = _watched_queue(_make_analyzer_mock(healthy=False), db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    with patch.object(queue, "_is_in_schedule", return_value=False):
+        await _run_one_cycle(queue)
+
+    watch.note_unreachable.assert_not_called()
+    watch.check.assert_awaited_once_with(active=False, waiting=True)

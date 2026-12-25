@@ -1299,3 +1299,13 @@ def test_cleanup_protection_ships_cautious():
     )
     assert manifest["options"]["storage_full_action"] == "stop"
     assert manifest["options"]["retention_keep_suspicious"] is False
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"), [(None, 60), (0, 0), (15, 15), (-5, 0), (99999, 1440)]
+)
+def test_ai_outage_alert_minutes(given: int | None, expected: int) -> None:
+    data: dict = {"username": "u", "password": "p"}
+    if given is not None:
+        data["ai_outage_alert_minutes"] = given
+    assert _parse_config(data).ai_outage_alert_minutes == expected

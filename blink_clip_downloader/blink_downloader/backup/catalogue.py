@@ -114,6 +114,7 @@ LEFT_OUT: dict[str, str] = {
     "stats.json": "Rebuilt from the download history on the next poll.",
     "imported_clip_times_checked": "Only remembers that re-imported clip times were checked once.",
     "ai_budget_state.json": "Only remembers which budget notices went out this month.",
+    "ai_outage_state.json": "Only remembers how long AI analysis has been failing on this install.",
     "last_digest.json": "Only remembers when the last daily digest went out.",
     "arming_schedule_state.json": "Only remembers what each schedule last did, so a restart does not repeat it.",
     "trigger_download": "A one-poll signal, not state.",

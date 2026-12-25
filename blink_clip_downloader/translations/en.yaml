@@ -437,6 +437,14 @@ configuration:
       Minimum AI confidence score (0.0–1.0) required before a suspicious-clip
       alert is dispatched. Results are always stored regardless of this setting.
       0.0 = alert on all results; 0.5 = only when the AI is reasonably certain.
+  ai_outage_alert_minutes:
+    name: AI Analysis Stopped Alert Delay (Minutes)
+    description: >-
+      Send one notice when AI analysis has not worked for this long, for
+      example after an expired API key, a provider outage or an empty balance,
+      and another when it works again. It goes to Home Assistant and to the
+      alert channels that are on. Time outside the analysis schedule does not
+      count. 0 turns it off.
   ai_camera_prompts:
     name: Per-Camera AI Prompts
     description: >-

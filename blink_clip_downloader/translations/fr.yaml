@@ -499,6 +499,14 @@ configuration:
       stockés quel que soit ce paramètre. 0,0 = alerte sur tous les
       résultats ; 0,5 = uniquement lorsque l'IA est raisonnablement
       certaine.
+  ai_outage_alert_minutes:
+    name: Délai d’alerte d’arrêt de l’analyse IA (minutes)
+    description: >-
+      Envoyer un avis lorsque l’analyse IA ne fonctionne plus depuis cette
+      durée, par exemple à cause d’une clé API expirée, d’une panne du
+      fournisseur ou d’un solde épuisé, puis un autre quand elle fonctionne de
+      nouveau. Il est envoyé à Home Assistant et aux canaux d’alerte activés. Le
+      temps hors de la plage horaire d’analyse ne compte pas. 0 le désactive.
   ai_camera_prompts:
     name: Invites IA par caméra
     description: >-

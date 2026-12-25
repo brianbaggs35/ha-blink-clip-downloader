@@ -95,6 +95,8 @@ per-poll settings as cloud clips.
 With AI analysis on, every recent clip is analyzed, however many arrive at once. Only an older backlog (a first run, or catching up after downtime) is limited, and the AI tab says how many clips that left out.
 A downloaded clip that could not be recorded or queued for analysis, for example while
 the database was restarting, is finished on the next poll.
+If AI analysis stops working, for example after an expired key or a provider outage, you
+are told after an hour (`ai_outage_alert_minutes`), and again when it recovers.
 
 With Home Assistant's own Blink integration set up, the add-on does not wait for its next
 poll: when one of the integration's motion sensors turns on, it fetches the new clip
