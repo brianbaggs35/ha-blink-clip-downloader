@@ -84,6 +84,10 @@ PUBLIC_MESSAGES: tuple[str, ...] = (
     *(_START_FAILED.format(kind=kind) for kind in (*_FAILURE_KINDS, "Error")),
 )
 
+# A stream that played and then finished: Blink limits how long a live view
+# runs, so this is the usual end of one rather than a fault.
+_STREAM_ENDED = "The live view stream ended. Pick the camera again to keep watching."
+
 _HLS_SEGMENT_PATTERN = "seg_%05d.ts"
 _HLS_PLAYLIST_NAME = "stream.m3u8"
 
@@ -617,7 +621,9 @@ class LiveViewManager:
         if session.error is None:
             if self._playlist_is_ready(session.hls_dir):
                 session.error = (
-                    f"The Blink live stream relay ended unexpectedly{detail}."
+                    f"The Blink live stream relay failed{detail}."
+                    if detail
+                    else _STREAM_ENDED
                 )
             else:
                 session.error = (
@@ -647,8 +653,10 @@ class LiveViewManager:
         if session.error is None:
             if returncode == 0:
                 session.error = (
-                    "The live view stream ended unexpectedly — the camera "
-                    "may have gone offline."
+                    _STREAM_ENDED
+                    if self._playlist_is_ready(session.hls_dir)
+                    else "The live view stream ended before a playable video "
+                    "was received — the camera may have gone offline."
                 )
             else:
                 session.error = (

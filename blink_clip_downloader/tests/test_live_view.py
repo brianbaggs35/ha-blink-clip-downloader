@@ -972,7 +972,7 @@ async def test_upstream_feed_ending_after_video_reports_relay_error(
 
     current = mgr.get_status()
     assert current.state == "error"
-    assert "relay ended unexpectedly" in (current.error or "")
+    assert "live view stream ended. Pick the camera again" in (current.error or "")
 
     await mgr.stop_session(status.session_id)
 
@@ -1139,6 +1139,60 @@ async def test_ffmpeg_exit_finalizes_the_playlist_for_a_still_buffering_player(
     assert "seg_00000.ts" in manifest_text
 
     await mgr.stop_session(status.session_id)
+
+
+@pytest.mark.parametrize(
+    ("playable", "expected"),
+    [(True, "live view stream ended. Pick"), (False, "before a playable video")],
+)
+async def test_a_clean_ffmpeg_exit_says_whether_anything_had_played(
+    manager: LiveViewManager,
+    camera_registry: dict[str, Any],
+    playable: bool,
+    expected: str,
+) -> None:
+    camera_registry["Front Door"] = _make_camera()
+    proc = _FakeProcess()
+    with _mock_exec(proc):
+        status = await manager.start_session("Front Door")
+    assert status.session_id
+    hls_dir = manager.get_hls_dir(status.session_id)
+    assert hls_dir is not None
+    if playable:
+        (hls_dir / "seg_00000.ts").write_bytes(b"segment")
+        (hls_dir / "stream.m3u8").write_text("#EXTM3U\n#EXTINF:2.0,\nseg_00000.ts\n")
+
+    proc.crash(code=0)
+    await asyncio.sleep(0.05)
+
+    assert expected in (manager.get_status().error or "")
+    await manager.stop_session(status.session_id)
+
+
+async def test_a_relay_that_raises_after_video_is_reported_as_failed(
+    manager: LiveViewManager, camera_registry: dict[str, Any]
+) -> None:
+    camera_registry["Front Door"] = _make_camera()
+    with _mock_exec(_FakeProcess()):
+        status = await manager.start_session("Front Door")
+    assert status.session_id
+    hls_dir = manager.get_hls_dir(status.session_id)
+    assert hls_dir is not None
+    (hls_dir / "seg_00000.ts").write_bytes(b"segment")
+    (hls_dir / "stream.m3u8").write_text("#EXTM3U\n#EXTINF:2.0,\nseg_00000.ts\n")
+
+    async def _fail_feed() -> None:
+        raise RuntimeError("connection reset")
+
+    feed_task = asyncio.create_task(_fail_feed())
+    with pytest.raises(RuntimeError):
+        _ = await feed_task
+    session = manager._session
+    assert session is not None
+    manager._handle_feed_done(session, feed_task)
+
+    assert "relay failed: connection reset" in (manager.get_status().error or "")
+    await manager.stop_session(status.session_id)
 
 
 async def test_finalize_playlist_is_idempotent_and_tolerates_a_missing_manifest(
