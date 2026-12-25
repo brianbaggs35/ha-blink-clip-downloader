@@ -359,7 +359,8 @@ with one car in view, since it is how the add-on knows which car is yours.
 
 With two-tier escalation on (`ai_escalation_enabled`), cameras that can see the car
 are double-checked even when the first model sees nothing, and if either model
-reports suspicious activity, in the JSON asked for or in plain text, that wins.
+reports suspicious activity, in the JSON asked for or in plain text, that wins. On
+any camera, a second answer that gives no verdict never clears a flagged clip.
 
 Turn on **Enhanced Detection & Tracking** (`ai_enhanced_detection_enabled`,
 off by default) and code measures the same things too. Object detection and
