@@ -3004,13 +3004,9 @@ class BaseAnalyzer(abc.ABC):
             best.offer(suspicious, confidence, response, frame)
         elif not response:
             return False
-        elif looks_like_json(response) and not self._is_well_formed_json_object(
-            response
-        ):
+        elif problem := self._unjudgeable(response):
             _LOGGER.warning(
-                "%s: the model's answer for a frame was cut off or malformed "
-                "and gave no verdict",
-                self.provider_name,
+                "%s: the model's answer for a frame %s", self.provider_name, problem
             )
             return False
         else:
@@ -3466,7 +3462,8 @@ class BaseAnalyzer(abc.ABC):
         Takes the verdict the answer states, as JSON or recovered from broken
         JSON, and only otherwise judges it by the suspicious keywords it
         asserts. Raises ``RuntimeError`` for an answer that was meant to be
-        JSON and states no verdict: that is a failed analysis, not a clear one.
+        JSON and gives nothing to judge (see :meth:`_unjudgeable`): that is a
+        failed analysis, not a clear one.
         """
         if not response:
             return False, 0.0, ""
@@ -3483,11 +3480,8 @@ class BaseAnalyzer(abc.ABC):
                 confidence = min(1.0, len(matched) * 0.3) if matched else 0.5
             return is_suspicious, confidence, self._clean_summary(summary)
 
-        if looks_like_json(response) and not self._is_well_formed_json_object(response):
-            raise RuntimeError(
-                f"{self.provider_name}: the model's answer was cut off or "
-                "malformed and gave no verdict"
-            )
+        if problem := self._unjudgeable(response):
+            raise RuntimeError(f"{self.provider_name}: the model's answer {problem}")
 
         # Fallback: keyword matching
         matched = asserted_keywords(response, self._suspicious_keywords)
@@ -3497,6 +3491,25 @@ class BaseAnalyzer(abc.ABC):
         summary = self._clean_summary(response)
 
         return is_suspicious, confidence, summary
+
+    def _unjudgeable(self, response: str) -> str:
+        """Why *response*, which gave no verdict and no description, cannot be
+        judged by its words either; ``""`` when it can.
+
+        That is an answer meant as JSON which is cut off or malformed, or one
+        such as ``{}`` or an error object: it asserts no suspicious keyword, or
+        it leaves ``suspicious`` without a value that says yes or no.
+        """
+        if not looks_like_json(response):
+            return ""
+        obj = self._json_object(response)
+        if obj is None:
+            return "was cut off or malformed and gave no verdict"
+        if "suspicious" not in obj and asserted_keywords(
+            response, self._suspicious_keywords
+        ):
+            return ""
+        return "was JSON that gives no verdict"
 
     @classmethod
     def _read_verdict(cls, response: str) -> tuple[bool, float, str]:
@@ -3603,7 +3616,7 @@ class BaseAnalyzer(abc.ABC):
             0.0 if math.isnan(raw_confidence) else max(0.0, min(1.0, raw_confidence))
         )
         description = str(obj.get("description", "") or "")
-        if not description and "suspicious" in obj:
+        if not description and BaseAnalyzer._states_verdict(response):
             # A verdict with nothing to show is still the model's verdict.
             description = NO_DESCRIPTION
         return suspicious, confidence, description
