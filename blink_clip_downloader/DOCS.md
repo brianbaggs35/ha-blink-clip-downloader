@@ -3030,7 +3030,8 @@ time, directly in the web UI — no separate app or RTSP client needed.
   a 30-minute safety cap, and immediately when you navigate away from the
   tab — there's also a **Stop** button for stopping it manually at any
   time. If you leave while a camera is still starting, then come back and
-  pick the same camera, it carries on starting.
+  pick the same camera, it carries on starting. **Stop** also takes away a
+  message saying the video could not be played.
 
 ### Limitations
 

@@ -576,3 +576,37 @@ for (const { title, reachesTheAddon } of [
     }
   })
 }
+
+test('Stop takes the playback error off the page', async ({ page }) => {
+  let active = false
+  await page.route('**/api/liveview/**', async (route) => {
+    const path = appPathname(route.request().url())
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    const live = { active: true, session_id: 'broken-stream', camera: 'Front Door', state: 'live' }
+    if (path === '/api/liveview/cameras') return json({ cameras: ['Front Door'] })
+    if (path === '/api/liveview/status') return json(active ? live : { active: false })
+    if (path === '/api/liveview/start') {
+      active = true
+      return json(live)
+    }
+    if (path === '/api/liveview/stop') {
+      active = false
+      return json({ stopped: true })
+    }
+    if (path === '/api/liveview/heartbeat') return json({ ok: true })
+    // The stream itself is not there, so the player reports an error.
+    return route.fulfill({ status: 404, body: '' })
+  })
+
+  await page.goto('/')
+  await page.locator('.app-nav-tab[data-tab="liveview"]').click()
+  await page.getByRole('button', { name: 'Front Door', exact: true }).click()
+  await page.locator('#page-liveview hlsjs-video').evaluate((video) => video.dispatchEvent(new Event('error')))
+  const banner = page.locator('#page-liveview .status-banner')
+  await expect(banner).toContainText('Live view playback failed')
+
+  await page.getByRole('button', { name: '■ Stop' }).click()
+  await expect(page.getByText('Select a camera above to start watching.')).toBeVisible()
+  await expect(banner).toHaveCount(0)
+})
