@@ -4326,3 +4326,11 @@ async def test_a_leftover_outage_notice_is_taken_down_with_analysis_off(app):
         await app._finish_startup()
 
     forget.assert_awaited_once_with(app._notifier.dismiss)
+
+
+async def test_the_outage_notice_is_left_alone_while_analysis_is_watched(app):
+    app._analysis_watch = MagicMock()
+    with patch("blink_downloader.app.forget_outage", AsyncMock()) as forget:
+        await app._finish_startup()
+
+    forget.assert_not_awaited()
