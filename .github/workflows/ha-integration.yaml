@@ -76,7 +76,7 @@ env:
   #   docker inspect ghcr.io/home-assistant/devcontainer:6-apps \
   #     --format '{{index .RepoDigests 0}}'
   DEVCONTAINER_IMAGE: >-
-    ghcr.io/home-assistant/devcontainer@sha256:91cfc04eaf96b4844b397418781413e2dc4dd8b6f0d6669bb754fa8497b289fc
+    ghcr.io/home-assistant/devcontainer@sha256:9c08de75a4d91938dab76d44846a2d297d4ce92bf80024ff15a4f6dff766855e
   CONTAINER_NAME: ha-integration-test
   ADDON_SLUG: local_blink_clip_downloader
   # Must match blink_clip_downloader/config.yaml's panel_title exactly -
@@ -122,7 +122,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
@@ -170,9 +170,9 @@ jobs:
             primevue_license_key=${{ secrets.PRIMEVUE_LICENSE_KEY }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
           cache: npm
           cache-dependency-path: |
             e2e/package-lock.json
@@ -288,15 +288,15 @@ jobs:
           INTEGRATION_IMAGE: ${{ steps.integration-image.outputs.image }}
           INTEGRATION_VERSION: ${{ steps.integration-image.outputs.version }}
         run: |
-          # registry:2 travels in the same tar rather than being pulled
+          # registry:3 travels in the same tar rather than being pulled
           # inside the devcontainer: that pull would be an anonymous Docker
           # Hub request from a shared runner IP, which is exactly the kind
           # of rate-limited dependency that turns a green job red for
           # reasons having nothing to do with this repo.
-          docker pull registry:2
+          docker pull registry:3
           docker save \
             "${INTEGRATION_IMAGE}:${INTEGRATION_VERSION}" \
-            registry:2 \
+            registry:3 \
             -o "${RUNNER_TEMP}/integration-image.tar"
           scripts/ci/ha_integration_setup.sh serve-local-image \
             "${RUNNER_TEMP}/integration-image.tar"

@@ -574,7 +574,9 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session). Re-read
     against 8.4.253 (BCD-184): `byte_tracker.py` only gained a `use_byte` flag (true for ByteTrack) and the
     postprocess still treats our subclass as before; measured with real yolo26n on torch 2.16, the people and ids
-    this stage returns for shifted copies of ultralytics' `bus.jpg` were identical on 8.4.240 and 8.4.253.
+    this stage returns for shifted copies of ultralytics' `bus.jpg` were identical on 8.4.240 and 8.4.253. Re-read
+    against 8.4.255 (BCD-249): `byte_tracker.py`, `trackers/track.py` and `bytetrack.yaml` are unchanged, and the
+    same real-model comparison gave identical results on 8.4.253 and 8.4.255.
     `face_weights.py` (BCD-132, stdlib only until entered) exists because facenet-pytorch's four
     weight files (`pnet`/`rnet`/`onet` in the package, the VGGFace2 checkpoint downloaded from its
     GitHub release) are in torch's pre-1.6 legacy format and it calls a bare `torch.load`: torch

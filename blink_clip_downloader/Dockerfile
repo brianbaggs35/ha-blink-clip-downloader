@@ -1,15 +1,12 @@
 # Separate build stage so the Node toolchain (and its node_modules) never
 # lands in the final image — only the static build output (frontend/dist,
 # written to blink_downloader/static/ per vite.config.ts) is copied over
-# below. Pinned to the same Node LTS already used everywhere else in CI
-# (ci.yaml's lint/test/smoke-test jobs all set node-version: "24"); bumping
-# this needs no coordination with the base image below. Those CI jobs run
-# eslint/vue-tsc/vitest/playwright directly on the runner under Node 24,
-# but never `npm run build` itself (the actual Vite production bundle,
-# which only ever runs inside this Docker stage) — verified separately by
-# hand via `docker build --target frontend-builder`: type-checks and
-# bundles identically to Node 22, same asset output shape/sizes.
-FROM node:26-bookworm-slim AS frontend-builder
+# below. Same Node LTS line as CI (the workflows set node-version: "26"), on
+# the same Debian release (trixie) as the final stage; bumping this needs no
+# coordination with the base image below. CI's lint/test jobs run
+# eslint/vue-tsc/vitest/playwright directly on the runner, but the image
+# that ships is built by the `npm run build` in this stage.
+FROM node:26-trixie-slim AS frontend-builder
 WORKDIR /frontend
 
 # Pinned to match ci.yaml's own npm pin, rather than whatever version
@@ -317,7 +314,7 @@ RUN ( \
             # add-on's usage here is exactly that surface, never
             # trust_remote_code (which stays at its safe default of False).
             "transformers==5.27.1" \
-            "ultralytics==8.4.253" \
+            "ultralytics==8.4.255" \
         && pip3 install --no-cache-dir --only-binary :all: --no-deps "facenet-pytorch==2.6.0" \
         2>&1 | tail -20 \
     ) || echo "INFO: computer-vision pipeline install failed; ai_object_detection_enabled \

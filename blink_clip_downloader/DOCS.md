@@ -671,7 +671,7 @@ succeeds with an empty list, so nothing looks wrong, but nothing new is download
 ([blinkpy issue 1354](https://github.com/fronzbot/blinkpy/issues/1354)). Add-on versions
 6.2.3 and later read the newer clip list (`/api/v4/accounts/<id>/media`) that the Blink app
 uses: 6.2.3 made that request itself, and from 6.2.4 on the add-on uses `blinkpy`'s own
-(`blinkpy` 0.26.0 or newer). There is no fallback to the old list any more. Clips you already
+(`blinkpy` 0.26.1 or newer). There is no fallback to the old list any more. Clips you already
 have are never touched. If Blink lists nothing new for 12 hours, the Status tab and a Home
 Assistant notification say so; check that clips appear in the Blink app, then look for
 `Blink has listed no new clips` in the add-on log.
