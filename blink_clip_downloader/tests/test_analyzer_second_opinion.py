@@ -1,4 +1,7 @@
-"""The second model's answer when it is not the JSON asked for (BCD-233)."""
+"""The second model's answer when it is not the verdict asked for.
+
+BCD-233: not JSON at all. BCD-236: JSON that says nothing either way.
+"""
 
 from __future__ import annotations
 
@@ -62,6 +65,51 @@ async def test_an_answer_that_is_not_whole_json_never_clears_a_flag(
     first: str, second: str, protected: bool
 ) -> None:
     assert await _verdict(first, second, protected=protected) == first
+
+
+_NO_VERDICT = [
+    "{}",
+    '{"error": "rate limited"}',
+    '{"description": "A cat on the path"}',
+    '{"suspicious": null}',
+    '{"suspicious": "unsure", "description": "Hard to tell"}',
+    '{"suspicious": "yes", "description": "Man forcing the door"}',
+    '{"result": {"suspicious": false}}',
+]
+
+
+@pytest.mark.parametrize("second", _NO_VERDICT)
+@pytest.mark.parametrize("protected", [True, False])
+async def test_a_second_opinion_with_no_verdict_never_clears_a_flag(
+    second: str, protected: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    analyzer, _ = _tiers(_ALARM, second, protected=protected)
+
+    result = await analyzer._call_model_with_escalation([b"frame"], "prompt")
+
+    assert result == _ALARM
+    assert "no verdict" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        _CLEAR,
+        '{"suspicious": false}',
+        '{"suspicious": "False", "description": "Cat"}',
+        '{"suspicious": "no", "description": "Cat"}',
+        '{"suspicious": 0, "description": "Cat"}',
+    ],
+)
+async def test_a_second_opinion_that_states_clear_still_clears_a_flag(
+    second: str,
+) -> None:
+    analyzer, _ = _tiers(_ALARM, second, protected=False)
+
+    result = await analyzer._call_model_with_escalation([b"frame"], "prompt")
+
+    assert result == second
+    assert analyzer.parse_response(result)[0] is False
 
 
 @pytest.mark.parametrize("second", [_PROSE_CALM, _CUT_OFF])

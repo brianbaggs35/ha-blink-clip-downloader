@@ -1090,7 +1090,8 @@ wasted spend or wasted time. When `ai_escalation_enabled` is on, every clip is f
 analyzed with the normal `ai_provider`/model (tier 1). Only clips tier 1 flags as
 suspicious are re-analyzed by `ai_escalation_provider` (tier 2) for a closer second
 opinion, and the tier-2 verdict — not tier 1's — is what gets recorded and alerted on.
-If tier 2's answer is not the JSON asked for, tier 1's verdict is kept.
+If tier 2's answer is not the JSON asked for, or does not say whether the clip is suspicious
+(an empty object or an error, for example), tier 1's verdict is kept.
 
 Cameras that view your [protected car](#vehicles-tab--protected-vehicle-monitoring) or a marked asset
 are checked harder: a clip tier 1 calls quiet is double-checked too, and if either model

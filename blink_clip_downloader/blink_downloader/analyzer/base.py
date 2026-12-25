@@ -2463,11 +2463,12 @@ class BaseAnalyzer(abc.ABC):
         ``_analyze_sequentially()``'s single winning frame/response, so
         tier-2 cost is bounded to at most one extra call regardless of frame
         strategy. No-op when no escalation analyzer is attached. Only a
-        tier-2 response that is a whole JSON object can lower a verdict:
-        anything else (e.g. a reasoning model's invisible thinking tokens ate
-        its completion budget before the JSON closed) falls back to tier-1's
-        own verdict rather than risk silently overriding it with nothing.
-        Either tier's answer is read as :meth:`parse_response` reads it.
+        tier-2 response that states a verdict (see :meth:`_states_verdict`)
+        can lower one: anything else (e.g. ``{}``, an error reported as JSON,
+        or a reasoning model's invisible thinking tokens eating its
+        completion budget before the JSON closed) falls back to tier-1's own
+        verdict rather than risk silently overriding it with nothing. Either
+        tier's answer is read as :meth:`parse_response` reads it.
         """
         if not response or self._escalation_analyzer is None:
             return response
@@ -2506,13 +2507,13 @@ class BaseAnalyzer(abc.ABC):
         if high_recall and not suspicious and self._reports_suspicious(escalated):
             self._note_escalation_usage(tier2, True)
             return escalated
-        answered = bool(escalated) and self._is_well_formed_json_object(escalated)
+        answered = self._states_verdict(escalated)
         self._note_escalation_usage(tier2, answered)
         if not answered:
             if escalated:
                 _LOGGER.warning(
                     "Escalation model %s/%s returned a malformed/truncated "
-                    "response; keeping tier-1's verdict",
+                    "response or one with no verdict; keeping tier-1's verdict",
                     tier2.provider_name,
                     tier2.model_name(),
                 )
@@ -3589,12 +3590,30 @@ class BaseAnalyzer(abc.ABC):
         collapses both cases to ``(False, 0.0, "")``, which is indistinguishable
         from a real negative verdict without this check.
         """
+        return BaseAnalyzer._json_object(response) is not None
+
+    @classmethod
+    def _states_verdict(cls, response: str) -> bool:
+        """Return True if *response* is a whole JSON object that says whether
+        the clip is suspicious.
+
+        ``{}`` or ``{"error": "..."}`` is well formed and says neither, though
+        :meth:`_try_parse_json` reads it as not suspicious. So is a value it
+        would misread, such as ``"suspicious": "yes"`` or ``null``.
+        """
+        value = (cls._json_object(response) or {}).get("suspicious")
+        if isinstance(value, str):
+            return value.strip().lower() in ("true", "false", "no")
+        return isinstance(value, (bool, int, float))
+
+    @staticmethod
+    def _json_object(response: str) -> dict[str, object] | None:
+        """The complete JSON object in *response*, or ``None``."""
         start = response.find("{")
         end = response.rfind("}")
         if start == -1 or end == -1 or end <= start:
-            return False
+            return None
         try:
-            json.loads(response[start : end + 1])
+            return json.loads(response[start : end + 1])
         except json.JSONDecodeError:
-            return False
-        return True
+            return None
