@@ -331,6 +331,9 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # real detection) spam notifications. 0.5 aligns the alert gate with the
     # prompt's own stated floor for a genuine suspicious verdict.
     ai_min_confidence: float = 0.5
+    # How long AI analysis has to be unable to run before one notice says so
+    # (see analysis_watch.py). 0 sends none.
+    ai_outage_alert_minutes: int = 60
     ai_camera_prompts: list[dict] = field(default_factory=list)
     ai_camera_descriptions: list[dict] = field(default_factory=list)
     # How the frames sent to the AI are chosen out of the extracted pool.
@@ -998,6 +1001,9 @@ def _parse_ai_prompt_kwargs(data: dict) -> dict[str, Any]:
         "ai_check_interval": max(10, min(3600, int(data.get("ai_check_interval", 60)))),
         "ai_min_confidence": max(
             0.0, min(1.0, float(data.get("ai_min_confidence", 0.5)))
+        ),
+        "ai_outage_alert_minutes": max(
+            0, min(1440, int(data.get("ai_outage_alert_minutes", 60)))
         ),
     }
 

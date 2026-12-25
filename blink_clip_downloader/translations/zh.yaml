@@ -373,6 +373,12 @@ configuration:
     description: >-
       发送可疑片段提醒前所需的最低 AI 置信度分数（0.0–1.0）。无论此设置为何，
       结果都会始终被保存。0.0 = 对所有结果都提醒；0.5 = 仅在 AI 相当确定时提醒。
+  ai_outage_alert_minutes:
+    name: AI 分析停止提醒延迟（分钟）
+    description: >-
+      当 AI 分析持续这么长时间无法运行时（例如 API 密钥过期、服务商故障或余额不足）
+      发送一次提醒，恢复后再发送一次。提醒会发送到 Home Assistant 以及已开启的
+      提醒渠道。分析时间表之外的时间不计算。设为 0 可关闭。
   ai_camera_prompts:
     name: 按摄像头设置的 AI 提示词
     description: >-

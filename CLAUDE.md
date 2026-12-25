@@ -400,6 +400,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     panel and every method swallows transport failures rather than raising,
     since nothing in clip analysis depends on it.
   - `analysis_queue.py` — async queue that feeds clips to the analyzer.
+  - `analysis_watch.py` (BCD-195) — the one notice that analysis has stopped working
+    (`ai_outage_alert_minutes`), and the all-clear. The queue only records what each attempt
+    did; `check()` once a cycle sends. Only in-schedule, unpaused time counts, one clip
+    failing on its own never raises it (three do), and the state is kept in `/data` so the
+    all-clear still follows the restart that applies a new API key. The 60 minutes and the
+    three clips are judgement calls. Messages are fixed sentences, never exception text.
   - `face_enrollment.py` — the Biometrics tab's enrollment logic, numpy
     only: `FaceCandidateStore` (faces a scan found, held server-side by
     opaque id until enrolled or expired — the browser never sees an

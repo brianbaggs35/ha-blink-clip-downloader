@@ -501,6 +501,15 @@ configuration:
       werden unabhängig von dieser Einstellung immer gespeichert.
       0,0 = bei allen Ergebnissen warnen; 0,5 = nur wenn die KI sich
       recht sicher ist.
+  ai_outage_alert_minutes:
+    name: Wartezeit für Meldung „KI-Analyse ausgefallen“ (Minuten)
+    description: >-
+      Eine einzige Meldung senden, wenn die KI-Analyse so lange nicht
+      funktioniert hat, etwa wegen eines abgelaufenen API-Schlüssels, eines
+      Anbieterausfalls oder eines leeren Guthabens, und eine weitere, sobald sie
+      wieder läuft. Sie geht an Home Assistant und an die eingeschalteten
+      Alarmkanäle. Zeit außerhalb des Analysezeitplans zählt nicht.
+      0 schaltet sie aus.
   ai_camera_prompts:
     name: KI-Prompts pro Kamera
     description: >-

@@ -1,7 +1,8 @@
 """Telling someone that the add-on has stopped doing its job.
 
 A failed Blink sign-in and a pending 2FA code both stop new clips being
-downloaded, and a full Google Drive stops them being backed up. None of that
+downloaded, a full Google Drive stops them being backed up, and a broken AI
+provider stops suspicious activity alerts. None of that
 may depend on ``notify_ha``, which is off by default and is about routine
 messages: each problem raises one Home Assistant persistent notification with
 a fixed id, goes out once on the configured alert channels, and is dismissed
@@ -21,6 +22,7 @@ SIGN_IN_ID = "blink_downloader_sign_in"
 TWO_FA_ID = "blink_downloader_two_fa"
 DRIVE_FULL_ID = "blink_downloader_gdrive_full"
 DRIVE_LIMIT_ID = "blink_downloader_gdrive_limit"
+ANALYSIS_ID = "blink_downloader_ai_analysis"
 
 #: Failed sign-in attempts in a row (about 15 minutes, with the doubling wait)
 #: before saying that Blink cannot be reached, so a network blip raises nothing.
@@ -83,6 +85,37 @@ DRIVE_LIMIT = Problem(
 )
 
 
+_ANALYSIS_REASONS = {
+    "unreachable": "The AI provider is not answering: check its API key, the "
+    "account and your network.",
+    "refused": "The AI provider is refusing requests, for example because of a "
+    "rate limit or an empty account balance.",
+    "failing": "The last clips could not be analyzed. The AI tab shows why.",
+}
+
+
+def analysis_stopped(reason: str, minutes: int) -> Problem:
+    """No clip has been analyzed for *minutes*, for *reason* (see
+    ``analysis_watch.py``)."""
+    why = _ANALYSIS_REASONS.get(reason, _ANALYSIS_REASONS["failing"])
+    duration = "1 minute" if minutes == 1 else f"{minutes} minutes"
+    return Problem(
+        ANALYSIS_ID,
+        "Blink Downloader: AI analysis has stopped",
+        f"AI analysis has not worked for {duration}, so suspicious activity "
+        f"alerts are not being sent. {why} Clips are still downloaded. Retry "
+        "any that are marked failed on the AI tab.",
+    )
+
+
+ANALYSIS_RECOVERED = Problem(
+    ANALYSIS_ID,
+    "Blink Downloader: AI analysis is working again",
+    "Clips are being analyzed again, so suspicious activity alerts are back on. "
+    "Retry any clips marked failed on the AI tab.",
+)
+
+
 def configuration_error(detail: str) -> Problem:
     """The options could not be read, so nothing runs but the web UI."""
     return Problem(
@@ -134,6 +167,11 @@ class ProblemNotices:
                 self._shown.pop(key, None)
                 self._retry_at[key] = self._clock() + _RETRY_SECONDS
         await self._send_once(problem)
+
+    def mark_sent(self, problem: Problem) -> None:
+        """Note that the alert channels already carry *problem*, from before a
+        restart."""
+        self._sent[problem.notification_id] = problem.title
 
     async def resolve(self, notification_id: str) -> None:
         """Say that the problem with this id is over, or was never there."""

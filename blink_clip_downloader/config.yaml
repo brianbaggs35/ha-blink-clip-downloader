@@ -418,6 +418,11 @@ options:
   # suspicious verdict, so low-confidence hedges don't spam notifications.
   # Results are always stored regardless of this setting.
   ai_min_confidence: 0.5
+  # Send one notice when AI analysis has not worked for this many minutes (an
+  # expired API key, a provider outage, an empty balance), and another when it
+  # works again. Goes to Home Assistant and to the alert channels that are on.
+  # Time outside the schedule above does not count. 0 turns it off.
+  ai_outage_alert_minutes: 60
   # Per-camera AI prompts. Each entry overrides the global ai_prompt for a specific
   # camera. Cameras not listed here use ai_prompt as the default. The "camera" value
   # must exactly match a camera name as shown in the Blink app (case-sensitive) —
@@ -795,6 +800,7 @@ schema:
   ai_batch_size: "int(1,50)"
   ai_check_interval: "int(10,3600)"
   ai_min_confidence: "float(0,1)"
+  ai_outage_alert_minutes: "int(0,1440)"
   ai_camera_prompts:
     - camera: "str"
       prompt: "str"
