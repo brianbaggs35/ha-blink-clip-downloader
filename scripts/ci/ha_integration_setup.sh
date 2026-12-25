@@ -338,7 +338,7 @@ cmd_serve_local_image() {
   fi
   docker exec "$CONTAINER_NAME" rm -f "$dest" || true
 
-  # The load is what puts both the app image and registry:2 in there, so
+  # The load is what puts both the app image and registry:3 in there, so
   # confirm the tag arrived rather than discovering it missing at push time,
   # where the error ("tag does not exist") reads like a tagging mistake.
   if ! docker exec "$CONTAINER_NAME" docker image inspect "$ref" >/dev/null 2>&1; then
@@ -348,14 +348,14 @@ cmd_serve_local_image() {
     return 1
   fi
 
-  # registry:2 arrived in the same tar as the app image, so this starts from
+  # registry:3 arrived in the same tar as the app image, so this starts from
   # what was just loaded and never reaches Docker Hub.
   #
   # --restart=always so it survives anything Supervisor's own startup does
   # to the daemon; published on loopback only, so it is not reachable from
   # outside the container even within the job.
   if ! docker exec "$CONTAINER_NAME" docker run -d --restart=always \
-    --name integration-registry -p 127.0.0.1:5000:5000 registry:2; then
+    --name integration-registry -p 127.0.0.1:5000:5000 registry:3; then
     echo "could not start the loopback registry inside ${CONTAINER_NAME}" >&2
     return 1
   fi
