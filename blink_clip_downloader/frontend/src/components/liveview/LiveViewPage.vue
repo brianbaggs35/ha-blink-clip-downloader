@@ -6,6 +6,10 @@
 // to actually land server-side before trusting a status check — see
 // onMounted/onUnmounted below for why that ordering matters.
 let pendingStop: Promise<unknown> | null = null
+// The newest start asked for by any mount. A start that lands after the tab was
+// left and reopened must not stop the session a newer request for the same
+// camera has joined.
+let latestStart = { number: 0, camera: '' }
 </script>
 
 <script setup lang="ts">
@@ -343,6 +347,8 @@ async function selectCamera(camera: string | null) {
   unloadSource()
   selectedCamera.value = camera
   starting.value = true
+  const request = { number: latestStart.number + 1, camera: camera.toLowerCase() }
+  latestStart = request
   try {
     const s = await startLiveView(camera)
     if (unmounted || generation !== selectGeneration) {
@@ -352,8 +358,11 @@ async function selectCamera(camera: string | null) {
       // was pressed. Either way we're the only thing that knows this
       // particular session exists, so tear it down now rather than
       // leaking a live session with no heartbeats until the backend's
-      // idle timeout eventually notices.
-      void stopLiveView(s.session_id)
+      // idle timeout eventually notices. Except when a newer request (from
+      // this page or a reopened one) asked for the same camera: the server
+      // answers both with this one session, and that request now owns it.
+      const joinedByNewer = latestStart.number !== request.number && latestStart.camera === request.camera
+      if (!joinedByNewer) void stopLiveView(s.session_id)
       return
     }
     applyStatus(s)

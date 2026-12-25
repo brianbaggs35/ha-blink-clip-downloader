@@ -2960,7 +2960,8 @@ time, directly in the web UI — no separate app or RTSP client needed.
 - A session stops automatically after a period of inactivity, always after
   a 30-minute safety cap, and immediately when you navigate away from the
   tab — there's also a **Stop** button for stopping it manually at any
-  time.
+  time. If you leave while a camera is still starting, then come back and
+  pick the same camera, it carries on starting.
 
 ### Limitations
 

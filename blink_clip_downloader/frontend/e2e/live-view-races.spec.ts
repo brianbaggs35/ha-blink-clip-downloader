@@ -121,3 +121,46 @@ test('picking a second camera mid-start leaves only the newer attempt @standalon
   await expect(page.getByText(REAL_START_ERROR)).toHaveCount(1)
   await expect(page.getByText('Select a camera above to start watching.')).toBeVisible()
 })
+
+test('picking the same camera after leaving and reopening the tab keeps its session @standalone', async ({ page }) => {
+  // Both held starts are answered with one session, as the server does when a
+  // second request for the same camera joins the first.
+  const { seen, release } = holdStart(page, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ active: true, session_id: 'shared-session', camera: 'Front Door', state: 'starting' }),
+    })
+    return true
+  })
+  // The server has no session to report until a start has finished.
+  let released = false
+  await page.route('**/api/liveview/status', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        released && !seen.stops.length
+          ? { active: true, session_id: 'shared-session', camera: 'Front Door', state: 'starting' }
+          : { active: false },
+      ),
+    }),
+  )
+  await openLiveView(page)
+  await page.getByRole('button', { name: 'Front Door', exact: true }).click()
+  await expect(page.getByText(STARTING)).toBeVisible()
+
+  await page.locator('.app-nav-tab[data-tab="status"]').click()
+  await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
+  // Back by clicking, not reloading: the request has to outlive the tab switch.
+  await page.locator('.app-nav-tab[data-tab="liveview"]').click()
+  await page.getByRole('button', { name: 'Front Door', exact: true }).click()
+  await expect.poll(() => seen.starts).toBe(2)
+
+  released = true
+  release()
+
+  await expect(page.getByRole('button', { name: '■ Stop' })).toBeVisible()
+  await expect(page.getByText(STARTING)).toBeVisible()
+  expect(seen.stops).toEqual([])
+})
