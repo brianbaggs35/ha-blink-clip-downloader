@@ -3026,12 +3026,10 @@ class BaseAnalyzer(abc.ABC):
         that asserts a suspicious keyword cannot be hidden by a clear verdict
         on another frame. Anything else is kept only if nothing better is.
         """
-        # parse_response() raises for JSON that was cut off before its verdict.
-        if not looks_like_json(response) or self._is_well_formed_json_object(response):
-            suspicious, confidence, _ = self.parse_response(response)
-            if suspicious:
-                best.offer(True, confidence, response, frame)
-                return
+        suspicious, confidence, _ = self.parse_response(response)
+        if suspicious:
+            best.offer(True, confidence, response, frame)
+            return
         best.offer_unranked(response, frame)
 
     def base_prompt_for_camera(self, camera: str) -> str:
