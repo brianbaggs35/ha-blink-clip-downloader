@@ -160,6 +160,81 @@ def _patch_short_reads(stream: _AuthenticatingStream) -> None:
     stream.auth = _auth_then_patch_reader
 
 
+class _RelayStream(Protocol):
+    """The parts of ``BlinkLiveStream`` that ``_follow_relay_end`` replaces."""
+
+    async def recv(self) -> None:
+        """Copy video from Blink to the local socket until Blink stops."""
+
+    async def poll(self) -> None:
+        """Ask Blink about the live view command until it is over."""
+
+    async def feed(self) -> None:
+        """Run the whole session: connect, then recv, send and poll."""
+
+    async def aclose(self) -> None:
+        """Close the connection and tell Blink the command is done."""
+
+
+async def _release_stream(stream: _RelayStream) -> None:
+    """Tell Blink this live view is over, without masking the caller's failure.
+
+    ``aclose()`` marks the command done once and only once. Without it a relay
+    that could not be reached, or never got as far as starting, leaves Blink
+    believing the live view is still running, and it may refuse the next one.
+    """
+    try:
+        await stream.aclose()
+    except Exception:
+        _LOGGER.debug("Live view: releasing the relay stream failed", exc_info=True)
+
+
+def _follow_relay_end(stream: _RelayStream) -> None:
+    """Make ``feed()`` finish as soon as the relay does, and release Blink.
+
+    blinkpy gathers ``recv()``, ``send()`` and ``poll()``, and ``poll()``
+    sleeps for Blink's polling interval (15s) between questions. So after the
+    video has stopped, nothing here or in ffmpeg heard of it until that sleep
+    ended. Ending ``poll()`` with ``recv()`` leaves blinkpy's own cleanup to
+    run at once: its ``finally`` still marks the command done, and ``feed()``
+    then closes the local socket. ``feed()`` also connects before its own
+    ``try``, so releasing afterwards covers a connection that never happened.
+    """
+    original_recv = stream.recv
+    original_poll = stream.poll
+    original_feed = stream.feed
+    relay_ended = asyncio.Event()
+
+    async def _recv() -> None:
+        try:
+            await original_recv()
+        finally:
+            relay_ended.set()
+
+    async def _poll() -> None:
+        polling = asyncio.ensure_future(original_poll())
+        ended = asyncio.ensure_future(relay_ended.wait())
+        try:
+            await asyncio.wait({polling, ended}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ended.cancel()
+            polling.cancel()  # does nothing if polling already finished
+            # wait(), not await: its cancellation must not look like ours.
+            await asyncio.wait({polling})
+        if not polling.cancelled():
+            polling.result()
+
+    async def _feed() -> None:
+        try:
+            await original_feed()
+        finally:
+            await _release_stream(stream)
+
+    stream.recv = _recv
+    stream.poll = _poll
+    stream.feed = _feed
+
+
 def _stop_stream_quietly(stream: Any) -> None:
     """Close a live-view relay without letting its failure mask the caller's.
 
@@ -432,6 +507,7 @@ class LiveViewManager:
             raise LiveViewError(_start_failed(exc)) from exc
 
         _patch_short_reads(stream)
+        _follow_relay_end(stream)
 
         try:
             await stream.start(port=0)
@@ -443,6 +519,7 @@ class LiveViewManager:
             # starting at all, so it is stopped before this failure
             # propagates, exactly as the ffmpeg failure below does.
             _stop_stream_quietly(stream)
+            await _release_stream(stream)
             if isinstance(exc, OSError):
                 raise LiveViewError(_NO_PORT) from exc
             _LOGGER.error(
@@ -457,6 +534,7 @@ class LiveViewManager:
             ffmpeg_proc = await self._spawn_ffmpeg(hls_dir, stream.url)
         except Exception:
             _stop_stream_quietly(stream)
+            await _release_stream(stream)
             await asyncio.to_thread(shutil.rmtree, hls_dir, ignore_errors=True)
             raise
 
