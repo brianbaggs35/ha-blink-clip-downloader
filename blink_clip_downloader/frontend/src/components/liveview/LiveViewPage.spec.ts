@@ -515,6 +515,27 @@ describe('LiveViewPage', () => {
     expect(fetchMock.mock.calls.some((c) => c[0] === '/api/liveview/stop')).toBe(true)
   })
 
+  it('takes a playback error off the page on Stop', async () => {
+    const routes: Routes = {
+      cameras: ['Front Door'],
+      status: { active: true, session_id: 's1', camera: 'Front Door', state: 'live' },
+    }
+    vi.stubGlobal('fetch', routedFetch(routes))
+    const wrapper = mountPage()
+    await flushPromises()
+    fire('error')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Live view playback failed')
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Stop'))!
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Live view playback failed')
+  })
+
   it('ignores a playback error that arrives after Stop', async () => {
     // The player can report the stream it was just told to drop; that is not
     // a failure of anything the person is still watching.

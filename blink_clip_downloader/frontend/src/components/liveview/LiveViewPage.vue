@@ -403,6 +403,7 @@ async function stop() {
   status.value = { active: false }
   // Unselected so the stopped camera can be started again (see applyStatus).
   selectedCamera.value = null
+  playbackError.value = null
   unloadSource()
   try {
     await stopLiveView(id)
