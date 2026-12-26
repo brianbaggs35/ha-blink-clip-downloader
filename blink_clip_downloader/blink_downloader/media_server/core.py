@@ -30,6 +30,7 @@ from .access_control import AccessControl
 
 if TYPE_CHECKING:
     from ..ai_budget import AIBudget
+    from ..alert_rules import AlertRules
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
@@ -56,6 +57,7 @@ class _MediaServerBase:
     _analysis_queue: AnalysisQueue | None
     _ai_budget: AIBudget | None
     _notification_dispatcher: NotificationDispatcher | None
+    _alert_rules: AlertRules | None
     _ha_config_writer: HAConfigWriter | None
     _gdrive_client: GDriveClient | None
     _gdrive_queue: GDriveUploadQueue | None

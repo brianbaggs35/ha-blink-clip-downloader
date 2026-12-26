@@ -21,6 +21,7 @@ export type TabName =
   | 'biometrics'
   | 'storage'
   | 'backup'
+  | 'settings'
 
 export const TABS: { name: TabName; label: string; icon: IconName }[] = [
   { name: 'library', label: 'Library', icon: 'tab-library' },
@@ -39,6 +40,7 @@ export const TABS: { name: TabName; label: string; icon: IconName }[] = [
   { name: 'biometrics', label: 'Biometrics', icon: 'tab-biometrics' },
   { name: 'storage', label: 'Storage', icon: 'tab-storage' },
   { name: 'backup', label: 'Backup & Restore', icon: 'tab-backup' },
+  { name: 'settings', label: 'Settings', icon: 'tab-settings' },
 ]
 
 /** Every tab id, for validating a `?tab=` parameter without a second

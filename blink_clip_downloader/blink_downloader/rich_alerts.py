@@ -1,10 +1,10 @@
 """Everything a suspicious-activity alert carries beyond its text.
 
-The key frame, where to open the clip, the "Not a threat" button, and the
-local time the clip was recorded — gathered once per alert here and handed
+The key frame, where to open the clip, the "Not a threat" and mute buttons,
+and the local time the clip was recorded — gathered once per alert here and handed
 to each channel in ``notification_channels.py``, which uses what it can:
 Discord and email embed the picture and link to the clip, the companion app
-shows the picture, opens the clip on tap and offers the button, and Home
+shows the picture, opens the clip on tap and offers the buttons, and Home
 Assistant's persistent notification stays text.
 
 Every part is optional and fails on its own. An alert is the one message
@@ -81,6 +81,8 @@ class AlertExtras:
     open_url: str | None = None
     # The action string behind the phone alert's "Not a threat" button.
     not_a_threat_action: str | None = None
+    # ...and behind its "Mute 1 hour" button.
+    mute_action: str | None = None
 
 
 class RichAlertBuilder:
@@ -133,6 +135,9 @@ class RichAlertBuilder:
         extras.update(
             await self._link_extras(clip_id, phone=phone, external_link=external_link)
         )
+        if phone and self._signer is not None:
+            camera = str(result.camera or clip.get("camera") or "")
+            extras["mute_action"] = self._signer.mute_action_for(camera)
         return AlertExtras(**extras)
 
     async def _picture_extras(

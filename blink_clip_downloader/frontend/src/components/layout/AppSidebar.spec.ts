@@ -63,6 +63,29 @@ describe('AppSidebar', () => {
     setActivePinia(createPinia())
   })
 
+  it('says on every tab that alerts are muted, and opens the settings from there', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        Promise.resolve(
+          jsonResponse(
+            url === '/api/settings/alert-mutes'
+              ? { mutes: [{ camera: 'Porch', until: '2026-12-26T23:00:00+00:00' }] }
+              : { connected: true, available: true, faces: [] },
+          ),
+        ),
+      ),
+    )
+    const wrapper = mountSidebar('library')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="mute-indicator"]').trigger('click')
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['settings'])
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
   it('marks the active tab via data-tab/.active, matching the e2e smoke test contract', async () => {
     const wrapper = mountSidebar('library')
 

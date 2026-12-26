@@ -50,6 +50,7 @@ from PIL import Image
 
 import blink_downloader
 from blink_downloader.ai_budget import AIBudget
+from blink_downloader.alert_rules import AlertRules, Person
 from blink_downloader.analyzer import ClipAnalyzer
 from blink_downloader.analyzer.chat import ChatReply
 from blink_downloader.archiver import ClipArchiver
@@ -1087,6 +1088,15 @@ _E2E_USERNAME = "e2e-user"
 _E2E_PASSWORD = "e2e-password"  # nosec B105 - a fixture for the e2e backend
 
 
+async def _e2e_people() -> list[Person]:
+    """Home Assistant's people, standing in for the Settings tab: one in, one out."""
+    await asyncio.sleep(0)
+    return [
+        Person("person.alex", "Alex", "home"),
+        Person("person.jordan", "Jordan", "not_home"),
+    ]
+
+
 async def _e2e_verify_credentials(username: str, password: str) -> bool:
     """Supervisor's /auth, standing in: nothing here runs under Supervisor.
     Everything else about signing in — the form, the cookie, the lockout,
@@ -1193,6 +1203,8 @@ async def _main() -> None:
         get_sync_module_snapshot=sync_module.snapshot,
         arm_sync_module=sync_module.arm_module,
         arm_camera=sync_module.arm_camera,
+        # The real rules and mutes; only who is home is made up.
+        alert_rules=AlertRules(people=_e2e_people, severity_available=True),
         # Never started (no run()): the Sync Module tab edits and shows the
         # list, and nothing fires in the middle of a Playwright run.
         arming_scheduler=ArmingScheduler(sync_module.snapshot, sync_module.arm_module),
