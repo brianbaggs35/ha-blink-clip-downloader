@@ -602,4 +602,6 @@ async def test_still_from_a_real_video_keeps_its_own_size(tmp_path: Path) -> Non
     frame = await extract_frame_at(str(video), 1.0, width=None)
 
     assert frame is not None
-    assert Image.open(io.BytesIO(frame)).size == (800, 450)
+    with Image.open(io.BytesIO(frame)) as still:
+        size = still.size
+    assert size == (800, 450)
