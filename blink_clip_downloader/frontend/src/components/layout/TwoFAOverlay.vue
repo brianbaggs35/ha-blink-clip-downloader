@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import Button from 'primevue/button'
+import InputOtp from 'primevue/inputotp'
 import InputText from 'primevue/inputtext'
 import { useAuthStore } from '../../stores/auth'
+
+const CODE_LENGTH = 6
+// Keys InputOtp moves between the boxes with.
+const ARROW_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])
 
 const auth = useAuthStore()
 const code = ref('')
@@ -18,14 +23,73 @@ const code = ref('')
 // TwoFAOverlay.spec.ts's "reaches the real input element" test.
 const OTP_AUTOCOMPLETE = 'one-time-code'
 
-const inputEl = ref<InstanceType<typeof InputText>>()
+const boxGroup = ref<HTMLFieldSetElement>()
 
-// InputText's declared type doesn't expose `$el` (it's a real property on
-// every Vue component instance at runtime, just not part of the narrow
-// props/slots/emits type PrimeVue exports) — go through the actual DOM
-// <input> it renders as its root element to focus it.
-function focusCodeInput() {
-  ;(inputEl.value as unknown as { $el?: HTMLInputElement } | undefined)?.$el?.focus()
+const boxes = () => Array.from(boxGroup.value!.querySelectorAll('input'))
+const focusBox = (index: number) => boxes()[Math.min(index, CODE_LENGTH - 1)]?.focus()
+const digitsOf = (text: string) => text.replace(/\D/g, '')
+
+// Shows the code with one digit in each box, whatever a box held before.
+function fillCode(value: string, focusAt: number) {
+  code.value = digitsOf(value).slice(0, CODE_LENGTH)
+  boxes().forEach((box, i) => (box.value = code.value[i] ?? ''))
+  focusBox(focusAt)
+}
+
+// InputOtp's own deleting moves to the box before the one just emptied, so
+// correcting the last digit would overwrite the one next to it. Instead the
+// cursor stays where the digit was, in front of whatever moved into that box.
+function removeDigit(at: number) {
+  fillCode(code.value.slice(0, at) + code.value.slice(at + 1), at)
+  boxes()[at]?.setSelectionRange(0, 0)
+}
+
+// Everything typed, suggested or deleted comes through here, ahead of
+// InputOtp's own handler (capture phase), which the event then never reaches.
+// That one expects a single typed digit: it shifts a phone's suggested code
+// about and only moves on for some keyboards' kinds of typing.
+function onBoxInput(event: Event) {
+  event.stopPropagation()
+  const box = event.target as HTMLInputElement
+  const index = boxes().indexOf(box)
+  const digits = digitsOf(box.value)
+  if (!box.value) {
+    removeDigit(index)
+  } else if (!digits) {
+    // A letter or symbol from a keyboard whose keys can't be refused.
+    box.value = code.value[index] ?? ''
+    box.select()
+  } else if (digits.length >= CODE_LENGTH) {
+    // A suggested or autofilled code arrives whole, in whichever box has focus.
+    fillCode(digits, CODE_LENGTH - 1)
+  } else {
+    // A digit typed past the first empty box goes into that one.
+    const at = Math.min(index, code.value.length)
+    const old = code.value[at]
+    // Typed in front of the digit already there, the cursor follows the new one.
+    const before = digits.length > 1 && !!old && digits.endsWith(old)
+    fillCode(code.value.slice(0, at) + digits + code.value.slice(at + 1), at + digits.length - (before ? 1 : 0))
+  }
+}
+
+// InputOtp refuses a pasted "123 456" and keeps the space in " 123456".
+function onPaste(event: ClipboardEvent) {
+  event.preventDefault()
+  event.stopPropagation()
+  const digits = digitsOf(event.clipboardData?.getData('text') ?? '')
+  if (digits) fillCode(digits, digits.length)
+}
+
+function onKeydown(event: KeyboardEvent) {
+  const box = event.target as HTMLInputElement
+  if (event.key === 'Enter') submit()
+  // In an empty box there is nothing for the key to delete, so take the last digit.
+  if (event.key === 'Backspace' && !box.value && code.value) {
+    event.preventDefault()
+    removeDigit(code.value.length - 1)
+  }
+  // InputOtp blocks every named key too, Delete and F5 among them.
+  if (event.key.length > 1 && !ARROW_KEYS.has(event.key)) event.stopPropagation()
 }
 
 watch(
@@ -33,7 +97,7 @@ watch(
   (needs, wasNeeding) => {
     if (needs && !wasNeeding) {
       code.value = ''
-      void nextTick(focusCodeInput)
+      void nextTick(() => focusBox(0))
     }
   },
 )
@@ -45,15 +109,10 @@ watch(
   (submitting, wasSubmitting) => {
     if (!submitting && wasSubmitting && auth.needsTwoFA) {
       code.value = ''
-      void nextTick(focusCodeInput)
+      void nextTick(() => focusBox(0))
     }
   },
 )
-
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter') submit()
-  if (e.key.length === 1 && !/\d/.test(e.key)) e.preventDefault()
-}
 
 function submit() {
   if (!auth.twoFASubmitting) void auth.submitTwoFA(code.value)
@@ -64,45 +123,47 @@ function submit() {
   <div class="modal-bg" :class="{ open: auth.needsTwoFA }" style="z-index: 200">
     <div class="modal" style="max-width: 480px">
       <div class="modal-body" style="padding: 1.8rem 1.6rem">
-        <div class="modal-title" style="font-size: 1.08rem; margin-bottom: 0.5rem">🔐 Two-Factor Authentication</div>
+        <div class="modal-title two-fa-title" style="font-size: 1.08rem; margin-bottom: 0.5rem">
+          🔐 Two-Factor Authentication
+        </div>
         <p style="color: var(--muted); font-size: 0.86rem; line-height: 1.55; margin-bottom: 1.2rem">
           Blink has sent a verification code to your registered email address or phone. Enter it below to complete
           sign-in.
         </p>
-        <div style="display: flex; gap: 0.5rem; align-items: stretch">
-          <label for="two-fa-code" class="sr-only">Verification code</label>
-          <InputText
-            id="two-fa-code"
-            ref="inputEl"
-            v-model="code"
-            type="text"
-            inputmode="numeric"
-            pattern="[0-9]*"
-            maxlength="6"
-            placeholder="• • • • • •"
-            :autocomplete="OTP_AUTOCOMPLETE"
-            class="tag-input"
-            style="
-              flex: 1;
-              padding: 0.6rem 0.9rem;
-              font-size: 1.4rem;
-              letter-spacing: 0.35em;
-              text-align: center;
-              font-family: monospace;
-              width: auto;
-            "
-            @keydown="onKeydown"
-          />
-          <Button style="font-size: 0.9rem; padding: 0.6rem 1.1rem" :disabled="auth.twoFASubmitting" @click="submit">
-            {{
-              auth.twoFAPhase === 'verifying'
-                ? '⏳ Verifying…'
-                : auth.twoFAPhase === 'submitted'
-                  ? '✓ Submitted'
-                  : 'Verify'
-            }}
-          </Button>
-        </div>
+        <fieldset
+          ref="boxGroup"
+          class="two-fa-boxes"
+          @input.capture="onBoxInput"
+          @paste.capture="onPaste"
+          @keydown.capture="onKeydown"
+        >
+          <legend class="sr-only">Verification code</legend>
+          <InputOtp :model-value="code" :length="CODE_LENGTH" integer-only>
+            <template #default="{ events, index }">
+              <InputText
+                :id="index === 1 ? 'two-fa-code' : undefined"
+                class="two-fa-box"
+                :value="code[index - 1] ?? ''"
+                type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                :autocomplete="OTP_AUTOCOMPLETE"
+                :aria-label="`Digit ${index} of ${CODE_LENGTH}`"
+                v-on="events"
+                @click="($event.target as HTMLInputElement).select()"
+              />
+            </template>
+          </InputOtp>
+        </fieldset>
+        <Button class="two-fa-verify" :disabled="auth.twoFASubmitting" @click="submit">
+          {{
+            auth.twoFAPhase === 'verifying'
+              ? '⏳ Verifying…'
+              : auth.twoFAPhase === 'submitted'
+                ? '✓ Submitted'
+                : 'Verify'
+          }}
+        </Button>
         <div
           style="margin-top: 0.75rem; font-size: 0.83rem; min-height: 1.3rem; line-height: 1.4"
           :style="{ color: auth.twoFAMessageIsError ? 'var(--danger)' : 'var(--muted)' }"
