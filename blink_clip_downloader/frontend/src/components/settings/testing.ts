@@ -48,7 +48,7 @@ export function stubAlertApi(state: AlertRulesView = view(), put?: () => Promise
     if (init?.method !== 'PUT') {
       return json(url === '/api/settings/alert-mutes' ? { mutes: current.mutes } : current)
     }
-    const body = JSON.parse(String(init.body))
+    const body = JSON.parse(init.body as string)
     sent.push({ url, body })
     if (put) return put()
     if (url === '/api/settings/alert-mutes') {
