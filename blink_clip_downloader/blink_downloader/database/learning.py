@@ -24,26 +24,30 @@ from ..security.routine import is_visit_only
 from .core import _DatabaseBase
 from .sql import (
     _affected,
+    _learning_time,
     _qm,
 )
 
 # Columns holding each of a camera's two scene baselines — daylight colour
 # (False) and infrared night (True): (thumbnail, sample count, agreeing-clip
-# streak, candidate new view). Fixed names, never user input, which is what
-# makes interpolating them into the SQL below safe. How a baseline follows a
-# changed view lives in ``scene_baseline``.
-_SCENE_COLUMNS: dict[bool, tuple[str, str, str, str]] = {
+# streak, candidate new view, recording time of the latest clip that taught it).
+# Fixed names, never user input, which is what makes interpolating them into the
+# SQL below safe. How a baseline follows a changed view lives in
+# ``scene_baseline``.
+_SCENE_COLUMNS: dict[bool, tuple[str, str, str, str, str]] = {
     False: (
         "thumbnail",
         "sample_count",
         "consecutive_deviation_count",
         "candidate_thumbnail",
+        "learned_until",
     ),
     True: (
         "night_thumbnail",
         "night_sample_count",
         "night_consecutive_deviation_count",
         "night_candidate_thumbnail",
+        "night_learned_until",
     ),
 }
 
@@ -547,7 +551,12 @@ class AdaptiveLearningMixin(_DatabaseBase):
         return 0.0
 
     async def record_scene_baseline(
-        self, camera: str, thumbnail: list[float], night: bool = False
+        self,
+        camera: str,
+        thumbnail: list[float],
+        night: bool = False,
+        *,
+        recorded_at: str = "",
     ) -> scene_baseline.SceneChange:
         """Fold a clip's opening-frame thumbnail into this camera's learned scene.
 
@@ -580,27 +589,36 @@ class AdaptiveLearningMixin(_DatabaseBase):
         slightly differently after a battery change, or something added to or
         removed from the scene. See ``scene_baseline`` for the rules. Returns
         what happened to the baseline, so the caller can say so.
+
+        Clips are not always analyzed in the order they were recorded (the
+        queue takes the newest first). Once the baseline is established, a clip
+        recorded before one that already taught it (*recorded_at*) is left out,
+        so a backlog cannot bring back a view the camera no longer has.
         """
         if self._pool is None:
             return scene_baseline.SceneChange.NONE
-        image_col, count_col, streak_col, candidate_col = _SCENE_COLUMNS[night]
+        image_col, count_col, streak_col, candidate_col, until_col = _SCENE_COLUMNS[
+            night
+        ]
         row = await self._pool.fetchrow(
             _qm(
                 f"SELECT {image_col} AS image, {count_col} AS count, "
-                f"{streak_col} AS streak, {candidate_col} AS candidate "
+                f"{streak_col} AS streak, {candidate_col} AS candidate, "
+                f"{until_col} AS until "
                 "FROM camera_scene_baselines WHERE camera=?"
             ),
             camera,
         )
 
+        taught = _learning_time(recorded_at)
         now = datetime.now(UTC).isoformat()
         if row is None:
             # The daylight thumbnail column is NOT NULL, so a camera whose
             # first recorded clip is at night starts with an empty daylight
             # baseline, which scene_baseline.update_baseline then reads as
             # "nothing learned yet".
-            columns = [image_col, count_col, streak_col]
-            values: list[Any] = [json.dumps(thumbnail), 1, 0]
+            columns = [image_col, count_col, streak_col, until_col]
+            values: list[Any] = [json.dumps(thumbnail), 1, 0, taught]
             if night:
                 columns.append("thumbnail")
                 values.append("")
@@ -616,6 +634,11 @@ class AdaptiveLearningMixin(_DatabaseBase):
             )
             return scene_baseline.SceneChange.NONE
 
+        until = row["until"] or ""
+        established = int(row["count"] or 0) >= scene_baseline.MIN_SAMPLES
+        if established and taught and taught < until:
+            return scene_baseline.SceneChange.NONE
+
         update = scene_baseline.update_baseline(
             row["image"], row["count"], row["streak"], row["candidate"], thumbnail
         )
@@ -625,7 +648,7 @@ class AdaptiveLearningMixin(_DatabaseBase):
                 f"""
                 UPDATE camera_scene_baselines
                 SET {image_col} = ?, {count_col} = ?, updated_at = ?, {streak_col} = ?,
-                    {candidate_col} = ?
+                    {candidate_col} = ?, {until_col} = ?
                 WHERE camera = ?
                 """
             ),
@@ -634,6 +657,7 @@ class AdaptiveLearningMixin(_DatabaseBase):
             now,
             update.streak,
             json.dumps(update.candidate) if update.candidate else "",
+            max(until, taught),
             camera,
         )
         return update.change
@@ -652,7 +676,7 @@ class AdaptiveLearningMixin(_DatabaseBase):
         """
         if self._pool is None:
             return None
-        image_col, count_col, _streak_col, _candidate_col = _SCENE_COLUMNS[night]
+        image_col, count_col, *_ = _SCENE_COLUMNS[night]
         row = await self._pool.fetchrow(
             _qm(
                 f"SELECT {image_col} AS image, {count_col} AS count "

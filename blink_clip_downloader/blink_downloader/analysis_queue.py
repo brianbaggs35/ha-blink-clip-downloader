@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .clock_time import parse_hhmm
@@ -29,6 +29,25 @@ _MAX_ANALYSIS_RETRIES = 3
 # cut a provider's own explanation off mid-sentence; the AI tab's Failed
 # Analyses details now show all of it, so this only guards against a runaway.
 _MAX_ERROR_CHARS = 4000
+
+# The newest recording is analyzed first, so that an alert about something
+# happening now does not wait behind a backlog. So that a busy camera cannot
+# starve that backlog, after this many new clips the oldest waiting one goes.
+_NEW_CLIPS_PER_BACKLOG_TURN = 3
+
+# A clip recorded no longer ago than this counts as new for that turn-taking.
+_NEW_CLIP_AGE = timedelta(hours=1)
+
+
+def _is_new(clip_timestamp: str) -> bool:
+    """Whether a clip was recorded recently enough to count as new."""
+    try:
+        moment = datetime.fromisoformat(clip_timestamp)
+    except ValueError:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return datetime.now(UTC) - moment < _NEW_CLIP_AGE
 
 
 def describe_error(exc: BaseException) -> str:
@@ -135,6 +154,8 @@ class AnalysisQueue:
         # Says so when analysis stops working (see analysis_watch.py).
         self._watch = watch
         self._running = False
+        # New clips analyzed since the oldest waiting one last had a turn.
+        self._new_since_backlog_turn = 0
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -234,29 +255,45 @@ class AnalysisQueue:
     # ------------------------------------------------------------------
 
     async def _process_pending(self) -> None:
-        pending = await self._db.get_pending_analysis(limit=self._batch_size)
-        if not pending:
-            return
+        """Analyze up to one batch of waiting clips, newest recording first.
 
-        _LOGGER.info("Processing %d pending clip(s) for AI analysis", len(pending))
-
-        for i, item in enumerate(pending):
-            if not self._running or await self._held_by_budget():
+        Clips are claimed one at a time, so one that arrives while the batch is
+        running is analyzed next instead of waiting for the rest of it. A clip
+        requeued after a failure is not tried again until the next cycle.
+        """
+        tried: list[str] = []
+        while self._running and len(tried) < self._batch_size:
+            if await self._held_by_budget():
                 break
+            backlog_turn = self._new_since_backlog_turn >= _NEW_CLIPS_PER_BACKLOG_TURN
+            pending = await self._db.get_pending_analysis(
+                limit=1, oldest_first=backlog_turn, exclude=tried
+            )
+            if not pending:
+                break
+            item = pending[0]
+            if not tried:
+                _LOGGER.info("Processing pending clips for AI analysis")
+            tried.append(item["clip_id"])
             await self._process_one(item)
             if self._analyzer.rate_limited:
-                # Every remaining clip in this batch would hit the exact
-                # same limit immediately (each retrying internally via the
-                # provider SDK before failing again) — that's pure wasted
-                # time and log noise, not a real attempt. Stop now and let
-                # the next check_interval cycle retry with a cooled-down
-                # quota instead of burning through the whole batch.
+                # Every other clip would hit the exact same limit immediately
+                # (each retrying internally via the provider SDK before
+                # failing again) — that's pure wasted time and log noise, not
+                # a real attempt. Stop now and let the next check_interval
+                # cycle retry with a cooled-down quota. The turn is not
+                # counted, so a clip the limit held back keeps it.
+                counts = await self._db.get_queue_counts()
                 _LOGGER.info(
                     "Pausing this batch after a rate limit — %d clip(s) remain "
                     "pending and will be retried next cycle",
-                    len(pending) - (i + 1),
+                    counts.get("pending", 0),
                 )
                 break
+            if backlog_turn:
+                self._new_since_backlog_turn = 0
+            elif _is_new(str(item.get("clip_timestamp") or "")):
+                self._new_since_backlog_turn += 1
 
     async def _held_by_budget(self) -> bool:
         """True when the monthly budget has paused automatic analysis."""
@@ -484,5 +521,6 @@ class AnalysisQueue:
             ),
             "in_schedule": self._is_in_schedule(),
             "min_confidence": self._min_confidence,
+            "oldest_pending": await self._db.get_oldest_pending_recorded_at(),
             **counts,
         }

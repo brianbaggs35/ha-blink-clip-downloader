@@ -19,12 +19,14 @@ from typing import TYPE_CHECKING, Any
 
 from ..object_counts import summarize_detected_objects
 from ..security import SecurityEvent, VehicleSignature
+from ..security.vehicles import SIGNATURE_MIN_SAMPLES
 from .core import _DatabaseBase
 from .sql import (
     _SEVERITY_ORDER,
     _SEVERITY_RANK_SQL,
     _affected,
     _decode_security_event,
+    _learning_time,
     _qm,
     _severities_at_or_above,
     _suspicious_period_bounds,
@@ -442,22 +444,35 @@ class DetectionsMixin(_DatabaseBase):
         )
 
     async def save_vehicle_signature(
-        self, camera: str, signature: VehicleSignature
+        self, camera: str, signature: VehicleSignature, *, recorded_at: str = ""
     ) -> None:
-        """Store (or replace) this camera's learned vehicle signature."""
+        """Store (or replace) this camera's learned vehicle signature.
+
+        Once the stored signature is trusted, a sighting from a clip recorded
+        before one that already taught it (*recorded_at*) is ignored: the queue
+        analyzes the newest clips first, and a backlog must not walk the
+        signature back to where the car used to be.
+        """
         if self._pool is None:
             return
         await self._pool.execute(
             _qm(
                 """
                 INSERT INTO camera_vehicle_signatures
-                  (camera, box, histogram, sample_count, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                  (camera, box, histogram, sample_count, updated_at, learned_until)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (camera) DO UPDATE SET
                   box = EXCLUDED.box,
                   histogram = EXCLUDED.histogram,
                   sample_count = EXCLUDED.sample_count,
-                  updated_at = EXCLUDED.updated_at
+                  updated_at = EXCLUDED.updated_at,
+                  learned_until = GREATEST(
+                    camera_vehicle_signatures.learned_until, EXCLUDED.learned_until
+                  )
+                WHERE camera_vehicle_signatures.sample_count < ?
+                   OR EXCLUDED.learned_until = ''
+                   OR EXCLUDED.learned_until
+                      >= camera_vehicle_signatures.learned_until
                 """
             ),
             camera,
@@ -465,6 +480,8 @@ class DetectionsMixin(_DatabaseBase):
             json.dumps(list(signature.histogram)),
             signature.sample_count,
             datetime.now(UTC).isoformat(),
+            _learning_time(recorded_at),
+            SIGNATURE_MIN_SAMPLES,
         )
 
     async def reset_vehicle_signature(self, camera: str) -> bool:

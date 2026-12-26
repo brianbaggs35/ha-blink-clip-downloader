@@ -128,7 +128,7 @@ async function quickFeedback(clipId: string, correct: boolean) {
               <div style="flex: 1; min-width: 0">
                 <div style="font-weight: 600; font-size: 0.85rem">{{ item.camera }}</div>
                 <div style="font-size: 0.78rem; color: var(--muted)">
-                  {{ new Date(item.analyzed_at).toLocaleString() }}
+                  {{ new Date(item.clip_timestamp || item.analyzed_at).toLocaleString() }}
                 </div>
                 <div style="font-size: 0.82rem; margin-top: 0.3rem">{{ item.summary || '' }}</div>
               </div>

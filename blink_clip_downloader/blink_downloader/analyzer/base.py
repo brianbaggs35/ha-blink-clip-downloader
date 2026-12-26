@@ -1411,7 +1411,9 @@ class BaseAnalyzer(abc.ABC):
         frames, vision_hints = await self._apply_vision_pipeline(
             frames, camera, raw_frames=raw_frame_pool, clip_path=clip_path
         )
-        await self._store_vehicle_signature(camera, vision_hints)
+        await self._store_vehicle_signature(
+            camera, vision_hints, recorded_at=clip_timestamp
+        )
 
         security = self._assess_security(
             camera,
@@ -1548,7 +1550,12 @@ class BaseAnalyzer(abc.ABC):
 
         if learn_scene:
             await self._maybe_update_scene_baseline(
-                camera, scene_thumbnail, is_suspicious, confidence, night=scene_night
+                camera,
+                scene_thumbnail,
+                is_suspicious,
+                confidence,
+                night=scene_night,
+                recorded_at=clip_timestamp,
             )
 
         self._log_analysis_summary(
@@ -2093,13 +2100,17 @@ class BaseAnalyzer(abc.ABC):
             _LOGGER.debug("Vehicle signature lookup failed for %r", camera)
             return None
 
-    async def _store_vehicle_signature(self, camera: str, hints: Any) -> None:
+    async def _store_vehicle_signature(
+        self, camera: str, hints: Any, *, recorded_at: str = ""
+    ) -> None:
         """Persist an updated signature after a confident identification."""
         update = getattr(hints, "vehicle_signature_update", None)
         if update is None or self._db is None:
             return
         try:
-            await self._db.save_vehicle_signature(camera, update)
+            await self._db.save_vehicle_signature(
+                camera, update, recorded_at=recorded_at
+            )
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Vehicle signature save failed for %r", camera)
 
@@ -2384,6 +2395,7 @@ class BaseAnalyzer(abc.ABC):
         is_suspicious: bool,
         confidence: float,
         night: bool = False,
+        recorded_at: str = "",
     ) -> None:
         """Fold this clip's opening frame into the learned scene baseline —
         the daylight or the infrared one, as *night* says.
@@ -2406,7 +2418,7 @@ class BaseAnalyzer(abc.ABC):
             and not confident_suspicious
         ):
             change = await self._db.record_scene_baseline(
-                camera, scene_thumbnail, night=night
+                camera, scene_thumbnail, night=night, recorded_at=recorded_at
             )
             self._log_scene_change(camera, change, night)
 

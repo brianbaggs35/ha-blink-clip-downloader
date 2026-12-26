@@ -319,9 +319,19 @@ class NotificationDispatcher:
 
     @staticmethod
     def _time_line(result: AnalysisResult, extras: AlertExtras) -> str:
-        """When it happened: the clip's local recorded time when known."""
+        """When it happened: the clip's local recorded time when known, saying
+        so when the clip was only analyzed hours later."""
         if extras.recorded_local:
-            return f"Recorded: {extras.recorded_local}"
+            line = f"Recorded: {extras.recorded_local}"
+            recorded = parse_instant(extras.recorded_iso)
+            analyzed = parse_instant(result.analyzed_at)
+            if recorded is None or analyzed is None:
+                return line
+            hours = int((analyzed - recorded).total_seconds() // 3600)
+            if hours < 1:
+                return line
+            unit = "hour" if hours == 1 else "hours"
+            return f"{line} (analyzed {hours} {unit} later)"
         analyzed = parse_instant(result.analyzed_at)
         if analyzed is not None:
             return f"Analyzed: {format_local_time(analyzed)}"

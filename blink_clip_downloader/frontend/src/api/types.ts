@@ -130,6 +130,8 @@ export interface QueueStatus {
   failed: number
   /** Older clips the backlog limit left out of automatic analysis. */
   skipped?: number
+  /** When the longest-waiting pending clip was recorded. */
+  oldest_pending?: string | null
 }
 
 export interface AnalysisStats {

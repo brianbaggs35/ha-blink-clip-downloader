@@ -10,6 +10,7 @@ where neither queue would ever look at it again.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -75,17 +76,39 @@ class QueuesMixin(_DatabaseBase):
             datetime.now(UTC).isoformat(),
         )
 
-    async def get_pending_analysis(self, limit: int = 10) -> list[dict[str, Any]]:
+    async def get_pending_analysis(
+        self,
+        limit: int = 10,
+        *,
+        oldest_first: bool = False,
+        exclude: Collection[str] = (),
+    ) -> list[dict[str, Any]]:
+        """Pending analyses, the most recently *recorded* clip first (or the
+        longest ago with *oldest_first*), leaving out the *exclude* clip ids.
+        Each row also carries the clip's ``clip_timestamp``.
+        """
         if self._pool is None:
             return []
+        direction = "ASC" if oldest_first else "DESC"
         rows = await self._pool.fetch(
-            _qm(
-                "SELECT * FROM analysis_queue WHERE status='pending' "
-                "ORDER BY queued_at LIMIT ?"
-            ),
+            "SELECT q.*, c.timestamp AS clip_timestamp "
+            "FROM analysis_queue q JOIN clips c ON c.id = q.clip_id "
+            "WHERE q.status='pending' AND q.clip_id <> ALL($1::text[]) "
+            f"ORDER BY c.timestamp {direction}, q.id {direction} LIMIT $2",
+            list(exclude),
             limit,
         )
         return [dict(r) for r in rows]
+
+    async def get_oldest_pending_recorded_at(self) -> str | None:
+        """When the longest-waiting pending clip was recorded, or None."""
+        if self._pool is None:
+            return None
+        return await self._pool.fetchval(
+            "SELECT MIN(c.timestamp) FROM analysis_queue q "
+            "JOIN clips c ON c.id = q.clip_id "
+            "WHERE q.status='pending' AND c.timestamp <> ''"
+        )
 
     async def update_queue_status(
         self, clip_id: str, status: str, error: str = ""

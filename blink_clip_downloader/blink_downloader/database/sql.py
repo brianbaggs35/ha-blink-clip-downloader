@@ -112,6 +112,22 @@ def local_date_bounds(day: date) -> tuple[str, str]:
 SUSPICIOUS_PERIODS: frozenset[str] = frozenset({"today", "yesterday", "week", "month"})
 
 
+def _learning_time(recorded_at: str) -> str:
+    """A clip's recording time as learned state keeps it: UTC, so that two
+    compare as text, and never in the future, which would stop all later
+    learning. Empty when the clip does not say.
+    """
+    try:
+        moment = datetime.fromisoformat(recorded_at)
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return min(moment.astimezone(UTC), datetime.now(UTC)).isoformat(
+        timespec="microseconds"
+    )
+
+
 def _suspicious_period_bounds(period: str | None) -> tuple[str | None, str | None]:
     """Resolve a suspicious-feed filter keyword to UTC ``[start, end)`` bounds.
 
@@ -181,21 +197,20 @@ def _decode_security_event(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _suspicious_clips_where(
-    period: str | None, table_alias: str = "ar"
-) -> tuple[str, list[str]]:
+def _suspicious_clips_where(period: str | None) -> tuple[str, list[str]]:
     """Shared ``WHERE`` clause + bind params for get_suspicious_clips() and
     count_suspicious_clips(), so the two queries can never drift out of
-    sync on which rows count as "suspicious for this period"."""
-    prefix = f"{table_alias}." if table_alias else ""
+    sync on which rows count as "suspicious for this period". Both join
+    ``analysis_results ar`` to ``clips c``; the period is when the clip was
+    recorded, however long it then waited to be analyzed."""
     start, end = _suspicious_period_bounds(period)
-    where = f"WHERE {prefix}is_suspicious"
+    where = "WHERE ar.is_suspicious"
     params: list[str] = []
     if start is not None:
-        where += f" AND {prefix}analyzed_at >= ?"
+        where += " AND c.timestamp >= ?"
         params.append(start)
     if end is not None:
-        where += f" AND {prefix}analyzed_at < ?"
+        where += " AND c.timestamp < ?"
         params.append(end)
     return where, params
 
