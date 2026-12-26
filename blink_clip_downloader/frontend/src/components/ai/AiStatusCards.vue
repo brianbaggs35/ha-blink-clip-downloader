@@ -17,6 +17,25 @@ const scheduleText = computed(() => {
   return 'Always active (no schedule set)'
 })
 
+function ageInWords(recorded: Date): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - recorded.getTime()) / 60_000))
+  const [count, unit] =
+    minutes < 60
+      ? [minutes, 'minute']
+      : minutes < 60 * 48
+        ? [Math.floor(minutes / 60), 'hour']
+        : [Math.floor(minutes / (60 * 24)), 'day']
+  return `${count} ${unit}${count === 1 ? '' : 's'}`
+}
+
+// Recomputed on each status poll, which is what keeps the age current.
+const oldestWaiting = computed(() => {
+  const recorded = props.status.queue?.oldest_pending
+  if (!recorded) return null
+  const at = new Date(recorded)
+  return { age: ageInWords(at), at: at.toLocaleString() }
+})
+
 const lastAnalysis = computed(() => {
   const last = props.status.analysis_stats.last_analysis
   return last ? new Date(last).toLocaleString() : '—'
@@ -72,7 +91,11 @@ const lastAnalysis = computed(() => {
           </button>
         </div>
       </div>
-      <p v-if="status.queue?.skipped" class="skipped-note">
+      <p v-if="oldestWaiting" class="queue-note oldest-note">
+        The oldest waiting clip was recorded <strong :title="oldestWaiting.at">{{ oldestWaiting.age }} ago</strong>.
+        Newer clips are analyzed first, and older ones still get turns.
+      </p>
+      <p v-if="status.queue?.skipped" class="queue-note skipped-note">
         <strong>{{ status.queue.skipped }}</strong>
         older {{ status.queue.skipped === 1 ? 'clip was' : 'clips were' }} not analyzed automatically. Open a clip in
         the Library and click Analyze Now to analyze it.
@@ -101,13 +124,13 @@ const lastAnalysis = computed(() => {
 </template>
 
 <style scoped>
-.skipped-note {
+.queue-note {
   margin: 0.6rem 0 0;
   font-size: 0.72rem;
   color: var(--muted);
 }
 
-.skipped-note strong {
+.queue-note strong {
   color: var(--text);
 }
 

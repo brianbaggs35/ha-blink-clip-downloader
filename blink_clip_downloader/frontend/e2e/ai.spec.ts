@@ -551,6 +551,21 @@ test('the AI tab survives a backend that returns nothing for its queue', async (
   await expect(page.getByText('Queue Status')).toBeVisible()
 })
 
+test('the AI tab says how old the longest-waiting clip is', async ({ page }) => {
+  // The standalone server runs no analysis queue, so the queue is added to its answer.
+  await page.route('**/api/ai/status', async (route) => {
+    const response = await route.fetch()
+    const status = (await response.json()) as Record<string, unknown>
+    const oldest = new Date(Date.now() - 3 * 60 * 60_000 - 60_000).toISOString()
+    await route.fulfill({ response, json: { ...status, queue: { pending: 4, oldest_pending: oldest } } })
+  })
+  await page.goto('/')
+  await page.locator('.app-nav-tab[data-tab="ai"]').click()
+  await expect(page.getByText('The oldest waiting clip was recorded 3 hours ago.')).toBeVisible()
+  // A status poll may still be in flight when the test ends.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('the AI tab says how many clips were left unanalyzed', async ({ page }) => {
   // The standalone server runs no analysis queue, so the count is added to its answer.
   await page.route('**/api/ai/status', async (route) => {

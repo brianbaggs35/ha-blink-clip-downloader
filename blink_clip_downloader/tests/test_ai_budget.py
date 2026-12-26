@@ -465,7 +465,7 @@ async def test_the_queue_stops_at_the_limit_part_way_through_a_batch(
     await _queue(db, analyzer, budget)._process_pending()
     assert analyze.await_count == 2
     assert (await db.get_queue_counts())["pending"] == 1
-    assert await db.get_analysis_for_clip("c") is None
+    assert await db.get_analysis_for_clip("a") is None
     assert analyze.await_args is not None
     assert "allow_escalation" not in analyze.await_args.kwargs
 

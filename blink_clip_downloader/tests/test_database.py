@@ -1772,19 +1772,18 @@ async def test_count_suspicious_clips(db: ClipDatabase) -> None:
 async def test_get_suspicious_clips_period_includes_current(
     db: ClipDatabase, period: str
 ) -> None:
-    """A suspicious clip analyzed right now falls inside every rolling
+    """A suspicious clip recorded right now falls inside every rolling
     period bucket (today/week/month all start at or before local midnight
-    today and are open-ended through now)."""
+    today and are open-ended through now), and one recorded long ago does
+    not, however recently it was analyzed."""
     now = datetime.now(UTC).isoformat()
-    await db.add_clip(_make_clip("recent"))
+    await db.add_clip(_make_clip("recent", timestamp=now))
     await db.add_analysis_result(
         _make_analysis("recent", is_suspicious=True, analyzed_at=now)
     )
-    await db.add_clip(_make_clip("ancient"))
+    await db.add_clip(_make_clip("ancient", timestamp="2020-01-01T00:00:00+00:00"))
     await db.add_analysis_result(
-        _make_analysis(
-            "ancient", is_suspicious=True, analyzed_at="2020-01-01T00:00:00+00:00"
-        )
+        _make_analysis("ancient", is_suspicious=True, analyzed_at=now)
     )
 
     filtered = await db.get_suspicious_clips(period=period)
@@ -1809,22 +1808,39 @@ async def test_get_suspicious_clips_period_yesterday(db: ClipDatabase) -> None:
         / 2
     ).isoformat()
 
-    await db.add_clip(_make_clip("yday"))
+    now = datetime.now(UTC).isoformat()
+    await db.add_clip(_make_clip("yday", timestamp=mid_yesterday))
     await db.add_analysis_result(
-        _make_analysis("yday", is_suspicious=True, analyzed_at=mid_yesterday)
+        _make_analysis("yday", is_suspicious=True, analyzed_at=now)
     )
-    await db.add_clip(_make_clip("today"))
+    await db.add_clip(_make_clip("today", timestamp=now))
     await db.add_analysis_result(
-        _make_analysis(
-            "today",
-            is_suspicious=True,
-            analyzed_at=datetime.now(UTC).isoformat(),
-        )
+        _make_analysis("today", is_suspicious=True, analyzed_at=now)
     )
 
     filtered = await db.get_suspicious_clips(period="yesterday")
     assert [c["clip_id"] for c in filtered] == ["yday"]
     assert await db.count_suspicious_clips(period="yesterday") == 1
+
+
+async def test_suspicious_clips_are_listed_by_when_they_were_recorded(
+    db: ClipDatabase,
+) -> None:
+    """A backlog analyzed after a newer clip stays below it."""
+    await db.add_clip(_make_clip("new", timestamp="2024-06-02T08:00:00+00:00"))
+    await db.add_analysis_result(
+        _make_analysis(
+            "new", is_suspicious=True, analyzed_at="2024-06-02T08:01:00+00:00"
+        )
+    )
+    await db.add_clip(_make_clip("old", timestamp="2024-06-01T08:00:00+00:00"))
+    await db.add_analysis_result(
+        _make_analysis(
+            "old", is_suspicious=True, analyzed_at="2024-06-02T09:00:00+00:00"
+        )
+    )
+    listed = await db.get_suspicious_clips()
+    assert [c["clip_id"] for c in listed] == ["new", "old"]
 
 
 async def test_get_suspicious_clips_unknown_period_is_unfiltered(

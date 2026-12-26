@@ -105,7 +105,8 @@ async def test_limit_pauses_the_batch_and_keeps_every_clip_queued(
 
         rows = await _queued_rows(db)
         assert [(r["status"], r["retry_count"]) for r in rows] == [("pending", 0)] * 3
-        assert f"HTTP {status}" in rows[0]["error_message"]
+        # With no recording times, the last clip queued is the one tried.
+        assert f"HTTP {status}" in rows[2]["error_message"]
 
         fake.status = 200
         await queue._process_pending()

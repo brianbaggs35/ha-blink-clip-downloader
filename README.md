@@ -92,7 +92,7 @@ busy burst of motion or a full `max_clips_per_poll` never silently drops footage
 and is given up on, are shown on the web UI's Status tab.
 Clips from a Sync Module's USB drive follow the same camera, time window, length and
 per-poll settings as cloud clips.
-With AI analysis on, every recent clip is analyzed, however many arrive at once. Only an older backlog (a first run, or catching up after downtime) is limited, and the AI tab says how many clips that left out.
+With AI analysis on, every recent clip is analyzed, however many arrive at once. Only an older backlog (a first run, or catching up after downtime) is limited, and the AI tab says how many clips that left out. The newest recording is analyzed first, so a new alert does not wait behind that backlog, and the backlog still gets turns.
 A downloaded clip that could not be recorded or queued for analysis, for example while
 the database was restarting, is finished on the next poll.
 If AI analysis stops working, for example after an expired key or a provider outage, you
