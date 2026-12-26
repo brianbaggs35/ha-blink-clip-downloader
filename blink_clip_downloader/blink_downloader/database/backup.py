@@ -185,6 +185,13 @@ BACKUP_TABLES: tuple[BackupTable, ...] = (
         ("recorded_at", "provider", "model"),
     ),
     BackupTable(
+        "removed_analysis_usage",
+        "Token usage of deleted clips",
+        ROLE_INDEPENDENT,
+        "id",
+        ("clip_id", "analyzed_at", "model"),
+    ),
+    BackupTable(
         "ai_usage_reset",
         "AI Usage reset point",
         ROLE_INDEPENDENT,

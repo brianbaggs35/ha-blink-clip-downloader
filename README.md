@@ -504,7 +504,8 @@ dashboard card that use them. See
 Set a monthly limit for a paid AI provider on the **AI Usage** tab. You are warned
 at 80% and 100% of it, and you can choose to pause automatic analysis once it is
 used up; paused clips wait to be analyzed rather than being marked clear. Costs are
-estimates, and include what analyses that failed were billed. See [Monthly AI budget](blink_clip_downloader/DOCS.md#monthly-ai-budget).
+estimates, and include what analyses that failed were billed. The AI Usage tab keeps counting what was spent on
+a clip after the clip is deleted, until you press **Clear Stats**. See [Monthly AI budget](blink_clip_downloader/DOCS.md#monthly-ai-budget).
 
 ## Cached prompts/tokens
 

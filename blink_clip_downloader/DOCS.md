@@ -2959,6 +2959,9 @@ of thousands of clips.
   they are in the totals and the daily, weekly and monthly figures, and the
   per-model breakdown lists them on their own **(failed attempts)** rows, where
   the Analyses column counts attempts. They never count as clips analyzed.
+  Deleting a clip, by hand, by retention or by the storage limit, does not take its
+  tokens, cost or analyses out of these figures: what was spent stays until
+  **Clear Stats**. (Usage of clips deleted before 6.3.0 was not kept.)
   When `ai_escalation_enabled` is on, escalated analyses appear as their own row
   and count toward a separate "Escalations" total.
   Questions asked on the Security Assistant tab show as their own tiles (questions, tokens,
@@ -3632,6 +3635,7 @@ and may not restore to a working library, so make a new one after updating.
 | Security Assistant | Your chats and the tokens they used (what the AI Usage tab shows for the assistant) |
 | AI spending | What the monthly budget has counted |
 | Failed analyses' usage | The tokens billed for analyses that failed, as the AI Usage tab shows them |
+| Deleted clips' usage | The token counts of analyses whose clip has since been deleted, which the AI Usage tab still counts |
 | Enrolled faces | Photos and face data for the people on the Biometrics tab (optional, see below) |
 | What each camera has learned | Where the protected vehicle parks, hourly activity baselines, clip-length statistics, scene backgrounds, battery history, the AI Usage reset point |
 | Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window, the Biometrics tab's detection and alert settings, the monthly AI budget |

@@ -46,6 +46,7 @@ _NUMBERED = {
     "battery_history",
     "assistant_usage",
     "failed_analysis_usage",
+    "removed_analysis_usage",
 }
 
 
