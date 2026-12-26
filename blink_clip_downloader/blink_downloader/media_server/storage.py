@@ -240,6 +240,7 @@ class StorageRoutesMixin(_MediaServerBase):
         if zip_path.exists():
             try:
                 zip_path.unlink()
+                self._files_changed(zip_path)
             except OSError as exc:
                 _LOGGER.warning(
                     "Could not delete archive file %s: %s",
@@ -253,6 +254,9 @@ class StorageRoutesMixin(_MediaServerBase):
         # Off the loop: an archive can hold a month of clips on a network share.
         await asyncio.to_thread(
             remove_thumbnails, clips, await self._db.get_all_file_paths()
+        )
+        self._files_changed(
+            *(Path(str(c["file_path"])).with_suffix(".jpg") for c in clips)
         )
         return web.json_response(
             {

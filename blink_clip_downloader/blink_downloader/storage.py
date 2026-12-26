@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import re
 import shutil
 import string
@@ -12,6 +13,7 @@ from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from .folder_index import RECOUNT_SECONDS, FolderIndex
 from .log_text import loggable
 from .tracker import as_utc
 
@@ -21,10 +23,14 @@ _LOGGER = logging.getLogger(__name__)
 #: config.py's own default for the same option.
 _DEFAULT_FILENAME_FORMAT = "{camera}_{timestamp}"
 
-_CLIP_GLOB = "*.mp4"
-_THUMB_GLOB = "*.jpg"
+_CLIP_SUFFIX = ".mp4"
+_THUMB_SUFFIX = ".jpg"
 
 _DELETE_FAILED = "Could not delete %s: %s"
+
+#: Before the storage limit pauses downloading or deletes a clip, the folder
+#: must have been walked this recently, so that room made by hand counts.
+_CONFIRM_SECONDS = 300.0
 
 _DATE_DIR_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -55,6 +61,8 @@ class StorageManager:
         filename_format: str,
     ) -> None:
         self._base = base_path
+        # What is in the folder, walked at most hourly (see folder_index.py).
+        self._index = FolderIndex(base_path)
         # 0 means unlimited
         self._max_bytes = int(max_storage_gb * 1024**3) if max_storage_gb > 0 else 0
         self._retention_days = retention_days
@@ -161,15 +169,32 @@ class StorageManager:
         """The configured limit in bytes, 0 when there is none."""
         return self._max_bytes
 
-    def used_bytes(self) -> int:
-        """Return total bytes consumed under the base directory."""
-        return bytes_under(self._base)
+    def used_bytes(self, max_age: float = RECOUNT_SECONDS) -> int:
+        """Return total bytes consumed under the base directory.
+
+        This is a running total (see :class:`~.folder_index.FolderIndex`); the
+        folder itself is walked only when the last walk is over *max_age*
+        seconds old.
+        """
+        return self._index.total(max_age)
+
+    def bytes_in(self, folder: Path) -> int:
+        """Return total bytes consumed under *folder*, inside the base one."""
+        return self._index.bytes_in(folder)
+
+    def note_changed(self, *paths: Path) -> None:
+        """Say that files were written or deleted, to keep the total right."""
+        self._index.note(*paths)
+
+    def forget_total(self) -> None:
+        """Walk the folder again before the next use of the total."""
+        self._index.forget()
 
     def is_over_quota(self) -> bool:
         """Return True if the quota is set and has been exceeded."""
-        if self._max_bytes == 0:
+        if self._max_bytes == 0 or self.used_bytes() < self._max_bytes:
             return False
-        return self.used_bytes() >= self._max_bytes
+        return self.used_bytes(_CONFIRM_SECONDS) >= self._max_bytes
 
     def is_below_quota_share(self, share: float) -> bool:
         """Return True if less than *share* of the quota is in use, or there is none."""
@@ -216,12 +241,15 @@ class StorageManager:
         deleted_clips: list[Path] = []
         deleted: list[Path] = []
 
-        for pattern in (_CLIP_GLOB, _THUMB_GLOB):
-            for f in self._base.rglob(pattern):
+        files = [Path(path) for path in self._index.sizes()]
+        for suffix in (_CLIP_SUFFIX, _THUMB_SUFFIX):
+            for f in files:
+                if f.suffix != suffix:
+                    continue
                 if not self._delete_if_expired(f, cutoff, recorded, known, keep):
                     continue
                 deleted.append(f)
-                if pattern == _CLIP_GLOB:
+                if suffix == _CLIP_SUFFIX:
                     deleted_clips.append(f)
 
         # Folders these deletes emptied, and those of expired clips that are
@@ -250,7 +278,7 @@ class StorageManager:
 
         Returns whether it was deleted.
         """
-        clip_path = f.with_suffix(".mp4")
+        clip_path = f.with_suffix(_CLIP_SUFFIX)
         if str(clip_path) in keep:
             return False
         when = recorded.get(str(clip_path))
@@ -265,7 +293,11 @@ class StorageManager:
                 taken = datetime.fromtimestamp(f.stat().st_mtime, tz=UTC)
             if taken < cutoff:
                 f.unlink()
+                self.note_changed(f)
                 return True
+        except FileNotFoundError:
+            # Removed since the folder was last walked.
+            self.note_changed(f)
         except OSError as exc:
             _LOGGER.warning(_DELETE_FAILED, f, exc)
         return False
@@ -287,7 +319,7 @@ class StorageManager:
         """
         if self._max_bytes == 0:
             return []
-        used = self.used_bytes()
+        used = self.used_bytes(_CONFIRM_SECONDS)
         if used < self._max_bytes:
             return []
 
@@ -299,9 +331,14 @@ class StorageManager:
         for _, path, size in sorted(clips):
             if used < self._max_bytes:
                 break
-            if _delete_clip(path):
+            if not path.exists():
+                # Removed by hand: there is nothing to delete, and its record
+                # is not this cleanup's to drop.
+                used -= size
+            elif _delete_clip(path):
                 used -= size
                 deleted.append(path)
+            self.note_changed(path, path.with_suffix(_THUMB_SUFFIX))
         self._remove_emptied_dirs(deleted)
         return deleted
 
@@ -313,17 +350,19 @@ class StorageManager:
         The time is the file's mtime where the record's cannot be read; the
         size includes the thumbnail.
         """
+        sizes = self._index.sizes()
         clips = []
         for file_path, when in candidates.items():
             path = Path(file_path)
             if not path.is_relative_to(self._base):
                 continue
-            try:
-                stat = path.stat()
-            except OSError:
+            size = sizes.get(str(path))
+            if size is None:
                 continue
-            taken = _parse_time(when) or datetime.fromtimestamp(stat.st_mtime, tz=UTC)
-            size = stat.st_size + _size_of(path.with_suffix(".jpg"))
+            taken = _parse_time(when) or _modified(path)
+            if taken is None:
+                continue
+            size += sizes.get(str(path.with_suffix(_THUMB_SUFFIX)), 0)
             clips.append((taken, path, size))
         return clips
 
@@ -374,6 +413,42 @@ class StorageManager:
                     # Not empty, already gone or in use: leave it alone.
                     break
                 folder = folder.parent
+
+    # ------------------------------------------------------------------
+    # Thumbnails
+    # ------------------------------------------------------------------
+
+    def missing_thumbnails(self, paths: Iterable[str], limit: int) -> list[Path]:
+        """Up to *limit* of the clips in *paths* that have no thumbnail.
+
+        Only the ones that seem to lack it are looked at on disk; a path
+        outside the download folder, or in a linked folder, is not indexed, so
+        it always is.
+        """
+        sizes = self._index.sizes()
+        linked = self._index.linked_folders()
+        inside = os.path.join(str(self._base), "")
+        missing: list[Path] = []
+        for path_str in paths:
+            if len(missing) >= limit:
+                break
+            # On strings: this runs over every clip in the library each poll.
+            if (
+                path_str.startswith(inside)
+                and not path_str.startswith(linked)
+                and (
+                    path_str not in sizes
+                    or os.path.splitext(path_str)[0] + _THUMB_SUFFIX in sizes
+                )
+            ):
+                continue
+            video = Path(path_str)
+            thumbnail = video.with_suffix(_THUMB_SUFFIX)
+            if thumbnail.exists() or not video.exists():
+                self.note_changed(video, thumbnail)
+                continue
+            missing.append(video)
+        return missing
 
     # ------------------------------------------------------------------
     # Stats
@@ -431,21 +506,6 @@ def _thumbnail_of(video: Path) -> Path | None:
     return video.with_suffix(".jpg") if video.name else None
 
 
-def bytes_under(directory: Path) -> int:
-    """Total size of the files under *directory*, 0 if it does not exist."""
-    total = 0
-    if not directory.exists():
-        return 0
-    for path in directory.rglob("*"):
-        if path.is_file():
-            try:
-                total += path.stat().st_size
-            except OSError:
-                # The file vanished or is unreadable; leave it out of the total.
-                pass
-    return total
-
-
 def _delete_clip(path: Path) -> bool:
     """Delete a clip and its thumbnail; False if the clip is still there."""
     try:
@@ -457,12 +517,12 @@ def _delete_clip(path: Path) -> bool:
     return True
 
 
-def _size_of(path: Path) -> int:
-    """The size of *path* in bytes, 0 if it is not there."""
+def _modified(path: Path) -> datetime | None:
+    """When the file at *path* was last written, ``None`` if it is not there."""
     try:
-        return path.stat().st_size
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
     except OSError:
-        return 0
+        return None
 
 
 def _safe_name(name: str) -> str:

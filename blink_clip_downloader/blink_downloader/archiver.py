@@ -100,7 +100,8 @@ class ClipArchiver:
     deleted until the user asks.
 
     *leave_alone* gives the paths of library clips whose files are not the
-    add-on's, which stay where they are.
+    add-on's, which stay where they are. *on_change* is told of every file
+    written or deleted, to keep the storage total right.
     """
 
     def __init__(
@@ -111,8 +112,10 @@ class ClipArchiver:
         enabled: bool,
         on_damaged: Callable[[Path], Awaitable[bool]] | None = None,
         leave_alone: Callable[[], Awaitable[set[str]]] | None = None,
+        on_change: Callable[..., None] | None = None,
     ) -> None:
         self._db = db
+        self._on_change = on_change
         # Held while a month's clips are written and recorded, and while a
         # ZIP is judged to have no records, so one gaining a clip is never
         # taken for empty. Not _lock, which a run keeps for every month.
@@ -267,6 +270,7 @@ class ClipArchiver:
                 if zip_path.name in await self._recorded_names():
                     return
                 await asyncio.to_thread(zip_path.unlink)
+                self._changed(zip_path)
         except FileNotFoundError:
             return
         except Exception as exc:  # noqa: BLE001 -- the clip is already deleted
@@ -291,8 +295,13 @@ class ClipArchiver:
                 if found["archive_path"] == archive_path:
                     # The listed path, not the caller's text.
                     Path(found["archive_path"]).unlink(missing_ok=True)
+                    self._changed(Path(found["archive_path"]))
                     return True
         return False
+
+    def _changed(self, *paths: Path) -> None:
+        if self._on_change is not None:
+            self._on_change(*paths)
 
     def _is_own_zip(self, zip_path: Path) -> bool:
         """Whether *zip_path* is in the archive folder under a name given here."""
@@ -424,6 +433,7 @@ class ClipArchiver:
         except OSError as exc:
             _LOGGER.warning("Could not delete %s: %s", archive_path, exc)
             return 0
+        self._changed(Path(archive_path))
         for clip in clips:
             self._delete_thumbnail(Path(str(clip.get("file_path") or "")))
             archive_cache.remove_copy(clip)
@@ -455,6 +465,7 @@ class ClipArchiver:
             return
         try:
             video.with_suffix(".jpg").unlink(missing_ok=True)
+            self._changed(video.with_suffix(".jpg"))
         except OSError as exc:
             _LOGGER.warning("Could not delete the thumbnail of %s: %s", video, exc)
 
@@ -517,6 +528,7 @@ class ClipArchiver:
             zip_path = journal.with_name(journal.name.removesuffix(JOURNAL_SUFFIX))
             try:
                 roll_back_unfinished(zip_path)
+                self._changed(zip_path, journal)
             except OSError as exc:
                 _LOGGER.warning(
                     "Could not undo an unfinished write to %s: %s", zip_path, exc
@@ -524,6 +536,7 @@ class ClipArchiver:
         for part in self._archive_dir.glob(f"*.zip{PART_SUFFIX}"):
             try:
                 part.unlink()
+                self._changed(part)
             except OSError as exc:
                 _LOGGER.warning("Could not remove %s: %s", part, exc)
 
@@ -624,6 +637,8 @@ class ClipArchiver:
             except (zipfile.BadZipFile, OSError) as exc:
                 _LOGGER.warning("Could not archive %s: %s", src, exc)
                 continue
+            finally:
+                self._changed(zip_path)
 
             try:
                 # A DB failure here (e.g. a dropped connection) must not
@@ -646,6 +661,7 @@ class ClipArchiver:
 
             try:
                 src.unlink()
+                self._changed(src)
             except OSError as exc:
                 _LOGGER.warning(
                     "Marked %s archived but could not delete the source file: %s",

@@ -30,7 +30,7 @@ from blinkpy.sync_module import BlinkLotus, BlinkOwl
 from . import clip_list, sign_in
 from .atomic_write import write_atomic
 from .camera_health import CAMERA, SYNC_MODULE, DeviceReading
-from .clip_paths import ClipDestinations, Recording
+from .clip_paths import ClipDestinations, Destination, Recording
 from .clock_time import parse_hhmm
 from .config import AppConfig
 from .database import ClipDatabase
@@ -2041,10 +2041,22 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         dest.parent.mkdir(parents=True, exist_ok=True)
 
         if destination.present:
+            self._storage.note_changed(dest)
             size = dest.stat().st_size
             self._tracker.mark_downloaded(clip_id, size)
             return None
 
+        try:
+            return await self._fetch_local_item(clip_id, item, destination, ts)
+        finally:
+            self._storage.note_changed(dest, dest.with_suffix(dest.suffix + ".tmp"))
+
+    async def _fetch_local_item(
+        self, clip_id: str, item: Any, destination: Destination, ts: datetime
+    ) -> dict[str, Any] | None:
+        """Download one Sync Module clip to the path claimed for it."""
+        camera_name: str = item.name or "Unknown"
+        dest = destination.path
         # Download to a temp path and atomically rename over dest only after
         # a full, successful download — mirrors _stream_attempt()'s cloud-clip
         # download. blinkpy's download_video() opens the path we give it in
@@ -2362,6 +2374,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 return None
             kept = await self._destinations.drop_if_copy(destination)
             if kept != dest:
+                self._storage.note_changed(dest)
                 return self._already_on_disk(clip_id, camera_name, kept, timestamp)
 
             self._tracker.mark_downloaded(clip_id, size)
@@ -2413,6 +2426,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self, clip_id: str, camera_name: str, path: Path, timestamp: datetime
     ) -> dict[str, Any]:
         """Record a clip whose video is on disk already, and say it was skipped."""
+        self._storage.note_changed(path)
         size = path.stat().st_size
         self._tracker.mark_downloaded(clip_id, size)
         return {
@@ -2446,9 +2460,17 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
 
         Returns the number of bytes written, or None on failure.
         """
+        tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
+        try:
+            return await self._stream_with_retries(url, dest, tmp_dest)
+        finally:
+            self._storage.note_changed(dest, tmp_dest)
+
+    async def _stream_with_retries(
+        self, url: str, dest: Path, tmp_dest: Path
+    ) -> int | None:
         headers = getattr(getattr(self._blink, "auth", None), "header", {}) or {}
         session = self._get_session()
-        tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
 
         for attempt in range(1, self._config.retry_attempts + 1):
             try:
@@ -2569,8 +2591,10 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # it so it doesn't linger as a zombie/orphan.
             proc.kill()
             await proc.wait()
+            self._storage.note_changed(thumb_path)
             return False
 
+        self._storage.note_changed(thumb_path)
         if not thumb_path.exists():
             _LOGGER.warning("ffmpeg did not produce a thumbnail for %s", video_path)
             return False
@@ -2594,15 +2618,14 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         if not self._config.download_thumbnails or self._db is None:
             return 0
 
-        # Two stat() calls per clip in the whole library, every poll cycle,
-        # and on a library that is already fully thumbnailed (the steady
-        # state) not one of them reaches an await — so the scan itself has
-        # to happen off the loop, not just the ffmpeg runs it feeds.
+        # Every clip in the library is checked each poll cycle, and on a fully
+        # thumbnailed library (the steady state) none of them reaches an
+        # await, so the check runs off the loop, not just the ffmpeg runs.
         paths = await self._db.get_all_file_paths()
         if self.leave_alone is not None:
             paths -= await self.leave_alone()
         pending = await asyncio.to_thread(
-            self._thumbnails_missing, sorted(paths), limit
+            self._storage.missing_thumbnails, sorted(paths), limit
         )
 
         generated = 0
@@ -2612,23 +2635,6 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             ):
                 generated += 1
         return generated
-
-    @staticmethod
-    def _thumbnails_missing(paths: list[str], limit: int) -> list[Path]:
-        """Up to *limit* clip paths that exist but have no thumbnail yet.
-
-        Pure filesystem probing, so it runs in a worker thread — see
-        :meth:`backfill_thumbnails`.
-        """
-        missing: list[Path] = []
-        for path_str in paths:
-            if len(missing) >= limit:
-                break
-            video_path = Path(path_str)
-            if video_path.with_suffix(".jpg").exists() or not video_path.exists():
-                continue
-            missing.append(video_path)
-        return missing
 
     # ------------------------------------------------------------------
     # Internal: auth helpers
