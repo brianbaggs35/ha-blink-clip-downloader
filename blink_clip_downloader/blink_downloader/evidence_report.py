@@ -118,6 +118,11 @@ def _row(cells: Sequence[str], tag: str = "td") -> str:
     return "<tr>" + "".join(f"<{tag}>{escape(c)}</{tag}>" for c in cells) + "</tr>"
 
 
+def _table(headings: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
+    body = "".join(_row(row) for row in rows)
+    return "<table>" + _row(headings, "th") + body + "</table>"
+
+
 def _facts(pairs: Sequence[tuple[str, str]], classes: dict[str, str]) -> str:
     parts = []
     for name, value in pairs:
@@ -150,9 +155,9 @@ def _events_block(events: Sequence[ReportEvent]) -> str:
             '<p class="note">No security events are stored for this clip. '
             "That does not mean nothing happened.</p>"
         )
-    rows = "".join(_row((e.at, e.what, e.detail)) for e in events)
-    return (
-        "<table>" + _row(("Into the clip", "Event", "Detail"), "th") + rows + "</table>"
+    return _table(
+        ("Into the clip", "Event", "Detail"),
+        [(e.at, e.what, e.detail) for e in events],
     )
 
 
@@ -197,12 +202,17 @@ def _clip_block(clip: ReportClip, include_ai: bool) -> str:
         )
     else:
         parts.append('<p class="note">No still could be taken from this video.</p>')
-    parts.append("<h3>Security events</h3>")
-    parts.append(
-        '<p class="note">Found automatically by software from a few still frames. '
-        "They can be wrong or miss things, so check them against the video.</p>"
+    parts.extend(
+        (
+            "<h3>Security events</h3>",
+            (
+                '<p class="note">Found automatically by software from a few still '
+                "frames. They can be wrong or miss things, so check them against "
+                "the video.</p>"
+            ),
+            _events_block(clip.events),
+        )
     )
-    parts.append(_events_block(clip.events))
     if include_ai:
         parts.append(_ai_block(clip.ai))
     parts.append("</section>")
@@ -210,8 +220,9 @@ def _clip_block(clip: ReportClip, include_ai: bool) -> str:
 
 
 def _timeline(clips: Sequence[ReportClip]) -> str:
-    rows = "".join(
-        _row(
+    return "<h2>Timeline</h2>" + _table(
+        ("Clip", "Local time", "UTC", "Camera", "Length"),
+        [
             (
                 str(c.number),
                 c.local_time,
@@ -219,14 +230,8 @@ def _timeline(clips: Sequence[ReportClip]) -> str:
                 c.camera,
                 _length(c.length_seconds),
             )
-        )
-        for c in clips
-    )
-    return (
-        "<h2>Timeline</h2><table>"
-        + _row(("Clip", "Local time", "UTC", "Camera", "Length"), "th")
-        + rows
-        + "</table>"
+            for c in clips
+        ],
     )
 
 
@@ -261,12 +266,9 @@ def render_report(report: Report) -> str:
             f'<h2>Notes from the owner</h2><p class="pre">{escape(report.note)}</p>'
         )
     if report.missing:
-        rows = "".join(_row(item) for item in report.missing)
         parts.append(
-            "<h2>Selected but not included</h2><table>"
-            + _row(("Selected clip", "Why it is missing"), "th")
-            + rows
-            + "</table>"
+            "<h2>Selected but not included</h2>"
+            + _table(("Selected clip", "Why it is missing"), report.missing)
         )
     parts.append(_timeline(report.clips))
     parts.extend(_clip_block(c, report.include_ai) for c in report.clips)
@@ -287,6 +289,6 @@ def render_report(report: Report) -> str:
         "happened outside it, or that it was not changed before the package was "
         "made. Someone who can change a file can also rewrite checksums.txt.</p>"
         f'<p class="note">Enrolled face photos are not part of this package.{hidden}</p>'
+        "</body></html>"
     )
-    parts.append("</body></html>")
     return "".join(parts)
