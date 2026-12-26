@@ -19,12 +19,15 @@ const scheduleText = computed(() => {
 
 function ageInWords(recorded: Date): string {
   const minutes = Math.max(0, Math.floor((Date.now() - recorded.getTime()) / 60_000))
-  const [count, unit] =
-    minutes < 60
-      ? [minutes, 'minute']
-      : minutes < 60 * 48
-        ? [Math.floor(minutes / 60), 'hour']
-        : [Math.floor(minutes / (60 * 24)), 'day']
+  let count = minutes
+  let unit = 'minute'
+  if (minutes >= 60 * 48) {
+    count = Math.floor(minutes / (60 * 24))
+    unit = 'day'
+  } else if (minutes >= 60) {
+    count = Math.floor(minutes / 60)
+    unit = 'hour'
+  }
   return `${count} ${unit}${count === 1 ? '' : 's'}`
 }
 
