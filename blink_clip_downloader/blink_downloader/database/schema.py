@@ -199,6 +199,25 @@ CREATE TABLE IF NOT EXISTS ai_usage_reset (
     reset_at TEXT NOT NULL DEFAULT ''
 );
 
+-- The token counts of analyses whose clip has since been deleted, so the AI
+-- Usage tab still shows what was spent on them. Filled by the trigger in
+-- _MIGRATIONS and read through the analysis_usage view. No foreign key and no
+-- camera: it outlives the clip.
+CREATE TABLE IF NOT EXISTS removed_analysis_usage (
+    id                           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    clip_id                      TEXT    NOT NULL,
+    analyzed_at                  TEXT    NOT NULL,
+    model                        TEXT    NOT NULL,
+    tokens_prompt                INTEGER NOT NULL DEFAULT 0,
+    tokens_completion            INTEGER NOT NULL DEFAULT 0,
+    escalation_model             TEXT    NOT NULL DEFAULT '',
+    escalation_provider          TEXT    NOT NULL DEFAULT '',
+    escalation_tokens_prompt     INTEGER NOT NULL DEFAULT 0,
+    escalation_tokens_completion INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_removed_analysis_usage_run
+    ON removed_analysis_usage (clip_id, analyzed_at, model);
+
 -- What has been paid to AI providers, for the monthly budget (see spend.py).
 -- No foreign key and no camera: it outlives the clips it was spent on.
 CREATE TABLE IF NOT EXISTS ai_spend (
@@ -566,4 +585,45 @@ FROM (
 WHERE (used.tokens_prompt > 0 OR used.tokens_completion > 0)
   AND used.recorded_at >= to_char(now() - interval '32 days', 'YYYY-MM-DD')
   AND NOT EXISTS (SELECT 1 FROM ai_spend);
+-- 6.3.0: keep a deleted analysis's token counts for the AI Usage tab. A
+-- trigger, so that every way a clip can go is covered. These come last because
+-- they name columns added above.
+CREATE OR REPLACE FUNCTION keep_removed_analysis_usage() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO removed_analysis_usage
+        (clip_id, analyzed_at, model, tokens_prompt, tokens_completion,
+         escalation_model, escalation_provider,
+         escalation_tokens_prompt, escalation_tokens_completion)
+    SELECT clip_id, analyzed_at, model,
+           COALESCE(tokens_prompt, 0), COALESCE(tokens_completion, 0),
+           COALESCE(escalation_model, ''), COALESCE(escalation_provider, ''),
+           COALESCE(escalation_tokens_prompt, 0),
+           COALESCE(escalation_tokens_completion, 0)
+    FROM gone
+    ON CONFLICT (clip_id, analyzed_at, model) DO NOTHING;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER keep_removed_analysis_usage
+    AFTER DELETE ON analysis_results REFERENCING OLD TABLE AS gone
+    FOR EACH STATEMENT EXECUTE FUNCTION keep_removed_analysis_usage();
+-- Every analysis ever paid for: those still in the library, and those removed
+-- with their clip. A restore can bring a removed one back, which is then
+-- counted once.
+CREATE OR REPLACE VIEW analysis_usage AS
+    SELECT analyzed_at, model, tokens_prompt, tokens_completion,
+           escalation_model, escalation_provider,
+           escalation_tokens_prompt, escalation_tokens_completion
+    FROM analysis_results
+    UNION ALL
+    SELECT analyzed_at, model, tokens_prompt, tokens_completion,
+           escalation_model, escalation_provider,
+           escalation_tokens_prompt, escalation_tokens_completion
+    FROM removed_analysis_usage AS removed
+    WHERE NOT EXISTS (
+        SELECT 1 FROM analysis_results AS kept
+        WHERE kept.clip_id = removed.clip_id
+          AND kept.analyzed_at = removed.analyzed_at
+          AND kept.model = removed.model
+    );
 """

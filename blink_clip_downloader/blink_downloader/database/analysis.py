@@ -243,6 +243,9 @@ class AnalysisResultsMixin(_DatabaseBase):
     async def get_token_usage_stats(self) -> dict[str, Any]:
         """Return per-model token usage totals for the AI Usage tab.
 
+        Read from the ``analysis_usage`` view, so analyses of clips deleted
+        since still count.
+
         Escalation-model usage (see ``analysis_results.escalation_model``/
         ``escalation_provider``) is broken out into its own ``by_model``
         entries — tagged ``"escalated": True`` — rather than folded into the
@@ -291,7 +294,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                     COUNT(*)                             AS analyses,
                     COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
                     COALESCE(SUM(tokens_completion), 0)  AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {since_clause}
                 GROUP BY model
                 ORDER BY analyses DESC
@@ -314,7 +317,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                     COUNT(*)                                      AS analyses,
                     COALESCE(SUM(escalation_tokens_prompt), 0)     AS tokens_prompt,
                     COALESCE(SUM(escalation_tokens_completion), 0) AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {escalation_since_clause}
                 GROUP BY escalation_model
                 ORDER BY analyses DESC
@@ -412,7 +415,7 @@ class AnalysisResultsMixin(_DatabaseBase):
     async def get_daily_usage_stats(self, days: int = 14) -> list[dict[str, Any]]:
         """Return per-day, per-model token totals for the AI Usage tab's daily history.
 
-        Buckets ``analysis_results`` by local calendar day (see
+        Buckets ``analysis_usage`` by local calendar day (see
         :func:`_local_utc_offset_sql`), from ``analyzed_at``, over the
         trailing *days* days, respecting the same "Clear Stats" cutoff as
         :meth:`get_token_usage_stats`. One row per ``(day, model)`` pair —
@@ -455,7 +458,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                        COUNT(*)                            AS analyses,
                        COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
                        COALESCE(SUM(tokens_completion), 0)  AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {where}
                 GROUP BY day, model
                 """
@@ -471,7 +474,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                        COUNT(*)                                       AS analyses,
                        COALESCE(SUM(escalation_tokens_prompt), 0)     AS tokens_prompt,
                        COALESCE(SUM(escalation_tokens_completion), 0) AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {where} AND escalation_model != ''
                 GROUP BY day, escalation_model
                 """
