@@ -139,8 +139,8 @@ const tiles = computed(() => {
   const d = data.value as DashboardData
   // The server always sends a week, today last.
   const days = d.days
-  const current = days[days.length - 1]!
-  const yesterday = days[days.length - 2]!
+  const current = days.at(-1)!
+  const yesterday = days.at(-2)!
   const list = [
     {
       key: 'clips',
@@ -266,16 +266,18 @@ const attention = computed<Attention[]>(() => {
 const subtitle = computed(() => {
   const date = now.value.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
   const count = attention.value.length
-  return `${date} · ${count ? `${plural(count, 'thing needs', 'things need')} a look` : 'all quiet'}`
+  const need = plural(count, 'thing needs', 'things need')
+  return `${date} · ${count ? need + ' a look' : 'all quiet'}`
 })
 
 const verdicts = computed(() => verdictRows((data.value as DashboardData).today))
 const verdictTotal = computed(() => verdicts.value.reduce((sum, v) => sum + v.count, 0))
 const verdictChart = computed(() => verdictSeries((data.value as DashboardData).today, theme.isDark))
 const verdictOptions = computed(() => ringOptions((value) => plural(value, 'clip')))
-const verdictDescription = computed(
-  () => `Today's clips: ${verdicts.value.map((v) => `${v.label} ${v.count}`).join(', ')}`,
-)
+const verdictDescription = computed(() => {
+  const counts = verdicts.value.map((v) => v.label + ' ' + v.count)
+  return `Today's clips: ${counts.join(', ')}`
+})
 
 const hourChart = computed(() => hourSeries(data.value as DashboardData, theme.isDark))
 const hourOptions = computed(() =>
