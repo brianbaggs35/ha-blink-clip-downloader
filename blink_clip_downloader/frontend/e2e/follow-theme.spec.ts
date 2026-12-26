@@ -5,7 +5,7 @@ import { test, expect } from './coverage-fixtures'
 test.use({ colorScheme: 'light' })
 
 test('the theme follows the device until the button picks the other one', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   const body = page.locator('body')
   await expect(body).toHaveClass(/light/)
   await page.emulateMedia({ colorScheme: 'dark' })

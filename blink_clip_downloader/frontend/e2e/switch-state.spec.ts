@@ -59,7 +59,7 @@ async function openSyncModule(page: Page, armed: boolean) {
     (url) => /^\/api\/sync-modules\/.+\/arm$/.test(appPathname(url.toString())),
     (route) => route.fulfill({ status: 502, body: '' }),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="syncmodule"]')
 }
@@ -114,7 +114,7 @@ test('a refused approval leaves the switch as it was', async ({ page }) => {
     }),
   )
   await page.route('**/api/ai/faces/people', (route) => route.fulfill({ status: 500, body: '' }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="biometrics"]').click()
   const approved = page.getByRole('switch', { name: 'Approved for alert bypass' })
   await approved.click()

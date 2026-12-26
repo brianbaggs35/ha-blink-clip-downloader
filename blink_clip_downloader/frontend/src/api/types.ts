@@ -1477,3 +1477,47 @@ export interface IncidentSettingsView {
   /** Whether any alert channel is turned on. */
   alerts_configured: boolean
 }
+
+// ---------------------------------------------------------------------------
+// Dashboard (database/dashboard.py)
+// ---------------------------------------------------------------------------
+
+/** One local day, oldest first. */
+export interface DashboardDay {
+  /** `YYYY-MM-DD` */
+  date: string
+  clips: number
+  /** Clips that need a look. */
+  attention: number
+  /** Clips with a person in them. */
+  people: number
+  /** Clips where an approved household member was recognized. */
+  household: number
+}
+
+/** One of the past 24 hours; each clip is counted in one column only. */
+export interface DashboardHour {
+  /** Local hour of the day, 0-23. */
+  hour: number
+  person: number
+  vehicle: number
+  animal: number
+  other: number
+}
+
+export interface DashboardClip {
+  clip_id: string
+  camera: string
+  timestamp: string
+  summary: string
+}
+
+export interface DashboardData {
+  days: DashboardDay[]
+  today: { attention: number; noted: number; clear: number; unchecked: number }
+  hours: DashboardHour[]
+  /** The newest clips from today and yesterday that need a look. */
+  attention: DashboardClip[]
+  /** Whether object detection has said what was in any of these clips. */
+  detection: boolean
+}

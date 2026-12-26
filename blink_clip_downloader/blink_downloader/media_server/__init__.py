@@ -68,6 +68,7 @@ from .automations import AutomationRoutesMixin
 from .backup import BackupRoutesMixin
 from .camera_configs import CameraConfigsRoutesMixin
 from .camera_health import CameraHealthRoutesMixin
+from .dashboard import DashboardRoutesMixin
 from .faces import FaceRoutesMixin
 from .feedback import FeedbackRoutesMixin
 from .finetune import FineTuneRoutesMixin
@@ -107,6 +108,7 @@ class MediaServer(
     LibraryRoutesMixin,
     StatusRoutesMixin,
     CameraHealthRoutesMixin,
+    DashboardRoutesMixin,
     LiveViewRoutesMixin,
     SecurityFeedRoutesMixin,
     AiRoutesMixin,
@@ -407,6 +409,7 @@ class MediaServer(
         self._register_access_routes(app)
         self._register_library_routes(app)
         self._register_status_routes(app)
+        self._register_dashboard_routes(app)
         self._register_camerahealth_routes(app)
         self._register_liveview_routes(app)
         self._register_securityfeed_routes(app)

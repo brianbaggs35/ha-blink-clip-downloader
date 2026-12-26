@@ -103,7 +103,7 @@ async function mockLocalStorageClips(page: import('@playwright/test').Page) {
 // starts armed, matching this suite's general "seed a few interesting
 // states rather than all-identical fixtures" convention.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="syncmodule"]')
 })

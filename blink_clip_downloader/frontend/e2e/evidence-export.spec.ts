@@ -33,7 +33,7 @@ function unzip(data: Buffer): Map<string, Buffer> {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 

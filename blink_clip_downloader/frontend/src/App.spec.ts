@@ -3,7 +3,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import ToastService from 'primevue/toastservice'
 import App from './App.vue'
+import { useClipDeepLink } from './composables/useClipDeepLink'
 import { useDateFilterStore } from './stores/dateFilter'
+
+vi.mock('./composables/useClipDeepLink', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./composables/useClipDeepLink')>()
+  return { ...real, useClipDeepLink: vi.fn(real.useClipDeepLink) }
+})
 
 function mountApp() {
   return mount(App, { global: { plugins: [createPinia(), ToastService] } })
@@ -40,13 +46,13 @@ describe('App', () => {
     await wrapper.vm.$nextTick()
     expect(document.body.classList.contains('dark')).toBe(true)
 
-    expect(wrapper.find('#page-library').classes()).toContain('active')
+    expect(wrapper.find('#page-dashboard').classes()).toContain('active')
     expect(wrapper.find('#page-automations').classes()).not.toContain('active')
 
     await wrapper.find('[data-tab="automations"]').trigger('click')
     await settle()
     expect(wrapper.find('#page-automations').classes()).toContain('active')
-    expect(wrapper.find('#page-library').classes()).not.toContain('active')
+    expect(wrapper.find('#page-dashboard').classes()).not.toContain('active')
     expect(wrapper.text()).toContain('Home Assistant')
 
     wrapper.unmount()
@@ -66,7 +72,17 @@ describe('App', () => {
         ]
         let body: unknown = { state: 'connected', enabled: false }
         if (arrayEndpoints.some((p) => url.startsWith(p))) body = []
-        else if (url.startsWith('/api/liveview/cameras')) body = { cameras: [] }
+        else if (url.startsWith('/api/battery/status')) body = []
+        else if (url.startsWith('/api/camera-health')) body = { devices: [] }
+        else if (url.startsWith('/api/dashboard')) {
+          body = {
+            days: [1, 2].map((n) => ({ date: `2026-01-0${n}`, clips: 0, attention: 0, people: 0, household: 0 })),
+            today: { attention: 0, noted: 0, clear: 0, unchecked: 0 },
+            hours: [],
+            attention: [],
+            detection: false,
+          }
+        } else if (url.startsWith('/api/liveview/cameras')) body = { cameras: [] }
         else if (url.startsWith('/api/liveview/status')) body = { active: false }
         else if (url.startsWith('/api/vehicle/settings')) body = { car_description: '' }
         else if (url.startsWith('/api/assets/activity')) body = { days: 7, activity: [] }
@@ -347,7 +363,38 @@ describe('App', () => {
     stubSearch('?tab=../../etc/passwd')
     const wrapper = mountApp()
     await settle()
+    expect(wrapper.find('#page-dashboard').classes()).toContain('active')
+    wrapper.unmount()
+  })
+
+  it('lands on the Library when the link is to one clip', async () => {
+    stubSearch('?clip=c1')
+    const wrapper = mountApp()
+    await settle()
     expect(wrapper.find('#page-library').classes()).toContain('active')
+    wrapper.unmount()
+  })
+
+  it('shows the Library for a clip Home Assistant asks for while the panel is open', async () => {
+    const wrapper = mountApp()
+    await settle()
+    // What useClipDeepLink.spec.ts shows is called for a panel route's clip.
+    vi.mocked(useClipDeepLink).mock.lastCall![0]!()
+    await settle()
+
+    expect(wrapper.find('#page-library').classes()).toContain('active')
+    wrapper.unmount()
+  })
+
+  it('goes where the Dashboard sends it', async () => {
+    const wrapper = mountApp()
+    await settle()
+    const page = wrapper.findComponent({ name: 'DashboardPage' })
+
+    page.vm.$emit('navigate', 'status')
+    await settle()
+
+    expect(wrapper.find('#page-status').classes()).toContain('active')
     wrapper.unmount()
   })
 

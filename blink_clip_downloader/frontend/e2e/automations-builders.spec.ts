@@ -22,7 +22,7 @@ const SCRIPT_RECIPES = SCRIPT_CATALOGUE.map((recipe) => recipe.name)
 const preview = (page: import('@playwright/test').Page) => page.locator('.code-block')
 
 async function openTab(page: import('@playwright/test').Page, name: string) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="automations"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="automations"]')
   if (name !== 'Automations') await page.getByRole('tab', { name }).click()

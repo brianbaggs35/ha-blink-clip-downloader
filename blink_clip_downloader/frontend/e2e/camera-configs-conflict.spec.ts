@@ -15,7 +15,7 @@ const CAMERA = 'Front Door'
 const descBox = (page: Page) => page.locator(`[id="cam-desc-${CAMERA}"]`)
 
 async function openAiTabAndExpand(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await page.locator('.p-accordionheader', { hasText: CAMERA }).click()

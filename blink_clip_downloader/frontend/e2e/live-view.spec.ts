@@ -13,7 +13,7 @@ import { appPathname, test, expect } from './coverage-fixtures'
 // state, and a genuine (not mocked) LiveViewError caught and surfaced as
 // a toast, all through live_view.py's real _create_session code path.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
 })
@@ -108,7 +108,7 @@ test('adopts an already-active session on mount, without needing a camera click'
   // A fresh navigation (not just beforeEach's, which already happened
   // before these routes existed) so onMounted's own initial status check
   // -- not a later poll -- is what adopts this pre-existing session.
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
 
@@ -157,7 +157,7 @@ test('shows a toast when stopping the live view session fails', async ({ page })
     await route.fallback()
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
   await page.getByRole('button', { name: 'Front Door', exact: true }).click()
@@ -230,7 +230,7 @@ test('renders and stops a mocked live session without a real Blink account', asy
     await route.fallback()
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
   await page.getByRole('button', { name: 'Front Door', exact: true }).click()
@@ -277,7 +277,7 @@ test('a session that starts out "starting" is picked up as soon as it goes live'
     await route.fallback()
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
   await page.getByRole('button', { name: 'Front Door', exact: true }).click()
@@ -358,7 +358,7 @@ test('switching cameras while a session is active tears down the old one and sta
     await route.fallback()
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
 
@@ -427,7 +427,7 @@ test('the server ending a session with an error surfaces it and resets to the pi
     await route.fallback()
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
 
@@ -487,7 +487,7 @@ test('plays the session playlist through hls.js and clears the error banner once
     return route.fallback()
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
   await page.getByRole('button', { name: 'Front Door', exact: true }).click()
@@ -553,7 +553,7 @@ for (const { title, reachesTheAddon } of [
       await route.fallback()
     })
 
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.locator('.app-nav-tab[data-tab="liveview"]').click()
     const front = page.getByRole('button', { name: 'Front Door', exact: true })
     const stop = page.getByRole('button', { name: '■ Stop' })
@@ -599,7 +599,7 @@ test('Stop takes the playback error off the page', async ({ page }) => {
     return route.fulfill({ status: 404, body: '' })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.getByRole('button', { name: 'Front Door', exact: true }).click()
   await page.locator('#page-liveview hlsjs-video').evaluate((video) => video.dispatchEvent(new Event('error')))

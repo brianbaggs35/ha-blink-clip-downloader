@@ -10,7 +10,7 @@ import { test, expect } from './coverage-fixtures'
 // scripts/standalone_server.py specifically for this — never the
 // "distribution" clips library-filters.spec.ts's counts depend on.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 

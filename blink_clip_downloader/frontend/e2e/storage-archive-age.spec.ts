@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test'
 const URL = '/api/storage/archive/retention'
 
 async function openCard(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   return page.locator('.age-limit-card')
 }

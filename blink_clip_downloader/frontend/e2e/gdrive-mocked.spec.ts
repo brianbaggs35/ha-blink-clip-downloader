@@ -96,7 +96,7 @@ async function openDrive(page: Page, over: Partial<Script> = {}) {
     const parent = new URL(r.request().url()).searchParams.get('parent_id') ?? 'root'
     return json(r, { folders: s.folders[parent] ?? [] })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
   return s

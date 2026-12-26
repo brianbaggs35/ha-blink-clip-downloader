@@ -1233,7 +1233,10 @@ removed in 5.0.0.
   clips its content with no scrollbar. The Storage tab shipped without this
   once; it only surfaced via live browser testing under a real Home
   Assistant OS install, not any automated test. Current menu (names and order
-  are Brian's, 2026-12-26; never rename a link): **Watch** Library, Live View,
+  are Brian's, 2026-12-26; never rename a link): **Dashboard** on its own at the
+  top (the tab the app opens on, unless the address names a tab or a clip;
+  `components/dashboard/`, one `/api/dashboard` call for the clip figures, arm
+  state shown only, never switched); **Watch** Library, Live View,
   Security Feed; **Security** Security Events, Security Assistant (tab id
   `assistant`, `components/assistant/`), Vehicles, Assets, Biometrics;
   **System** Status, Sync Module, Automations; **Artificial Intelligence** AI,

@@ -6,7 +6,7 @@ import { appApiUrl, test, expect } from './coverage-fixtures'
 // restore needs, and the choice to leave faces out reaches the file. Nothing
 // here changes the library, so these run beside every other spec.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="backup"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="backup"]')
   await expect(page.locator('.not-included')).toBeVisible()

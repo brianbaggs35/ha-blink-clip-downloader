@@ -5,7 +5,7 @@ import { scratchClipBackup } from './backup-fixtures'
 // What the page does with a file it should not trust. None of these ends in a
 // restore, so none of them touches the library.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="backup"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="backup"]')
 })

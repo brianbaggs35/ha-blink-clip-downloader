@@ -53,7 +53,7 @@ async function openCard(page: Page, over: Partial<Script> = {}) {
     if (method === 'POST') return json(route, { finetune_id: 'new' })
     return json(route, { deleted: true })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   const card = page.locator('.p-card').filter({ has: page.locator('h3', { hasText: 'Fine-Tuning' }) })

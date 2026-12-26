@@ -71,7 +71,7 @@ async function openStorage(page: Page, over: Partial<Script> = {}) {
     s.rules = { ...s.rules, ...sent }
     return json(r, { saved: true })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
   return s

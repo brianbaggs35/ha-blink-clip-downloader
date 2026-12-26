@@ -28,7 +28,7 @@ async function openBackup(page: Page, preview: unknown, status = 200) {
   await page.route('**/api/backup/preview', (route) =>
     status === 200 ? json(route, preview) : route.fulfill({ status, body: '' }),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="backup"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="backup"]')
 }

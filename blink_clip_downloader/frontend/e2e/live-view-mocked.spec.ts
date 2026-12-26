@@ -67,7 +67,7 @@ async function script(page: Page, over: Partial<Script> = {}) {
 }
 
 async function openLiveView(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await tab(page, 'liveview')
 }
 

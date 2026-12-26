@@ -19,7 +19,7 @@ async function openAi(page: Page, overrides: Overrides = {}) {
     const status = await response.json()
     await route.fulfill({ response, json: { ...status, enabled: true, ...overrides } })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByRole('heading', { name: 'AI Connection' })).toBeVisible()

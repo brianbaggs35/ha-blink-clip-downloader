@@ -13,7 +13,7 @@ import { appApiUrl, IS_HA_E2E, test, expect } from './coverage-fixtures'
 
 const CAMERA = 'Test Scratch'
 
-async function openVehicles(page: import('@playwright/test').Page, entryUrl = '/') {
+async function openVehicles(page: import('@playwright/test').Page, entryUrl = '/?tab=library') {
   await page.goto(entryUrl)
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()

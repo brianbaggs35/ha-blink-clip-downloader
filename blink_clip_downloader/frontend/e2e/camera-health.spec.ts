@@ -5,7 +5,7 @@ import { test, expect } from './coverage-fixtures'
 // Door is healthy, Backyard's Wi-Fi is weak, Garage is offline and the Sync
 // Module is online. Alerts are off, as they are by default.
 async function openStatus(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="status"]').click()
   return page.getByTestId('camera-health')
 }

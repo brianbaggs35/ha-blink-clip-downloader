@@ -7,7 +7,7 @@ import { appApiUrl, test, expect } from './coverage-fixtures'
 // list back after a reload -- not the clock.
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="syncmodule"]')
 })

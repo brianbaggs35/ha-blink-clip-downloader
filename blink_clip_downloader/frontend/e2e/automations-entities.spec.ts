@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test'
 // name them from the camera list the backend really returns, so this is the
 // part that only a browser against a real backend can show.
 async function openAutomations(page: Page, tab?: string) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="automations"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="automations"]')
   if (tab) await page.getByRole('tab', { name: tab }).click()

@@ -76,7 +76,7 @@ async function scriptLibrary(page: Page, opts: Scripted) {
 
 test('Load more appends the next page and goes away once the last one is in', async ({ page }) => {
   await scriptLibrary(page, { total: PAGE_SIZE + 5 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await expect(page.locator('.clip-card')).toHaveCount(PAGE_SIZE)
 
   await page.getByRole('button', { name: 'Load more…' }).click()
@@ -86,7 +86,7 @@ test('Load more appends the next page and goes away once the last one is in', as
 
 test('a failed Load more says so and keeps the page already on screen', async ({ page }) => {
   await scriptLibrary(page, { total: PAGE_SIZE + 5, failLater: true })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await expect(page.locator('.clip-card')).toHaveCount(PAGE_SIZE)
 
   await page.getByRole('button', { name: 'Load more…' }).click()
@@ -96,7 +96,7 @@ test('a failed Load more says so and keeps the page already on screen', async ({
 
 test('a refresh keeps the clips Load more had already added', async ({ page }) => {
   await scriptLibrary(page, { total: PAGE_SIZE + 5 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.getByRole('button', { name: 'Load more…' }).click()
   await expect(page.locator('.clip-card')).toHaveCount(PAGE_SIZE + 5)
 
@@ -108,7 +108,7 @@ test('a refresh keeps the clips Load more had already added', async ({ page }) =
 test('a library that fails to list says so instead of showing an empty grid', async ({ page }) => {
   await page.route('**/api/stats', (route) => json(route, { connected: true, total_count: 3 }))
   await page.route(/\/api\/clips\?/, (route) => route.fulfill({ status: 500, body: 'boom' }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await expect(page.getByText('Failed to load clips').last()).toBeVisible()
 })
 
@@ -125,7 +125,7 @@ test('an empty filtered grid says how many clips exist and how old the newest is
   await page.route(/\/api\/clips\?/, (route) =>
     json(route, new URL(route.request().url()).searchParams.has('since') ? [] : [clip(0)]),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   // The untouched default range widened itself, because the library is not empty.
   await expect(page.getByTestId('widened-notice')).toContainText('no clips from the last 7 days')
 
@@ -142,7 +142,7 @@ test('an unreadable newest-clip date is left out of the explanation', async ({ p
     json(route, { connected: true, total_count: 10, newest_clip_at: 'not a date' }),
   )
   await page.route(/\/api\/clips\?/, (route) => json(route, []))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('#date-range').click()
   await page.getByRole('option', { name: 'Today' }).click()
   await expect(page.getByText(/your library holds 10 clips/)).toBeVisible()
@@ -151,7 +151,7 @@ test('an unreadable newest-clip date is left out of the explanation', async ({ p
 
 test('a status that carries no flags leaves AI and Drive actions off the bulk bar', async ({ page }) => {
   await scriptLibrary(page, { total: 3, aiStatus: {}, gdrive: {} })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await expect(page.locator('#bulk-bar')).toBeVisible()
   await expect(page.getByRole('button', { name: /Analyze selected/ })).toHaveCount(0)
@@ -164,7 +164,7 @@ test('starring a selection reports the clips Blink could and could not star', as
     if (route.request().url().includes('mock-clip-001')) return route.fulfill({ status: 500, body: 'no' })
     return json(route, { id: 'x', starred: true })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.locator('.clip-card').nth(1).locator('.sel-check').click()
   await page.getByRole('button', { name: /Star selected/ }).click()
@@ -175,7 +175,7 @@ test('starring a selection reports the clips Blink could and could not star', as
 test('starring a selection where every request fails only reports the failure', async ({ page }) => {
   await scriptLibrary(page, { total: 2 })
   await page.route(/\/api\/clips\/[^/]+\/star/, (route) => route.fulfill({ status: 500, body: 'no' }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /Star selected/ }).click()
   await expect(page.getByText('Could not star 1 clip(s)').last()).toBeVisible()
@@ -184,7 +184,7 @@ test('starring a selection where every request fails only reports the failure', 
 
 test('Select all, Cancel and an empty bulk action all leave the library as it was', async ({ page }) => {
   await scriptLibrary(page, { total: 3 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /Select all 3/ }).click()
   await expect(page.locator('#sel-count')).toHaveText('3 selected')
@@ -203,7 +203,7 @@ test('deleting a selection asks first, and a decline deletes nothing', async ({ 
     const { ids } = route.request().postDataJSON() as { ids: string[] }
     return json(route, { deleted: ids, missing: [], failed: [], drive_failed: 0 })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /Delete selected/ }).click()
   await expect(page.getByText('Delete 1 clip(s) permanently?')).toBeVisible()
@@ -229,7 +229,7 @@ test('a delete that only partly works says so and keeps the rest selected', asyn
       )
     return json(route, { deleted, missing: [], failed: [{ id: 'mock-clip-002', reason: 'file' }], drive_failed: 0 })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /Select all 5/ }).click()
   await page.getByRole('button', { name: /Delete selected/ }).click()
@@ -251,7 +251,7 @@ test('a ZIP export that fails says so, and one that works downloads the file', a
       ? route.fulfill({ status: 200, contentType: 'application/zip', body: 'PK' })
       : route.fulfill({ status: 500, body: 'no' }),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /ZIP/ }).click()
   await expect(page.getByText('ZIP export failed')).toBeVisible()
@@ -270,7 +270,7 @@ test('analyzing a big selection is capped, and a clip that fails does not stop t
     if (id === 'mock-clip-001') return route.fulfill({ status: 500, body: 'no' })
     return json(route, { is_suspicious: false })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /Select all 30/ }).click()
   await page.getByRole('button', { name: /Analyze selected/ }).click()
@@ -287,7 +287,7 @@ test('declining the analyze confirmation analyzes nothing', async ({ page }) => 
     calls++
     return json(route, {})
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().locator('.sel-check').click()
   await page.getByRole('button', { name: /Analyze selected/ }).click()
   await expect(page.getByText('Analyze 1 clip(s) with AI?')).toBeVisible()
@@ -307,7 +307,7 @@ test('the modal steps through the list and a deleted clip hands over to its neig
   })
   await page.route(/\/api\/clips\/[^/]+\/star/, (route) => json(route, { id: 'x', starred: true }))
   await page.route(/\/api\/clips\/[^/]+\/stream/, (route) => route.fulfill({ status: 404, body: '' }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
 
   await page.locator('.clip-card[data-id="mock-clip-000"]').click()
   const modal = page.locator('.modal-bg.open')
@@ -351,7 +351,7 @@ test('a clip that cannot be deleted stays, with a failure toast', async ({ page 
     )
   })
   await page.route(/\/api\/clips\/[^/]+\/stream/, (route) => route.fulfill({ status: 404, body: '' }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.clip-card').first().click()
   const modal = page.locator('.modal-bg.open')
   await modal.getByRole('button', { name: '🗑 Delete' }).click()
@@ -363,7 +363,7 @@ test('a clip that cannot be deleted stays, with a failure toast', async ({ page 
 test('the filter panel on a phone remembers whether it was opened', async ({ page }) => {
   await scriptLibrary(page, { total: 2 })
   await page.setViewportSize({ width: 390, height: 800 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   const header = page.locator('.lib-filters-mobile .p-panel-toggle-button')
   await header.click()
   await expect.poll(() => page.evaluate(() => localStorage.getItem('blink_lib_filters_collapsed'))).toBe('0')

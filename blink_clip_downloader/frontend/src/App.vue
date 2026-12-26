@@ -15,6 +15,7 @@ import {
   AutomationsPage,
   BackupPage,
   BiometricsPage,
+  DashboardPage,
   LiveViewPage,
   ModelsPage,
   SecurityFeedPage,
@@ -46,8 +47,11 @@ const opened = reactive(new Set<TabName>())
  * card shows the content and nothing else; it is a per-URL display mode, not
  * a saved preference, so nothing here is persisted. */
 function initialTab(): TabName {
-  const requested = new URLSearchParams(window.location.search).get('tab')
-  return TAB_NAMES.includes(requested as TabName) ? (requested as TabName) : 'library'
+  const params = new URLSearchParams(window.location.search)
+  const requested = params.get('tab')
+  if (TAB_NAMES.includes(requested as TabName)) return requested as TabName
+  // A link to one clip (an alert's) lands on the Library it belongs to.
+  return params.has('clip') ? 'library' : 'dashboard'
 }
 
 const kiosk = new URLSearchParams(window.location.search).get('kiosk') === '1'
@@ -92,7 +96,7 @@ useKeyboardShortcuts(helpOpen)
 // An alert's "open the clip" link (see composables/useClipDeepLink.ts).
 // Registered here rather than in LibraryPage so its onMounted runs after
 // the Library's own, whose clip-viewer watcher has to exist to hear it.
-useClipDeepLink()
+useClipDeepLink(() => (activeTab.value = 'library'))
 
 let stopFollowingTheme: (() => void) | undefined
 onMounted(() => {
@@ -108,6 +112,9 @@ onUnmounted(() => {
 <template>
   <AppSidebar v-if="!kiosk" v-model="activeTab" @help="helpOpen = !helpOpen" />
 
+  <div id="page-dashboard" class="page" :class="{ active: activeTab === 'dashboard' }">
+    <DashboardPage v-if="activeTab === 'dashboard'" @navigate="activeTab = $event" />
+  </div>
   <div id="page-library" class="page" :class="{ active: activeTab === 'library' }">
     <LibraryPage />
   </div>

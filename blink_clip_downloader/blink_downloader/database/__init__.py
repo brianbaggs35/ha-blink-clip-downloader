@@ -51,6 +51,7 @@ from .backup import BACKUP_TABLES, TRANSIENT_TABLES, BackupMixin
 from .cameras import CameraStateMixin
 from .clips import ClipFilters, ClipLibraryMixin
 from .core import DEFAULT_DSN, ConnectionMixin
+from .dashboard import DashboardMixin
 from .detections import DetectionsMixin
 from .faces import FaceEnrollmentsMixin
 from .learning import AdaptiveLearningMixin
@@ -88,6 +89,7 @@ class ClipDatabase(
     LegacyImportMixin,
     BackupMixin,
     ClipProtectionMixin,
+    DashboardMixin,
 ):
     """Async wrapper around the PostgreSQL clip library."""
 

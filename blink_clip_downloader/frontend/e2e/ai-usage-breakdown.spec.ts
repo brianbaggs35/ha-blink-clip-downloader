@@ -136,7 +136,7 @@ function historyRows(page: import('@playwright/test').Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 
@@ -380,7 +380,7 @@ const CHARTED = {
 }
 
 test('the figures are also charted, on a wide screen and on a phone', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await showUsage(page, usage(CHARTED))
 
   const cameras = page.getByTestId('usage-chart-cameras')
@@ -402,7 +402,7 @@ test('the figures are also charted, on a wide screen and on a phone', async ({ p
 })
 
 test('the charts come from the real server too', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await expect(page.getByTestId('usage-chart-cameras')).toContainText('Last 14 days')
 })

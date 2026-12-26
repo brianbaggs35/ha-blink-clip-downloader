@@ -692,9 +692,28 @@ answer 200, so they never cause a restart loop. With the web UI turned off, port
 | `certfile` | `fullchain.pem` | Certificate (chain) file name inside `/ssl`. Only used with `ssl` on. |
 | `keyfile` | `privkey.pem` | Private key file name inside `/ssl`. Only used with `ssl` on. |
 
+#### The Dashboard
+
+The add-on opens on the **Dashboard**, the first link in the menu. It shows:
+
+- How many clips today, against yesterday; how many were flagged; how many had
+  people in them; and what the AI has cost against your budget, or how much
+  storage the clips use.
+- **Needs your attention**: today's and yesterday's flagged clips, cameras that
+  are offline or have weak Wi-Fi, and low batteries. **Review** opens the clip.
+- **Today's clips** as a ring of verdicts, and **Activity by hour** for the past
+  24 hours, split into people, vehicles, animals and other.
+- Every camera with its last clip and state.
+
+The **Armed** label at the top only shows the state; arm and disarm on the Sync
+Module page. **Download now** checks Blink for new clips. The flagged count and
+the ring need AI analysis turned on, and people, vehicles and animals also need
+object detection. A link to a clip, such as the one in an alert, still opens it
+in the Library.
+
 #### The menu
 
-The menu on the left is grouped into sections:
+The menu on the left has **Dashboard** at the top and is grouped into sections:
 
 | Section | Links |
 |---------|-------|

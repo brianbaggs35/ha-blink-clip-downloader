@@ -31,7 +31,7 @@ async function openApp(page: Page, status: Record<string, unknown>) {
     return s.submit(route)
   })
   await page.route('**/api/auth/2fa/new-code', (route) => s.newCode(route))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   return s
 }
 
@@ -134,7 +134,7 @@ test('a request refused because the sign-in ran out goes to the sign-in page', a
   })
   await page.route('**/api/ai/usage', (route) => json(route, { login_required: true }, 401))
   await page.route('**/api/ai/budget', (route) => json(route, { error: 'no' }, 401))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await expect.poll(() => asked).toBeGreaterThan(0)
 })

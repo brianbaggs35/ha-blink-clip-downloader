@@ -30,7 +30,7 @@ async function openPicker(page: Page) {
     route.fulfill({ json: { faces: [{ name: 'Frank' }, { name: 'Mia' }, { name: 'Lee' }], enabled: true } }),
   )
   await serveClips(page, (clip ??= makeClip(8)))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
   const modal = page.locator('.modal-bg.open')

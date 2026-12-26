@@ -3,7 +3,7 @@ import { test, expect } from './coverage-fixtures'
 // AppSidebar is global chrome — always mounted regardless of the active
 // tab — so unlike every other spec file here, this isn't scoped to one tab.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 
@@ -86,7 +86,7 @@ test('the connection badge shows Unknown while the first stats poll is still in 
     await new Promise(() => {})
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await expect(page.locator('.app-nav-conn-tag')).toContainText('Unknown')
 })
 

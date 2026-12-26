@@ -5,7 +5,7 @@ import { test, expect } from './coverage-fixtures'
 // sidebar), not a live Blink connection — so it's fully exercisable
 // against the seeded clips even standalone.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="vehicles"]')
 })

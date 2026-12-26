@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test'
 const SCRATCH_CLIP = 'e2e-scratch-star'
 
 async function openStorage(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   return page.locator('.protection-card')
 }

@@ -7,7 +7,7 @@ import { test, expect } from './coverage-fixtures'
 // no snapshot (None) so its tile exercises the "No snapshot available yet"
 // placeholder path, not just the happy path every other camera takes.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="securityfeed"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="securityfeed"]')
 })
