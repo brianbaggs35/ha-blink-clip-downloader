@@ -13,7 +13,7 @@ async function heading(page: Page, tab: string) {
 
 test.describe('Page headings', () => {
   test('are the same size and start at the same place on every kind of tab', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/?tab=library')
 
     const storage = await heading(page, 'storage')
     for (const tab of ['liveview', 'models', 'automations', 'security', 'vehicles']) {
@@ -22,7 +22,7 @@ test.describe('Page headings', () => {
   })
 
   test('a long introduction is cut short on a phone and can be opened', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.locator('[data-tab="assets"]').click()
     await page.setViewportSize({ width: 390, height: 844 })
 

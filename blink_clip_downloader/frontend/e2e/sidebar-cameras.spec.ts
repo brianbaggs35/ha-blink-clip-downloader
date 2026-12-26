@@ -26,7 +26,7 @@ async function serveCameras(page: import('@playwright/test').Page, get: () => un
 }
 
 test('clicking a sidebar camera from another tab switches to the Library and filters to it', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 
   await page.locator('.app-nav-tab[data-tab="models"]').click()
@@ -45,7 +45,7 @@ test('a camera renamed on the Blink side carries the Library filter over to its 
   let cameras: unknown[] = [...CAMERAS]
   await serveCameras(page, () => cameras)
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator('.app-nav-cam[data-camera="Back Yard"]').click()
   await expect(page.locator('.app-nav-cam.active')).toContainText('Back Yard')
@@ -67,7 +67,7 @@ test('a camera that disappears among several new ones falls back to all cameras'
   let cameras: unknown[] = [...CAMERAS]
   await serveCameras(page, () => cameras)
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator('.app-nav-cam[data-camera="Back Yard"]').click()
   await expect(page.locator('.app-nav-cam.active')).toContainText('Back Yard')
@@ -95,7 +95,7 @@ test('the camera list going away entirely leaves the navigation at its last know
     })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await expect(page.locator('.app-nav-cam[data-camera="Driveway"]')).toHaveCount(1)
 

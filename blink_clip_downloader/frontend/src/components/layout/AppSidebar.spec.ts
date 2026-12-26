@@ -97,7 +97,7 @@ describe('AppSidebar', () => {
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['status'])
   })
 
-  it('groups the tabs under headings, with Settings on its own at the bottom', () => {
+  it('groups the tabs under headings, with Dashboard on top and Settings at the bottom', () => {
     const wrapper = mountSidebar()
 
     const groups = wrapper.findAll('.app-nav-group').map((group) => ({
@@ -106,6 +106,7 @@ describe('AppSidebar', () => {
     }))
 
     expect(groups).toEqual([
+      { heading: null, tabs: ['Dashboard'] },
       { heading: 'Watch', tabs: ['Library', 'Live View', 'Security Feed'] },
       { heading: 'Security', tabs: ['Security Events', 'Security Assistant', 'Vehicles', 'Assets', 'Biometrics'] },
       { heading: 'System', tabs: ['Status', 'Sync Module', 'Automations'] },

@@ -5,6 +5,7 @@
 import type { IconName } from '../icons/paths'
 
 export type TabName =
+  | 'dashboard'
   | 'library'
   | 'liveview'
   | 'securityfeed'
@@ -24,6 +25,7 @@ export type TabName =
   | 'settings'
 
 export const TABS: { name: TabName; label: string; icon: IconName }[] = [
+  { name: 'dashboard', label: 'Dashboard', icon: 'tab-dashboard' },
   { name: 'library', label: 'Library', icon: 'tab-library' },
   { name: 'liveview', label: 'Live View', icon: 'tab-liveview' },
   { name: 'securityfeed', label: 'Security Feed', icon: 'tab-securityfeed' },
@@ -53,6 +55,7 @@ export interface NavSection {
 
 // The menu, in the order it is shown. TABS above says what each tab is called.
 const MENU: [id: string, label: string, names: TabName[]][] = [
+  ['dashboard', '', ['dashboard']],
   ['watch', 'Watch', ['library', 'liveview', 'securityfeed']],
   ['security', 'Security', ['security', 'assistant', 'vehicles', 'assets', 'biometrics']],
   ['system', 'System', ['status', 'syncmodule', 'automations']],

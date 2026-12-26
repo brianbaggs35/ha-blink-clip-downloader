@@ -9,7 +9,7 @@ import { test, expect } from './coverage-fixtures'
 // more elsewhere), so this adds to an already-flexible assertion, not a
 // fixed one.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 

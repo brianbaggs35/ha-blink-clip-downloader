@@ -16,7 +16,7 @@ function collectScripts(page: Page): string[] {
 
 test("a tab's code is fetched when the tab is first opened, and may be kept", async ({ page }) => {
   const scripts = collectScripts(page)
-  const index = await page.goto('/')
+  const index = await page.goto('/?tab=library')
   expect(index?.headers()['cache-control']).toBe('no-cache')
   await expect(page.locator('#page-library .clip-card').first()).toBeVisible()
   expect(scripts).not.toContain('LiveViewPage')
@@ -39,7 +39,7 @@ test("a tab's code is fetched when the tab is first opened, and may be kept", as
 })
 
 test('a tab whose code cannot be fetched offers to reload the page', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.route('**/assets/StatusPage-*.js', (route) => route.abort())
   await page.locator('[data-tab="status"]').click()
   const problem = page.locator('#page-status [data-testid="chunk-error"]')
@@ -63,7 +63,7 @@ async function setHidden(page: Page, hidden: boolean) {
 
 test('a hidden page stops polling and catches up when it is shown again', async ({ page }) => {
   await page.clock.install()
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await expect(page.locator('#page-library .clip-card').first()).toBeVisible()
   await page.waitForLoadState('networkidle')
 

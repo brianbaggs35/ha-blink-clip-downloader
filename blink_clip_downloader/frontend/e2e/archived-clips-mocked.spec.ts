@@ -74,7 +74,7 @@ async function openStorage(page: Page, over: Partial<Script> = {}) {
     s.clips = s.clips.filter((c) => (c as { id: string }).id !== id)
     return json(route, { deleted: true, gdrive_deleted: null })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
   return s

@@ -29,7 +29,7 @@ function result(over: Record<string, unknown> = {}) {
 async function open(page: Page, answer: (route: Route) => Promise<void>) {
   await page.route('**/api/auth/status', (route) => route.fulfill({ json: { state: 'connected' } }))
   await page.route(`**/api/ai/results/${CLIP}`, answer)
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
   const modal = page.locator('.modal-bg.open')
@@ -83,7 +83,7 @@ test.describe('the AI Analysis header of the clip modal', () => {
       asked.push(id)
       return route.fulfill({ json: result({ clip_id: id, is_suspicious: id === CLIP }) })
     })
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
     await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
     const modal = page.locator('.modal-bg.open')

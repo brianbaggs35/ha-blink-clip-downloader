@@ -35,7 +35,7 @@ async function openSettings(page: Page) {
 }
 
 async function openBiometrics(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="biometrics"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="biometrics"]')
 }

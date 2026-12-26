@@ -36,7 +36,7 @@ test.describe('very narrow phone', () => {
 
 test.describe('keyboard shortcut reminder', () => {
   test('is shown with a mouse', async ({ page }) => {
-    await page.goto('./')
+    await page.goto('./?tab=library')
     await page.locator('#page-library .clip-open').first().click()
     await expect(page.locator('.modal-bg.open .shortcut-hints')).toBeVisible()
   })
@@ -45,7 +45,7 @@ test.describe('keyboard shortcut reminder', () => {
     test.use({ viewport: { width: 390, height: 844 }, ...TOUCH })
 
     test('is left out', async ({ page }) => {
-      await page.goto('./')
+      await page.goto('./?tab=library')
       await page.locator('#page-library .clip-open').first().click()
       await expect(page.locator('.modal-bg.open')).toBeVisible()
       await expect(page.locator('.modal-bg.open .shortcut-hints')).toBeHidden()

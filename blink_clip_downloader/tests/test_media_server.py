@@ -12321,3 +12321,13 @@ async def test_deleting_a_left_over_archive_without_an_archiver_is_refused(
         params={"archive_path": "/archives/x.zip", "unrecorded": "true"},
     )
     assert resp.status == 503
+
+
+async def test_dashboard_figures_are_served(client):
+    resp = await client.get("/api/dashboard")
+
+    assert resp.status == 200
+    data = await resp.json()
+    assert set(data) == {"days", "today", "hours", "attention", "detection"}
+    assert len(data["days"]) == 7
+    assert len(data["hours"]) == 24

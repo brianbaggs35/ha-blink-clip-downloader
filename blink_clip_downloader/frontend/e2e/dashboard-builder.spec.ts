@@ -18,7 +18,7 @@ const blocks = (page: Page) => page.locator('.code-block')
 const dashboardYaml = (page: Page) => page.locator('.code-block').nth(1)
 
 async function openDashboards(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="automations"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="automations"]')
   await page.getByRole('tab', { name: 'Dashboards' }).click()

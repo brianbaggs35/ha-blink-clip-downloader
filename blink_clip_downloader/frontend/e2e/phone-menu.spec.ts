@@ -4,7 +4,7 @@ test.describe('The menu on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
   test('every tab is behind one menu button, by name', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/?tab=library')
     const nav = page.locator('.app-nav')
     const menu = nav.getByRole('button', { name: 'Menu', exact: true })
     await expect(nav.locator('.app-nav-current')).toHaveText('Library')
@@ -30,7 +30,7 @@ test.describe('The menu on a phone', () => {
   })
 
   test('sections open and close by touch size, and every link can be reached', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/?tab=library')
     const nav = page.locator('.app-nav')
     await nav.getByRole('button', { name: 'Menu', exact: true }).click()
 
@@ -51,7 +51,7 @@ test.describe('The menu on a phone', () => {
 
   test('the narrowest phone fits, and a wide screen gets the sidebar back', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 })
-    await page.goto('/')
+    await page.goto('/?tab=library')
     const nav = page.locator('.app-nav')
     for (const name of ['Refresh', 'Sync', 'Menu']) {
       await expect(nav.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })

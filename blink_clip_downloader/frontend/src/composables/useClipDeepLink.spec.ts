@@ -107,6 +107,25 @@ describe('useClipDeepLink', () => {
     expect(useClipViewerStore().seq).toBe(0)
   })
 
+  it('tells its caller before opening a clip the panel route names', () => {
+    embedIn()
+    const onPanelClip = vi.fn()
+    mount(
+      defineComponent({
+        setup() {
+          useClipDeepLink(onPanelClip)
+          return {}
+        },
+        template: '<div />',
+      }),
+    )
+
+    fromHomeAssistant(properties(''))
+    expect(onPanelClip).not.toHaveBeenCalled()
+    fromHomeAssistant(properties('/clip/c1'))
+    expect(onPanelClip).toHaveBeenCalledTimes(1)
+  })
+
   it('opens the clip the panel route names, once per route', () => {
     embedIn()
     mount(Host)

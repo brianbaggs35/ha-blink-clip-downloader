@@ -4,7 +4,7 @@ import { test, expect } from './coverage-fixtures'
 // -- so this just confirms the real component actually mounted and
 // rendered its real template, not a broken/blank page.
 test('renders the AI providers reference content', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="models"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="models"]')
 

@@ -57,7 +57,7 @@ function gate() {
 }
 
 async function openUsage(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
 }

@@ -15,7 +15,7 @@ async function reset(page: Page) {
 }
 
 async function openSettings(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('[data-tab="settings"]').click()
   await expect(page.locator('#page-settings').getByRole('heading', { name: 'When to alert' })).toBeVisible()
 }
@@ -101,7 +101,7 @@ test.describe('Settings: alert rules', () => {
 
   test('fits a phone', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 })
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.getByRole('button', { name: 'Menu' }).click()
     await page.locator('[data-tab="settings"]').click()
     const tab = page.locator('#page-settings')

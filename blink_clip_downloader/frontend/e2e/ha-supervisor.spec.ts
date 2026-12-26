@@ -2,7 +2,7 @@ import { appApiUrl, test, expect } from './coverage-fixtures'
 
 test.describe('@ha', () => {
   test('loads the app through Supervisor ingress', async ({ page }) => {
-    const response = await page.goto('/')
+    const response = await page.goto('/?tab=library')
 
     expect(response?.ok()).toBe(true)
     await page.locator('.app-nav-tab[data-tab="library"]').click()
@@ -19,7 +19,7 @@ test.describe('@ha', () => {
     }[]
 
     try {
-      await page.goto('/')
+      await page.goto('/?tab=library')
       await page.locator('.app-nav-tab[data-tab="ai"]').click()
       await expect(page.locator('.app-nav-tab.active[data-tab="ai"]')).toBeVisible()
 

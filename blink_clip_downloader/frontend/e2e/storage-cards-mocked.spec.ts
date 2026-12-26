@@ -14,7 +14,7 @@ function json(route: Route, body: unknown, status = 200) {
 const boom = (route: Route) => route.fulfill({ status: 500, body: '' })
 
 async function openStorage(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 }

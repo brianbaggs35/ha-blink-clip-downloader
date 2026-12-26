@@ -5,7 +5,7 @@ import { appApiUrl, test, expect } from './coverage-fixtures'
 const SETTINGS = '/api/settings/incidents'
 
 async function openIncidents(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="security"]').click()
   await page.locator('#page-security').getByRole('button', { name: 'Incidents' }).click()
   await expect(page.locator('[data-testid="incidents"]')).toBeVisible()
@@ -18,7 +18,7 @@ test.describe('Settings: one alert per incident', () => {
   })
 
   test('saves how clips are grouped, and can turn grouping off', async ({ page }) => {
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.locator('[data-tab="settings"]').click()
     const card = page.locator('[data-testid="incident-settings"]')
     const save = card.getByRole('button', { name: 'Save' })

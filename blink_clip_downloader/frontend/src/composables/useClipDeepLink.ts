@@ -45,7 +45,7 @@ export function clipIdFromRoute(route: PanelRoute | undefined): string | null {
  *  Only messages from the page's own parent and origin count: under
  *  ingress, Home Assistant and this page share an origin, and nothing else
  *  should be able to open clips by posting to it. */
-export function useClipDeepLink() {
+export function useClipDeepLink(onPanelClip?: () => void) {
   const viewer = useClipViewerStore()
   const embedded = window.parent !== window
   let handledRoute: string | null = null
@@ -58,7 +58,9 @@ export function useClipDeepLink() {
     const route = clipId ?? ''
     if (route === handledRoute) return
     handledRoute = route
-    if (clipId) viewer.requestOpen(clipId)
+    if (!clipId) return
+    onPanelClip?.()
+    viewer.requestOpen(clipId)
   }
 
   onMounted(() => {

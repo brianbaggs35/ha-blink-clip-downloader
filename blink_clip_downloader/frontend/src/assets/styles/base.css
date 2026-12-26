@@ -1599,6 +1599,7 @@ body.nav-collapsed {
 }
 
 /* ── Status page ──────────────────────────────────────── */
+#page-dashboard,
 #page-status {
   overflow-y: auto;
   padding: var(--page-gutter);

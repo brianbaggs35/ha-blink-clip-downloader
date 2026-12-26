@@ -19,7 +19,7 @@ async function mockAiProvider(page: import('@playwright/test').Page, provider: s
 // configured"), without needing an actual Ollama/cloud provider.
 
 test('AI tab shows the configured (offline) provider and lets you edit per-camera configs', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -47,7 +47,7 @@ test('a half-typed camera description survives a background refresh from another
   // has to skip that while the form is dirty, or an edit someone is still
   // typing is silently replaced by what is on disk. Deliberately leaves
   // nothing saved.
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await page.locator('.p-accordionheader', { hasText: 'Backyard' }).click()
@@ -80,7 +80,7 @@ test('the Failed queue count opens a modal listing why each clip failed to analy
     await route.fulfill({ response, json: { ...status, queue: { ...queue, failed: 1 } } })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -107,7 +107,7 @@ async function openFailedAnalyses(page: import('@playwright/test').Page) {
     const queue = (status.queue as Record<string, unknown>) ?? {}
     await route.fulfill({ response, json: { ...status, queue: { ...queue, failed: 1 } } })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await page.locator('.failed-stat-btn').click()
@@ -198,7 +198,7 @@ test('a retry reports a mixed result, an empty one and a failure', async ({ page
 })
 
 test('AI Analysis Configuration dialog toggles automatic analysis per camera and persists it', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -224,7 +224,7 @@ test('AI Analysis Configuration dialog toggles automatic analysis per camera and
 })
 
 test('AI Usage tab shows the configured provider with zero usage recorded', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
 
@@ -246,7 +246,7 @@ test('Test Analysis runs a real analysis against the most recent clip', async ({
   // The most recent seeded clip has no real file on disk, so the backend
   // stands in for its frame and the provider's reply (see e2e_fixtures.py's
   // stand_in_analysis); everything else is real.
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -263,7 +263,7 @@ test('Test Analysis runs a real analysis against the most recent clip', async ({
 // per-model / daily tables the "zero usage" test above (which runs before
 // Test Analysis) can't.
 test('AI Usage tab reflects the completed analysis, and Clear Stats resets it', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
 
@@ -288,7 +288,7 @@ test('a failed Clear Stats says so instead of pretending the counters were reset
   await page.route('**/api/ai/usage', (route) =>
     route.request().method() === 'DELETE' ? route.fulfill({ status: 500, body: 'boom' }) : route.continue(),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
 
@@ -307,7 +307,7 @@ test('Fetch Models handles an empty Ollama model list', async ({ page }) => {
     })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -347,7 +347,7 @@ test('Fetch Models lists installed local Ollama models with vision models first'
     })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('Provider:')).toContainText('Ollama (Local/LAN)')
@@ -387,7 +387,7 @@ test('Fetch Models shows recommended Ollama Cloud vision models', async ({ page 
     })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('Provider:')).toContainText('Ollama Cloud')
@@ -438,7 +438,7 @@ test('AI Usage tab shows the right explanatory note for each remaining provider'
         }),
       }),
     )
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.locator('.app-nav-tab[data-tab="usage"]').click()
     await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
     await expect(page.getByText(expectedText[provider])).toBeVisible()
@@ -464,7 +464,7 @@ test('the escalation tier shows the unreachable fallback note when offline', asy
     })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -495,7 +495,7 @@ test('the AI connection card says when a vision model could not be loaded', asyn
     })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -531,7 +531,7 @@ test('moondream_local shows installed when already installed', async ({ page }) 
     }),
   )
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -544,7 +544,7 @@ test('the AI tab survives a backend that returns nothing for its queue', async (
   // migration) must still render the tab rather than a blank page, since
   // this is the tab a user would go to in order to notice the problem.
   await page.route('**/api/ai/queue', (route) => route.fulfill({ json: {} }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('AI Connection')).toBeVisible()
@@ -559,7 +559,7 @@ test('the AI tab says how old the longest-waiting clip is', async ({ page }) => 
     const oldest = new Date(Date.now() - 3 * 60 * 60_000 - 60_000).toISOString()
     await route.fulfill({ response, json: { ...status, queue: { pending: 4, oldest_pending: oldest } } })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await expect(page.getByText('The oldest waiting clip was recorded 3 hours ago.')).toBeVisible()
   // A status poll may still be in flight when the test ends.
@@ -573,7 +573,7 @@ test('the AI tab says how many clips were left unanalyzed', async ({ page }) => 
     const status = (await response.json()) as Record<string, unknown>
     await route.fulfill({ response, json: { ...status, queue: { skipped: 7 } } })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await expect(page.getByText('7 older clips were not analyzed automatically.')).toBeVisible()
   // A status poll may still be in flight when the test ends.

@@ -35,7 +35,7 @@ async function openPanel(page: Page, first: Script['result'], extra: Partial<Scr
     script.reports.push(route.request().postDataJSON() as Record<string, unknown>)
     return script.reportFails ? route.fulfill({ status: 500, body: '' }) : json(route, { saved: true })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
   const modal = page.locator('.modal-bg.open')

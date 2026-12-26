@@ -7,7 +7,7 @@ import { test, expect } from './coverage-fixtures'
 // path: real API handlers, real SQL (including the DISTINCT ON collapse to
 // one row per clip), real Vue components.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="security"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="security"]')
 })

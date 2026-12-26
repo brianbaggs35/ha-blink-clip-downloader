@@ -69,7 +69,7 @@ const fired = (page: Page) =>
   page.evaluate(() => (window as unknown as { __firedNotifications: { title: string }[] }).__firedNotifications)
 
 async function openLibrary(page: Page, served: { served: number }) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   // The first poll only records a baseline — checkNewClipsNotification
   // deliberately stays quiet until it has a previous count to compare to,

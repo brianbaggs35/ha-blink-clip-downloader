@@ -67,7 +67,7 @@ async function open(page: Page, modules: unknown[]) {
     (url) => /^\/api\/sync-modules\/.+\/arm$/.test(appPathname(url.toString())),
     (route) => (s.armFails ? route.fulfill({ status: 502, body: '' }) : json(route, { ok: true })),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="syncmodule"]')
   return s
@@ -145,7 +145,7 @@ test('a first load that answers after a refresh has is dropped, whether it worke
       await slow.wait
       return first[0] === 'fail' ? route.fulfill({ status: 500, body: '' }) : json(route, first)
     })
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.locator('.app-nav-tab[data-tab="status"]').click()
     await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
     await expect.poll(() => asked).toBe(1)

@@ -46,7 +46,7 @@ async function passThrough(route: import('@playwright/test').Route) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="status"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
 })

@@ -149,7 +149,7 @@ async function fakeAssets(page: Page, opts: Opts = {}) {
 }
 
 async function openTab(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="assets"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="assets"]')
 }

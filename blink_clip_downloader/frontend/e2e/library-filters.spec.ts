@@ -18,7 +18,7 @@ const TOTAL_CLIPS = 18
 const CLIPS_PER_CAMERA = 4
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 

@@ -65,7 +65,7 @@ async function library(page: Page, clips: Record<string, unknown>[], stats: Reco
       )
     },
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   return s
 }
 
@@ -138,7 +138,7 @@ test('the empty grid names the day, or says nothing about dates when none is pic
     json(route, [{ date: '2026-03-04', camera: 'Mock Porch', count: 2 }]),
   )
   await page.route(/\/api\/clips\?/, (route) => json(route, []))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('#date-range').click()
   await page.getByRole('option', { name: 'All time' }).click()
   await page.getByRole('checkbox', { name: 'Starred' }).first().check()

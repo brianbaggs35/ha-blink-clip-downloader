@@ -37,6 +37,12 @@ import { fileURLToPath } from "node:url";
 // appears (scoped to that tab, since some tabs also nest independently
 // loading child cards outside their own loading branch).
 export const TAB_CHECKS = {
+  dashboard: {
+    // The page the app opens on. With no cameras and no clips there is
+    // nothing to flag, and the line saying so waits for its figures.
+    loadedText: "Nothing needs your attention",
+    loadingSelector: ".dash-loading",
+  },
   library: {
     // Always mounted (not v-if-gated) - its own fetch starts at app boot,
     // so by the time this tab is checked its content has very likely
@@ -214,10 +220,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(`Loading ${baseUrl} ...`);
     await page.goto(baseUrl, { waitUntil: "load", timeout: 15000 });
 
-    await page.waitForSelector('.app-nav-tab.active[data-tab="library"]', {
+    await page.waitForSelector('.app-nav-tab.active[data-tab="dashboard"]', {
       timeout: 10000,
     });
-    console.log("SPA shell loaded, library tab active by default");
+    console.log("SPA shell loaded, dashboard tab active by default");
 
     // The smoke-test container boots with placeholder Blink credentials, so
     // real Blink auth always fails and the app shows its 2FA/error modal

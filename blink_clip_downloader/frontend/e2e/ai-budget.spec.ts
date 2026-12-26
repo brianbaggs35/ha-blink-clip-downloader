@@ -38,7 +38,7 @@ async function answerBudget(page: Page, budget: Record<string, unknown>) {
 }
 
 async function openTab(page: Page, tab: string) {
-  await page.goto('./')
+  await page.goto('./?tab=library')
   await page.locator(`.app-nav-tab[data-tab="${tab}"]`).click()
   await page.waitForSelector(`.app-nav-tab.active[data-tab="${tab}"]`)
 }

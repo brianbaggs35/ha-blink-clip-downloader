@@ -6,7 +6,7 @@ import { test, expect } from './coverage-fixtures'
 test.use({ timezoneId: 'Pacific/Kiritimati' })
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator('.app-nav-tab[data-tab="status"]').click()
   await expect(page.locator('.act-row').first()).toBeVisible()

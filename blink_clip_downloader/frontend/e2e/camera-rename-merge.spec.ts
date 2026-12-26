@@ -59,7 +59,7 @@ const CAMERA = 'Test Scratch'
 const RENAMED = 'Test Scratch Renamed'
 
 test('a Vehicles-tab save follows a camera renamed underneath it', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="vehicles"]')
 
@@ -82,7 +82,7 @@ test('a Vehicles-tab save follows a camera renamed underneath it', async ({ page
 })
 
 test('an AI-tab save follows a camera renamed underneath it', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await page.locator('.p-accordionheader', { hasText: CAMERA }).click()
@@ -105,7 +105,7 @@ test('two cameras changing at once is not guessed at as a rename', async ({ page
   // one appeared. With two of each there is no way to tell which became
   // which, and transplanting someone's zone onto the wrong camera is worse
   // than losing the edit -- so the edits must stay on their own names.
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="vehicles"]')
 

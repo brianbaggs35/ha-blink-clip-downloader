@@ -43,7 +43,7 @@ function gate() {
 }
 
 async function openStorage(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 }

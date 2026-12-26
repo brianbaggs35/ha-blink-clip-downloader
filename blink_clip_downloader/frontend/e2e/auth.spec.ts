@@ -24,7 +24,7 @@ test.afterEach(async ({ page }) => {
 })
 
 test('shows 2FA, rejects a wrong code, then accepts a valid code @standalone', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
 
   const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
   await expect(modal).toBeVisible()
@@ -46,7 +46,7 @@ test('shows 2FA, rejects a wrong code, then accepts a valid code @standalone', a
 })
 
 test('asks again with a usable form after an earlier code was accepted @standalone', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
   await modal.locator('#two-fa-code').fill('123456')
   await modal.getByRole('button', { name: 'Verify' }).click()
@@ -60,7 +60,7 @@ test('asks again with a usable form after an earlier code was accepted @standalo
 })
 
 test('sends a new code on request and keeps the prompt open @standalone', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
   await modal.locator('#two-fa-code').fill('111111')
   await modal.getByRole('button', { name: 'Send a new code' }).click()
@@ -72,7 +72,7 @@ test('sends a new code on request and keeps the prompt open @standalone', async 
 })
 
 test('a typed code fills one box at a time and Enter sends it @standalone', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
   await expect(boxes(modal)).toHaveCount(6)
   await expect(boxes(modal).first()).toBeFocused()
@@ -111,7 +111,7 @@ test('a typed code fills one box at a time and Enter sends it @standalone', asyn
 })
 
 test('a pasted or suggested code fills all six boxes @standalone', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
   await expect(boxes(modal).first()).toBeFocused()
 
@@ -136,7 +136,7 @@ test('a pasted or suggested code fills all six boxes @standalone', async ({ page
 
 test('the six code boxes fit on a narrow phone @standalone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   const modal = page.locator('.modal-bg.open', { hasText: 'Two-Factor Authentication' })
   await expect(boxes(modal).first()).toBeVisible()
 
@@ -151,7 +151,7 @@ test('the six code boxes fit on a narrow phone @standalone', async ({ page }) =>
 test('shows and dismisses an authentication error banner @standalone', async ({ page }) => {
   // The fake server reserves 999999 for a deterministic full-auth failure.
   await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '999999' } })
-  await page.goto('/')
+  await page.goto('/?tab=library')
 
   const banner = page.locator('.auth-error-banner.show')
   await expect(banner).toContainText('Blink authentication failed (simulated E2E error).')
@@ -164,7 +164,7 @@ test('the authentication error banner fits inside a phone-width window and can b
 }) => {
   await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '999999' } })
   await page.setViewportSize({ width: 375, height: 700 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
 
   const banner = page.locator('.auth-error-banner.show')
   await expect(banner).toContainText('Blink authentication failed (simulated E2E error).')
@@ -182,7 +182,7 @@ test('the authentication error banner stays centred over the content area on a w
 }) => {
   await page.request.post(appApiUrl(AUTH_ENDPOINT), { data: { code: '999999' } })
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
 
   const banner = page.locator('.auth-error-banner.show')
   await expect(banner).toContainText('Blink authentication failed (simulated E2E error).')

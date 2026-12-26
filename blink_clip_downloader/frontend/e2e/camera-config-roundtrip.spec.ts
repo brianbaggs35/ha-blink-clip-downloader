@@ -122,7 +122,7 @@ async function clearZoneAndCarCamera(page: import('@playwright/test').Page, came
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 

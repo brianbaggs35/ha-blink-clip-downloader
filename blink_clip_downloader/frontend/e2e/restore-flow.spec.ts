@@ -7,7 +7,7 @@ import { backupZip, SCRATCH_CLIP, scratchClipBackup } from './backup-fixtures'
 // here around one clip the seeded library has never heard of, so adding it is
 // visible and taking it away again leaves every other spec's data as it was.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="backup"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="backup"]')
 })
