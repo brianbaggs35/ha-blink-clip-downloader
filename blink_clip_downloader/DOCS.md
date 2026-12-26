@@ -257,6 +257,10 @@ in the **Blink Clips** web panel the first time the add-on needs a verification 
 Enter the 6-digit code from your authenticator app or SMS directly in the browser —
 no SSH or file editing required.
 
+The code has one box per digit, and a phone shows its number keypad for them. You
+can also paste the whole code into any box, spaces and all, or tap the code your
+phone or keyboard suggests.
+
 The overlay dismisses automatically once the code is accepted and the library loads.
 If Blink asks for another code later, the overlay comes back ready for it, with no
 page reload needed.
