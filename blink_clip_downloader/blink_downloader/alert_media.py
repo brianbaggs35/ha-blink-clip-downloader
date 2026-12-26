@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -65,30 +66,42 @@ _KEEP_SECONDS = 7 * 24 * 3600
 _KEEP_MAX_FILES = 500
 
 
+def prominent_moment(
+    boxes: Iterable[tuple[str, float, Sequence[float], float]],
+) -> float | None:
+    """The time of the most prominent subject among detected *boxes*.
+
+    Each box is ``(label, confidence, (x1, y1, x2, y2), seconds)``. Ranked by
+    label (see ``_SUBJECT_PRIORITY``), then by box area times confidence, so a
+    person filling a quarter of the frame beats one far down the street. None
+    without a box worth going on.
+    """
+    best: tuple[int, float] | None = None
+    best_seconds = 0.0
+    for label, confidence, box, seconds in boxes:
+        if confidence < _MIN_SUBJECT_CONFIDENCE:
+            continue
+        x1, y1, x2, y2 = box
+        area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        key = (_SUBJECT_PRIORITY.get(label, _OTHER_SUBJECT), -area * confidence)
+        if best is None or key < best:
+            best = key
+            best_seconds = seconds
+    return None if best is None else best_seconds
+
+
 def subject_moment(result: AnalysisResult) -> float | None:
     """Seconds into the clip at which its most prominent subject was seen.
 
-    Ranked by label (see ``_SUBJECT_PRIORITY``), then by box area times
-    confidence, so a person filling a quarter of the frame beats one far
-    down the street. None without detections to go on.
+    None without detections to go on.
     """
     interval = float(result.detection_interval or 0.0)
     if interval <= 0:
         return None
-    best: tuple[int, float] | None = None
-    best_index = 0
-    for obj in result.detected_objects:
-        if obj.confidence < _MIN_SUBJECT_CONFIDENCE:
-            continue
-        x1, y1, x2, y2 = obj.box
-        area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-        key = (_SUBJECT_PRIORITY.get(obj.label, _OTHER_SUBJECT), -area * obj.confidence)
-        if best is None or key < best:
-            best = key
-            best_index = obj.frame_index
-    if best is None:
-        return None
-    return best_index * interval
+    return prominent_moment(
+        (obj.label, obj.confidence, obj.box, obj.frame_index * interval)
+        for obj in result.detected_objects
+    )
 
 
 def busiest_frame(frames: list[bytes]) -> bytes:
@@ -109,9 +122,12 @@ def busiest_frame(frames: list[bytes]) -> bytes:
 
 
 async def extract_frame_at(
-    path: str, seconds: float, width: int = ANALYSIS_FRAME_WIDTH
+    path: str, seconds: float, width: int | None = ANALYSIS_FRAME_WIDTH
 ) -> bytes | None:
-    """One JPEG frame of *path* at *seconds*, scaled to *width*; None on failure."""
+    """One JPEG frame of *path* at *seconds*; None on failure.
+
+    Scaled to *width*, or left at the video's own size when *width* is None.
+    """
     cmd = [
         "ffmpeg",
         "-hide_banner",
@@ -122,8 +138,7 @@ async def extract_frame_at(
         f"{max(0.0, seconds):.3f}",
         "-i",
         path,
-        "-vf",
-        f"scale={width}:-2",
+        *([] if width is None else ["-vf", f"scale={width}:-2"]),
         "-frames:v",
         "1",
         "-f",
@@ -139,7 +154,7 @@ async def extract_frame_at(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
     except OSError as exc:
-        _LOGGER.warning("ffmpeg not available for the alert picture: %s", exc)
+        _LOGGER.warning("ffmpeg not available to take a still: %s", exc)
         return None
     try:
         stdout, _ = await asyncio.wait_for(
@@ -148,7 +163,7 @@ async def extract_frame_at(
     except TimeoutError:
         proc.kill()
         await proc.wait()
-        _LOGGER.warning("ffmpeg timed out extracting the alert picture for %s", path)
+        _LOGGER.warning("ffmpeg timed out taking a still from %s", path)
         return None
     if proc.returncode != 0 or not stdout:
         # A moment past the end of the clip (a detection interval that ran

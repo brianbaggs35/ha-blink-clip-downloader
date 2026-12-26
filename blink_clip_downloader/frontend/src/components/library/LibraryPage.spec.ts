@@ -28,6 +28,7 @@ vi.mock('@videojs/html/video/skin', () => ({}))
 
 import Select from 'primevue/select'
 import ClipModal from './ClipModal.vue'
+import EvidenceExportDialog from './EvidenceExportDialog.vue'
 import LibraryPage from './LibraryPage.vue'
 import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
 import { useCapabilitiesStore } from '../../stores/capabilities'
@@ -1636,6 +1637,31 @@ describe('LibraryPage', () => {
     expect(clickSpy).toHaveBeenCalled()
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:fake')
     clickSpy.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('opens the evidence export for the selected clips and reports what was packaged', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Select').trigger('click')
+    await wrapper.find('.clip-open').trigger('click')
+    const show = vi.spyOn(useToastStore(), 'show')
+    expect(wrapper.findComponent(EvidenceExportDialog).exists()).toBe(false)
+
+    await findByText(wrapper, 'Export evidence').trigger('click')
+
+    const dialog = wrapper.findComponent(EvidenceExportDialog)
+    expect(dialog.props('clipIds')).toHaveLength(1)
+    dialog.vm.$emit('exported', { blob: new Blob(), included: 1, leftOut: {} })
+    await flushPromises()
+    expect(show.mock.calls[0]!.slice(0, 2)).toEqual(['Downloaded the evidence package for 1 clip(s)', false])
+    expect(wrapper.findComponent(EvidenceExportDialog).exists()).toBe(false)
+
+    await findByText(wrapper, 'Export evidence').trigger('click')
+    wrapper.findComponent(EvidenceExportDialog).vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.findComponent(EvidenceExportDialog).exists()).toBe(false)
     wrapper.unmount()
   })
 

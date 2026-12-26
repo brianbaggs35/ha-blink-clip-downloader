@@ -599,6 +599,14 @@ Put words in quotes for a phrase, and sort by **Relevance** to see the best matc
 first. It runs on the device and makes no AI request. See
 [Searching your clips](blink_clip_downloader/DOCS.md#searching-your-clips).
 
+## Evidence export
+
+After a break-in or a scrape on the car, select the clips and press **Export evidence** for
+one ZIP to give the police or an insurer: the original videos, a still from each, a report
+that opens offline, and SHA-256 checksums. AI descriptions and household members' names are
+left out unless you tick them. See
+[Evidence export](blink_clip_downloader/DOCS.md#evidence-export).
+
 ## Security Assistant
 
 The **Security Assistant** tab is a chat that answers questions about your security

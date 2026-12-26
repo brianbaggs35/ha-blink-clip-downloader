@@ -1,4 +1,4 @@
-// What the Library says after a bulk download or delete: a true count, and why
+// What the Library says after a bulk download, export or delete: a true count, and why
 // anything was left out.
 import type { BulkDeleteResult, DeleteFailureReason, ExportLeftOutReason, ZipExport } from '../api/clips'
 
@@ -20,13 +20,29 @@ const NOT_DELETED_TEXT: Record<DeleteFailureReason, string> = {
   request: 'the add-on did not answer',
 }
 
-export function zipMessage({ included, leftOut }: ZipExport): BulkMessage {
+/** How many of the chosen clips an export holds, and why the others are not in it. */
+function exportCounts({ included, leftOut }: ZipExport): { total: number; why: string } {
   const reasons = Object.entries(leftOut) as [ExportLeftOutReason, number][]
-  if (!reasons.length) return { text: `Downloaded ${included} clip(s) as ZIP`, isError: false }
-  const total = included + reasons.reduce((sum, [, count]) => sum + count, 0)
-  const why = reasons.map(([reason, count]) => `${count} ${LEFT_OUT_TEXT[reason]}`).join(', ')
   return {
-    text: `Downloaded ${included} of ${total} clip(s) as ZIP. Left out: ${why}. See not-included.txt in the ZIP.`,
+    total: included + reasons.reduce((sum, [, count]) => sum + count, 0),
+    why: reasons.map(([reason, count]) => `${count} ${LEFT_OUT_TEXT[reason]}`).join(', '),
+  }
+}
+
+export function zipMessage(result: ZipExport): BulkMessage {
+  const { total, why } = exportCounts(result)
+  if (!why) return { text: `Downloaded ${result.included} clip(s) as ZIP`, isError: false }
+  return {
+    text: `Downloaded ${result.included} of ${total} clip(s) as ZIP. Left out: ${why}. See not-included.txt in the ZIP.`,
+    isError: true,
+  }
+}
+
+export function evidenceMessage(result: ZipExport): BulkMessage {
+  const { total, why } = exportCounts(result)
+  if (!why) return { text: `Downloaded the evidence package for ${result.included} clip(s)`, isError: false }
+  return {
+    text: `Downloaded an evidence package for ${result.included} of ${total} clip(s). Left out: ${why}. The report lists them.`,
     isError: true,
   }
 }

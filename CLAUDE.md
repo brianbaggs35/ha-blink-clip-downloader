@@ -939,6 +939,14 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `ClipArchiver._lock`. A ZIP that will not open is neither written, moved
     nor pruned (its records are kept and it is reported); new clips go to
     `..._2.zip`.
+  - `evidence_export.py` + `evidence_report.py` (BCD-182) — the Library's evidence
+    package (`POST /api/clips/export-evidence`): original videos, a still each,
+    `report.html` and `checksums.txt`. Rules that must not erode, pinned in
+    `tests/test_evidence_export.py`: the checksum is of the bytes written into the
+    ZIP; AI text and household names are off unless literally `true`; face photos,
+    unselected clips and severity scores never go in; every string in the report is
+    escaped and it loads nothing; the report never claims more than "unchanged
+    since export"; the route is not in `TOKEN_ROUTES`.
   - `archive_cache.py` (BCD-172, stdlib only) — the copies of archived clips made
     to play them (`/data/archive_cache`). Each is footage, so **whatever deletes
     a clip's record must call `remove_copy(clip)` after it** (single and bulk

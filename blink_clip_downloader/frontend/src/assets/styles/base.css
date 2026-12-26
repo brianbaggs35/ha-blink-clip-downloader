@@ -972,6 +972,9 @@ body.nav-collapsed {
   color: #fff;
   padding: 0.5rem 1.1rem;
   display: flex;
+  /* On a phone the buttons take more rows rather than being squeezed until
+     their labels are cut off. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.65rem;
   font-size: 0.84rem;
