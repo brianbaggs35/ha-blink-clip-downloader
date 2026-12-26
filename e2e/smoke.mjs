@@ -126,6 +126,12 @@ export const TAB_CHECKS = {
     loadedText: "Not included: the clip videos",
     loadingSelector: ".loading-indicator",
   },
+  settings: {
+    // The alert rules card, which appears once the saved rules have loaded and
+    // reads the same with or without cameras or Home Assistant people.
+    loadedText: "When to alert",
+    loadingSelector: ".loading-indicator",
+  },
 };
 
 // Order matches the TABS array in frontend/src/components/layout/AppSidebar.vue.

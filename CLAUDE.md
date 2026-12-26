@@ -955,6 +955,18 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `blink_<camera>_motion` shape still counts, and live camera names are matched only
     if the registry has never been readable (that cannot tell integrations apart). Keep
     `max_msg_size` raised: a large home's registry is over aiohttp's 4 MiB default.
+  - `alert_rules.py` (BCD-259) — quiet hours, home/away, minimum severity and
+    mutes, set on the Settings tab (`/data/alert_rules.json`; running mutes and
+    the last held alerts in `alert_rules_state.json`, not backed up). It only
+    decides whether a suspicious-activity alert is **sent**: `dispatch` asks
+    once, before building the alert, so outbox retries are not re-judged, and
+    verdicts, events and entities are untouched. Holding can hide a real
+    intrusion, so everything leans towards sending: all off by default, critical
+    gets through unless a camera's rule says otherwise, unknown presence and
+    unreadable rules send, and `holds()` sends on any failure. A camera's own
+    rule replaces the general one; anything keyed by camera here is carried by
+    `rename_camera`. The phone's mute button is signed and dated
+    (`alert_actions.py`) and expires after a day.
   - `alert_outbox.py` + `delivery.py` (BCD-178) — suspicious-activity alerts
     are saved one row per channel (`alert_deliveries`, `database/alerts.py`)
     before they are sent, and retried (30 s, 2 min, then every 10 min, up to
@@ -1184,7 +1196,11 @@ removed in 5.0.0.
   Live View, Security Feed, Automations, Sync Module, Status, AI, AI Usage,
   Models, Security Events, Security Assistant (tab id `assistant`,
   `components/assistant/`), Vehicles, Assets, Biometrics, Storage, Backup &
-  Restore (tab id `backup`, `components/backup/`). Note the two
+  Restore (tab id `backup`, `components/backup/`), Settings (tab id
+  `settings`, `components/settings/`). **A new setting that belongs in the web
+  UI goes on the Settings tab** (Brian, 2026-12-26): add a self-contained
+  section to `SettingsPage.vue`, built from the shared
+  `components/common/SettingsCard.vue` and `SettingRow.vue`. Note the two
   similarly-named tabs are unrelated: **Security Feed** is the grid of
   near-live camera snapshots; **Security Events** is the structured
   security-event timeline (`components/security/`, backed by

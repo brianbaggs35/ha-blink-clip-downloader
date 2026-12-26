@@ -479,6 +479,15 @@ body.nav-collapsed {
 .app-nav-conn-dot.secondary {
   background: var(--muted);
 }
+/* The sidebar's "alerts are muted" button (MuteIndicator.vue). */
+.app-nav .app-nav-muted.p-button {
+  flex-shrink: 0;
+  margin-bottom: 0.75rem;
+  /* The theme's own warning text is under 4.5:1 on the light sidebar. */
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
 /* Only the phone layout (see the end of this file) has these. */
 .app-nav-current,
 .app-nav-menu-toggle.p-button {
@@ -1715,7 +1724,7 @@ body.nav-collapsed {
 
 /* Vehicles/Assets/Biometrics/Storage/Backup/Live View/Security Feed pad
    themselves (.vehicles-page/.assets-page/.biometrics-page/.storage-page/
-   .backup-page/.liveview-page/.secfeed-page) — .page's own `overflow: hidden` still
+   .backup-page/.settings-page/.liveview-page/.secfeed-page) — .page's own `overflow: hidden` still
    needs overriding per page or their content has no way to scroll past the
    viewport, the same gap #page-models had before it was added above. */
 #page-vehicles,
@@ -1724,6 +1733,7 @@ body.nav-collapsed {
 #page-biometrics,
 #page-storage,
 #page-backup,
+#page-settings,
 #page-liveview,
 #page-securityfeed,
 #page-syncmodule {
@@ -2111,6 +2121,16 @@ body.nav-collapsed {
   .app-nav-conn-dot {
     order: 2;
     flex-shrink: 0;
+  }
+  /* In the header bar the button is its icon, the size of its neighbours. */
+  .app-nav .app-nav-muted.p-button {
+    order: 2;
+    width: 44px;
+    height: 44px;
+    margin-bottom: 0;
+  }
+  .app-nav-muted .p-button-label {
+    display: none;
   }
   .app-nav-action-row {
     order: 3;

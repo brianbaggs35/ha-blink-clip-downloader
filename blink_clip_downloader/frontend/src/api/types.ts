@@ -1361,3 +1361,63 @@ export interface ChannelDelivery {
   last_error: string
   last_error_at: string
 }
+
+// Alert rules (media_server/alert_rules.py)
+export type AlertSeverity = '' | 'noteworthy' | 'suspicious' | 'critical'
+
+export interface AlertRule {
+  quiet_enabled: boolean
+  quiet_start: string
+  quiet_end: string
+  away_only: boolean
+  min_severity: AlertSeverity
+  critical_always: boolean
+}
+
+export interface AlertRuleSet {
+  /** The rule for every camera without one of its own. */
+  default: AlertRule
+  cameras: Record<string, AlertRule>
+  /** `person` entities that count as home; empty means all of them. */
+  people: string[]
+}
+
+export interface AlertPerson {
+  entity_id: string
+  name: string
+  state: string
+}
+
+export interface AlertMute {
+  /** Empty means every camera. */
+  camera: string
+  until: string
+}
+
+export interface HeldAlert {
+  at: string
+  camera: string
+  clip_id: string
+  reason: 'muted' | 'quiet_hours' | 'severity' | 'someone_home'
+  severity: string
+}
+
+export interface AlertRulesView {
+  available: boolean
+  rules: AlertRuleSet
+  /** A saved file could not be read, so nothing is being held back. */
+  load_failed: boolean
+  cameras: string[]
+  /** null when Home Assistant's people could not be read. */
+  people: AlertPerson[] | null
+  mutes: AlertMute[]
+  held: HeldAlert[]
+  /** Whether clips are given a severity at all. */
+  severity_available: boolean
+  /** The add-on's local clock, which quiet hours are read on. */
+  clock: { now: string; timezone: string }
+  /** Whether any alert channel is turned on. */
+  alerts_configured: boolean
+  /** Whether phone alerts carry the mute button. */
+  mute_button: boolean
+}

@@ -249,6 +249,21 @@ describe('App', () => {
     wrapper.unmount()
   })
 
+  it('switches to the Settings tab, which is not built until it is opened', async () => {
+    mockArrayAwareFetch()
+    const wrapper = mountApp()
+    expect(wrapper.find('#page-settings .settings-page').exists()).toBe(false)
+
+    const tab = wrapper.find('[data-tab="settings"]')
+    expect(tab.text()).toContain('Settings')
+    await tab.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('#page-settings').classes()).toContain('active')
+    expect(wrapper.find('#page-settings h2').text()).toBe('Settings')
+    wrapper.unmount()
+  })
+
   it('toggling the help overlay from the sidebar opens HelpOverlay', async () => {
     const wrapper = mountApp()
     const helpOverlay = wrapper.findAll('.modal-bg').find((el) => el.text().includes('Keyboard Shortcuts'))

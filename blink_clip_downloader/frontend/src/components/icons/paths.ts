@@ -142,6 +142,15 @@ export const ICONS = {
     // of the past, distinct from tab-storage's box.
     paths: ['M3 12a9 9 0 1 0 3-6.7', 'M3 4v5h5', 'M12 7v5l3 2'],
   },
+  'tab-settings': {
+    // Three sliders: things that can be adjusted, simpler than a gear at 18px.
+    paths: ['M4 6h9', 'M19 6h1', 'M4 12h3', 'M13 12h7', 'M4 18h11', 'M21 18h-1'],
+    circles: [
+      { cx: 16, cy: 6, r: 2.5 },
+      { cx: 10, cy: 12, r: 2.5 },
+      { cx: 18, cy: 18, r: 2.5 },
+    ],
+  },
   'empty-box': {
     paths: [
       'M22 12h-6l-2 3h-4l-2-3H2',

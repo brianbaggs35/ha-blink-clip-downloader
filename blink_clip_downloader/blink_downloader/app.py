@@ -19,6 +19,7 @@ from .ai_budget import AIBudget
 from .alert_actions import AlertActionHandler, AlertActionSigner
 from .alert_media import AlertImageStore
 from .alert_outbox import AlertOutbox
+from .alert_rules import AlertRules
 from .analysis_queue import AnalysisQueue, local_day, local_hour
 from .analysis_watch import AnalysisWatch, forget_outage
 from .analyzer import (
@@ -296,8 +297,16 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # buttons this add-on sent count, and answered over the Home
         # Assistant WebSocket (see _event_watcher below), never port 8099.
         self._alert_action_signer = AlertActionSigner()
+        # Quiet hours, home/away and mutes, set on the Settings tab. They only
+        # decide whether a suspicious-activity alert is sent.
+        self._people_client = HACoreClient(config.supervisor_token)
+        self._alert_rules = AlertRules(
+            people=self._people_client.people,
+            current_name=self._current_camera_name,
+            severity_available=self._severity_available(config),
+        )
         self._alert_action_handler = AlertActionHandler(
-            self._db, self._alert_action_signer
+            self._db, self._alert_action_signer, mute=self._alert_rules.mute
         )
         # Constructed unconditionally (not gated by ai_analysis_enabled) so the
         # web UI's "Send Test Email" button works even before AI analysis —
@@ -317,6 +326,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             discord_enabled=config.discord_enabled,
             ha_notify_enabled=config.notify_ha_suspicious,
         )
+        self._alert_dispatcher.attach_rules(self._alert_rules)
         self._alert_dispatcher.attach_rich_alerts(
             RichAlertBuilder(
                 links=HALinkResolver(config.supervisor_token),
@@ -387,6 +397,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             analysis_queue=self._analysis_queue,
             ai_budget=self._ai_budget,
             notification_dispatcher=self._alert_dispatcher,
+            alert_rules=self._alert_rules,
             ha_config_writer=self._ha_config_writer,
             gdrive_client=self._gdrive_client,
             gdrive_queue=self._gdrive_queue,
@@ -708,6 +719,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             self._analyzer.rename_camera(old_name, new_name)
         await self._live_view.rename_camera(old_name, new_name)
         await self._media_server.rename_camera(old_name, new_name)
+        self._alert_rules.rename_camera(old_name, new_name)
         await self._camera_entities.rename_camera(old_name, new_name)
         self._config.camera_filter = [
             new_name if camera.lower() == old_name.lower() else camera
@@ -875,6 +887,16 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         if self._e2e_fixtures is not None:
             return self._e2e_fixtures.get_battery_snapshot
         return self._downloader.get_battery_snapshot
+
+    @staticmethod
+    def _severity_available(config: AppConfig) -> bool:
+        """Whether clips are given a severity, which "critical" and the
+        minimum severity of the alert rules are read from."""
+        return bool(
+            config.ai_analysis_enabled
+            and config.ai_enhanced_detection_enabled
+            and config.ai_security_events_enabled
+        )
 
     @staticmethod
     def _warn_deprecated_yolo(config: AppConfig) -> None:
@@ -2477,6 +2499,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
                 "alert_dispatcher.close", self._alert_dispatcher.close()
             )
         await self._shutdown_step("camera_entities.stop", self._camera_entities.stop())
+        await self._shutdown_step("people_client.close", self._people_client.close())
         await self._shutdown_step(
             "downloader.disconnect", self._downloader.disconnect()
         )

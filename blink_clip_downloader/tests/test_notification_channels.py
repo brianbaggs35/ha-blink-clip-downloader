@@ -1354,3 +1354,80 @@ async def test_system_alert_discord_embed_has_no_empty_field() -> None:
 
     assert post.await_args is not None
     assert post.await_args.args[0]["embeds"][0]["fields"] == []
+
+
+# ----------------------------------------------------------------------
+# Alert rules
+# ----------------------------------------------------------------------
+
+
+def _ruled_dispatcher(
+    holds: bool,
+) -> tuple[NotificationDispatcher, AsyncMock, AsyncMock]:
+    dispatcher = NotificationDispatcher(
+        supervisor_token="tok",
+        mobile_app_enabled=True,
+        mobile_app_target="mobile_app_phone",
+    )
+    send = AsyncMock(return_value=True)
+    dispatcher.send_mobile = send
+    rules = MagicMock(holds=AsyncMock(return_value=holds))
+    dispatcher.attach_rules(rules)
+    return dispatcher, rules.holds, send
+
+
+async def test_an_alert_the_rules_hold_is_not_sent_or_prepared() -> None:
+    dispatcher, holds, send = _ruled_dispatcher(True)
+    builder = MagicMock(build=AsyncMock())
+    dispatcher.attach_rich_alerts(builder)
+    result = _make_result()
+    result.severity, result.risk_score = "suspicious", 60
+
+    await dispatcher.dispatch(result, {"id": "c1", "camera": "Front Door"})
+
+    holds.assert_awaited_once_with("Front Door", "suspicious", "c1")
+    send.assert_not_awaited()
+    builder.build.assert_not_awaited()
+
+
+async def test_a_clip_nothing_scored_is_judged_without_a_severity() -> None:
+    dispatcher, holds, send = _ruled_dispatcher(False)
+
+    await dispatcher.dispatch(_make_result(), {})
+
+    holds.assert_awaited_once_with("Front Door", None, "c1")
+    send.assert_awaited_once()
+
+
+async def test_the_rules_are_not_asked_when_no_channel_is_on() -> None:
+    dispatcher = NotificationDispatcher()
+    rules = MagicMock(holds=AsyncMock())
+    dispatcher.attach_rules(rules)
+
+    await dispatcher.dispatch(_make_result(), {"id": "c1"})
+
+    rules.holds.assert_not_awaited()
+    assert dispatcher.enabled_channels == []
+    assert dispatcher.offers_phone_buttons is False
+
+
+def test_the_phone_is_offered_the_mute_button() -> None:
+    dispatcher = NotificationDispatcher(
+        supervisor_token="tok",
+        mobile_app_enabled=True,
+        mobile_app_target="mobile_app_phone",
+    )
+
+    data = dispatcher._companion_app_data(
+        AlertExtras(not_a_threat_action="A", mute_action="M")
+    )
+
+    assert dispatcher.offers_phone_buttons is True
+    assert data["actions"] == [
+        {"action": "A", "title": "Not a threat", "authenticationRequired": True},
+        {
+            "action": "M",
+            "title": "Mute this camera 1 h",
+            "authenticationRequired": True,
+        },
+    ]

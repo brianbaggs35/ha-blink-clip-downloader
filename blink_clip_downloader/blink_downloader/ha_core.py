@@ -1,7 +1,8 @@
-"""The calls to Home Assistant Core that the camera entities need.
+"""The calls to Home Assistant Core whose answers are read.
 
-Reading whether Core is running (and whether it has MQTT), writing and
-removing states, and calling ``mqtt.publish``, all through Supervisor's proxy
+For the camera entities: whether Core is running (and whether it has MQTT),
+writing and removing states, and calling ``mqtt.publish``. For the alert
+rules: who is home. All through Supervisor's proxy
 with the add-on's own token. Apart from :class:`~blink_downloader.notifier.HANotifier`
 because these answers are read, not only sent. Publishing through Core's
 ``mqtt.publish`` service means the add-on needs no broker address, no broker
@@ -15,6 +16,8 @@ from collections.abc import Mapping
 from typing import Any
 
 import aiohttp
+
+from .alert_rules import Person
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +53,30 @@ class HACoreClient:
         if not isinstance(body, dict) or body.get("state") != "RUNNING":
             return None
         return set(body.get("components") or [])
+
+    async def people(self) -> list[Person] | None:
+        """Every ``person`` entity with its name and state (``home``,
+        ``not_home``, a zone's name), or None when it cannot be asked."""
+        body = await self._request("GET", "/states")
+        if not isinstance(body, list):
+            return None
+        people = []
+        for state in body:
+            if not isinstance(state, dict):
+                continue
+            entity_id = str(state.get("entity_id", ""))
+            if not entity_id.startswith("person."):
+                continue
+            attributes = state.get("attributes")
+            name = (
+                attributes.get("friendly_name")
+                if isinstance(attributes, dict)
+                else None
+            )
+            people.append(
+                Person(entity_id, str(name or entity_id), str(state.get("state", "")))
+            )
+        return sorted(people, key=lambda p: p.name.casefold())
 
     async def set_state(
         self, entity_id: str, state: str, attributes: Mapping[str, Any]

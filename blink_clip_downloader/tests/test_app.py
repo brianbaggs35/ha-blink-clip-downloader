@@ -4334,3 +4334,44 @@ async def test_the_outage_notice_is_left_alone_while_analysis_is_watched(app):
         await app._finish_startup()
 
     forget.assert_not_awaited()
+
+
+def test_the_alert_rules_are_wired_to_alerts_the_phone_and_the_web_ui(app):
+    assert app._alert_dispatcher._rules is app._alert_rules
+    assert app._alert_action_handler._mute == app._alert_rules.mute
+    assert app._media_server._alert_rules is app._alert_rules
+
+
+async def test_a_rename_reaches_the_alert_rules(app, tmp_path):
+    app._db.rename_camera = AsyncMock()
+    app._media_server.rename_camera = AsyncMock()
+    app._alert_rules.mute("Front Door", 60)
+
+    with patch(
+        "blink_downloader.app.CAMERA_NAME_ALIASES_FILE",
+        tmp_path / "camera_name_aliases.json",
+    ):
+        await app._handle_camera_renamed("Front Door", "Entryway")
+
+    assert [mute["camera"] for mute in app._alert_rules.mutes()] == ["Entryway"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({}, True),
+        ({"ai_analysis_enabled": False}, False),
+        ({"ai_enhanced_detection_enabled": False}, False),
+        ({"ai_security_events_enabled": False}, False),
+    ],
+)
+def test_severity_is_available_only_with_the_security_layer(
+    base_config, changes, expected
+):
+    base_config.ai_analysis_enabled = True
+    base_config.ai_enhanced_detection_enabled = True
+    base_config.ai_security_events_enabled = True
+    for name, value in changes.items():
+        setattr(base_config, name, value)
+
+    assert BlinkClipDownloaderApp._severity_available(base_config) is expected
