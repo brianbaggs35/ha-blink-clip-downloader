@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from .alert_outbox import AlertMessage
 from .atomic_write import write_atomic
@@ -224,7 +224,7 @@ class Incident:
         lead: str,
         sounded: tuple[str, ...],
         touched: str,
-    ) -> Incident:
+    ) -> Self:
         """This incident after another clip has joined it."""
         return replace(self, clips=clips, lead=lead, sounded=sounded, touched=touched)
 
