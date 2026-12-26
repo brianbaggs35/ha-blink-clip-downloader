@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 
 from .alert_outbox import AlertMessage
+from .alert_rules import PHONE_MUTE_MINUTES
 from .delivery import (
     DELIVERED,
     SWITCHED_OFF,
@@ -29,6 +30,7 @@ from .rich_alerts import AlertExtras, format_local_time, parse_instant
 
 if TYPE_CHECKING:
     from .alert_outbox import AlertOutbox
+    from .alert_rules import AlertRules
     from .analyzer import AnalysisResult
     from .rich_alerts import RichAlertBuilder
 
@@ -45,6 +47,7 @@ _TEST_NOTIFICATION_TITLE = "Blink Clip Downloader — Test Notification"
 # another platform reject the whole message.
 _COMPANION_APP_PREFIX = "mobile_app_"
 _NOT_A_THREAT_TITLE = "Not a threat"
+_MUTE_TITLE = f"Mute this camera {PHONE_MUTE_MINUTES // 60} h"
 _KEY_FRAME_FILENAME = "keyframe.jpg"
 
 
@@ -121,11 +124,18 @@ class NotificationDispatcher:
         # Saves and retries suspicious-activity alerts (see alert_outbox.py).
         # None gives each channel one attempt.
         self._outbox: AlertOutbox | None = None
+        # Quiet hours, home/away and mutes (see alert_rules.py). None sends
+        # every alert.
+        self._rules: AlertRules | None = None
         self._session: aiohttp.ClientSession | None = None
 
     def attach_rich_alerts(self, builder: RichAlertBuilder) -> None:
         """Send each alert with the extras *builder* gathers (rich_alerts.py)."""
         self._rich = builder
+
+    def attach_rules(self, rules: AlertRules) -> None:
+        """Hold back the suspicious-activity alerts *rules* say to."""
+        self._rules = rules
 
     def attach_outbox(self, outbox: AlertOutbox) -> None:
         """Save each alert until it is delivered, retrying through *outbox*."""
@@ -135,6 +145,25 @@ class NotificationDispatcher:
     def smtp_configured(self) -> bool:
         """True if enough SMTP settings are present to attempt sending."""
         return bool(self._smtp_host and self._smtp_recipients)
+
+    @property
+    def enabled_channels(self) -> list[str]:
+        """The channels suspicious-activity alerts are sent on."""
+        return [
+            channel
+            for channel, enabled in (
+                ("mobile", self._mobile_enabled),
+                ("email", self._smtp_enabled),
+                ("discord", self._discord_enabled),
+                ("ha", self._ha_notify_enabled),
+            )
+            if enabled
+        ]
+
+    @property
+    def offers_phone_buttons(self) -> bool:
+        """Whether alerts go to a phone that can show their buttons."""
+        return self._phone_is_companion_app
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -166,6 +195,9 @@ class NotificationDispatcher:
             return
 
         camera = result.camera or clip.get("camera", "Unknown")
+        channels = self.enabled_channels
+        if channels and await self._held_back(result, clip, camera):
+            return
         title = f"Suspicious Activity — {camera}"
         extras = await self._build_extras(result, clip)
         # The deterministic assessment, when there is one. Two independent
@@ -196,21 +228,23 @@ class NotificationDispatcher:
             risk_override=result.risk_override_applied,
             extras=extras,
         )
-        channels = [
-            channel
-            for channel, enabled in (
-                ("mobile", self._mobile_enabled),
-                ("email", self._smtp_enabled),
-                ("discord", self._discord_enabled),
-                ("ha", self._ha_notify_enabled),
-            )
-            if enabled
-        ]
         if self._outbox is not None:
             await self._outbox.submit(channels, message)
         else:
             # All at once, so a channel that is slow to fail delays no other.
             await asyncio.gather(*(self._send_once(c, message) for c in channels))
+
+    async def _held_back(
+        self, result: AnalysisResult, clip: dict[str, Any], camera: str
+    ) -> bool:
+        """Whether the alert rules hold this one back."""
+        if self._rules is None:
+            return False
+        # A score of 0 means the security layer assessed nothing, so there is
+        # no severity to hold the alert to.
+        severity = result.severity if result.risk_score > 0 else None
+        clip_id = str(clip.get("id") or result.clip_id or "")
+        return await self._rules.holds(camera, severity, clip_id)
 
     async def _send_once(self, channel: str, message: AlertMessage) -> None:
         if channel == "mobile":
@@ -415,8 +449,7 @@ class NotificationDispatcher:
         ``url`` is the iOS app's tap target and ``clickAction`` Android's;
         both are paths into Home Assistant, which the app opens itself.
         ``authenticationRequired`` makes a locked phone ask to be unlocked
-        before "Not a threat" counts, since that button teaches the camera
-        to alert less.
+        before a button counts, since both lead to fewer alerts.
         """
         if extras is None or not self._mobile_target.startswith(_COMPANION_APP_PREFIX):
             return {}
@@ -426,14 +459,16 @@ class NotificationDispatcher:
         if extras.open_path:
             data["url"] = extras.open_path
             data["clickAction"] = extras.open_path
-        if extras.not_a_threat_action:
-            data["actions"] = [
-                {
-                    "action": extras.not_a_threat_action,
-                    "title": _NOT_A_THREAT_TITLE,
-                    "authenticationRequired": True,
-                }
-            ]
+        actions = [
+            {"action": action, "title": title, "authenticationRequired": True}
+            for action, title in (
+                (extras.not_a_threat_action, _NOT_A_THREAT_TITLE),
+                (extras.mute_action, _MUTE_TITLE),
+            )
+            if action
+        ]
+        if actions:
+            data["actions"] = actions
         if data and extras.clip_id:
             # A second alert about the same clip (Analyze now) replaces the
             # first on the phone rather than stacking beside it.

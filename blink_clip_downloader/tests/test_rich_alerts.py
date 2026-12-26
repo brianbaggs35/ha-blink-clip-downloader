@@ -61,7 +61,8 @@ def _builder(**overrides: Any) -> tuple[RichAlertBuilder, dict[str, Any]]:
         ),
         "image_store": MagicMock(save=MagicMock(return_value="/media/local/x/c1.jpg")),
         "signer": MagicMock(
-            action_for=MagicMock(return_value="BLINK_NOT_A_THREAT_s_c1")
+            action_for=MagicMock(return_value="BLINK_NOT_A_THREAT_s_c1"),
+            mute_action_for=MagicMock(return_value="BLINK_MUTE_CAMERA_s_1_Front"),
         ),
         "key_frame": AsyncMock(return_value=b"JPEG"),
     }
@@ -105,7 +106,9 @@ async def test_everything_is_gathered_when_every_channel_wants_it() -> None:
         open_path="/app/s/clip/c1",
         open_url="https://ha.example/app/s/clip/c1",
         not_a_threat_action="BLINK_NOT_A_THREAT_s_c1",
+        mute_action="BLINK_MUTE_CAMERA_s_1_Front",
     )
+    parts["signer"].mute_action_for.assert_called_once_with("Front Door")
     parts["key_frame"].assert_awaited_once()
     assert parts["key_frame"].call_args.args[0] == "/share/c1.mp4"
     parts["image_store"].save.assert_called_once_with("c1", b"JPEG")

@@ -60,6 +60,7 @@ from ..vision.face_models import face_model_for
 from .access import AccessRoutesMixin
 from .access_control import AccessControl
 from .ai import AiRoutesMixin
+from .alert_rules import AlertRulesRoutesMixin
 from .app_shell import AppShellMixin
 from .assets import AssetsRoutesMixin
 from .assistant import AssistantRoutesMixin
@@ -85,6 +86,7 @@ from .vehicles import VehicleRoutesMixin
 
 if TYPE_CHECKING:
     from ..ai_budget import AIBudget
+    from ..alert_rules import AlertRules
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
@@ -121,6 +123,7 @@ class MediaServer(
     BackupRoutesMixin,
     AssistantRoutesMixin,
     ProtectionRoutesMixin,
+    AlertRulesRoutesMixin,
 ):
     """aiohttp web server: clip library REST API + Video.js browser UI."""
 
@@ -157,6 +160,7 @@ class MediaServer(
         analysis_queue: AnalysisQueue | None = None,
         ai_budget: AIBudget | None = None,
         notification_dispatcher: NotificationDispatcher | None = None,
+        alert_rules: AlertRules | None = None,
         ha_config_writer: HAConfigWriter | None = None,
         gdrive_client: GDriveClient | None = None,
         gdrive_queue: GDriveUploadQueue | None = None,
@@ -205,6 +209,7 @@ class MediaServer(
         self._analysis_queue = analysis_queue
         self._ai_budget = ai_budget
         self._notification_dispatcher = notification_dispatcher
+        self._alert_rules = alert_rules
         self._ha_config_writer = ha_config_writer
         self._gdrive_client = gdrive_client
         self._gdrive_queue = gdrive_queue
@@ -415,6 +420,7 @@ class MediaServer(
         self._register_protection_routes(app)
         self._register_automations_routes(app)
         self._register_backup_routes(app)
+        self._register_alert_rules_routes(app)
         self._register_assistant_routes(app)
         return app
 

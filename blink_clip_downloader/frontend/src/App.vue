@@ -23,6 +23,7 @@ import AssetsPage from './components/assets/AssetsPage.vue'
 import BiometricsPage from './components/biometrics/BiometricsPage.vue'
 import StoragePage from './components/storage/StoragePage.vue'
 import BackupPage from './components/backup/BackupPage.vue'
+import SettingsPage from './components/settings/SettingsPage.vue'
 import PromptOverlay from './components/layout/PromptOverlay.vue'
 import { useThemeStore } from './stores/theme'
 import { useAuthStore } from './stores/auth'
@@ -148,6 +149,9 @@ onUnmounted(() => {
   </div>
   <div id="page-backup" class="page" :class="{ active: activeTab === 'backup' }">
     <BackupPage v-if="activeTab === 'backup'" />
+  </div>
+  <div id="page-settings" class="page" :class="{ active: activeTab === 'settings' }">
+    <SettingsPage v-if="activeTab === 'settings'" />
   </div>
 
   <HelpOverlay v-model="helpOpen" />

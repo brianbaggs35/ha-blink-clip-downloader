@@ -472,6 +472,15 @@ and [tried again](blink_clip_downloader/DOCS.md#when-an-alert-cannot-be-sent) fo
 about two hours, one channel at a time on its own schedule, and it survives a restart.
 The **Automations** tab shows what went wrong last on each channel.
 
+## Quiet hours, home/away and mutes
+
+The **Settings** tab decides when a suspicious-activity alert is sent: quiet hours, only
+when nobody is home (from your Home Assistant people), and a minimum severity, for all
+cameras or one at a time. **Mute** silences a camera for a while, also from a button on the
+phone alert. Every rule starts off, mutes end by themselves, critical alerts still get
+through unless you say otherwise, and a held clip is still analyzed and listed. See
+[Quiet hours, home/away and mutes](blink_clip_downloader/DOCS.md#quiet-hours-homeaway-and-mutes).
+
 ## Scheduled arming
 
 The **Sync Module** tab can arm or disarm your whole system, or just one sync module, on a

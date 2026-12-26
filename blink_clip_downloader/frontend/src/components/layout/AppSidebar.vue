@@ -6,6 +6,7 @@ import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import Tag from 'primevue/tag'
 import AppIcon from '../icons/AppIcon.vue'
+import MuteIndicator from '../settings/MuteIndicator.vue'
 import { useThemeStore } from '../../stores/theme'
 import { useToastStore } from '../../stores/toast'
 import { useConnectionStore } from '../../stores/connection'
@@ -277,6 +278,8 @@ onUnmounted(() => {
       :aria-expanded="menuOpen"
       @click="menuOpen = !menuOpen"
     />
+
+    <MuteIndicator :compact="collapsed" @open="openTab('settings')" />
 
     <div class="app-nav-tabs">
       <button

@@ -2647,7 +2647,7 @@ analyzed. Each channel then adds what it can:
 
 | Channel | Picture | Open the clip | Not a threat |
 |---------|---------|---------------|--------------|
-| Companion app push (`mobile_app_*` target) | Yes | Tap the notification | Button |
+| Companion app push (`mobile_app_*` target) | Yes | Tap the notification | Button, with a [Mute this camera 1 h](#quiet-hours-homeaway-and-mutes) button beside it |
 | Email | Inline, with an **Open clip** link | Link | — |
 | Discord | Embed image; the title links to the clip | Link | — |
 | HA persistent notification | — (text only) | — | — |
@@ -2677,6 +2677,49 @@ The picture reaches the companion app through Home Assistant's media folder
 deleted. A `mobile_app_target` that is not a companion app (a notify group,
 say) keeps getting plain text, and if Home Assistant ever refuses the richer
 push, the plain one is sent instead.
+
+### Quiet hours, home/away and mutes
+
+The **Settings** tab holds rules for when a suspicious-activity alert is sent.
+Every rule is off until you turn it on, and saving takes effect at once, with no
+restart. There is one rule for all cameras, and any camera can have a rule of its
+own, which replaces the general one for that camera.
+
+| Rule | What it does |
+|------|--------------|
+| **Quiet hours** | Holds alerts between two times, which may run past midnight. The times are read on the add-on's own clock, which the tab shows. |
+| **Only when nobody is home** | Holds alerts while one of your Home Assistant people is at home. Choose which people count, or leave the list empty to count everyone. |
+| **Minimum severity** | Holds alerts below *Noteworthy*, *Suspicious* or *Critical*, as rated by [security analysis](#structured-security-analysis). A clip with no risk score is not held by this rule. |
+| **Critical alerts always get through** | On by default. A critical alert is sent whatever quiet hours, home/away, the minimum severity or a mute say. |
+
+**Mute** silences one camera, or all of them, for 30 minutes to 24 hours, and
+ends by itself. While anything is muted the sidebar shows **Alerts muted** on
+every tab. A companion app alert also has a **Mute this camera 1 h** button,
+which works for a day after the alert and asks a locked phone to be unlocked.
+
+The rules err towards sending:
+
+- If the add-on cannot tell whether anyone is home (no people, Home Assistant
+  not answering, or a person whose state is unknown) the alert is sent.
+- If the saved rules cannot be read, every alert is sent and the tab says so.
+- The decision is made once, when the alert is raised, by the time it is raised.
+  An alert that is already being [retried](#when-an-alert-cannot-be-sent) is not
+  held back by a rule changed afterwards.
+
+**Critical** needs `ai_enhanced_detection_enabled` and
+`ai_security_events_enabled`. Without them no clip is rated critical, so quiet
+hours, home/away and mutes hold every alert; the tab warns you when that is so.
+
+A held alert is only not *sent*, on any of the four channels, the Home Assistant
+persistent notification included. The clip is still analyzed and listed, and the
+[Home Assistant events and entities](#home-assistant-entities) still update, so
+your own automations are not affected by these rules. The tab lists the last 50
+alerts it held, with why, and opens each clip. Battery, camera health and
+"something is wrong with the add-on" notices are never held.
+
+Who is home is read from Home Assistant when an alert is decided, stays on your
+system and is sent to no AI provider. The rules are included in
+[backups](#backup--restore); running mutes and the held list are not.
 
 ### When an alert cannot be sent
 
