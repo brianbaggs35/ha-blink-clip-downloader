@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AppSidebar from './AppSidebar.vue'
-import type { TabName } from './tabs'
+import { NAV_SECTIONS, TAB_NAMES, type TabName } from './tabs'
 import { useThemeStore } from '../../stores/theme'
 import { useConnectionStore } from '../../stores/connection'
 import { useLibraryStore } from '../../stores/library'
@@ -113,6 +113,11 @@ describe('AppSidebar', () => {
       { heading: 'Storage', tabs: ['Storage', 'Backup & Restore'] },
       { heading: null, tabs: ['Settings'] },
     ])
+  })
+
+  it('puts every tab in exactly one menu section', () => {
+    const inMenu = NAV_SECTIONS.flatMap((section) => section.tabs.map((tab) => tab.name))
+    expect([...inMenu].sort()).toEqual([...TAB_NAMES].sort())
   })
 
   it('closes a section from its heading, keeps it closed, and marks where you are', async () => {

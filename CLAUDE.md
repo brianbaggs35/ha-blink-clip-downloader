@@ -1199,8 +1199,8 @@ removed in 5.0.0.
   `options.ts` the shared axis, ring and sparkline options. jsdom has no canvas, so
   `test-setup.ts` stubs `primevue/chart`.
 - **Nav wiring**: adding/removing a tab touches four places —
-  `components/layout/tabs.ts`'s `TabName` type + `NAV_SECTIONS` (the menu's
-  groups, BCD-261; `TABS` is derived from it. A plain
+  `components/layout/tabs.ts`'s `TabName` type + `TABS` array + a place in
+  `MENU` (the menu's sections and order, BCD-261) (a plain
   module, not a named export of `AppSidebar.vue`: `TABS` and the
   `TAB_NAMES` derived from it are runtime values `App.vue`'s kiosk mode
   validates `?tab=` against, and CodeQL cannot see a named export from a
