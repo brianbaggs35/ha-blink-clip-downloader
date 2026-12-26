@@ -127,6 +127,35 @@ class AnalysisResultsMixin(_DatabaseBase):
         )
         return [dict(r) for r in rows]
 
+    async def get_incident_clips(
+        self, period: str | None = None, limit: int = 1000
+    ) -> list[dict[str, Any]]:
+        """The newest *limit* clips whose latest verdict is suspicious, for
+        the incident view."""
+        if self._pool is None:
+            return []
+        where, params = _suspicious_clips_where(period)
+        rows = await self._pool.fetch(
+            _qm(
+                f"""
+                SELECT ar.clip_id, c.camera, c.timestamp, c.duration,
+                       ar.summary, ar.severity, ar.risk_score
+                FROM (
+                    SELECT DISTINCT ON (clip_id) *
+                    FROM analysis_results
+                    ORDER BY clip_id, analyzed_at DESC, id DESC
+                ) ar
+                JOIN clips c ON c.id = ar.clip_id
+                {where}
+                ORDER BY c.timestamp DESC, ar.clip_id
+                LIMIT ?
+                """
+            ),
+            *params,
+            limit,
+        )
+        return [dict(r) for r in rows]
+
     async def count_suspicious_clips(self, period: str | None = None) -> int:
         """Total suspicious-clip count for *period* — paired with
         get_suspicious_clips() so the AI tab's activity feed can show a

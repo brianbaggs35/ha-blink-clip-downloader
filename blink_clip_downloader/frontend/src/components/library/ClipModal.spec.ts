@@ -1323,6 +1323,20 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  it('turns auto-play on while it plays through an incident, and off after', async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false, playThrough: true },
+    })
+    await flushPromises()
+    video(wrapper).dispatchEvent(new Event('ended'))
+    expect(wrapper.emitted('nav')).toEqual([[1]])
+
+    await wrapper.setProps({ playThrough: false })
+    video(wrapper).dispatchEvent(new Event('ended'))
+    expect(wrapper.emitted('nav')).toEqual([[1]])
+    wrapper.unmount()
+  })
+
   it('does not auto-play the next clip when the video ends and autoplay is left unchecked', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()

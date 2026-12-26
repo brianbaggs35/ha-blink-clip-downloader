@@ -71,6 +71,7 @@ from .camera_health import CameraHealthRoutesMixin
 from .faces import FaceRoutesMixin
 from .feedback import FeedbackRoutesMixin
 from .finetune import FineTuneRoutesMixin
+from .incidents import IncidentRoutesMixin
 from .library import LibraryRoutesMixin
 from .liveview import LiveViewRoutesMixin
 from .protection import ProtectionRoutesMixin
@@ -124,6 +125,7 @@ class MediaServer(
     AssistantRoutesMixin,
     ProtectionRoutesMixin,
     AlertRulesRoutesMixin,
+    IncidentRoutesMixin,
 ):
     """aiohttp web server: clip library REST API + Video.js browser UI."""
 
@@ -423,6 +425,7 @@ class MediaServer(
         self._register_automations_routes(app)
         self._register_backup_routes(app)
         self._register_alert_rules_routes(app)
+        self._register_incident_routes(app)
         self._register_assistant_routes(app)
         return app
 

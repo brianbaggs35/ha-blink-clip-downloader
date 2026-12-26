@@ -29,7 +29,7 @@ test.describe('Settings: alert rules', () => {
     await openSettings(page)
     const settings = page.locator('#page-settings')
     const all = settings.getByRole('group', { name: 'Rule for all cameras' })
-    const save = settings.getByRole('button', { name: 'Save' })
+    const save = settings.getByTestId('alert-rules').getByRole('button', { name: 'Save' })
     await expect(save).toBeDisabled()
 
     await all.getByRole('switch', { name: 'Quiet hours' }).click()

@@ -2250,6 +2250,69 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
+  it("moves through an incident's own clips, not the grid's, and plays them on", async () => {
+    mockFetch({}, [clip({ id: 'c1' }), clip({ id: 'c2' })])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    useClipViewerStore().requestOpen('x1', null, ['x1', 'x2'], true)
+    await flushPromises()
+    const modal = wrapper.findComponent(ClipModal)
+    expect(modal.props('playThrough')).toBe(true)
+
+    await modal.vm.$emit('nav', 1)
+    await flushPromises()
+    expect(modal.props('clipId')).toBe('x2')
+    // Past the end of the incident there is nothing to move to.
+    await modal.vm.$emit('nav', 1)
+    expect(modal.props('clipId')).toBe('x2')
+    await modal.vm.$emit('nav', -1)
+    expect(modal.props('clipId')).toBe('x1')
+
+    await modal.vm.$emit('close')
+    expect(modal.props('playThrough')).toBe(false)
+    // A card from the grid is browsed in the grid's order again.
+    await wrapper.findAll('.clip-open')[0]!.trigger('click')
+    await modal.vm.$emit('nav', 1)
+    expect(modal.props('clipId')).toBe('c2')
+    wrapper.unmount()
+  })
+
+  it('stays within the incident when one of its clips is deleted', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    useClipViewerStore().requestOpen('x1', null, ['x1', 'x2', 'x3'])
+    await flushPromises()
+    const modal = wrapper.findComponent(ClipModal)
+
+    await modal.vm.$emit('deleted', 'x1')
+    await flushPromises()
+    expect(modal.props('clipId')).toBe('x2')
+
+    await modal.vm.$emit('nav', 1)
+    await modal.vm.$emit('deleted', 'x3')
+    await flushPromises()
+    expect(modal.props('clipId')).toBe('x2')
+
+    await modal.vm.$emit('deleted', 'x2')
+    await flushPromises()
+    expect(modal.props('clipId')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('does not move from a clip that left the playlist', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    useClipViewerStore().requestOpen('x9', null, ['x1'])
+    await flushPromises()
+    const modal = wrapper.findComponent(ClipModal)
+
+    await modal.vm.$emit('nav', 1)
+    expect(modal.props('clipId')).toBe('x9')
+    wrapper.unmount()
+  })
+
   it('nav does nothing while no clip is open', async () => {
     mockFetch()
     const wrapper = mountLibrary()

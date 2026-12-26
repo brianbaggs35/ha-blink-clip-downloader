@@ -14,12 +14,19 @@ export const useClipViewerStore = defineStore('clipViewer', {
      *  its event was measured at, so reviewing "possible contact at 0:06"
      *  does not mean scrubbing for it by hand. Null means "from the top". */
     startAt: null as number | null,
+    /** The clips Previous and Next move through, when they are not the
+     *  Library's own list: an incident's clips, in order. */
+    playlist: null as string[] | null,
+    /** Whether each clip of the playlist starts when the last one ends. */
+    playThrough: false,
     seq: 0,
   }),
   actions: {
-    requestOpen(clipId: string, startAt: number | null = null) {
+    requestOpen(clipId: string, startAt: number | null = null, playlist: string[] | null = null, playThrough = false) {
       this.clipId = clipId
       this.startAt = startAt
+      this.playlist = playlist
+      this.playThrough = playThrough
       this.seq++
     },
   },

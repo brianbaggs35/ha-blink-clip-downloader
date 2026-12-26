@@ -3,6 +3,7 @@
 // and saves itself, so adding one is a line here.
 import PageIntro from '../layout/PageIntro.vue'
 import AlertRulesSection from './AlertRulesSection.vue'
+import IncidentSettingsSection from './IncidentSettingsSection.vue'
 </script>
 
 <template>
@@ -14,6 +15,7 @@ import AlertRulesSection from './AlertRulesSection.vue'
     </PageIntro>
 
     <AlertRulesSection />
+    <IncidentSettingsSection />
   </div>
 </template>
 

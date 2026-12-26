@@ -494,7 +494,9 @@ watch(
     // see stores/clipViewer.ts.
     /* v8 ignore next */
     /* istanbul ignore next -- see v8-ignore comment above; same dead branch */
-    if (clipViewer.clipId) openModal(clipViewer.clipId, clipViewer.startAt)
+    if (clipViewer.clipId) {
+      openModal(clipViewer.clipId, clipViewer.startAt, clipViewer.playlist, clipViewer.playThrough)
+    }
   },
 )
 
@@ -658,18 +660,32 @@ function onUploadComplete() {
 // of opening one, and on prev/next, so it can never leak onto a clip it was
 // not meant for.
 const startAt = ref<number | null>(null)
+// The clips Previous and Next move through instead of the grid's, when
+// whoever opened the clip named some (an incident), and whether they play on.
+const playlist = ref<string[] | null>(null)
+const playThrough = ref(false)
 
-function openModal(id: string, at: number | null = null) {
+function openModal(id: string, at: number | null = null, list: string[] | null = null, through = false) {
   startAt.value = at
+  playlist.value = list
+  playThrough.value = through
   activeClipId.value = id
 }
 function closeModal() {
   activeClipId.value = null
   startAt.value = null
+  playlist.value = null
+  playThrough.value = false
 }
 function onNav(dir: number) {
   startAt.value = null
   if (!activeClipId.value) return
+  if (playlist.value) {
+    const at = playlist.value.indexOf(activeClipId.value)
+    const id = at < 0 ? undefined : playlist.value[at + dir]
+    if (id) activeClipId.value = id
+    return
+  }
   const idx = clips.value.findIndex((c) => c.id === activeClipId.value)
   // The modal can be showing a clip that is not in this list at all — the
   // Security tab and the AI tab's suspicious feed both open clips here
@@ -690,6 +706,15 @@ async function onDeleted(id: string) {
   }
   toast.show('Clip deleted')
   if (idx !== -1) clips.value = clips.value.filter((c) => c.id !== id)
+  if (playlist.value) {
+    const at = playlist.value.indexOf(id)
+    const rest = playlist.value.filter((other) => other !== id)
+    playlist.value = rest
+    const next = rest[at] ?? rest.at(-1)
+    if (next) activeClipId.value = next
+    else closeModal()
+    return
+  }
   if (idx >= 0 && idx < clips.value.length) activeClipId.value = clips.value[idx].id
   // idx-1 >= 0 here means idx-1 is always a valid index into the
   // just-filtered (one shorter) array, so `?.id` can never actually be
@@ -972,6 +997,7 @@ onUnmounted(() => {
     <ClipModal
       :clip-id="activeClipId"
       :start-at="startAt"
+      :play-through="playThrough"
       :ai-enabled="aiEnabled"
       :prompt-debug-enabled="promptDebugEnabled"
       :available-tags="tags"

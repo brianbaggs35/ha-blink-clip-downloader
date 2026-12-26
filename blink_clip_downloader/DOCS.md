@@ -2079,6 +2079,15 @@ than from the top, as does clicking any timestamp inside the evidence list,
 so checking "possible contact at 0:06" does not mean scrubbing for it by
 hand.
 
+**Incidents**, beside **Events**, shows the clips the AI flagged as suspicious
+[grouped by when they were recorded](#one-alert-per-incident), newest first, each
+with a timeline across the cameras. **Play in order** opens the first clip and
+plays on through the rest, and Previous and Next stay within the incident. The
+camera and severity filters keep whole incidents. The list uses the current
+grouping times, whether or not grouping of alerts is switched on, and it includes
+clips whose alert was held back. It groups the newest 2,000 flagged clips and
+says so when there are more.
+
 Rows sit on a rail under a heading for the day they were recorded ("Today",
 "Yesterday", then the date), each carrying a dot and a card edge coloured by
 its severity band, so a bad afternoon is visible before a word of it is
@@ -2771,6 +2780,50 @@ alerts it held, with why, and opens each clip. Battery, camera health and
 Who is home is read from Home Assistant when an alert is decided, stays on your
 system and is sent to no AI provider. The rules are included in
 [backups](#backup--restore); running mutes and the held list are not.
+
+### One alert per incident
+
+Blink cuts long activity into short clips, often on several cameras, so one
+visit would otherwise alert once for every clip. Clips flagged as suspicious and
+recorded close together, on any camera, are grouped into one **incident**:
+
+- The first clip alerts as usual, at once.
+- A later clip updates that notification without a sound. It keeps showing the
+  most severe clip and adds a line such as `Incident: 3 clips from Front, Back
+  and Side, 21:03 to 21:06.`
+- A clip [rated](#structured-security-analysis) more severe than anything in the
+  incident so far alerts again, with a sound. Without security analysis no clip
+  is rated, so nothing later in an incident sounds again.
+
+A clip joins when it was recorded within 3 minutes of the incident, and an
+incident runs for 30 minutes at most, so long activity alerts again after that.
+The **Settings** tab changes both numbers, and turns grouping off if you want an
+alert for every clip. Changes apply from the next alert.
+
+This changes what you are sent, nothing else: every clip is still analyzed,
+judged and listed on its own. Grouping goes only by when clips were recorded. It
+does not mean the same person or car is in them, so two separate things
+happening within a few minutes are one incident too, and the second is a quiet
+update unless it is rated more severe.
+
+| Channel | Later clips of an incident |
+|---------|----------------------------|
+| Companion app push (`mobile_app_*` target) | The notification is replaced, asking the phone not to sound. How quiet that is also depends on the phone's notification settings. |
+| HA persistent notification | The notification is replaced |
+| Email, Discord | Nothing more, unless the incident becomes more severe |
+| Another mobile target (a notify group, say) | Nothing more, unless the incident becomes more severe |
+
+- A channel that has not yet had an alert with a sound, for example because one
+  was refused, gets one.
+- **Not a threat** on the phone marks the clip the notification is showing, not
+  the whole incident. After any clip of an incident is marked that way, here or
+  in the Library, the next clip starts a new incident and alerts in full.
+- A clip held back by [quiet hours, home/away or a
+  mute](#quiet-hours-homeaway-and-mutes) takes no part in the alert.
+- Grouping needs `enable_library_db` (on by default). Without it every clip
+  alerts.
+
+[Security Events](#the-security-events-tab) lists incidents, with their clips.
 
 ### When an alert cannot be sent
 
@@ -3789,7 +3842,7 @@ and may not restore to a working library, so make a new one after updating.
 | Deleted clips' usage | The token counts of analyses whose clip has since been deleted, which the AI Usage tab still counts |
 | Enrolled faces | Photos and face data for the people on the Biometrics tab (optional, see below) |
 | What each camera has learned | Where the protected vehicle parks, hourly activity baselines, clip-length statistics, scene backgrounds, battery history, the AI Usage reset point |
-| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window, the Biometrics tab's detection and alert settings, the monthly AI budget |
+| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window, the Biometrics tab's detection and alert settings, the alert rules, how alerts are grouped into incidents, the monthly AI budget |
 | Reference pictures | The frames vehicle zones and protected assets were drawn on |
 | Download history | The list of clips already fetched from Blink, so a restored install does not fetch and analyse them again; and the clip manifest (`clip_manifest.json`) |
 

@@ -67,6 +67,71 @@ class AlertDeliveriesMixin(_DatabaseBase):
             now,
         )
 
+    async def get_alert_delivery_state(self, channel: str, clip_ids: list[str]) -> str:
+        """``pending`` if an alert about any of *clip_ids* is still to be sent
+        on *channel*, else ``delivered`` if one arrived, else ``none``."""
+        if self._pool is None:
+            return "none"
+        row = await self._pool.fetchrow(
+            _qm(
+                """
+                SELECT
+                    COUNT(*) FILTER (WHERE status IN ('pending', 'sending'))
+                        AS waiting,
+                    COUNT(*) FILTER (WHERE status = 'delivered') AS arrived
+                FROM alert_deliveries
+                WHERE channel = ? AND clip_id = ANY(?::text[])
+                """
+            ),
+            channel,
+            clip_ids,
+        )
+        if row is not None and row["waiting"]:
+            return "pending"
+        return "delivered" if row is not None and row["arrived"] else "none"
+
+    async def drop_waiting_alerts(self, channel: str, clip_ids: list[str]) -> None:
+        """Forget alerts still waiting on *channel* that a newer one replaces."""
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                "DELETE FROM alert_deliveries WHERE status = 'pending' "
+                "AND channel = ? AND clip_id = ANY(?::text[])"
+            ),
+            channel,
+            clip_ids,
+        )
+
+    async def any_marked_not_a_threat(self, clip_ids: list[str]) -> bool:
+        """Whether the latest feedback on any of *clip_ids* says it was not
+        suspicious, however that was given (phone button or Library)."""
+        if self._pool is None:
+            return False
+        return bool(
+            await self._pool.fetchval(
+                _qm(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM (
+                            SELECT DISTINCT ON (clip_id)
+                                correct, original_suspicious, corrected_suspicious
+                            FROM analysis_feedback
+                            WHERE clip_id = ANY(?::text[])
+                            ORDER BY clip_id, id DESC
+                        ) latest
+                        WHERE NOT CASE
+                            WHEN correct THEN original_suspicious
+                            ELSE COALESCE(
+                                corrected_suspicious, NOT original_suspicious)
+                        END
+                    )
+                    """
+                ),
+                clip_ids,
+            )
+        )
+
     async def claim_alert_delivery(
         self, channel: str, now: str
     ) -> dict[str, Any] | None:
