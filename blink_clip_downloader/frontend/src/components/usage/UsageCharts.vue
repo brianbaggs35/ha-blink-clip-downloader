@@ -76,7 +76,11 @@ const dailyData = computed(() => ({
   ],
 }))
 // An axis mark is shorter than a figure: two decimals unless the sums are tiny.
-const axisMoney = (value: number) => (value === 0 ? '$0' : `$${value.toFixed(value < 0.01 ? 4 : 2)}`)
+function axisMoney(value: number): string {
+  if (value === 0) return '$0'
+  const places = value < 0.01 ? 4 : 2
+  return `$${value.toFixed(places)}`
+}
 const dailyOptions = computed(() => axisOptions(theme.isDark, { format: props.showCost ? axisMoney : fmtNum }))
 const dailySummary = computed(
   () => `${dailyTitle.value}. ${range.value}: ${format.value(daily.value.reduce((a, b) => a + b, 0))} in total.`,
