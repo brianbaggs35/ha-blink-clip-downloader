@@ -226,7 +226,8 @@ async def test_clips_an_hour_apart_are_two_incidents() -> None:
     first = await alerts.plan(_message("a"), _at(0))
     second = await alerts.plan(_message("b"), _at(60))
 
-    assert first and second
+    assert first
+    assert second
     assert first.incident_id != second.incident_id
     assert second.rise
     assert "Incident:" not in second.message.body
@@ -266,7 +267,8 @@ async def test_clips_analyzed_out_of_order_join_the_same_incident() -> None:
     alerts = AlertIncidents(clock=_Clock())
     first = await alerts.plan(_message("late"), _at(4))
     earlier = await alerts.plan(_message("early", "Back"), _at(2))
-    assert first and earlier
+    assert first
+    assert earlier
     assert first.incident_id == earlier.incident_id
     assert earlier.message.body.count("Incident: 2 clips from Back and Front") == 1
 
@@ -277,7 +279,9 @@ async def test_a_clip_that_fits_two_incidents_joins_the_nearer() -> None:
     old = await alerts.plan(_message("a"), _at(0))
     new = await alerts.plan(_message("b"), _at(5))
     between = await alerts.plan(_message("c"), _at(3))
-    assert old and new and between
+    assert old
+    assert new
+    assert between
     assert old.incident_id != new.incident_id
     assert between.incident_id == new.incident_id
 
@@ -300,7 +304,9 @@ async def test_an_incident_marked_not_a_threat_takes_no_more_clips() -> None:
     dismissed.return_value = True
     third = await alerts.plan(_message("c"), _at(2))
 
-    assert first and second and third
+    assert first
+    assert second
+    assert third
     assert second.incident_id == first.incident_id
     assert third.incident_id != first.incident_id
     assert third.rise
@@ -315,7 +321,8 @@ async def test_an_incident_is_forgotten_once_nothing_has_touched_it() -> None:
     first = await alerts.plan(_message("a"), _at(0))
     clock.now += timedelta(hours=7)
     later = await alerts.plan(_message("b"), _at(1))
-    assert first and later
+    assert first
+    assert later
     assert first.incident_id != later.incident_id
 
 

@@ -217,6 +217,17 @@ class Incident:
     def rank(self) -> int:
         return max(clip.rank for clip in self.clips)
 
+    def updated(
+        self,
+        *,
+        clips: tuple[Member, ...],
+        lead: str,
+        sounded: tuple[str, ...],
+        touched: str,
+    ) -> Incident:
+        """This incident after another clip has joined it."""
+        return replace(self, clips=clips, lead=lead, sounded=sounded, touched=touched)
+
     @property
     def times(self) -> list[datetime]:
         return [datetime.fromisoformat(clip.at) for clip in self.clips]
@@ -269,16 +280,10 @@ def summary_line(incident: Incident) -> str:
 
 def _worded(lead: AlertMessage, incident: Incident) -> AlertMessage:
     """*lead* carrying the incident's id and, from the second clip, its line."""
-    extras = replace(lead.extras, incident_id=incident.id)
-    message = replace(lead, extras=extras)
+    message = lead.with_extras(incident_id=incident.id)
     if len(incident.clips) < 2:
         return message
-    line = summary_line(incident)
-    return replace(
-        message,
-        body=f"{message.body.rstrip()}\n{line}",
-        summary=f"{message.summary}\n{line}",
-    )
+    return message.followed_by(summary_line(incident))
 
 
 class AlertIncidents:
@@ -350,8 +355,7 @@ class AlertIncidents:
             # only adds to the incident's line.
             lead = AlertMessage.from_stored(found.lead, None)
             leads = rank >= found.rank or lead.extras.clip_id == clip_id
-            incident = replace(
-                found,
+            incident = found.updated(
                 clips=clips,
                 lead=stored if leads else found.lead,
                 sounded=() if rise else found.sounded,
