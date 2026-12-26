@@ -46,8 +46,9 @@ test('a code prompt copes with refusals and dropped connections', async ({ page 
   await expect(code).toBeFocused()
 
   // Only digits can be typed, and Enter sends them.
-  await code.pressSequentially('12a3')
-  await expect(code).toHaveValue('123')
+  await page.keyboard.type('12a3')
+  const boxes = modal(page).locator('.two-fa-box')
+  for (const [i, digit] of ['1', '2', '3', ''].entries()) await expect(boxes.nth(i)).toHaveValue(digit)
   await code.fill('111111')
 
   s.submit = (route) => route.abort()
