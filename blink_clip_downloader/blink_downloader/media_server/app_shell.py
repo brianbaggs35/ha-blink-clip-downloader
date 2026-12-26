@@ -30,7 +30,7 @@ _INGRESS_PATH_RE = re.compile(r"/[A-Za-z0-9/_.~-]*")
 _BUILT_ASSET_CACHE = "public, max-age=31536000, immutable"
 
 
-async def _cache_built_assets(
+async def _cache_built_assets(  # NOSONAR -- signals must be coroutines
     request: web.Request, response: web.StreamResponse
 ) -> None:
     """Let browsers keep the built files, but never an answer such as a 404.
