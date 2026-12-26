@@ -32,7 +32,10 @@ test("a tab's code is fetched when the tab is first opened, and may be kept", as
 
   await page.locator('[data-tab="library"]').click()
   await page.locator('#page-library .clip-open').first().click()
-  await expect(page.locator('.modal-bg.open video-player')).toBeVisible()
+  // Attached, not visible: a seeded clip has no video, and the player hides
+  // itself once that is known. Its element being defined is what says it loaded.
+  await expect(page.locator('.modal-bg.open video-player')).toBeAttached()
+  await page.waitForFunction(() => customElements.get('video-player') !== undefined)
 })
 
 test('a tab whose code cannot be fetched offers to reload the page', async ({ page }) => {
