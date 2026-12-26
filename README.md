@@ -398,7 +398,9 @@ same size instead, and keeps using an already downloaded YOLO11 file if the new
 one cannot be fetched.
 Clips whose analysis failed, during a provider outage say, can be retried one
 at a time or all at once from the AI tab. A clip that no picture can be read from
-is reported as a failed analysis with the reason, never as clear.
+is reported as a failed analysis with the reason, never as clear. Upgrading also
+removes the "clear" verdicts older versions saved for such clips and lists those
+with video to retry under Failed Analyses.
 Recognition uses facenet-pytorch by default; an experimental, opt-in OpenCV
 backend (`ai_face_recognition_backend: opencv`, YuNet + SFace, no PyTorch)
 is available for installs that would rather not depend on it. The two cannot

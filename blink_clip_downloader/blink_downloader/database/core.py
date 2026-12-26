@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import asyncpg
 from asyncpg.pool import PoolConnectionProxy
@@ -19,6 +19,53 @@ from .schema import _MIGRATIONS, _SCHEMA
 from .search import SEARCH_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
+
+# What a release before 6.3.0 saved as "not suspicious" for a clip no frame
+# could be read from. Today's analyzer raises instead (NoFramesError).
+_UNREAD_SUMMARY = "No frames could be extracted"
+_UNREAD_ERROR = (
+    "No frames could be extracted when this clip was analyzed before 6.3.0, "
+    "so it was never checked. Retry to analyze it."
+)
+_IS_UNREAD = "{0}.summary = $1 AND {0}.frame_count = 0 AND {0}.response_text = ''"
+
+# Every part of the statement sees the tables as they were before the delete.
+# Only the constant above is interpolated.
+_DROP_UNREAD_VERDICTS = f"""
+    WITH removed AS (
+        DELETE FROM analysis_results AS old
+        WHERE {_IS_UNREAD.format("old")}
+          AND NOT EXISTS (
+              SELECT 1 FROM analysis_results AS later
+              WHERE later.clip_id = old.clip_id
+                AND (later.analyzed_at, later.id) > (old.analyzed_at, old.id)
+                AND NOT ({_IS_UNREAD.format("later")})
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM analysis_feedback AS f WHERE f.clip_id = old.clip_id
+          )
+        RETURNING old.clip_id
+    ),
+    listed AS (
+        INSERT INTO analysis_queue
+          (clip_id, camera, clip_path, status, queued_at, completed_at,
+           error_message)
+        SELECT c.id, c.camera, c.file_path, 'failed', $2, $2, $3
+        FROM clips AS c
+        WHERE c.id IN (SELECT clip_id FROM removed)
+          AND NOT c.archived AND NOT c.media_missing
+          AND NOT EXISTS (
+              SELECT 1 FROM analysis_results AS checked
+              WHERE checked.clip_id = c.id AND NOT ({_IS_UNREAD.format("checked")})
+          )
+        ON CONFLICT (clip_id) DO UPDATE
+        SET status = 'failed', completed_at = EXCLUDED.completed_at,
+            error_message = EXCLUDED.error_message, retry_count = 0,
+            clip_path = EXCLUDED.clip_path
+        WHERE analysis_queue.status IN ('completed', 'skipped')
+    )
+    SELECT COUNT(DISTINCT clip_id) FROM removed
+"""  # nosec B608
 
 # Overridable via BLINK_DB_DSN for local dev/testing against a different
 # PostgreSQL instance; the container always uses the bundled server.
@@ -132,7 +179,35 @@ class ConnectionMixin(_DatabaseBase):
         async with self._pool.acquire() as conn:
             await relabel_utc_hours(conn)
         await self._reset_stale_processing()
+        await self.drop_unread_verdicts()
         _LOGGER.debug("Clip database connected (dsn=%s)", self._dsn)
+
+    async def drop_unread_verdicts(self) -> int:
+        """Remove the "not suspicious" verdicts saved before 6.3.0 for clips
+        no frame could be read from. Returns how many clips had one.
+
+        Only the latest verdict counts, so an earlier real one takes its
+        place again. A clip left with none is listed as a failed analysis
+        (unless its video is archived or missing, where a retry could not
+        run): nothing is queued, so no old clip is analyzed or alerted on
+        unless someone asks. A clip a person has given feedback on keeps its
+        verdict. Safe to repeat.
+        """
+        if self._pool is None:
+            return 0
+        count = await self._pool.fetchval(
+            _DROP_UNREAD_VERDICTS,
+            _UNREAD_SUMMARY,
+            datetime.now(UTC).isoformat(),
+            _UNREAD_ERROR,
+        )
+        if count:
+            _LOGGER.info(
+                "%d clip(s) saved as not suspicious without any frame having "
+                "been read are no longer marked as checked",
+                count,
+            )
+        return int(count or 0)
 
     async def _reset_stale_processing(self) -> None:
         """Reset any items stuck in 'processing' back to 'pending'.
