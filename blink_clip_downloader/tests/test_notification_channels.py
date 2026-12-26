@@ -10,6 +10,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import pytest
 
 from blink_downloader.analyzer import AnalysisResult
 from blink_downloader.delivery import DELIVERED
@@ -957,6 +958,29 @@ def _status_response(status: int) -> AsyncMock:
     resp.__aenter__ = AsyncMock(return_value=resp)
     resp.__aexit__ = AsyncMock(return_value=False)
     return resp
+
+
+@pytest.mark.parametrize(
+    ("analyzed_at", "note"),
+    [
+        ("2026-09-25T02:30:00+00:00", ""),
+        ("2026-09-25T03:03:04+00:00", " (analyzed 1 hour later)"),
+        ("2026-09-25T09:30:00+00:00", " (analyzed 7 hours later)"),
+        ("not a time", ""),
+    ],
+)
+def test_a_late_alert_says_how_long_after_recording_it_is(
+    analyzed_at: str, note: str
+) -> None:
+    result = _make_result()
+    result.analyzed_at = analyzed_at
+    extras = AlertExtras(
+        recorded_local="Thu 24 Sep 2026, 21:03:04 CDT",
+        recorded_iso="2026-09-25T02:03:04+00:00",
+    )
+    assert NotificationDispatcher._time_line(result, extras) == (
+        f"Recorded: Thu 24 Sep 2026, 21:03:04 CDT{note}"
+    )
 
 
 def _rich_builder(extras: AlertExtras = _EXTRAS) -> MagicMock:

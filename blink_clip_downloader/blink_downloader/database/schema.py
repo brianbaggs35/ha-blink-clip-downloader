@@ -187,7 +187,8 @@ CREATE TABLE IF NOT EXISTS camera_vehicle_signatures (
     histogram          TEXT NOT NULL DEFAULT '[]',
     histogram_pipeline TEXT NOT NULL DEFAULT 'raw',
     sample_count       INTEGER DEFAULT 0,
-    updated_at         TEXT NOT NULL
+    updated_at         TEXT NOT NULL,
+    learned_until      TEXT NOT NULL DEFAULT ''
 );
 
 -- Single-row marker for the AI Usage tab's "Clear Stats" button: usage
@@ -351,7 +352,11 @@ CREATE TABLE IF NOT EXISTS camera_scene_baselines (
     night_sample_count INTEGER DEFAULT 0,
     night_consecutive_deviation_count INTEGER DEFAULT 0,
     candidate_thumbnail TEXT DEFAULT '',
-    night_candidate_thumbnail TEXT DEFAULT ''
+    night_candidate_thumbnail TEXT DEFAULT '',
+    -- Recording time of the latest clip that taught each background, so that a
+    -- clip analyzed late (the queue takes the newest first) cannot undo it.
+    learned_until TEXT NOT NULL DEFAULT '',
+    night_learned_until TEXT NOT NULL DEFAULT ''
 );
 
 -- Human feedback on stored AI verdicts (adaptive learning — "smart brain").
@@ -528,6 +533,9 @@ ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_consecutive_de
 -- has moved (see scene_baseline.py); empty when nothing differs.
 ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS candidate_thumbnail TEXT DEFAULT '';
 ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_candidate_thumbnail TEXT DEFAULT '';
+ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS learned_until TEXT NOT NULL DEFAULT '';
+ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_learned_until TEXT NOT NULL DEFAULT '';
+ALTER TABLE camera_vehicle_signatures ADD COLUMN IF NOT EXISTS learned_until TEXT NOT NULL DEFAULT '';
 -- 6.1.1: what face recognition counted in each clip, for the Biometrics tab's
 -- Recognition results panel. A row from before this has no outcome (''), which
 -- the panel leaves out rather than counting as "no faces".

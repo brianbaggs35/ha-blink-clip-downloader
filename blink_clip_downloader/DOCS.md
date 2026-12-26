@@ -373,6 +373,22 @@ how many clips were left out this way, and any of them can be analysed with
 Cameras with automatic analysis switched off, and Live View recordings, are never
 queued and are not counted.
 
+#### Which clip is analysed next
+
+When more than one clip is waiting, **the most recently recorded one goes
+first**, so an alert about something happening now does not wait behind a
+backlog. A clip that arrives while the queue is working is analysed next. So
+that a busy camera cannot hold the older clips back for ever, after every three
+new clips (recorded within the last hour) the longest-waiting one has a turn.
+The AI tab's Queue Status card says how long ago that longest-waiting clip was
+recorded.
+
+A backlog clip still sends its alert if it is found suspicious. The alert says
+when the clip was recorded, and how many hours later it was analysed. What a
+camera learns about its view and about your car follows recording time, so an
+old clip analysed late does not undo what newer clips taught it. The AI tab's
+Suspicious Activity Feed lists and filters clips by when they were recorded.
+
 #### How a clip is never skipped
 
 Each poll asks Blink for the clips listed since a bookmark, then moves the

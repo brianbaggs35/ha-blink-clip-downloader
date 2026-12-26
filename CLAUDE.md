@@ -399,7 +399,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     clip, prompt or verdict is involved; it backs the AI tab's Fine-Tuning
     panel and every method swallows transport failures rather than raising,
     since nothing in clip analysis depends on it.
-  - `analysis_queue.py` — async queue that feeds clips to the analyzer.
+  - `analysis_queue.py` — async queue that feeds clips to the analyzer. It
+    claims one clip at a time, **newest recording first**, with the oldest
+    getting every fourth turn while new clips keep coming (BCD-177). Anything
+    that learns from a clip must therefore not assume recording order: the
+    scene baseline and the vehicle signature keep a `learned_until` recording
+    time and, once established, ignore a clip from before it.
   - `analysis_watch.py` (BCD-195) — the one notice that analysis has stopped working
     (`ai_outage_alert_minutes`), and the all-clear. The queue only records what each attempt
     did; `check()` once a cycle sends. Only in-schedule, unpaused time counts, one clip

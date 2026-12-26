@@ -12328,7 +12328,9 @@ async def test_vehicle_signature_is_stored_after_a_confident_sighting(
     hints = VisionHints()
     hints.vehicle_signature_update = "sig"  # type: ignore[assignment]
     await analyzer._store_vehicle_signature("Driveway", hints)
-    mock_db.save_vehicle_signature.assert_awaited_once_with("Driveway", "sig")
+    mock_db.save_vehicle_signature.assert_awaited_once_with(
+        "Driveway", "sig", recorded_at=""
+    )
 
 
 @pytest.mark.asyncio

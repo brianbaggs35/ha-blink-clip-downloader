@@ -277,7 +277,8 @@ class CameraStateMixin(_DatabaseBase):
                 "SELECT thumbnail, sample_count, updated_at, "
                 "consecutive_deviation_count, night_thumbnail, night_sample_count, "
                 "night_consecutive_deviation_count, candidate_thumbnail, "
-                "night_candidate_thumbnail FROM camera_scene_baselines "
+                "night_candidate_thumbnail, learned_until, night_learned_until "
+                "FROM camera_scene_baselines "
                 "WHERE LOWER(camera) = LOWER(?) OR LOWER(camera) = LOWER(?) "
                 "ORDER BY sample_count DESC LIMIT 1"
             ),
@@ -301,7 +302,8 @@ class CameraStateMixin(_DatabaseBase):
                 "(camera, thumbnail, sample_count, updated_at, "
                 "consecutive_deviation_count, night_thumbnail, night_sample_count, "
                 "night_consecutive_deviation_count, candidate_thumbnail, "
-                "night_candidate_thumbnail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "night_candidate_thumbnail, learned_until, night_learned_until) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ),
             new_name,
             scene["thumbnail"],
@@ -313,6 +315,8 @@ class CameraStateMixin(_DatabaseBase):
             scene["night_consecutive_deviation_count"],
             scene["candidate_thumbnail"],
             scene["night_candidate_thumbnail"],
+            scene["learned_until"],
+            scene["night_learned_until"],
         )
         return True
 
@@ -330,7 +334,7 @@ class CameraStateMixin(_DatabaseBase):
         """
         rows = await conn.fetch(
             _qm(
-                "SELECT box, histogram, sample_count, updated_at "
+                "SELECT box, histogram, sample_count, updated_at, learned_until "
                 "FROM camera_vehicle_signatures "
                 "WHERE LOWER(camera) = LOWER(?) OR LOWER(camera) = LOWER(?) "
                 "ORDER BY sample_count DESC LIMIT 1"
@@ -352,14 +356,15 @@ class CameraStateMixin(_DatabaseBase):
         await conn.execute(
             _qm(
                 "INSERT INTO camera_vehicle_signatures "
-                "(camera, box, histogram, sample_count, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)"
+                "(camera, box, histogram, sample_count, updated_at, learned_until) "
+                "VALUES (?, ?, ?, ?, ?, ?)"
             ),
             new_name,
             signature["box"],
             signature["histogram"],
             signature["sample_count"],
             signature["updated_at"],
+            signature["learned_until"],
         )
         return True
 

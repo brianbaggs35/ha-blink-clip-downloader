@@ -262,4 +262,40 @@ describe('AiStatusCards', () => {
     const note = wrapper.find('.skipped-note')
     expect(note.exists() ? note.text().replace(/\s+/g, ' ').split(' Open ')[0] : null).toBe(text)
   })
+
+  it.each([
+    [1, '1 minute'],
+    [45, '45 minutes'],
+    [60, '1 hour'],
+    [47 * 60, '47 hours'],
+    [72 * 60, '3 days'],
+    [-5, '0 minutes'],
+  ])('says how long ago the oldest waiting clip was recorded (%i minutes)', (minutes, age) => {
+    vi.useFakeTimers({ now: new Date('2026-06-10T12:00:00Z') })
+    const wrapper = mount(AiStatusCards, {
+      props: {
+        status: baseStatus({
+          queue: {
+            pending: 3,
+            processing: 0,
+            completed: 0,
+            failed: 0,
+            oldest_pending: new Date(Date.now() - minutes * 60_000).toISOString(),
+            in_schedule: true,
+            min_confidence: 0.5,
+            schedule_start: null,
+            schedule_end: null,
+          },
+        }),
+      },
+    })
+
+    expect(wrapper.find('.oldest-note').text()).toContain(`The oldest waiting clip was recorded ${age} ago.`)
+    vi.useRealTimers()
+  })
+
+  it('leaves the oldest clip note out when nothing is waiting', () => {
+    const wrapper = mount(AiStatusCards, { props: { status: baseStatus() } })
+    expect(wrapper.find('.oldest-note').exists()).toBe(false)
+  })
 })

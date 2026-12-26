@@ -117,7 +117,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                 FROM analysis_results ar
                 JOIN clips c ON c.id = ar.clip_id
                 {where}
-                ORDER BY ar.analyzed_at DESC
+                ORDER BY c.timestamp DESC, ar.analyzed_at DESC
                 LIMIT ? OFFSET ?
                 """
             ),
@@ -133,10 +133,14 @@ class AnalysisResultsMixin(_DatabaseBase):
         real page count instead of guessing from a single page's length."""
         if self._pool is None:
             return 0
-        where, params = _suspicious_clips_where(period, table_alias="")
+        where, params = _suspicious_clips_where(period)
         return (
             await self._pool.fetchval(
-                _qm(f"SELECT COUNT(*) FROM analysis_results {where}"), *params
+                _qm(
+                    "SELECT COUNT(*) FROM analysis_results ar "
+                    f"JOIN clips c ON c.id = ar.clip_id {where}"
+                ),
+                *params,
             )
             or 0
         )
