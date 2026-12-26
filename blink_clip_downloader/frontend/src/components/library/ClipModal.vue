@@ -354,7 +354,8 @@ function onEscape(target: HTMLElement, isTextInput: boolean) {
     target.blur()
     return
   }
-  if (overlayOnTop()) return
+  // That Escape closed a dialog on top, which is all it was for.
+  if (escapeClosesOverlay) return
   if (props.clipId) emit('close')
 }
 
@@ -451,10 +452,17 @@ function dropdownOwnsKey(e: KeyboardEvent): boolean {
  *  rather than being the modal's. By the time Escape reaches the modal on the way
  *  back up the dropdown has closed itself, so it cannot be asked then. */
 let escapeClosesDropdown = false
+/** Likewise, set when a dialog is on top: that Escape is the dialog's, and the
+ *  shell's own handler may have closed it before this component's bubbling
+ *  handler runs (the two register in whichever order they were mounted). */
+let escapeClosesOverlay = false
 
 /** The playback and navigation keys, on the way down (capturing; see OWN_KEYS). */
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') escapeClosesDropdown = focusedDropdown(e)?.getAttribute('aria-expanded') === 'true'
+  if (e.key === 'Escape') {
+    escapeClosesDropdown = focusedDropdown(e)?.getAttribute('aria-expanded') === 'true'
+    escapeClosesOverlay = overlayOnTop()
+  }
   const target = e.target as HTMLElement
   if (target.tagName === 'INPUT') return
   if (overlayOnTop()) return

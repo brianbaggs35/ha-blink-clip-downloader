@@ -1269,6 +1269,17 @@ removed in 5.0.0.
   Only a pick that differs from the surroundings is stored (`blink_theme`).
   The specs pin a dark device (`playwright.config.ts`); a unit test that
   asserts a look stores one, since jsdom's device is light.
+- **Loading and polling** (BCD-176). Only the Library is in the first load.
+  Every other tab is `lazy()` (`components/layout/pages.ts`), and the clip
+  player too (`components/library/lazyClipModal.ts`); `npm run
+  check:first-load` (CI) fails above 300 kB gzipped, so don't import a tab or
+  the player statically. A test that opens one awaits
+  `vi.dynamicImportSettled()`. Anything that polls uses `useVisiblePolling` /
+  `createVisiblePoll` (`composables/useVisiblePolling.ts`), never `setInterval`,
+  so a hidden page asks for nothing; the two exceptions are Live View's
+  keep-alive and the Library's new-clip check while browser notifications are
+  on. Files under `/assets/` are cached for a year (their names are hashed) and
+  `index.html` is `no-cache`.
 - **Pinia stores** (`stores/`): only used for state genuinely shared across
   tabs/components (theme, auth polling, toast queue, confirm-dialog,
   library camera selection, cross-tab refresh signal). Page-owned data

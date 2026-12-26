@@ -18,6 +18,7 @@ import { useAccessStore } from '../../stores/access'
 import { apiPost } from '../../api/client'
 import { getCameras, getStats } from '../../api/clips'
 import { listFaces } from '../../api/faces'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 
 const activeTab = defineModel<TabName>({ required: true })
 const emit = defineEmits<{ help: []; refresh: [] }>()
@@ -199,8 +200,6 @@ function onRefreshClick() {
 // AppSidebar is the one thing that's always mounted for the app's whole
 // lifetime, so it's the right place to own this independently.
 const CONNECTION_POLL_INTERVAL_MS = 10000
-let connectionPollTimer: ReturnType<typeof setInterval> | undefined
-let cameraPollTimer: ReturnType<typeof setInterval> | undefined
 let cameraSignature = ''
 let cameraListInitialized = false
 let cameraPollSeq = 0
@@ -246,27 +245,20 @@ async function pollCameras() {
   }
 }
 
+const connectionPoll = useVisiblePolling(pollConnection, CONNECTION_POLL_INTERVAL_MS)
+const cameraPoll = useVisiblePolling(pollCameras, CONNECTION_POLL_INTERVAL_MS)
+
 onMounted(() => {
   phoneQuery.addEventListener('change', onPhoneChange)
   void access.load()
   void pollConnection()
   void pollCameras()
   void pollFaceRecognitionAvailable()
-  connectionPollTimer = setInterval(pollConnection, CONNECTION_POLL_INTERVAL_MS)
-  cameraPollTimer = setInterval(pollCameras, CONNECTION_POLL_INTERVAL_MS)
+  connectionPoll.start()
+  cameraPoll.start()
 })
 onUnmounted(() => {
   phoneQuery.removeEventListener('change', onPhoneChange)
-  // Both timers are always assigned synchronously inside onMounted before
-  // any unmount can occur, so the falsy branch here is unreachable -- kept
-  // only as a defensive guard against a future refactor that might change
-  // that ordering.
-  /* v8 ignore next */
-  /* istanbul ignore next -- see v8-ignore comment above; same dead branch */
-  if (connectionPollTimer) clearInterval(connectionPollTimer)
-  /* v8 ignore next */
-  /* istanbul ignore next -- see v8-ignore comment above; same dead branch */
-  if (cameraPollTimer) clearInterval(cameraPollTimer)
 })
 </script>
 

@@ -143,6 +143,13 @@ jobs:
         working-directory: blink_clip_downloader/frontend
         run: npm run type-check
 
+      # The only job that fails when a change pulls a tab or the video player
+      # back into what every visit downloads first.
+      - name: Check the size of the first load
+        if: ${{ env.NO_CI != 'true' }}
+        working-directory: blink_clip_downloader/frontend
+        run: npm run build && npm run check:first-load
+
       # The root e2e/ scripts drive the smoke-test and ha-integration jobs
       # and cannot be run locally (ha_integration_smoke.mjs needs a whole
       # Supervisor in front of it), so a mistake in them is otherwise only

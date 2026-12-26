@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Message from 'primevue/message'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { getAiBudget } from '../../api/budget'
 import { fmtUsd } from '../../api/constants'
 import type { AiBudget } from '../../api/types'
@@ -19,12 +20,11 @@ async function load() {
   }
 }
 
-let pollTimer: ReturnType<typeof setInterval>
+const poll = useVisiblePolling(load, 30_000)
 onMounted(() => {
   void load()
-  pollTimer = setInterval(load, 30_000)
+  poll.start()
 })
-onUnmounted(() => clearInterval(pollTimer))
 </script>
 
 <template>

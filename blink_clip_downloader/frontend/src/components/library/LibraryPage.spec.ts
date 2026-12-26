@@ -168,6 +168,13 @@ function mockFetch(overrides: Record<string, unknown> = {}, clips = [clip()]) {
 // there between them.
 enableAutoUnmount(afterEach)
 
+/** Waits for the Library, then for the viewer's code, which is fetched after it. */
+async function settle() {
+  await flushPromises()
+  await vi.dynamicImportSettled()
+  await flushPromises()
+}
+
 describe('LibraryPage', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -179,16 +186,25 @@ describe('LibraryPage', () => {
     vi.clearAllMocks()
   })
 
+  it('builds the clip viewer once the Library has loaded, not with it', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    expect(wrapper.findComponent(ClipModal).exists()).toBe(false)
+    await settle()
+    expect(wrapper.findComponent(ClipModal).props('clipId')).toBeNull()
+    wrapper.unmount()
+  })
+
   it('passes the AI status down to the clip viewer, defaulting what an older backend omits', async () => {
     mockFetch({ '/api/ai/status': { enabled: true, prompt_debug_enabled: true } })
     const debugOn = mountLibrary()
-    await flushPromises()
+    await settle()
     expect(debugOn.findComponent(ClipModal).props()).toMatchObject({ aiEnabled: true, promptDebugEnabled: true })
     debugOn.unmount()
 
     mockFetch({ '/api/ai/status': {} })
     const older = mountLibrary()
-    await flushPromises()
+    await settle()
     expect(older.findComponent(ClipModal).props()).toMatchObject({ aiEnabled: false, promptDebugEnabled: false })
     older.unmount()
   })
@@ -2316,7 +2332,7 @@ describe('LibraryPage', () => {
   it('nav does nothing while no clip is open', async () => {
     mockFetch()
     const wrapper = mountLibrary()
-    await flushPromises()
+    await settle()
     await body().find('.vid-nav-btn:nth-of-type(2)').trigger('click')
     expect(body().find('.modal-bg').classes()).not.toContain('open')
     wrapper.unmount()

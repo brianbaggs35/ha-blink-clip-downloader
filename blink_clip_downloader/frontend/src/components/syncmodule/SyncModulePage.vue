@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { listClips } from '../../api/clips'
 import { armCamera, armSyncModule, getSyncModules } from '../../api/syncModule'
 import type { ClipListItem, SyncModuleCamera, SyncModuleInfo } from '../../api/types'
@@ -51,7 +52,6 @@ const pendingModules = ref<Set<string>>(new Set())
 const pendingCameras = ref<Set<string>>(new Set())
 
 let loadSeq = 0
-let pollTimer: ReturnType<typeof setInterval> | undefined
 
 async function load() {
   const seq = ++loadSeq
@@ -294,20 +294,12 @@ async function onCameraToggle(module: SyncModuleInfo, camera: SyncModuleCamera, 
   }
 }
 
-function stopPolling() {
-  clearInterval(pollTimer)
-  pollTimer = undefined
-}
-function startPolling() {
-  stopPolling()
-  pollTimer = setInterval(() => void silentReload(), POLL_INTERVAL_MS)
-}
+const poll = useVisiblePolling(() => silentReload(), POLL_INTERVAL_MS)
 
 onMounted(async () => {
   await load()
-  startPolling()
+  poll.start()
 })
-onUnmounted(stopPolling)
 watch(
   () => refresh.tick,
   () => void silentReload(),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Dialog from 'primevue/dialog'
@@ -29,6 +29,7 @@ import type {
   GDriveSettings,
   GDriveStatus,
 } from '../../api/types'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { fmtSize } from '../../api/constants'
 import { useConfirm } from '../../composables/useConfirm'
 import { useToastStore } from '../../stores/toast'
@@ -75,8 +76,6 @@ const pausing = ref(false)
 const refreshing = ref(false)
 const inlineFolderBrowser = ref<InstanceType<typeof GoogleDriveFolderBrowser> | null>(null)
 const retentionCard = ref<InstanceType<typeof GoogleDriveRetention> | null>(null)
-
-let connectPollTimer: ReturnType<typeof setInterval> | undefined
 
 const isConfigured = computed(() => settings.value.client_id !== '' && settings.value.has_client_secret)
 
@@ -180,38 +179,30 @@ function applyConnectState(state: GDriveConnectState) {
   connectState.value = state
 }
 
-function stopConnectPolling() {
-  if (connectPollTimer) clearInterval(connectPollTimer)
-  connectPollTimer = undefined
-}
-
-function startConnectPolling() {
-  stopConnectPolling()
-  connectPollTimer = setInterval(async () => {
-    try {
-      const state = await getGDriveConnectStatus()
-      applyConnectState(state)
-      if (state.phase !== 'pending') {
-        stopConnectPolling()
-        if (state.phase === 'connected') {
-          toast.show('Connected to Google Drive')
-          // Outside the try above by the time it settles, so it needs its
-          // own handler — loadAll() refreshes this anyway.
-          void loadStatus().catch(() => {})
-        }
+const connectPoll = useVisiblePolling(async () => {
+  try {
+    const state = await getGDriveConnectStatus()
+    applyConnectState(state)
+    if (state.phase !== 'pending') {
+      connectPoll.stop()
+      if (state.phase === 'connected') {
+        toast.show('Connected to Google Drive')
+        // Outside the try above by the time it settles, so it needs its
+        // own handler — loadAll() refreshes this anyway.
+        void loadStatus().catch(() => {})
       }
-    } catch {
-      // Transient — keep polling rather than giving up on one dropped request.
     }
-  }, CONNECT_POLL_INTERVAL_MS)
-}
+  } catch {
+    // Transient — keep polling rather than giving up on one dropped request.
+  }
+}, CONNECT_POLL_INTERVAL_MS)
 
 async function connect() {
   connecting.value = true
   try {
     const state = await startGDriveConnect()
     applyConnectState(state)
-    if (state.phase === 'pending') startConnectPolling()
+    if (state.phase === 'pending') connectPoll.start()
   } catch {
     toast.show('Could not start Google Drive sign-in', true)
   } finally {
@@ -283,13 +274,12 @@ onMounted(async () => {
     const state = await getGDriveConnectStatus()
     if (state.phase === 'pending') {
       applyConnectState(state)
-      startConnectPolling()
+      connectPoll.start()
     }
   } catch {
     // No in-flight connect — nothing to resume.
   }
 })
-onUnmounted(stopConnectPolling)
 </script>
 
 <template>
