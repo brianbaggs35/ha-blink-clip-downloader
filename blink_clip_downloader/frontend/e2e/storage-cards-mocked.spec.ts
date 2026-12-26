@@ -72,6 +72,8 @@ test('the archive age limit asks before a save that deletes, and says when savin
   await input.press('Tab')
   await save.click()
   await expect.poll(() => state.saved.at(-1)).toEqual({ retention_days: 0 })
+  // The card reads the limit back after saving, which would overwrite a number typed before then.
+  await expect(save).toBeEnabled()
 
   state.preview = { archives: 2, clips: 5, bytes: 0, kept_archives: 0 }
   await input.fill('10')
