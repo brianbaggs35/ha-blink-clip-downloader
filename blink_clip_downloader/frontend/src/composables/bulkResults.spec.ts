@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deleteMessage, zipMessage } from './bulkResults'
+import { deleteMessage, evidenceMessage, zipMessage } from './bulkResults'
 
 const blob = new Blob()
 const none = { deleted: [], missing: [], failed: [], drive_failed: 0 }
@@ -19,6 +19,22 @@ describe('zipMessage', () => {
       'Downloaded 2 of 5 clip(s) as ZIP. Left out: 1 with no video file, 1 that could not be read, ' +
         '1 no longer in the library. See not-included.txt in the ZIP.',
     )
+  })
+})
+
+describe('evidenceMessage', () => {
+  it('counts the clips in a complete package', () => {
+    expect(evidenceMessage({ blob, included: 2, leftOut: {} })).toEqual({
+      text: 'Downloaded the evidence package for 2 clip(s)',
+      isError: false,
+    })
+  })
+
+  it('says what was left out and that the report lists it', () => {
+    expect(evidenceMessage({ blob, included: 1, leftOut: { no_file: 2 } })).toEqual({
+      text: 'Downloaded an evidence package for 1 of 3 clip(s). Left out: 2 with no video file. The report lists them.',
+      isError: true,
+    })
   })
 })
 

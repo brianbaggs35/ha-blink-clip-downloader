@@ -27,6 +27,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("backup/archive.py", "write_archive"): "builds a new backup in a temporary folder",
     ("backup/export.py", "_write_into"): "stages a backup in a temporary folder",
     ("clip_export.py", "write_export_zip"): "a new ZIP in a temporary file",
+    ("evidence_export.py", "_copy_and_hash"): "a scratch copy in a temporary folder",
+    ("evidence_export.py", "write_evidence_zip"): "a new ZIP in a temporary file",
     ("downloader.py", "_stream_attempt"): "streams a clip to a temporary file",
     # Secrets have writers of their own, so that CodeQL's clear-text-storage
     # query does not follow every secret into the one shared helper.

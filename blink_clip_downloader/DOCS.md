@@ -2853,6 +2853,50 @@ description, searching for that name finds it. The first start after updating
 adds your existing clips to the search index, which takes a few seconds for tens
 of thousands of clips.
 
+### Evidence export
+
+When something happens, select the clips in the Library and press **📋 Export
+evidence**. You get one ZIP, `blink-evidence.zip`, holding:
+
+| In the ZIP | What it is |
+|---|---|
+| `videos/` | The original video files, byte for byte, numbered oldest first |
+| `keyframes/` | One still from each video (a person or vehicle that was detected, otherwise the frame where most moved) |
+| `report.html` | A report that opens in any browser with no internet connection: a timeline, then for each clip the camera, local time with its offset, UTC, length, the security events, your tags and the still |
+| `checksums.txt` | A SHA-256 checksum for every other file, and the add-on version |
+
+Before it is made you can add **notes** for the report (what happened, when you
+noticed, a case or claim number) and choose two things that are **off** unless
+you tick them:
+
+- **Include AI descriptions.** Each is marked in the report as written by an AI
+  model, with the model's name, and can be wrong. Think about whether the reader
+  should be given it at all.
+- **Include names of recognized household members.** When off, enrolled names in
+  the text the add-on wrote are replaced with "a household member". Your notes and
+  camera names are printed as they are. Someone you have since removed from the
+  Biometrics tab may still be named in an older AI description, so read them
+  before you send the package.
+
+Only the clips you selected are in the package. Enrolled face photos are never
+included, and nothing about other cameras or other clips is. The videos and stills
+show whoever was in front of the camera, so look at them before you send them.
+Security events are what software found in a few still frames; the report says so.
+
+**Checking the files.** Unzip the package and, on Linux, run
+`sha256sum -c checksums.txt` in that folder (on macOS,
+`shasum -a 256 -c checksums.txt`; on Windows, `Get-FileHash` shows one file's
+checksum to compare). A matching checksum shows that a file has not changed since
+the package was made. It does not show who made the recording or that nothing was
+changed before the export, and someone who can change a file can also rewrite
+`checksums.txt`. If that matters, send the ZIP soon and keep your own copy.
+
+A package holds up to **100** clips. Archived clips are taken out of their monthly
+ZIP. A clip whose video cannot be read is listed in the report under **Selected but
+not included**, and the Library says how many were left out; if none can be read,
+no ZIP is made. Exporting needs the clip library (`enable_library_db`). The access
+token used by automations cannot reach it.
+
 ### Features
 
 - **Library tab** — scrollable grid with thumbnails (each showing camera, date,
@@ -2979,6 +3023,8 @@ of thousands of clips.
   cannot be included is counted in the message and listed in `not-included.txt`
   inside the ZIP. A bulk delete reports how many clips were really deleted; one
   whose video file cannot be removed stays in the library and stays selected.
+- **Evidence export** — package selected clips for the police or an insurer; see
+  [Evidence export](#evidence-export) above.
 - **Readable in both themes** — status colours, labels and buttons keep a contrast
   of at least 4.5:1 against their background in the light and the dark theme.
 - **Tag management** — add/remove freeform tags per clip; filter the library by tag.
