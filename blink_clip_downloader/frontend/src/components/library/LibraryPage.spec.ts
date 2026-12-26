@@ -275,6 +275,39 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
+  it('filters by camera from its own list, with every clip of each counted', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    useLibraryStore().setCameras([
+      { camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' },
+      { camera: 'yard', total: 0, size_bytes: 0, today: 0, this_week: 0, last_seen: '' },
+    ])
+    await flushPromises()
+    const select = wrapper.findAllComponents(Select).find((c) => c.element.id === 'camera-filter')!
+    expect((select.props('options') as { label: string }[]).map((o) => o.label)).toEqual([
+      'All cameras (3)',
+      'front (3)',
+      'yard (0)',
+    ])
+    expect(wrapper.find('.lib-camera-chip').exists()).toBe(false)
+
+    await selectOption(wrapper, 'camera-filter', 'front (3)')
+    await flushPromises()
+    expect(useLibraryStore().currentCamera).toBe('front')
+    expect(lastClipsUrl()).toContain('camera=front')
+    // The phone's filters are folded away, so the choice is named beside them.
+    expect(wrapper.find('.lib-camera-chip').text()).toContain('Camera: front')
+
+    await wrapper.find('.lib-camera-chip button').trigger('click')
+    await flushPromises()
+    expect(useLibraryStore().currentCamera).toBe('all')
+    expect(wrapper.find('.lib-camera-chip').exists()).toBe(false)
+    expect(lastClipsUrl()).not.toContain('camera=')
+    wrapper.unmount()
+  })
+
   it('offers relevance only while searching, and goes back to newest when the search is cleared', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     mockFetch()

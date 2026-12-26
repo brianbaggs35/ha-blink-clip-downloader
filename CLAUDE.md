@@ -1205,7 +1205,8 @@ removed in 5.0.0.
   `ha_entities.py` above. `App.vue`'s `?kiosk=1&tab=<id>` mode exists for
   the Dashboards builder's iframe-card route.
 - **On a phone (600px and under) the sidebar is a header bar** (BCD-254): the
-  tabs, cameras and utility buttons show only in the full-screen menu, so a
+  tabs and utility buttons show only in the full-screen menu (the camera
+  filter is on the Library page, BCD-264), so a
   phone-width Playwright test opens **Menu** before clicking `[data-tab]`.
   `AppSidebar.vue`'s media query and the one in `base.css` must stay the same.
 - **Charts** (BCD-260) go through `components/charts/ChartView.vue` (PrimeVue

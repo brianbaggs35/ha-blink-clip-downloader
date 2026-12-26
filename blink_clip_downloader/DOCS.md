@@ -735,14 +735,20 @@ buttons stay in view while the links scroll.
 On a narrow screen, such as the Home Assistant app on a phone, the sidebar
 becomes one bar at the top: the name of the tab you are on, the connection dot,
 **Refresh**, **Sync** and a menu button. The menu button opens every tab by
-name, in the same sections, then the camera list and the theme, shortcuts, notification, About and sign-out
-buttons. Choosing a tab or a camera closes it, as does Escape.
+name, in the same sections, then the theme, shortcuts, notification, About and sign-out
+buttons. Choosing a tab closes it, as does Escape.
+
+#### Choosing a camera
+
+The Library's camera list sits beside the search box, with each camera's clip count and
+**All cameras** at the top. On a phone it is inside **Search & Filters**, and a chosen camera is
+named above the clips with a button that goes back to all of them.
 
 #### An empty Library
 
 The Library tab opens on **This week**, and its **Today**, **This week** and
-**Recognized** numbers and the camera counts in the sidebar are worked out separately from
-the filters, so a filter can match nothing while the sidebar still lists every clip. When the
+**Recognized** numbers and the counts in the camera list are worked out separately from
+the filters, so a filter can match nothing while the camera list still counts every clip. When the
 grid is empty and the library is not, it explains why: how many clips the library holds,
 which date range is empty and when the newest clip is from (`newest_clip_at` on
 `/api/stats`), with **Show all time** and **Clear all filters** buttons. If you have not
@@ -3079,7 +3085,7 @@ token used by automations cannot reach it.
 - **Library tab** — scrollable grid with thumbnails (each showing camera, date,
   source, size, tags, and clip **duration** — both as a badge on the thumbnail and
   as text alongside the rest of the clip's details), sort by
-  newest/oldest/camera/size/duration, starred filter, and a camera sidebar. The
+  newest/oldest/camera/size/duration, starred filter, and a camera filter. The
   storage stat shows both free disk space and, when `max_storage_gb` is
   configured, how much of that quota is used — since a large amount of free disk
   space doesn't mean much if the configured quota is small. A day opened from

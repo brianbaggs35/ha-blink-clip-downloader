@@ -220,57 +220,11 @@ describe('AppSidebar', () => {
     expect(wrapper.emitted('refresh')).toHaveLength(1)
   })
 
-  it('shows the camera list on every tab once cameras have loaded, not just Library', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
+  it('has no camera list of its own: the Library filters by camera', () => {
+    useLibraryStore().setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
     const wrapper = mountSidebar('library')
-    expect(wrapper.find('[data-camera="front"]').exists()).toBe(true)
-    expect(wrapper.find('[data-camera="all"]').exists()).toBe(true)
-
-    // It's a persistent sidebar element (like Sync/Refresh/the connection
-    // badge), not gated to the Library tab — switching away must not hide
-    // it, or the camera activity counts are only ever visible on one tab.
-    await wrapper.setProps({ modelValue: 'status' })
-    expect(wrapper.find('[data-camera="front"]').exists()).toBe(true)
-  })
-
-  it('hides the camera list entirely until cameras have actually loaded', () => {
-    const wrapper = mountSidebar('status')
-    expect(wrapper.find('[data-camera="all"]').exists()).toBe(false)
-  })
-
-  it('shows 0 (not blank) for a camera with no clips yet', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 0, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    const wrapper = mountSidebar('library')
-    expect(wrapper.find('[data-camera="front"]').text()).toContain('0')
-    expect(wrapper.find('[data-camera="all"]').text()).toContain('0')
-  })
-
-  it('selecting a camera updates the shared library store', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    const wrapper = mountSidebar('library')
-    await wrapper.find('[data-camera="front"]').trigger('click')
-    expect(library.currentCamera).toBe('front')
-  })
-
-  it('selecting "All Cameras" switches back from a specific camera', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    library.selectCamera('front')
-    const wrapper = mountSidebar('library')
-    await wrapper.find('[data-camera="all"]').trigger('click')
-    expect(library.currentCamera).toBe('all')
-  })
-
-  it('selecting a camera from a non-Library tab switches to Library too', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    const wrapper = mountSidebar('status')
-    await wrapper.find('[data-camera="front"]').trigger('click')
-    expect(library.currentCamera).toBe('front')
-    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['library'])
+    expect(wrapper.find('[data-camera]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Cameras')
   })
 
   describe('connection polling', () => {
@@ -626,14 +580,11 @@ describe('AppSidebar', () => {
       expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['status'])
     })
 
-    it('hides the brand text and the camera list while collapsed', async () => {
-      const library = useLibraryStore()
-      library.setCameras([{ camera: 'Front Door', total: 5, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
+    it('hides the brand text while collapsed', async () => {
       const wrapper = mountSidebar()
       await wrapper.find('[data-testid="nav-collapse-toggle"]').trigger('click')
 
       expect(wrapper.find('.app-nav-brand-text').exists()).toBe(false)
-      expect(wrapper.find('.app-nav-cameras').exists()).toBe(false)
     })
 
     it('drops the Refresh/Sync button labels while collapsed, keeping their icons', async () => {
@@ -732,17 +683,10 @@ describe('AppSidebar', () => {
       expect(isOpen(wrapper)).toBe(false)
     })
 
-    it('closes the menu when a tab, a camera, the shortcuts or About is chosen', async () => {
-      const library = useLibraryStore()
-      library.setCameras([{ camera: 'Front Door', total: 5, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
+    it('closes the menu when a tab, the shortcuts or About is chosen', async () => {
       const wrapper = mountSidebar()
 
-      for (const selector of [
-        '[data-tab="library"]',
-        '[data-camera="Front Door"]',
-        '[title="Keyboard shortcuts (?)"]',
-        '[title="About this app"]',
-      ]) {
+      for (const selector of ['[data-tab="library"]', '[title="Keyboard shortcuts (?)"]', '[title="About this app"]']) {
         await openMenu(wrapper)
         await wrapper.find(selector).trigger('click')
         expect(isOpen(wrapper), selector).toBe(false)

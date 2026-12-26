@@ -2,9 +2,8 @@ import { defineStore } from 'pinia'
 import type { CameraStat } from '../api/types'
 
 /** Camera list + selected-camera filter, shared between LibraryPage (which
- *  owns loading it and reacting to selection) and AppSidebar (which renders
- *  the camera nav inside the main sidebar instead of a second column, so it
- *  only needs to exist once regardless of which tab is active). */
+ *  renders the filter and reacts to it) and AppSidebar (which is always
+ *  mounted, so it keeps the list current and follows a renamed camera). */
 export const useLibraryStore = defineStore('library', {
   state: () => ({
     cameras: [] as CameraStat[],

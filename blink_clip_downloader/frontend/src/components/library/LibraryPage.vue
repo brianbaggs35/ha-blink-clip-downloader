@@ -58,6 +58,10 @@ const refresh = useRefreshStore()
 const dateFilter = useDateFilterStore()
 const clipViewer = useClipViewerStore()
 const library = useLibraryStore()
+const cameraFilter = computed({
+  get: () => library.currentCamera,
+  set: (camera: string) => library.selectCamera(camera),
+})
 
 // Filters
 const search = ref('')
@@ -830,6 +834,7 @@ onUnmounted(() => {
     <div class="lib-filters lib-filters-desktop">
       <LibraryFilterFields
         v-model:search="search"
+        v-model:camera="cameraFilter"
         v-model:date-range="dateRange"
         v-model:source-filter="sourceFilter"
         v-model:tag-filter="tagFilter"
@@ -837,6 +842,7 @@ onUnmounted(() => {
         v-model:starred-only="starredOnly"
         v-model:notified-only="notifiedOnly"
         v-model:recognized-only="recognizedOnly"
+        :cameras="library.cameras"
         :tags="tags"
         :show-recognized="capabilities.faceRecognitionAvailable !== false"
       />
@@ -898,6 +904,7 @@ onUnmounted(() => {
       <div class="lib-filters">
         <LibraryFilterFields
           v-model:search="search"
+          v-model:camera="cameraFilter"
           v-model:date-range="dateRange"
           v-model:source-filter="sourceFilter"
           v-model:tag-filter="tagFilter"
@@ -905,12 +912,24 @@ onUnmounted(() => {
           v-model:starred-only="starredOnly"
           v-model:notified-only="notifiedOnly"
           v-model:recognized-only="recognizedOnly"
+          :cameras="library.cameras"
           :tags="tags"
           :show-recognized="capabilities.faceRecognitionAvailable !== false"
           id-suffix="-m"
         />
       </div>
     </Panel>
+
+    <!-- The phone's filters are folded away, so a chosen camera is named here. -->
+    <div v-if="library.currentCamera !== 'all'" class="lib-day-filter lib-camera-chip">
+      <Chip :label="`Camera: ${library.currentCamera}`" removable>
+        <template #removeicon>
+          <button type="button" class="lib-day-remove" aria-label="Show all cameras" @click="cameraFilter = 'all'">
+            ✕
+          </button>
+        </template>
+      </Chip>
+    </div>
 
     <div v-if="dayFilter" class="lib-day-filter">
       <Chip :label="`Showing ${dayLabel}`" removable>

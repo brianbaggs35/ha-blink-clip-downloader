@@ -186,8 +186,8 @@ The Library tab opens on **This week**. If nothing was recorded in that range, o
 filter matches nothing, it says how many clips the library holds and when the newest one
 is from, and offers **Show all time** and **Clear all filters**. Clicking a day on the
 Status tab's activity chart opens that day's clips here, marked by a date chip you can
-remove. The camera counts in the
-sidebar always count every clip, whatever the filters are. Clips moved into a monthly ZIP are
+remove. Pick one camera from the list
+beside the search box; the counts there always count every clip, whatever the other filters are. Clips moved into a monthly ZIP are
 listed too (marked **Archived**) and play from there. Archiving groups old clips into one file per
 month; it does not make them smaller. Deleting the last clip of a ZIP deletes the ZIP too, and a
 ZIP the Library has no clips for is listed on the Storage tab so you can delete it. Archives are kept for ever unless you set an age limit on the

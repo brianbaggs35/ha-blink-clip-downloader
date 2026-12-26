@@ -6,6 +6,7 @@ import InputIcon from 'primevue/inputicon'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import type { SortOrder } from '../../api/clips'
+import type { CameraStat } from '../../api/types'
 import AppIcon from '../icons/AppIcon.vue'
 
 // Shared by both of LibraryPage's two filter-row renders (see its own
@@ -17,11 +18,13 @@ import AppIcon from '../icons/AppIcon.vue'
 // ids/labels from colliding since both copies exist in the DOM at once
 // (CSS media queries decide which one is visible, not v-if/v-else, so
 // there is no JS viewport-detection logic to test or get wrong).
-const props = withDefaults(defineProps<{ tags: string[]; showRecognized: boolean; idSuffix?: string }>(), {
-  idSuffix: '',
-})
+const props = withDefaults(
+  defineProps<{ cameras: CameraStat[]; tags: string[]; showRecognized: boolean; idSuffix?: string }>(),
+  { idSuffix: '' },
+)
 
 const search = defineModel<string>('search', { required: true })
+const camera = defineModel<string>('camera', { required: true })
 const dateRange = defineModel<string>('dateRange', { required: true })
 const sourceFilter = defineModel<string>('sourceFilter', { required: true })
 const tagFilter = defineModel<string>('tagFilter', { required: true })
@@ -56,6 +59,12 @@ const sortOptions = computed(() =>
   search.value.trim() ? [{ label: '🔎 Relevance', value: 'relevance' }, ...SORT_OPTIONS] : SORT_OPTIONS,
 )
 
+// The counts are every clip of each camera, whatever the other filters are.
+const cameraOptions = computed(() => [
+  { label: `All cameras (${props.cameras.reduce((sum, c) => sum + (c.total || 0), 0)})`, value: 'all' },
+  ...props.cameras.map((c) => ({ label: `${c.camera} (${c.total || 0})`, value: c.camera })),
+])
+
 const tagOptions = computed(() => [
   { label: 'All tags', value: '' },
   ...props.tags.map((t) => ({ label: `#${t}`, value: t })),
@@ -79,6 +88,16 @@ function id(base: string): string {
       fluid
     />
   </IconField>
+  <label :for="id('camera-filter')" class="sr-only">Camera</label>
+  <Select
+    :id="id('camera-filter')"
+    v-model="camera"
+    size="small"
+    class="lib-camera-filter"
+    :options="cameraOptions"
+    option-label="label"
+    option-value="value"
+  />
   <label :for="id('date-range')" class="sr-only">Date range</label>
   <Select
     :id="id('date-range')"
