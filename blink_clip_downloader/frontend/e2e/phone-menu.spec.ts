@@ -29,6 +29,26 @@ test.describe('The menu on a phone', () => {
     await expect(menu).toBeFocused()
   })
 
+  test('sections open and close by touch size, and every link can be reached', async ({ page }) => {
+    await page.goto('/')
+    const nav = page.locator('.app-nav')
+    await nav.getByRole('button', { name: 'Menu', exact: true }).click()
+
+    const heading = nav.getByRole('button', { name: 'Artificial Intelligence', exact: true })
+    expect((await heading.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await heading.click()
+    await expect(nav.locator('[data-tab="models"]')).toBeHidden()
+    await heading.click()
+    await expect(nav.locator('[data-tab="models"]')).toBeVisible()
+
+    // The menu scrolls: nothing is cut off at the bottom or the side.
+    for (const last of [nav.locator('[data-tab="settings"]'), nav.getByRole('button', { name: 'About this app' })]) {
+      await last.scrollIntoViewIfNeeded()
+      await expect(last).toBeInViewport({ ratio: 1 })
+    }
+    expect(await nav.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  })
+
   test('the narrowest phone fits, and a wide screen gets the sidebar back', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 })
     await page.goto('/')

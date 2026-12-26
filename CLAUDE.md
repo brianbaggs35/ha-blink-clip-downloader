@@ -1192,7 +1192,8 @@ removed in 5.0.0.
   phone-width Playwright test opens **Menu** before clicking `[data-tab]`.
   `AppSidebar.vue`'s media query and the one in `base.css` must stay the same.
 - **Nav wiring**: adding/removing a tab touches four places —
-  `components/layout/tabs.ts`'s `TabName` type + `TABS` array (a plain
+  `components/layout/tabs.ts`'s `TabName` type + `NAV_SECTIONS` (the menu's
+  groups, BCD-261; `TABS` is derived from it. A plain
   module, not a named export of `AppSidebar.vue`: `TABS` and the
   `TAB_NAMES` derived from it are runtime values `App.vue`'s kiosk mode
   validates `?tab=` against, and CodeQL cannot see a named export from a
@@ -1207,12 +1208,15 @@ removed in 5.0.0.
   fixed-height sidebar/content shell), so a page that doesn't opt in just
   clips its content with no scrollbar. The Storage tab shipped without this
   once; it only surfaced via live browser testing under a real Home
-  Assistant OS install, not any automated test. Current nav order: Library,
-  Live View, Security Feed, Automations, Sync Module, Status, AI, AI Usage,
-  Models, Security Events, Security Assistant (tab id `assistant`,
-  `components/assistant/`), Vehicles, Assets, Biometrics, Storage, Backup &
-  Restore (tab id `backup`, `components/backup/`), Settings (tab id
-  `settings`, `components/settings/`). **A new setting that belongs in the web
+  Assistant OS install, not any automated test. Current menu (names and order
+  are Brian's, 2026-12-26; never rename a link): **Watch** Library, Live View,
+  Security Feed; **Security** Security Events, Security Assistant (tab id
+  `assistant`, `components/assistant/`), Vehicles, Assets, Biometrics;
+  **System** Status, Sync Module, Automations; **Artificial Intelligence** AI,
+  AI Usage, Models; **Storage** Storage, Backup & Restore (tab id `backup`,
+  `components/backup/`); then Settings (tab id `settings`,
+  `components/settings/`) on its own. A closed section is remembered in
+  `localStorage`; the icon-only sidebar shows every tab. **A new setting that belongs in the web
   UI goes on the Settings tab** (Brian, 2026-12-26): add a self-contained
   section to `SettingsPage.vue`, built from the shared
   `components/common/SettingsCard.vue` and `SettingRow.vue`. Note the two

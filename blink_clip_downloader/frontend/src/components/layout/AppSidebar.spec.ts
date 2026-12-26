@@ -97,6 +97,75 @@ describe('AppSidebar', () => {
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['status'])
   })
 
+  it('groups the tabs under headings, with Settings on its own at the bottom', () => {
+    const wrapper = mountSidebar()
+
+    const groups = wrapper.findAll('.app-nav-group').map((group) => ({
+      heading: group.find('.app-nav-group-toggle').exists() ? group.find('.app-nav-group-toggle').text() : null,
+      tabs: group.findAll('.app-nav-tab').map((tab) => tab.text()),
+    }))
+
+    expect(groups).toEqual([
+      { heading: 'Watch', tabs: ['Library', 'Live View', 'Security Feed'] },
+      { heading: 'Security', tabs: ['Security Events', 'Security Assistant', 'Vehicles', 'Assets', 'Biometrics'] },
+      { heading: 'System', tabs: ['Status', 'Sync Module', 'Automations'] },
+      { heading: 'Artificial Intelligence', tabs: ['AI', 'AI Usage', 'Models'] },
+      { heading: 'Storage', tabs: ['Storage', 'Backup & Restore'] },
+      { heading: null, tabs: ['Settings'] },
+    ])
+  })
+
+  it('closes a section from its heading, keeps it closed, and marks where you are', async () => {
+    const wrapper = mountSidebar('library')
+    const watch = wrapper.get('[data-section="watch"]')
+    const heading = watch.get('.app-nav-group-toggle')
+    expect(heading.attributes('aria-expanded')).toBe('true')
+    expect(heading.classes()).not.toContain('current')
+
+    await heading.trigger('click')
+
+    expect(heading.attributes('aria-expanded')).toBe('false')
+    expect(heading.classes()).toContain('current')
+    expect(watch.get('.app-nav-group-tabs').attributes('style')).toContain('display: none')
+    expect(localStorage.getItem('blink_nav_closed_sections')).toBe('watch')
+    wrapper.unmount()
+
+    // A fresh start remembers it.
+    setActivePinia(createPinia())
+    const again = mountSidebar('library')
+    expect(again.get('[data-section="watch"] .app-nav-group-toggle').attributes('aria-expanded')).toBe('false')
+  })
+
+  it('opens a closed section when one of its tabs is opened from elsewhere', async () => {
+    localStorage.setItem('blink_nav_closed_sections', 'security')
+    const wrapper = mountSidebar('library')
+    const heading = wrapper.get('[data-section="security"] .app-nav-group-toggle')
+    expect(heading.attributes('aria-expanded')).toBe('false')
+
+    await wrapper.setProps({ modelValue: 'vehicles' })
+
+    expect(heading.attributes('aria-expanded')).toBe('true')
+    // A name that is in no section changes nothing.
+    await wrapper.setProps({ modelValue: 'nowhere' as TabName })
+    expect(heading.attributes('aria-expanded')).toBe('true')
+  })
+
+  it('shows every tab by icon and name on hover when the sidebar is collapsed', async () => {
+    localStorage.setItem('blink_nav_closed_sections', 'security')
+    const wrapper = mountSidebar()
+
+    await wrapper.get('[data-testid="nav-collapse-toggle"]').trigger('click')
+
+    expect(wrapper.find('.app-nav-group-toggle').exists()).toBe(false)
+    const tab = wrapper.get('[data-tab="vehicles"]')
+    expect(tab.attributes('title')).toBe('Vehicles')
+    expect(tab.attributes('aria-label')).toBe('Vehicles')
+    expect(tab.text()).toBe('')
+    expect(wrapper.get('[data-section="security"] .app-nav-group-tabs').attributes('style') ?? '').not.toContain(
+      'display: none',
+    )
+  })
+
   it('has a Security Assistant tab that opens the assistant page', async () => {
     const wrapper = mountSidebar('library')
     const tab = wrapper.find('[data-tab="assistant"]')

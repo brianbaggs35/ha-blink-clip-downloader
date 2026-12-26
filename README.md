@@ -171,6 +171,9 @@ reuses Home Assistant's existing `/ssl/fullchain.pem` and `/ssl/privkey.pem`
 by default; use a hostname covered by that certificate. See
 [HTTPS on the direct port](blink_clip_downloader/DOCS.md#https-on-the-direct-port).
 
+The menu is grouped into **Watch**, **Security**, **System**, **Artificial Intelligence** and
+**Storage**, with **Settings** below them. Each heading opens and closes its section, on a phone too.
+
 After a reinstall, clips still in the download folder are added back to the library, each
 at the time in its file name, read in your Home Assistant time zone. Other videos kept in
 that folder are left alone.
