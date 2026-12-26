@@ -9,6 +9,7 @@ import io
 import json
 import shutil
 import subprocess
+import time
 import zipfile
 from collections.abc import AsyncGenerator
 from datetime import datetime
@@ -565,6 +566,48 @@ def test_local_time_carries_its_offset() -> None:
     )
     assert local[19] in "+-"
     assert utc == "2024-06-01 08:00:00 UTC"
+
+
+@pytest.fixture
+def numbered_zone(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A time zone that has a number where others have a name."""
+    monkeypatch.setenv("TZ", "America/Sao_Paulo")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_zone_with_no_name_is_not_repeated_after_the_offset(
+    numbered_zone: None,
+) -> None:
+    local, _ = evidence_export._times(
+        datetime.fromisoformat("2024-06-01T08:00:00+00:00")
+    )
+    assert local == "2024-06-01 05:00:00-03:00"
+
+
+async def test_clip_with_no_stored_trigger_has_no_recorded_by_line(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    video = tmp_path / "c.mp4"
+    video.write_bytes(b"video")
+    await db.add_clip(
+        {
+            "id": "c",
+            "camera": "Front Door",
+            "path": str(video),
+            "timestamp": "2024-06-01T08:00:00+00:00",
+            "size_bytes": 5,
+            "duration": 12,
+            "source": "",
+            "network_id": 1,
+        }
+    )
+
+    _, members = await _export(client, ["c"])
+
+    assert "Recorded by" not in _report(members)
 
 
 @pytest.mark.parametrize(
