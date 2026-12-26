@@ -65,6 +65,18 @@ class AlertMessage:
     risk_override: bool
     extras: AlertExtras
 
+    def with_extras(self, **changes: Any) -> Self:
+        """A copy with *changes* made to its extras."""
+        return replace(self, extras=replace(self.extras, **changes))
+
+    def followed_by(self, line: str) -> Self:
+        """A copy with *line* added under its text."""
+        return replace(
+            self,
+            body=f"{self.body.rstrip()}\n{line}",
+            summary=f"{self.summary}\n{line}",
+        )
+
     def late(self) -> Self:
         """This alert as a delayed send words it: saying when it was recorded."""
         note = "This alert was delayed."

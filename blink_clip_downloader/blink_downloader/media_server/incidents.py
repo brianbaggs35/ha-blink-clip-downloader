@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from aiohttp import web
@@ -44,7 +45,7 @@ class IncidentRoutesMixin(_MediaServerBase):
     async def _handle_incident_settings_get(
         self, _request: web.Request
     ) -> web.Response:
-        return self._incident_view(*load_settings())
+        return self._incident_view(*await asyncio.to_thread(load_settings))
 
     async def _handle_incident_settings_put(self, request: web.Request) -> web.Response:
         body = await _json_object(request)

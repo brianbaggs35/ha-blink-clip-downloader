@@ -6,7 +6,6 @@ import asyncio
 import html
 import json
 import logging
-from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.mime.text import MIMEText
@@ -278,7 +277,7 @@ class NotificationDispatcher:
             await outbox.submit(
                 loud, message, replaces={c: list(plan.sounded) for c in replaced}
             )
-        silent = replace(message, extras=replace(message.extras, quiet=True))
+        silent = message.with_extras(quiet=True)
         # One attempt: the incident's alert has already arrived.
         outcomes = await asyncio.gather(*(self.deliver(c, silent) for c in quiet))
         for channel, outcome in zip(quiet, outcomes, strict=True):
