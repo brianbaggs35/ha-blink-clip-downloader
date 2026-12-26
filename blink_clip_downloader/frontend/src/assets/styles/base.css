@@ -372,74 +372,6 @@ h3 {
 .app-nav-tab.active .icon {
   opacity: 1;
 }
-.app-nav-section-label {
-  font-size: 0.68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  margin: 1.15rem 0 0.5rem 0.75rem;
-  flex-shrink: 0;
-}
-/* flex-shrink:0 is the key fix here: without it, a column-flex parent
-   (.app-nav) shrinks its children — including ones with an explicit
-   max-height — to fit whatever space is left once every sibling is laid
-   out. On a short viewport that squeezed this down to a sliver just tall
-   enough for "All Cameras", silently hiding every other camera button with
-   no visible scrollbar to hint more was there (the 240px cap was only ever
-   an upper bound, never a guaranteed minimum). Pinning this to its natural
-   height means .app-nav-spacer (the one deliberately flexible child) is
-   what shrinks first instead, and .app-nav's own overflow-y:auto only
-   kicks in — scrolling the sidebar as a whole — if content still doesn't
-   fit after that. */
-.app-nav-cameras {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  max-height: 240px;
-  overflow-y: auto;
-  flex-shrink: 0;
-}
-.app-nav-cam {
-  background: transparent;
-  border: none;
-  color: var(--text-dim);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.42rem 0.75rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.82rem;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.15s var(--ease);
-}
-.app-nav-cam span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.app-nav-cam:hover {
-  background: var(--card);
-  color: var(--text);
-}
-.app-nav-cam.active {
-  background: var(--card2);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-.app-nav-cam-count {
-  font-size: 0.72rem;
-  color: var(--muted);
-  background: var(--card2);
-  border-radius: 20px;
-  padding: 0.05rem 0.5rem;
-  flex-shrink: 0;
-}
-.app-nav-cam.active .app-nav-cam-count {
-  color: var(--accent-text);
-  background: var(--card-hover);
-}
 .app-nav-spacer {
   flex: 1;
 }
@@ -785,6 +717,9 @@ body.nav-collapsed {
 .lib-day-filter {
   padding: 0.5rem 1.5rem 0;
   flex-shrink: 0;
+}
+.lib-camera-chip {
+  display: none;
 }
 .lib-search-scope {
   display: flex;
@@ -2241,8 +2176,6 @@ body.nav-collapsed {
     height: 44px;
   }
   .app-nav-tabs,
-  .app-nav-section-label,
-  .app-nav-cameras,
   .app-nav-icon-row {
     display: none;
   }
@@ -2258,30 +2191,14 @@ body.nav-collapsed {
     gap: 0.3rem;
   }
   .app-nav-tab,
-  .app-nav-group-toggle,
-  .app-nav-cam {
+  .app-nav-group-toggle {
     min-height: 44px;
   }
   .app-nav-tab {
     white-space: normal;
   }
-  .app-nav.menu-open .app-nav-section-label {
-    order: 6;
-    flex-basis: 100%;
-    display: block;
-    /* Padding, not a margin, which would add to the full width. */
-    margin-left: 0;
-    padding-left: 0.75rem;
-  }
-  .app-nav.menu-open .app-nav-cameras {
-    order: 7;
-    flex-basis: 100%;
-    display: flex;
-    max-height: none;
-    overflow: visible;
-  }
   .app-nav.menu-open .app-nav-icon-row {
-    order: 8;
+    order: 6;
     flex-basis: 100%;
     display: flex;
     flex-wrap: wrap;
@@ -2387,11 +2304,16 @@ body.nav-collapsed {
   .lib-filters-desktop {
     display: none;
   }
-  .p-panel.lib-filters-panel {
+  .p-panel.lib-filters-panel,
+  .lib-camera-chip {
     display: block;
   }
   .lib-filters-panel {
     margin: 0.6rem 0.75rem 0;
+  }
+  /* Line the chip up with the filter panel above it. */
+  .lib-camera-chip {
+    padding-inline: 0.75rem;
   }
   .lib-search {
     /* Desktop's 220px min-width alone exceeds half a phone's width,

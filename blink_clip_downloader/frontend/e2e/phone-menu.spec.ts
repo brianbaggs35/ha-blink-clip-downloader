@@ -15,7 +15,6 @@ test.describe('The menu on a phone', () => {
     await menu.click()
     const tab = nav.locator('[data-tab="security"]')
     await expect(tab).toHaveText('Security Events')
-    await expect(nav.locator('[data-camera="all"]')).toBeVisible()
     await expect(nav.getByText('About', { exact: true })).toBeVisible()
     await tab.click()
 

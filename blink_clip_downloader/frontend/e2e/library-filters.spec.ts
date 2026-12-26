@@ -1,4 +1,5 @@
 import { test, expect } from './coverage-fixtures'
+import { cameraFilter, pickCamera } from './camera-filter'
 
 // Exercises the Library tab's filters against real, seeded data from a
 // real backend (scripts/standalone_server.py) — not mocked fetch, unlike
@@ -36,30 +37,30 @@ test('a backend that cannot list clips says so instead of showing an empty libra
   await expect(page.getByText('Failed to load clips')).toBeVisible()
 })
 
-test('loads with the seeded clips and per-camera counts in the sidebar @standalone', async ({ page }) => {
-  await expect(page.locator('.app-nav-cam[data-camera="all"] .app-nav-cam-count')).toHaveText(String(TOTAL_CLIPS))
+test('loads with the seeded clips and per-camera counts in the camera list @standalone', async ({ page }) => {
+  await cameraFilter(page).click()
+  await expect(page.getByRole('option', { name: `All cameras (${TOTAL_CLIPS})` })).toBeVisible()
   for (const camera of ['Front Door', 'Backyard', 'Garage']) {
-    await expect(page.locator(`.app-nav-cam[data-camera="${camera}"] .app-nav-cam-count`)).toHaveText(
-      String(CLIPS_PER_CAMERA),
-    )
+    await expect(page.getByRole('option', { name: `${camera} (${CLIPS_PER_CAMERA})` })).toBeVisible()
   }
+  await page.keyboard.press('Escape')
   await expect(page.locator('.clip-card')).toHaveCount(TOTAL_CLIPS)
 })
 
-test('clicking a camera filters the grid to just that camera, and "All Cameras" restores the rest @standalone', async ({
+test('choosing a camera filters the grid to just that camera, and "All cameras" restores the rest @standalone', async ({
   page,
 }) => {
-  await page.locator('.app-nav-cam[data-camera="Garage"]').click()
+  await pickCamera(page, 'Garage')
   await expect(page.locator('.clip-card')).toHaveCount(CLIPS_PER_CAMERA)
   const cameras = await page.locator('.clip-card .clip-camera').allTextContents()
   expect(cameras.every((c) => c === 'Garage')).toBe(true)
 
-  await page.locator('.app-nav-cam[data-camera="all"]').click()
+  await pickCamera(page, 'All cameras')
   await expect(page.locator('.clip-card')).toHaveCount(TOTAL_CLIPS)
 })
 
 test('shows an error toast when the clip list fails to load @standalone', async ({ page }) => {
-  // A camera-filter click (not the initial page load, which beforeEach
+  // A camera-filter change (not the initial page load, which beforeEach
   // already completed against the real backend) triggers a fresh,
   // non-silent loadClips() call -- unlike the 60s auto-refresh/"Refresh
   // library" button, which both pass silent:true and never show this toast.
@@ -69,11 +70,11 @@ test('shows an error toast when the clip list fails to load @standalone', async 
     return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'mocked' }) })
   })
 
-  await page.locator('.app-nav-cam[data-camera="Front Door"]').click()
+  await pickCamera(page, 'Front Door')
   await expect(page.getByText('Failed to load clips')).toBeVisible()
 
   clipsShouldFail = false
-  await page.locator('.app-nav-cam[data-camera="all"]').click()
+  await pickCamera(page, 'All cameras')
   await expect(page.locator('.clip-card')).toHaveCount(TOTAL_CLIPS)
 })
 

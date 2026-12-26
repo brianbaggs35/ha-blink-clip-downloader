@@ -39,9 +39,9 @@ async function open(page: Page, tab: string, theme: 'dark' | 'light') {
 for (const theme of ['dark', 'light'] as const) {
   test(`the sidebar, status colours and security labels are readable in the ${theme} theme`, async ({ page }) => {
     await open(page, 'library', theme)
-    const allCameras = page.locator('.app-nav-cam[data-camera="all"]')
-    await expect(allCameras).toBeVisible()
-    expect(await contrastOf(allCameras.locator('.app-nav-cam-count'))).toBeGreaterThanOrEqual(4.5)
+    const cameras = page.locator('.lib-filters-desktop .lib-camera-filter .p-select-label')
+    await expect(cameras).toContainText('All cameras')
+    expect(await contrastOf(cameras)).toBeGreaterThanOrEqual(4.5)
 
     await open(page, 'status', theme)
     const warning = page.locator('#page-status .val.warn').first()

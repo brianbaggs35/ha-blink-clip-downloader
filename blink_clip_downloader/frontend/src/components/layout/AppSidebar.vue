@@ -32,7 +32,7 @@ const refresh = useRefreshStore()
 const capabilities = useCapabilitiesStore()
 const nav = useNavCollapsedStore()
 
-// On a phone the sidebar is a header bar, with the tabs, cameras and the other
+// On a phone the sidebar is a header bar, with the tabs and the other
 // buttons behind one menu button. The same width as base.css's phone layout.
 const phoneQuery = window.matchMedia('(max-width: 600px)')
 const isPhone = ref(phoneQuery.matches)
@@ -160,17 +160,6 @@ const connIcon = computed(() => {
   return connection.connected ? 'pi pi-wifi' : 'pi pi-times-circle'
 })
 
-const cameraTotal = computed(() => library.cameras.reduce((sum, c) => sum + (c.total || 0), 0))
-
-// The camera list is a Library filter shortcut, but it's shown in the
-// persistent sidebar (like Sync/Refresh/the connection badge) rather than
-// gated to the Library tab, so clicking one from elsewhere must switch
-// there too — otherwise the click has no visible effect at all.
-function selectCamera(camera: string) {
-  library.selectCamera(camera)
-  openTab('library')
-}
-
 const syncing = ref(false)
 async function sync() {
   syncing.value = true
@@ -241,7 +230,7 @@ async function pollCameras() {
     cameraListInitialized = true
     if (changed) refresh.bump()
   } catch {
-    // Transient — leave the camera navigation at its last known state.
+    // Transient — leave the camera list at its last known state.
   }
 }
 
@@ -322,34 +311,6 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-
-    <template v-if="!collapsed && library.cameras.length">
-      <div class="app-nav-section-label">Cameras</div>
-      <div class="app-nav-cameras">
-        <button
-          type="button"
-          class="app-nav-cam"
-          :class="{ active: activeTab === 'library' && library.currentCamera === 'all' }"
-          data-camera="all"
-          @click="selectCamera('all')"
-        >
-          <span>All Cameras</span>
-          <span class="app-nav-cam-count">{{ cameraTotal }}</span>
-        </button>
-        <button
-          v-for="cam in library.cameras"
-          :key="cam.camera"
-          type="button"
-          class="app-nav-cam"
-          :class="{ active: activeTab === 'library' && library.currentCamera === cam.camera }"
-          :data-camera="cam.camera"
-          @click="selectCamera(cam.camera)"
-        >
-          <span>{{ cam.camera }}</span>
-          <span class="app-nav-cam-count">{{ cam.total || 0 }}</span>
-        </button>
-      </div>
-    </template>
 
     <div class="app-nav-spacer" />
 
