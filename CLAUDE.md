@@ -99,13 +99,13 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `save_analysis` does, writing a verdict plus its detections and events
     together), which is what keeps each mixin independently type-checkable;
     and anything added to `cameras.py`'s rename path must cover **every**
-    table with a `camera` column — there are 13, and the count is worth
+    table with a `camera` column — there are 14, and the count is worth
     re-deriving from `schema.py` rather than trusting, since a missed one
     is this repo's most-repeated bug. Since 6.2.3 (BCD-5) "cover" means
     *decide*: a rename leaves the rows that describe one clip with the name
     the camera had when it recorded it (`cameras.CLIP_HISTORY_TABLES`: clips,
     analysis_results, the two queues, face_recognition_feedback,
-    security_events) and relabels only what names the camera as it is today
+    security_events, removed_analysis_usage) and relabels only what names the camera as it is today
     (`_RELABELLED_TABLES`); a rename that changes only capitals relabels all
     of them. `test_a_table_is_either_relabelled_or_kept_with_its_clip` fails
     for a table in neither list. What a camera *learns* (feedback, prompt
@@ -1164,6 +1164,13 @@ removed in 5.0.0.
   tabs, cameras and utility buttons show only in the full-screen menu, so a
   phone-width Playwright test opens **Menu** before clicking `[data-tab]`.
   `AppSidebar.vue`'s media query and the one in `base.css` must stay the same.
+- **Charts** (BCD-260) go through `components/charts/ChartView.vue` (PrimeVue
+  `Chart` over chart.js), which only rebuilds when the data changes, so a poll does
+  not redraw it, and takes a written description of the figures for screen readers.
+  `palette.ts` holds the series colours (checked for colour blindness on both card
+  colours; keep the order, never cycle, fold the rest into "Other") and
+  `options.ts` the shared axis, ring and sparkline options. jsdom has no canvas, so
+  `test-setup.ts` stubs `primevue/chart`.
 - **Nav wiring**: adding/removing a tab touches four places —
   `components/layout/tabs.ts`'s `TabName` type + `TABS` array (a plain
   module, not a named export of `AppSidebar.vue`: `TABS` and the

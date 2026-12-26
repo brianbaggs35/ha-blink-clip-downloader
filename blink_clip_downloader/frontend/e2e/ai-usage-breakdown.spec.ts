@@ -369,3 +369,40 @@ test('the running server reports its own frame counts on the usage tab', async (
     `${frames.short} up to 30 s, ${frames.long} over 30 s`,
   )
 })
+
+const CHARTED = {
+  chart_days: ['2026-01-03', '2026-01-04', '2026-01-05'],
+  daily_cameras: [
+    { day: '2026-01-04', camera: 'Front Door', analyses: 11 },
+    { day: '2026-01-04', camera: 'Driveway', analyses: 7 },
+    { day: '2026-01-05', camera: 'Front Door', analyses: 22 },
+  ],
+}
+
+test('the figures are also charted, on a wide screen and on a phone', async ({ page }) => {
+  await page.goto('/')
+  await showUsage(page, usage(CHARTED))
+
+  const cameras = page.getByTestId('usage-chart-cameras')
+  await expect(cameras.getByRole('img')).toHaveAccessibleName(
+    'Analyses per day by camera. Last 3 days in total, Driveway: 7, Front Door: 33.',
+  )
+  await expect(page.getByTestId('usage-chart-models')).toContainText('gpt-4o-mini')
+  await expect(page.getByTestId('usage-chart-models')).toContainText('$0.0228')
+  await expect(page.getByTestId('usage-chart-daily').getByRole('img')).toBeVisible()
+  await expect(page.locator('.usage-spark')).toHaveCount(3)
+
+  // chart.js loads on its own, after the page: it has drawn once the canvas has a size.
+  await expect.poll(() => cameras.locator('canvas').evaluate((el) => el.clientHeight)).toBeGreaterThan(100)
+
+  await page.setViewportSize({ width: 360, height: 740 })
+  const overflow = () => page.locator('#page-usage').evaluate((el) => el.scrollWidth - el.clientWidth)
+  await expect.poll(overflow).toBeLessThanOrEqual(0)
+  await expect.poll(() => cameras.locator('canvas').evaluate((el) => el.clientWidth)).toBeLessThan(330)
+})
+
+test('the charts come from the real server too', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('.app-nav-tab[data-tab="usage"]').click()
+  await expect(page.getByTestId('usage-chart-cameras')).toContainText('Last 14 days')
+})

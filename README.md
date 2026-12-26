@@ -499,6 +499,11 @@ full. The **Automations** tab has automations and a
 dashboard card that use them. See
 [the docs](blink_clip_downloader/DOCS.md#sensors-for-the-connection-and-each-camera).
 
+## AI Usage charts
+
+The **AI Usage** tab charts the last 14 days: analyses per day by camera, what each
+model costs, and the cost per day. See [the docs](blink_clip_downloader/DOCS.md).
+
 ## Monthly AI budget
 
 Set a monthly limit for a paid AI provider on the **AI Usage** tab. You are warned

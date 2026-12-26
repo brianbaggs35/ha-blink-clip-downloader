@@ -1388,8 +1388,11 @@ async def test_rename_camera_touches_every_table_keyed_by_camera(
     assert db._pool is not None
     async with db._pool.acquire() as conn:
         rows = await conn.fetch(
+            # Base tables only: a view holds no rows of its own to rename.
             "SELECT table_name FROM information_schema.columns "
-            "WHERE column_name = 'camera' AND table_schema = current_schema()"
+            "JOIN information_schema.tables USING (table_schema, table_name) "
+            "WHERE column_name = 'camera' AND table_schema = current_schema() "
+            "AND table_type = 'BASE TABLE'"
         )
     keyed_by_camera = {row["table_name"] for row in rows}
     # A sanity floor: if the query ever returns nothing the assertion below
@@ -3776,6 +3779,43 @@ async def test_get_daily_usage_stats_respects_reset_cutoff(db: ClipDatabase) -> 
     daily = await db.get_daily_usage_stats()
     assert len(daily) == 1
     assert daily[0]["tokens_prompt"] == 50
+
+
+async def test_daily_camera_analyses_counts_each_camera_per_local_day(
+    db: ClipDatabase,
+) -> None:
+    now = datetime.now(UTC)
+    for clip_id, camera, ago in (
+        ("c1", "Front Door", 0),
+        ("c2", "Front Door", 0),
+        ("c3", "Driveway", 1),
+        ("c4", "Driveway", 30),
+    ):
+        await db.add_clip(_make_clip(clip_id))
+        row = _make_analysis_tokens(clip_id)
+        row["camera"] = camera
+        row["analyzed_at"] = (now - timedelta(days=ago)).isoformat()
+        await db.add_analysis_result(row)
+
+    def day(ago: int) -> str:
+        return (now - timedelta(days=ago)).astimezone().date().isoformat()
+
+    assert await db.get_daily_camera_analyses(days=14) == [
+        {"day": day(1), "camera": "Driveway", "analyses": 1},
+        {"day": day(0), "camera": "Front Door", "analyses": 2},
+    ]
+
+
+async def test_daily_camera_analyses_respects_clear_stats(db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip("c1"))
+    await db.add_analysis_result(_make_analysis_tokens("c1"))
+    await db.clear_ai_usage_stats()
+
+    assert await db.get_daily_camera_analyses() == []
+
+
+async def test_daily_camera_analyses_without_init() -> None:
+    assert await ClipDatabase().get_daily_camera_analyses() == []
 
 
 async def test_analysis_result_stores_tokens(db: ClipDatabase) -> None:

@@ -458,6 +458,15 @@ export interface AiUsage {
   by_model: TokenUsageModelRow[]
   total_estimated_cost: number | null
   daily: DailyUsageWire[]
+  /** The days the charts cover, oldest first, and analyses per camera on them. */
+  chart_days?: string[]
+  daily_cameras?: DailyCameraAnalysesWire[]
+}
+
+export interface DailyCameraAnalysesWire {
+  day: string
+  camera: string
+  analyses: number
 }
 
 export interface AssistantUsage {

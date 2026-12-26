@@ -8,7 +8,7 @@ weekly and monthly buckets for the charts.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from aiohttp import web
@@ -31,6 +31,9 @@ class UsageRoutesMixin(_MediaServerBase):
     _PERIOD_LOOKBACK_DAYS: int = 365
 
     _PERIOD_BUCKETS: int = 12
+
+    # The days the daily table and the charts cover.
+    _DAILY_DAYS: int = 14
 
     def _register_usage_routes(self, app: web.Application) -> None:
         """Register this area's routes on *app*."""
@@ -61,6 +64,10 @@ class UsageRoutesMixin(_MediaServerBase):
         usage = await self._db.get_token_usage_stats()
         self._price_usage_by_model(usage, lookup_model_pricing)
         data["daily"] = await self._build_daily_usage(lookup_model_pricing)
+        data["daily_cameras"] = await self._db.get_daily_camera_analyses(
+            days=self._DAILY_DAYS
+        )
+        data["chart_days"] = self._recent_days(self._DAILY_DAYS)
 
         data.update(usage)
         return web.json_response(data)
@@ -163,6 +170,16 @@ class UsageRoutesMixin(_MediaServerBase):
             for e in sorted(totals.values(), key=lambda e: e["period"], reverse=True)
         ]
 
+    @staticmethod
+    def _recent_days(days: int) -> list[str]:
+        """The last *days* local calendar days, oldest first.
+
+        The charts show every day, including those with nothing on them, and
+        the browser's own "today" may not be the add-on's.
+        """
+        today = datetime.now(UTC).astimezone().date()
+        return [(today - timedelta(days=n)).isoformat() for n in reversed(range(days))]
+
     async def _build_daily_usage(
         self, lookup_model_pricing: Any
     ) -> list[dict[str, Any]]:
@@ -172,7 +189,7 @@ class UsageRoutesMixin(_MediaServerBase):
         weekly/monthly views use: this table predates them and is part of the
         already-published ``/api/ai/usage`` payload shape.
         """
-        rows = await self._db.get_daily_usage_stats(days=14)
+        rows = await self._db.get_daily_usage_stats(days=self._DAILY_DAYS)
         return [
             {"day": e.pop("period"), **e}
             for e in self._bucket_usage_rows(rows, lookup_model_pricing, lambda d: d)
