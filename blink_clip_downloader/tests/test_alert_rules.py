@@ -380,8 +380,10 @@ def test_a_mute_from_an_old_alert_lands_on_the_cameras_current_name() -> None:
 
 
 def test_a_mute_that_cannot_be_saved_is_reported() -> None:
+    service = _service()
+
     with patch("os.replace", side_effect=OSError("full")), pytest.raises(OSError):
-        _service().mute("Porch", 60)
+        service.mute("Porch", 60)
 
 
 @pytest.mark.parametrize(

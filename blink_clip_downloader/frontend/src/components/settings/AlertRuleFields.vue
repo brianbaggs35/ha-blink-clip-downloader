@@ -38,7 +38,7 @@ function setSeverity(value: string) {
 </script>
 
 <template>
-  <div class="rule-fields" role="group" :aria-label="`Rule for ${name}`">
+  <fieldset class="rule-fields" :aria-label="`Rule for ${name}`">
     <SettingRow label="Quiet hours" description="Hold alerts between these times." :input-id="ids.quiet">
       <ToggleSwitch
         :input-id="ids.quiet"
@@ -102,10 +102,17 @@ function setSeverity(value: string) {
         @update:model-value="update('critical_always', $event as boolean)"
       />
     </SettingRow>
-  </div>
+  </fieldset>
 </template>
 
 <style scoped>
+/* A fieldset for the grouping alone, without the browser's box around it. */
+.rule-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
 .rule-times {
   display: flex;
   flex-wrap: wrap;

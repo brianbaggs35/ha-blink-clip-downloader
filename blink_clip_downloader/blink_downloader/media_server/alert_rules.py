@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import asdict
 from typing import Any
@@ -83,14 +84,15 @@ class AlertRulesRoutesMixin(_MediaServerBase):
         try:
             service.save(rules)
         except OSError as exc:
-            _LOGGER.error("Could not save the alert rules: %s", exc)
+            _LOGGER.exception("Could not save the alert rules")
             raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
         return web.json_response(await self._alert_rules_view(service))
 
     async def _handle_alert_mutes_get(self, _request: web.Request) -> web.Response:
         """The running mutes alone, for the banner every tab shows."""
         service = self._alert_rules
-        return web.json_response({"mutes": service.mutes() if service else []})
+        mutes = await asyncio.to_thread(service.mutes) if service else []
+        return web.json_response({"mutes": mutes})
 
     async def _handle_alert_mutes_put(self, request: web.Request) -> web.Response:
         service = self._require_alert_rules()
@@ -108,6 +110,6 @@ class AlertRulesRoutesMixin(_MediaServerBase):
         try:
             service.mute(camera, minutes)
         except OSError as exc:
-            _LOGGER.error("Could not save the alert mute: %s", exc)
+            _LOGGER.exception("Could not save the alert mute")
             raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
         return web.json_response({"mutes": service.mutes()})

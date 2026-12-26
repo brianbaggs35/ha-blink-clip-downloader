@@ -198,7 +198,7 @@ onMounted(load)
             />
           </div>
         </template>
-        <p v-if="dirty" class="rules-unsaved" role="status">You have unsaved changes.</p>
+        <output v-if="dirty" class="rules-unsaved">You have unsaved changes.</output>
       </SettingsCard>
 
       <HeldAlertsCard :held="view.held" />
@@ -226,12 +226,13 @@ onMounted(load)
 .rules-people {
   width: min(18rem, 100%);
 }
-.rules-own {
+.alert-rules .rules-own {
   margin-left: 0.5rem;
   padding-left: 0.75rem;
   border-left: 3px solid var(--border);
 }
 .rules-unsaved {
+  display: block;
   margin: 0.75rem 0 0;
   color: var(--accent-text, var(--accent));
   font-weight: 600;

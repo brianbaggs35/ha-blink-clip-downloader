@@ -58,7 +58,7 @@ describe('AlertRuleFields', () => {
   it('names its group and says when severity has no effect', () => {
     const wrapper = mountFields(rule(), false)
 
-    expect(wrapper.get('[role="group"]').attributes('aria-label')).toBe('Rule for Porch')
+    expect(wrapper.get('fieldset').attributes('aria-label')).toBe('Rule for Porch')
     expect(wrapper.text()).toContain('Has no effect until Enhanced Detection')
   })
 })

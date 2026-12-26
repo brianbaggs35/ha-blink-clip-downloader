@@ -38,7 +38,7 @@ describe('MuteIndicator', () => {
     wrapper.unmount()
     const reads = api.fetch.mock.calls.length
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(api.fetch.mock.calls.length).toBe(reads)
+    expect(api.fetch.mock.calls).toHaveLength(reads)
   })
 
   it('is only an icon in the narrow sidebar', async () => {
