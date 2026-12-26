@@ -285,8 +285,53 @@ h3 {
 .app-nav-tabs {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 0.5rem;
   flex-shrink: 0;
+}
+.app-nav-group-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.app-nav-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 30px;
+  padding: 0.25rem 0.75rem;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.app-nav-group-toggle:hover {
+  color: var(--text);
+  background: var(--card);
+}
+.app-nav-group-toggle .pi {
+  font-size: 0.65rem;
+  transition: transform 0.15s var(--ease);
+}
+.app-nav-group-toggle[aria-expanded='false'] .pi {
+  transform: rotate(-90deg);
+}
+/* A closed section that holds the page you are on. */
+.app-nav-group-toggle.current {
+  color: var(--accent-text);
+}
+/* A section without a heading (Settings) is set apart by a line instead. */
+.app-nav-group[data-section='settings'],
+.app-nav.collapsed .app-nav-group + .app-nav-group {
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
 }
 .app-nav-tab {
   background: transparent;
@@ -405,6 +450,17 @@ h3 {
   padding-top: 0.9rem;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
+}
+/* The status and buttons stay in view while the links above them scroll, where
+   there is height to spare. */
+@media (min-width: 601px) and (min-height: 760px) {
+  .app-nav:not(.collapsed) .app-nav-utility {
+    position: sticky;
+    bottom: -1.5rem;
+    margin-bottom: -1.5rem;
+    padding-bottom: 1.5rem;
+    background: var(--surface);
+  }
 }
 .app-nav-conn-tag {
   align-self: center;
@@ -2162,12 +2218,16 @@ body.nav-collapsed {
   .app-nav.menu-open .app-nav-tabs {
     order: 5;
     flex-basis: 100%;
+    display: flex;
+    margin-top: 0.5rem;
+  }
+  .app-nav-group-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.3rem;
-    margin-top: 0.5rem;
   }
   .app-nav-tab,
+  .app-nav-group-toggle,
   .app-nav-cam {
     min-height: 44px;
   }

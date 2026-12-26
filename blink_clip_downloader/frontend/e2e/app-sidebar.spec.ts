@@ -166,3 +166,38 @@ test('a theme choice survives a reload', async ({ page }) => {
   await page.getByRole('button', { name: 'Switch to dark theme' }).click()
   await expect(page.locator('body')).toHaveClass(/dark/)
 })
+
+test('a menu section closes, stays closed after a reload, and reopens', async ({ page }) => {
+  const heading = page.getByRole('button', { name: 'Security', exact: true })
+  const tab = page.locator('.app-nav-tab[data-tab="vehicles"]')
+  await expect(tab).toBeVisible()
+
+  await heading.click()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(tab).toBeHidden()
+
+  await page.reload()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(tab).toBeHidden()
+
+  // Icons only: there are no headings, so nothing may stay hidden.
+  await page.getByTestId('nav-collapse-toggle').click()
+  await expect(tab).toBeVisible()
+  await expect(tab).toHaveAttribute('title', 'Vehicles')
+  await page.getByTestId('nav-collapse-toggle').click()
+
+  await heading.click()
+  await expect(tab).toBeVisible()
+})
+
+test('on a tall enough screen the buttons stay in view while the links scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const sync = page.getByRole('button', { name: 'Sync', exact: true })
+  await expect(sync).toBeInViewport({ ratio: 1 })
+
+  const settings = page.locator('.app-nav-tab[data-tab="settings"]')
+  await settings.scrollIntoViewIfNeeded()
+  await settings.click()
+  await expect(settings).toHaveClass(/active/)
+  await expect(sync).toBeInViewport({ ratio: 1 })
+})

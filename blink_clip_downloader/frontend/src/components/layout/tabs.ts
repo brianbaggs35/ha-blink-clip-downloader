@@ -23,25 +23,72 @@ export type TabName =
   | 'backup'
   | 'settings'
 
-export const TABS: { name: TabName; label: string; icon: IconName }[] = [
-  { name: 'library', label: 'Library', icon: 'tab-library' },
-  { name: 'liveview', label: 'Live View', icon: 'tab-liveview' },
-  { name: 'securityfeed', label: 'Security Feed', icon: 'tab-securityfeed' },
-  { name: 'automations', label: 'Automations', icon: 'tab-automations' },
-  { name: 'syncmodule', label: 'Sync Module', icon: 'tab-syncmodule' },
-  { name: 'status', label: 'Status', icon: 'tab-status' },
-  { name: 'ai', label: 'AI', icon: 'tab-ai' },
-  { name: 'usage', label: 'AI Usage', icon: 'tab-usage' },
-  { name: 'models', label: 'Models', icon: 'tab-models' },
-  { name: 'security', label: 'Security Events', icon: 'tab-security' },
-  { name: 'assistant', label: 'Security Assistant', icon: 'tab-assistant' },
-  { name: 'vehicles', label: 'Vehicles', icon: 'tab-vehicles' },
-  { name: 'assets', label: 'Assets', icon: 'tab-assets' },
-  { name: 'biometrics', label: 'Biometrics', icon: 'tab-biometrics' },
-  { name: 'storage', label: 'Storage', icon: 'tab-storage' },
-  { name: 'backup', label: 'Backup & Restore', icon: 'tab-backup' },
-  { name: 'settings', label: 'Settings', icon: 'tab-settings' },
+export interface Tab {
+  name: TabName
+  label: string
+  icon: IconName
+}
+
+export interface NavSection {
+  id: string
+  /** The heading the menu shows and collapses. A section without one is
+   * always open. */
+  label?: string
+  tabs: Tab[]
+}
+
+/** The menu, in the order it is shown. */
+export const NAV_SECTIONS: NavSection[] = [
+  {
+    id: 'watch',
+    label: 'Watch',
+    tabs: [
+      { name: 'library', label: 'Library', icon: 'tab-library' },
+      { name: 'liveview', label: 'Live View', icon: 'tab-liveview' },
+      { name: 'securityfeed', label: 'Security Feed', icon: 'tab-securityfeed' },
+    ],
+  },
+  {
+    id: 'security',
+    label: 'Security',
+    tabs: [
+      { name: 'security', label: 'Security Events', icon: 'tab-security' },
+      { name: 'assistant', label: 'Security Assistant', icon: 'tab-assistant' },
+      { name: 'vehicles', label: 'Vehicles', icon: 'tab-vehicles' },
+      { name: 'assets', label: 'Assets', icon: 'tab-assets' },
+      { name: 'biometrics', label: 'Biometrics', icon: 'tab-biometrics' },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'System',
+    tabs: [
+      { name: 'status', label: 'Status', icon: 'tab-status' },
+      { name: 'syncmodule', label: 'Sync Module', icon: 'tab-syncmodule' },
+      { name: 'automations', label: 'Automations', icon: 'tab-automations' },
+    ],
+  },
+  {
+    id: 'ai',
+    label: 'Artificial Intelligence',
+    tabs: [
+      { name: 'ai', label: 'AI', icon: 'tab-ai' },
+      { name: 'usage', label: 'AI Usage', icon: 'tab-usage' },
+      { name: 'models', label: 'Models', icon: 'tab-models' },
+    ],
+  },
+  {
+    id: 'storage',
+    label: 'Storage',
+    tabs: [
+      { name: 'storage', label: 'Storage', icon: 'tab-storage' },
+      { name: 'backup', label: 'Backup & Restore', icon: 'tab-backup' },
+    ],
+  },
+  { id: 'settings', tabs: [{ name: 'settings', label: 'Settings', icon: 'tab-settings' }] },
 ]
+
+export const TABS: Tab[] = NAV_SECTIONS.flatMap((section) => section.tabs)
 
 /** Every tab id, for validating a `?tab=` parameter without a second
  * copy of the list (see App.vue's kiosk mode). */

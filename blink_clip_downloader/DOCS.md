@@ -665,12 +665,31 @@ answer 200, so they never cause a restart loop. With the web UI turned off, port
 | `certfile` | `fullchain.pem` | Certificate (chain) file name inside `/ssl`. Only used with `ssl` on. |
 | `keyfile` | `privkey.pem` | Private key file name inside `/ssl`. Only used with `ssl` on. |
 
+#### The menu
+
+The menu on the left is grouped into sections:
+
+| Section | Links |
+|---------|-------|
+| Watch | Library, Live View, Security Feed |
+| Security | Security Events, Security Assistant, Vehicles, Assets, Biometrics |
+| System | Status, Sync Module, Automations |
+| Artificial Intelligence | AI, AI Usage, Models |
+| Storage | Storage, Backup & Restore |
+
+**Settings** sits on its own below them. Select a section's heading to close or
+open it; your browser remembers which ones you closed. A closed section that
+holds the page you are on keeps its heading highlighted. The button at the
+bottom collapses the menu to icons only: every link is then shown, and pointing
+at an icon tells you its name. On a tall enough screen the connection status and
+buttons stay in view while the links scroll.
+
 #### On a phone
 
 On a narrow screen, such as the Home Assistant app on a phone, the sidebar
 becomes one bar at the top: the name of the tab you are on, the connection dot,
 **Refresh**, **Sync** and a menu button. The menu button opens every tab by
-name, the camera list and the theme, shortcuts, notification, About and sign-out
+name, in the same sections, then the camera list and the theme, shortcuts, notification, About and sign-out
 buttons. Choosing a tab or a camera closes it, as does Escape.
 
 #### An empty Library

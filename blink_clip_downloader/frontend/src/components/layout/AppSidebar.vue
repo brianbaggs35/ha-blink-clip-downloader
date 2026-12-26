@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TABS, type TabName } from './tabs'
+import { NAV_SECTIONS, TABS, type TabName } from './tabs'
 import { readLocal, removeLocal, writeLocal } from '../../localStorage'
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import Button from 'primevue/button'
@@ -78,9 +78,26 @@ function openAbout() {
 // — hiding it avoids sending someone into a tab where every action would
 // just fail. Defaults to visible (null = "not checked yet") rather than
 // flashing hidden-then-shown once the check completes.
-const visibleTabs = computed(() =>
-  capabilities.faceRecognitionAvailable === false ? TABS.filter((t) => t.name !== 'biometrics') : TABS,
+const visibleSections = computed(() =>
+  NAV_SECTIONS.map((section) => ({
+    ...section,
+    tabs:
+      capabilities.faceRecognitionAvailable === false
+        ? section.tabs.filter((tab) => tab.name !== 'biometrics')
+        : section.tabs,
+    current: section.tabs.some((tab) => tab.name === activeTab.value),
+    // The icon-only sidebar has no headings to open a section with, so it
+    // shows every tab.
+    open: collapsed.value || !section.label || !nav.closedSections.includes(section.id),
+  })),
 )
+
+// A tab opened from elsewhere in the app (a link, a chart) must not stay
+// hidden in a closed section.
+watch(activeTab, (name) => {
+  const section = NAV_SECTIONS.find((candidate) => candidate.tabs.some((tab) => tab.name === name))
+  if (section) nav.openSection(section.id)
+})
 
 async function pollFaceRecognitionAvailable() {
   try {
@@ -282,19 +299,36 @@ onUnmounted(() => {
     <MuteIndicator :compact="collapsed" @open="openTab('settings')" />
 
     <div class="app-nav-tabs">
-      <button
-        v-for="tab in visibleTabs"
-        :key="tab.name"
-        type="button"
-        class="app-nav-tab"
-        :class="{ active: activeTab === tab.name }"
-        :data-tab="tab.name"
-        :title="collapsed ? tab.label : undefined"
-        @click="openTab(tab.name)"
-      >
-        <AppIcon :name="tab.icon" />
-        <span v-if="!collapsed">{{ tab.label }}</span>
-      </button>
+      <div v-for="section in visibleSections" :key="section.id" class="app-nav-group" :data-section="section.id">
+        <button
+          v-if="section.label && !collapsed"
+          type="button"
+          class="app-nav-group-toggle"
+          :class="{ current: section.current && !section.open }"
+          :aria-expanded="section.open"
+          :aria-controls="`nav-section-${section.id}`"
+          @click="nav.toggleSection(section.id)"
+        >
+          <span>{{ section.label }}</span>
+          <i class="pi pi-chevron-down" aria-hidden="true" />
+        </button>
+        <div v-show="section.open" :id="`nav-section-${section.id}`" class="app-nav-group-tabs">
+          <button
+            v-for="tab in section.tabs"
+            :key="tab.name"
+            type="button"
+            class="app-nav-tab"
+            :class="{ active: activeTab === tab.name }"
+            :data-tab="tab.name"
+            :title="collapsed ? tab.label : undefined"
+            :aria-label="collapsed ? tab.label : undefined"
+            @click="openTab(tab.name)"
+          >
+            <AppIcon :name="tab.icon" />
+            <span v-if="!collapsed">{{ tab.label }}</span>
+          </button>
+        </div>
+      </div>
     </div>
 
     <template v-if="!collapsed && library.cameras.length">
