@@ -340,9 +340,9 @@ class AlertRules:
             until = self._clock() + timedelta(minutes=min(minutes, MAX_MUTE_MINUTES))
             mutes[camera.casefold()] = {"camera": camera, "until": until.isoformat()}
             _LOGGER.info(
-                "Alerts from %s muted for %d minutes",
+                "Alerts from %s muted for %s minutes",
                 loggable(camera) or "all cameras",
-                minutes,
+                loggable(minutes),
             )
         self._write_state(mutes, held)
 
