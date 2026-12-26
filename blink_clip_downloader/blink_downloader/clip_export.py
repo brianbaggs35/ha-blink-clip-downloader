@@ -34,7 +34,7 @@ NOT_FOUND = "not_found"
 NO_FILE = "no_file"
 UNREADABLE = "unreadable"
 
-_REASON_TEXT = {
+REASON_TEXT = {
     NOT_FOUND: "no longer in the library",
     NO_FILE: "its video file is missing",
     UNREADABLE: "its video file could not be read",
@@ -78,26 +78,24 @@ def _unique_name(clip: dict[str, Any], shared: bool, used: set[str]) -> str:
     return name
 
 
-def _add_clip(
-    zf: zipfile.ZipFile, clip: dict[str, Any], name: str, scratch: Path
-) -> str | None:
-    """Add one clip as *name*; return why not, if it could not be added.
+def open_source(clip: dict[str, Any], scratch: Path) -> tuple[Path | None, str | None]:
+    """The clip's video file, or why there is none.
 
-    A failure to write the export itself (a full disk) is raised, since no
-    later clip would fare better.
+    A clip that has been archived is taken out of its monthly ZIP into
+    *scratch*; the caller deletes it from there.
     """
     source = Path(clip["file_path"])
-    extracted: Path | None = None
     try:
         if source.is_file():
             # Opened first so an unreadable clip is left out, not a failed export.
             source.open("rb").close()
-        else:
-            member = _archive_member(clip)
-            if member is None:
-                return NO_FILE
-            source = extracted = scratch / "archived-clip"
-            extract_archive_member(clip["archive_path"], member, extracted)
+            return source, None
+        member = _archive_member(clip)
+        if member is None:
+            return None, NO_FILE
+        extracted = scratch / "archived-clip"
+        extract_archive_member(clip["archive_path"], member, extracted)
+        return extracted, None
     except (
         zipfile.BadZipFile,
         zlib.error,
@@ -110,12 +108,25 @@ def _add_clip(
             loggable(str(clip.get("id"))),
             loggable(str(exc)),
         )
-        return UNREADABLE
+        return None, UNREADABLE
+
+
+def _add_clip(
+    zf: zipfile.ZipFile, clip: dict[str, Any], name: str, scratch: Path
+) -> str | None:
+    """Add one clip as *name*; return why not, if it could not be added.
+
+    A failure to write the export itself (a full disk) is raised, since no
+    later clip would fare better.
+    """
+    source, reason = open_source(clip, scratch)
+    if source is None:
+        return reason
     try:
         zf.write(source, name)
     finally:
-        if extracted is not None:
-            extracted.unlink(missing_ok=True)
+        if source.parent == scratch:
+            source.unlink(missing_ok=True)
     return None
 
 
@@ -152,7 +163,7 @@ def write_export_zip(
                 result.included += 1
                 continue
             left_out[reason] += 1
-            notes.append(f"{label}: {_REASON_TEXT[reason]}")
+            notes.append(f"{label}: {REASON_TEXT[reason]}")
         if notes:
             zf.writestr(
                 NOT_INCLUDED_NAME,

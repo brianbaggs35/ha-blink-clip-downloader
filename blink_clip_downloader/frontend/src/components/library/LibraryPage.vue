@@ -19,13 +19,14 @@ import {
   starClip,
   type ClipFilters,
   type SortOrder,
+  type ZipExport,
 } from '../../api/clips'
 import { analyzeClipNow, getAiStatus } from '../../api/ai'
 import { fmtUsedStorage } from '../../api/constants'
 import { describeApiError } from '../../api/client'
 import { getGDriveStatus } from '../../api/gdrive'
 import type { ClipListItem, LibraryStats } from '../../api/types'
-import { deleteMessage, zipMessage, type BulkMessage } from '../../composables/bulkResults'
+import { deleteMessage, evidenceMessage, zipMessage, type BulkMessage } from '../../composables/bulkResults'
 import { useConfirm } from '../../composables/useConfirm'
 import { useCapabilitiesStore } from '../../stores/capabilities'
 import { useClipViewerStore } from '../../stores/clipViewer'
@@ -38,6 +39,8 @@ import AppIcon from '../icons/AppIcon.vue'
 import EmptyState from '../layout/EmptyState.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
+import { saveBlob } from '../backup/saveBlob'
+import EvidenceExportDialog from './EvidenceExportDialog.vue'
 import BulkBar from './BulkBar.vue'
 import ClipCard from './ClipCard.vue'
 import ClipModal from './ClipModal.vue'
@@ -97,6 +100,7 @@ const deleting = ref(false)
 const bulkAnalyzing = ref(false)
 const gdriveConnected = ref(false)
 const showUploadModal = ref(false)
+const showEvidenceDialog = ref(false)
 // Bulk-analyze runs each clip through the same synchronous analyze-now
 // endpoint the per-clip "Analyze Now"/"Re-analyze" buttons use, one at a
 // time — not in parallel like bulkStar. Firing many of
@@ -590,12 +594,7 @@ async function bulkZip() {
   zipping.value = true
   try {
     const result = await exportZip([...selectedIds.value])
-    const url = URL.createObjectURL(result.blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'blink-clips.zip'
-    a.click()
-    URL.revokeObjectURL(url)
+    saveBlob(result.blob, 'blink-clips.zip')
     showBulkMessage(zipMessage(result))
   } catch (error) {
     const reason = describeApiError(error, '')
@@ -636,6 +635,11 @@ async function bulkAnalyze() {
     toggleSelectMode(false)
     void loadClips(0)
   }
+}
+
+function onEvidenceExported(result: ZipExport) {
+  showEvidenceDialog.value = false
+  showBulkMessage(evidenceMessage(result))
 }
 
 function bulkUploadToDrive() {
@@ -893,6 +897,13 @@ onUnmounted(() => {
       @uploaded="onUploadComplete"
     />
 
+    <EvidenceExportDialog
+      v-if="showEvidenceDialog"
+      :clip-ids="[...selectedIds]"
+      @close="showEvidenceDialog = false"
+      @exported="onEvidenceExported"
+    />
+
     <BulkBar
       v-if="selectMode"
       :count="selectedIds.size"
@@ -905,6 +916,7 @@ onUnmounted(() => {
       @star="bulkStar"
       @delete="bulkDelete"
       @zip="bulkZip"
+      @evidence="showEvidenceDialog = true"
       @analyze="bulkAnalyze"
       @upload="bulkUploadToDrive"
       @cancel="toggleSelectMode(false)"

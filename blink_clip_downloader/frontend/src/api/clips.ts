@@ -109,13 +109,36 @@ export interface ZipExport {
   leftOut: Partial<Record<ExportLeftOutReason, number>>
 }
 
-export async function exportZip(ids: string[]): Promise<ZipExport> {
-  const { blob, headers } = await apiPostForBlob('/api/clips/export-zip', { ids })
+async function exportClips(path: string, body: { ids: string[] } & Record<string, unknown>): Promise<ZipExport> {
+  const { blob, headers } = await apiPostForBlob(path, body)
   return {
     blob,
-    included: Number(headers.get('X-Export-Clips') ?? ids.length),
+    included: Number(headers.get('X-Export-Clips') ?? body.ids.length),
     leftOut: JSON.parse(headers.get('X-Export-Left-Out') ?? '{}') as ZipExport['leftOut'],
   }
+}
+
+export function exportZip(ids: string[]): Promise<ZipExport> {
+  return exportClips('/api/clips/export-zip', { ids })
+}
+
+/** What goes into an evidence package besides the videos, stills and report. */
+export interface EvidenceOptions {
+  includeAi: boolean
+  includeNames: boolean
+  note: string
+}
+
+/** Longest note a package takes (evidence_export.py's MAX_NOTE_CHARS). */
+export const EVIDENCE_NOTE_MAX = 4000
+
+export function exportEvidence(ids: string[], options: EvidenceOptions): Promise<ZipExport> {
+  return exportClips('/api/clips/export-evidence', {
+    ids,
+    include_ai: options.includeAi,
+    include_names: options.includeNames,
+    note: options.note,
+  })
 }
 
 /** Why a clip was not deleted; `request` means no answer came back for it. */

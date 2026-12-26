@@ -14,7 +14,7 @@ import logging
 import os
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -22,7 +22,7 @@ from typing import Any
 import aiofiles
 from aiohttp import web
 
-from .. import archive_cache, clip_export
+from .. import archive_cache, clip_export, evidence_export
 from ..archiver import extract_archive_member, find_archive_member
 from ..database import ClipFilters, local_date_bounds
 from ..log_text import loggable
@@ -61,6 +61,17 @@ def _selected_ids(body: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(c) for c in ids))
 
 
+def _export_ids(body: Mapping[str, Any]) -> list[str]:
+    """The clips an export was asked for, refused if more than it can hold."""
+    ids = _selected_ids(body)
+    if len(ids) > clip_export.MAX_CLIPS:
+        raise web.HTTPBadRequest(
+            text=f"A ZIP holds at most {clip_export.MAX_CLIPS} clips and "
+            f"{len(ids)} are selected. Select fewer and try again."
+        )
+    return ids
+
+
 def _time_window(q: Mapping[str, str]) -> tuple[str | None, str | None]:
     """The ``since``/``until`` bounds a clip listing asked for, if any.
 
@@ -96,6 +107,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         app.router.add_get("/api/clips/{id}/stream", self._handle_stream)
         app.router.add_get("/api/clips/{id}/thumb", self._handle_thumbnail)
         app.router.add_post("/api/clips/export-zip", self._handle_export_zip)
+        app.router.add_post("/api/clips/export-evidence", self._handle_export_evidence)
         app.router.add_post("/api/clips/bulk-delete", self._handle_bulk_delete)
         app.router.add_post("/api/download-now", self._handle_download_now)
 
@@ -352,28 +364,79 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         ``X-Export-Clips`` says how many clips it holds and
         ``X-Export-Left-Out`` how many it could not, for each reason.
         """
-        clip_ids = _selected_ids(await _json_object(request, _INVALID_REQUEST_BODY))
-        if len(clip_ids) > clip_export.MAX_CLIPS:
-            raise web.HTTPBadRequest(
-                text=f"A ZIP holds at most {clip_export.MAX_CLIPS} clips and "
-                f"{len(clip_ids)} are selected. Select fewer and try again."
-            )
+        body = await _json_object(request, _INVALID_REQUEST_BODY)
+        clip_ids = _export_ids(body)
         clips = [(cid, await self._db.get_clip(cid)) for cid in clip_ids]
 
-        # Built into a scratch file in a worker thread, then streamed. A
-        # hundred clips can be hundreds of megabytes; assembling that in a
-        # BytesIO and then copying it again into the response body would hold
-        # two full copies in memory at once, on a box where the add-on may only
-        # have a few hundred megabytes to itself — and deflating them inline
-        # would block the event loop (and so the whole web UI) for the duration.
+        async def build(path: Path) -> clip_export.ExportResult:
+            return await asyncio.to_thread(clip_export.write_export_zip, path, clips)
+
+        return await self._stream_export(request, "blink-clips.zip", build)
+
+    async def _handle_export_evidence(self, request: web.Request) -> web.StreamResponse:
+        """Package the selected clips for the police or an insurer.
+
+        The body names the clips (``ids``), what to add (``include_ai``,
+        ``include_names``: off unless literally true) and the owner's
+        ``note``. Answers like the ZIP export. Deliberately not one of
+        ``access_control.TOKEN_ROUTES``: it is footage and what was seen in it.
+        """
+        body = await _json_object(request, _INVALID_REQUEST_BODY)
+        clip_ids = _export_ids(body)
+        note = body.get("note") or ""
+        if not isinstance(note, str):
+            raise web.HTTPBadRequest(text=_INVALID_REQUEST_BODY)
+        if len(note) > evidence_export.MAX_NOTE_CHARS:
+            raise web.HTTPBadRequest(
+                text=f"The note can hold {evidence_export.MAX_NOTE_CHARS} characters. "
+                "Shorten it and try again."
+            )
+        options = evidence_export.EvidenceOptions(
+            include_ai=body.get("include_ai") is True,
+            include_names=body.get("include_names") is True,
+            note=note.strip(),
+        )
+        clips = [await self._evidence_clip(cid) for cid in clip_ids]
+        names = await self._db.get_face_enrollment_names()
+
+        async def build(path: Path) -> clip_export.ExportResult:
+            return await evidence_export.write_evidence_zip(path, clips, options, names)
+
+        return await self._stream_export(request, "blink-evidence.zip", build)
+
+    async def _evidence_clip(self, clip_id: str) -> evidence_export.EvidenceClip:
+        """What the library holds about one clip, for an evidence package."""
+        record = await self._db.get_clip(clip_id)
+        if record is None:
+            return evidence_export.EvidenceClip(clip_id, None)
+        boxes = await self._db.get_detected_object_boxes(clip_id)
+        return evidence_export.EvidenceClip(
+            clip_id,
+            record,
+            events=await self._db.get_security_events(clip_id),
+            boxes=boxes["objects"],
+            analysis=await self._db.get_analysis_for_clip(clip_id),
+        )
+
+    async def _stream_export(
+        self,
+        request: web.Request,
+        filename: str,
+        build: Callable[[Path], Awaitable[clip_export.ExportResult]],
+    ) -> web.StreamResponse:
+        """Have *build* write a ZIP into a scratch file, then stream it.
+
+        A hundred clips can be hundreds of megabytes; assembling that in a
+        BytesIO and then copying it again into the response body would hold
+        two full copies in memory at once, on a box where the add-on may only
+        have a few hundred megabytes to itself.
+        """
         fd, tmp_name = tempfile.mkstemp(prefix="blink-export-", suffix=".zip")
         os.close(fd)
         tmp_path = Path(tmp_name)
         try:
             try:
-                result = await asyncio.to_thread(
-                    clip_export.write_export_zip, tmp_path, clips
-                )
+                result = await build(tmp_path)
             except OSError as exc:
                 _LOGGER.warning("Could not write a ZIP export: %s", exc)
                 raise web.HTTPInternalServerError(
@@ -383,7 +446,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
                 raise web.HTTPNotFound(text="No clip files found on disk")
             response = web.StreamResponse(
                 headers={
-                    "Content-Disposition": 'attachment; filename="blink-clips.zip"',
+                    "Content-Disposition": f'attachment; filename="{filename}"',
                     "Content-Length": str(tmp_path.stat().st_size),
                     "X-Export-Clips": str(result.included),
                     "X-Export-Left-Out": json.dumps(result.left_out),

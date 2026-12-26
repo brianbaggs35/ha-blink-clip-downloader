@@ -10,6 +10,16 @@ describe('BulkBar', () => {
     expect(wrapper.text()).toContain('3 selected')
   })
 
+  it('emits evidence, and offers it only with something selected', async () => {
+    const props = { total: 1, zipping: false, analyzing: false, aiEnabled: false, gdriveEnabled: false }
+    const wrapper = mount(BulkBar, { props: { ...props, count: 1 } })
+    const button = () => wrapper.findAll('button').find((b) => b.text().includes('Export evidence'))!
+    await button().trigger('click')
+    expect(wrapper.emitted('evidence')).toHaveLength(1)
+    await wrapper.setProps({ count: 0 })
+    expect(button().attributes('disabled')).toBeDefined()
+  })
+
   it('emits star/delete/zip/cancel', async () => {
     // total === count so the conditional "Select all" button is hidden,
     // keeping the star/delete/zip/cancel buttons at their original indices.
@@ -19,7 +29,7 @@ describe('BulkBar', () => {
     await wrapper.find('button:nth-of-type(1)').trigger('click')
     await wrapper.find('button:nth-of-type(2)').trigger('click')
     await wrapper.find('button:nth-of-type(3)').trigger('click')
-    await wrapper.find('button:nth-of-type(4)').trigger('click')
+    await wrapper.find('button:nth-of-type(5)').trigger('click')
     expect(wrapper.emitted('star')).toHaveLength(1)
     expect(wrapper.emitted('delete')).toHaveLength(1)
     expect(wrapper.emitted('zip')).toHaveLength(1)

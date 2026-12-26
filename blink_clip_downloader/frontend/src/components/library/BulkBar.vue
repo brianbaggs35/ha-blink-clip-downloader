@@ -10,7 +10,16 @@ defineProps<{
   aiEnabled: boolean
   gdriveEnabled: boolean
 }>()
-defineEmits<{ star: []; delete: []; zip: []; analyze: []; upload: []; cancel: []; selectAll: [] }>()
+defineEmits<{
+  star: []
+  delete: []
+  zip: []
+  evidence: []
+  analyze: []
+  upload: []
+  cancel: []
+  selectAll: []
+}>()
 </script>
 
 <template>
@@ -29,6 +38,7 @@ defineEmits<{ star: []; delete: []; zip: []; analyze: []; upload: []; cancel: []
     <Button size="small" :disabled="zipping" @click="$emit('zip')">
       {{ zipping ? '⏳ Zipping…' : '⬇ ZIP' }}
     </Button>
+    <Button size="small" :disabled="!count" @click="$emit('evidence')">📋 Export evidence</Button>
     <Button v-if="aiEnabled" size="small" :disabled="analyzing" @click="$emit('analyze')">
       {{ analyzing ? '⏳ Analyzing…' : '🔬 Analyze selected' }}
     </Button>
