@@ -2953,6 +2953,12 @@ of thousands of clips.
   no cost. The rates are copied from the providers' published price lists in each
   release, so they can lag a price change; the provider's billing page has the actual
   spend. Moondream Cloud shows request count with a billing note.
+  Charts cover the last 14 days: analyses per day for each camera, what each
+  model accounts for, and the cost per day (tokens instead where the models have no
+  known price). The tiles for clips analyzed, total tokens and estimated cost carry
+  a small trend line. With more than five cameras the four first by name keep their
+  own colour and the rest are shown as **Other cameras**. A provider that reports no
+  tokens shows the camera chart only.
   A clip's tokens are the total of every request made for it: one per frame with the
   `sequential` frame strategy (or a one-image Replicate model), plus the escalation
   model's. An analysis that fails still counts the tokens its requests reported:

@@ -546,3 +546,44 @@ class AnalysisResultsMixin(_DatabaseBase):
 
         daily.sort(key=lambda d: str(d["day"]), reverse=True)
         return daily
+
+    async def get_daily_camera_analyses(self, days: int = 14) -> list[dict[str, Any]]:
+        """Return how many analyses each camera had on each of the last *days* days.
+
+        Days are local calendar days and "Clear Stats" applies, as in
+        :meth:`get_daily_usage_stats`, which it also follows in counting the
+        analyses of clips deleted since. Only days with analyses are returned.
+        """
+        if self._pool is None:
+            return []
+
+        reset_at = await self._get_ai_usage_reset_at()
+        tz = _local_utc_offset_sql()
+        cutoff = (
+            (datetime.now(UTC).astimezone() - timedelta(days=days - 1))
+            .date()
+            .isoformat()
+        )
+        conditions = [
+            f"to_char(analyzed_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') >= ?"
+        ]
+        params: list[str] = [cutoff]
+        if reset_at:
+            conditions.append("analyzed_at > ?")
+            params.append(reset_at)
+
+        rows = await self._pool.fetch(
+            _qm(
+                f"""
+                SELECT to_char(analyzed_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day,
+                       camera,
+                       COUNT(*) AS analyses
+                FROM analysis_usage
+                WHERE {" AND ".join(conditions)}
+                GROUP BY day, camera
+                ORDER BY day, camera
+                """
+            ),
+            *params,
+        )
+        return [dict(r) for r in rows]

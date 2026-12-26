@@ -201,8 +201,9 @@ CREATE TABLE IF NOT EXISTS ai_usage_reset (
 
 -- The token counts of analyses whose clip has since been deleted, so the AI
 -- Usage tab still shows what was spent on them. Filled by the trigger in
--- _MIGRATIONS and read through the analysis_usage view. No foreign key and no
--- camera: it outlives the clip.
+-- _MIGRATIONS and read through the analysis_usage view. No foreign key: it
+-- outlives the clip. The camera's name is kept for the chart of analyses per
+-- camera.
 CREATE TABLE IF NOT EXISTS removed_analysis_usage (
     id                           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     clip_id                      TEXT    NOT NULL,
@@ -213,7 +214,8 @@ CREATE TABLE IF NOT EXISTS removed_analysis_usage (
     escalation_model             TEXT    NOT NULL DEFAULT '',
     escalation_provider          TEXT    NOT NULL DEFAULT '',
     escalation_tokens_prompt     INTEGER NOT NULL DEFAULT 0,
-    escalation_tokens_completion INTEGER NOT NULL DEFAULT 0
+    escalation_tokens_completion INTEGER NOT NULL DEFAULT 0,
+    camera                       TEXT    NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_removed_analysis_usage_run
     ON removed_analysis_usage (clip_id, analyzed_at, model);
@@ -588,18 +590,21 @@ WHERE (used.tokens_prompt > 0 OR used.tokens_completion > 0)
 -- 6.3.0: keep a deleted analysis's token counts for the AI Usage tab. A
 -- trigger, so that every way a clip can go is covered. These come last because
 -- they name columns added above.
+ALTER TABLE removed_analysis_usage
+    ADD COLUMN IF NOT EXISTS camera TEXT NOT NULL DEFAULT '';
 CREATE OR REPLACE FUNCTION keep_removed_analysis_usage() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO removed_analysis_usage
         (clip_id, analyzed_at, model, tokens_prompt, tokens_completion,
          escalation_model, escalation_provider,
-         escalation_tokens_prompt, escalation_tokens_completion)
+         escalation_tokens_prompt, escalation_tokens_completion, camera)
     SELECT clip_id, analyzed_at, model,
            COALESCE(tokens_prompt, 0), COALESCE(tokens_completion, 0),
            COALESCE(escalation_model, ''), COALESCE(escalation_provider, ''),
            COALESCE(escalation_tokens_prompt, 0),
-           COALESCE(escalation_tokens_completion, 0)
+           COALESCE(escalation_tokens_completion, 0),
+           COALESCE(camera, '')
     FROM gone
     ON CONFLICT (clip_id, analyzed_at, model) DO NOTHING;
     RETURN NULL;
@@ -613,12 +618,12 @@ CREATE OR REPLACE TRIGGER keep_removed_analysis_usage
 CREATE OR REPLACE VIEW analysis_usage AS
     SELECT analyzed_at, model, tokens_prompt, tokens_completion,
            escalation_model, escalation_provider,
-           escalation_tokens_prompt, escalation_tokens_completion
+           escalation_tokens_prompt, escalation_tokens_completion, camera
     FROM analysis_results
     UNION ALL
     SELECT analyzed_at, model, tokens_prompt, tokens_completion,
            escalation_model, escalation_provider,
-           escalation_tokens_prompt, escalation_tokens_completion
+           escalation_tokens_prompt, escalation_tokens_completion, camera
     FROM removed_analysis_usage AS removed
     WHERE NOT EXISTS (
         SELECT 1 FROM analysis_results AS kept

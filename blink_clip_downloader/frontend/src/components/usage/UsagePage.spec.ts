@@ -114,6 +114,28 @@ describe('UsagePage', () => {
     wrapper.unmount()
   })
 
+  it('draws a trend line on each tile that has one to draw', async () => {
+    stubUsageFetch(
+      baseUsage({
+        chart_days: ['2026-01-04', '2026-01-05'],
+        daily_cameras: [{ day: '2026-01-05', camera: 'Porch', analyses: 3 }],
+      }),
+    )
+    const wrapper = mount(UsagePage)
+    await flushPromises()
+    expect(wrapper.findAll('.usage-spark')).toHaveLength(3)
+    expect(wrapper.find('[data-testid="usage-chart-cameras"] canvas').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('draws no trend line when the days have nothing on them', async () => {
+    stubUsageFetch(baseUsage())
+    const wrapper = mount(UsagePage)
+    await flushPromises()
+    expect(wrapper.findAll('.usage-spark')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
   it('shows how many frames each clip length sends, beside the model', async () => {
     stubUsageFetch(baseUsage({ frames_per_clip: { short: 5, long: 20 } }))
     const wrapper = mount(UsagePage)
