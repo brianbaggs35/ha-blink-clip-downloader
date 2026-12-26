@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AiPage from './AiPage.vue'
+import AiStatusCards from './AiStatusCards.vue'
 import { useRefreshStore } from '../../stores/refresh'
 
 // SuspiciousFeed's period filter is a PrimeVue Select, which throws on a
@@ -140,6 +141,19 @@ describe('AiPage', () => {
     await flushPromises()
     const callsAfter = vi.mocked(fetch).mock.calls.filter((c) => (c[0] as string).startsWith('/api/ai/status')).length
     expect(callsAfter).toBeGreaterThan(callsBefore)
+    wrapper.unmount()
+  })
+
+  it('reloads the status as soon as failed analyses are retried', async () => {
+    mockFetch()
+    const wrapper = mountAiPage()
+    await flushPromises()
+    const statusCalls = () =>
+      vi.mocked(fetch).mock.calls.filter((c) => (c[0] as string).startsWith('/api/ai/status')).length
+    const callsBefore = statusCalls()
+    wrapper.findComponent(AiStatusCards).vm.$emit('retried')
+    await flushPromises()
+    expect(statusCalls()).toBe(callsBefore + 1)
     wrapper.unmount()
   })
 

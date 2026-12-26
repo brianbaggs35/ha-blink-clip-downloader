@@ -110,6 +110,18 @@ test('search for a nonexistent camera shows the empty state', async ({ page }) =
   await expect(page.locator('.clip-card')).toHaveCount(0)
 })
 
+test('search takes % and _ as ordinary characters, not wildcards', async ({ page }) => {
+  // BCD-163: as a LIKE wildcard `_` matched any character and `%` matched
+  // every clip. To the word search (BCD-180) `_` only separates two words.
+  await page.locator('#search').fill('Fr_nt')
+  await expect(page.getByText('No clips found')).toBeVisible()
+  await page.locator('#search').fill('Front Door')
+  await expect(page.locator('.clip-card')).toHaveCount(CLIPS_PER_CAMERA)
+  await page.locator('#search').fill('%')
+  await expect(page.getByText('No clips found')).toBeVisible()
+  await expect(page.locator('.clip-card')).toHaveCount(0)
+})
+
 test('an empty result says the library still holds clips, and Clear all filters brings them back', async ({ page }) => {
   // BCD-61: a filter that matches nothing used to look exactly like lost
   // clips. The real backend supplies the library total and the newest clip's

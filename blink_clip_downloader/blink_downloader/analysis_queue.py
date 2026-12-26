@@ -8,7 +8,11 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, time
 from typing import TYPE_CHECKING, Any
 
+from .clock_time import parse_hhmm
+
 if TYPE_CHECKING:
+    from .ai_budget import AIBudget
+    from .analysis_watch import AnalysisWatch
     from .analyzer import BaseAnalyzer
     from .database import ClipDatabase
     from .notification_channels import NotificationDispatcher
@@ -38,24 +42,51 @@ def describe_error(exc: BaseException) -> str:
     return (f"{name}: {text}" if text else name)[:_MAX_ERROR_CHARS]
 
 
+def _local_time(clip_timestamp: str) -> datetime:
+    """When a clip was recorded, in the add-on's local time (now, for a clip
+    with no timestamp)."""
+    moment = (
+        datetime.fromisoformat(clip_timestamp) if clip_timestamp else datetime.now(UTC)
+    )
+    return moment.astimezone()
+
+
+def local_hour(clip_timestamp: str) -> int:
+    """The local hour of day at which a clip was recorded. Activity baselines
+    are kept in local hours so that a daily routine stays put when the clocks
+    change."""
+    return _local_time(clip_timestamp).hour
+
+
+def local_day(clip_timestamp: str) -> str:
+    """The local date (``YYYY-MM-DD``) on which a clip was recorded."""
+    return _local_time(clip_timestamp).date().isoformat()
+
+
 async def compute_anomaly_score(
-    db: ClipDatabase, camera: str, clip_timestamp: str, clip_duration: float
+    db: ClipDatabase, camera: str, clip: dict[str, Any] | None
 ) -> float:
     """Compute anomaly score before analysis so the prompt can reference it.
+
+    The score the clip was given when it arrived is used when there is one.
+    Otherwise it is worked out now, leaving the clip itself out of its
+    camera's history.
 
     Shared by the queue and the on-demand "Re-analyze"/Test routes: the score
     also gates ``ai_routine_door_use_enabled`` (a visit at an hour the camera
     rarely sees stays flagged), so an analysis run by hand must not skip it
     and clear what the queue would have kept.
     """
+    row = clip or {}
+    stored = row.get("arrival_anomaly_score")
+    if stored is not None:
+        return float(stored)
     try:
-        hour = (
-            datetime.fromisoformat(clip_timestamp).hour
-            if clip_timestamp
-            else datetime.now(UTC).hour
-        )
         return await db.get_anomaly_score(
-            camera=camera, hour=hour, duration=clip_duration
+            camera=camera,
+            hour=local_hour(str(row.get("timestamp") or "")),
+            duration=float(row.get("duration") or 0),
+            counted=clip is not None,
         )
     except Exception as exc:  # noqa: BLE001
         _LOGGER.debug("Could not compute anomaly score for camera %s: %s", camera, exc)
@@ -82,6 +113,8 @@ class AnalysisQueue:
         min_confidence: float = 0.0,
         on_analyzed: Callable[[Any, dict[str, Any] | None], Awaitable[Any]]
         | None = None,
+        budget: AIBudget | None = None,
+        watch: AnalysisWatch | None = None,
     ) -> None:
         self._analyzer = analyzer
         self._db = db
@@ -97,6 +130,10 @@ class AnalysisQueue:
         # that wants "a clip finished analyzing" (a dashboard counter, a
         # log) has no other way to hear about it.
         self._on_analyzed = on_analyzed
+        # The monthly AI budget, which can hold paid calls back.
+        self._budget = budget
+        # Says so when analysis stops working (see analysis_watch.py).
+        self._watch = watch
         self._running = False
 
     # ------------------------------------------------------------------
@@ -110,22 +147,7 @@ class AnalysisQueue:
 
         while self._running:
             try:
-                # health_check() is a real authenticated API call for every
-                # cloud provider (OpenAI, Anthropic, Ollama Cloud, Moondream
-                # Cloud) — its own cache (_HEALTH_CHECK_CACHE_SECONDS, 30s)
-                # is shorter than this loop's default 60s check_interval, so
-                # it never actually avoided a call here; every single idle
-                # cycle (nothing queued) was still hitting the provider just
-                # to immediately find no work. A pending-count check is one
-                # cheap local DB query, versus a real network round-trip on
-                # every cycle regardless of whether there's anything to do.
-                counts = await self._db.get_queue_counts()
-                if (
-                    counts.get("pending")
-                    and self._is_in_schedule()
-                    and await self._analyzer.health_check()
-                ):
-                    await self._process_pending()
+                await self._run_cycle()
             except asyncio.CancelledError:
                 _LOGGER.info("Analysis queue stopped")
                 raise
@@ -139,6 +161,32 @@ class AnalysisQueue:
 
         _LOGGER.info("Analysis queue stopped")
 
+    async def _run_cycle(self) -> None:
+        """Analyze what is waiting, if analysis may run now."""
+        # health_check() is a real authenticated API call for every
+        # cloud provider (OpenAI, Anthropic, Ollama Cloud, Moondream
+        # Cloud) — its own cache (_HEALTH_CHECK_CACHE_SECONDS, 30s)
+        # is shorter than this loop's default 60s check_interval, so
+        # it never actually avoided a call here; every single idle
+        # cycle (nothing queued) was still hitting the provider just
+        # to immediately find no work. A pending-count check is one
+        # cheap local DB query, versus a real network round-trip on
+        # every cycle regardless of whether there's anything to do.
+        # Checked even with nothing queued or outside the schedule:
+        # this is also what sends the budget's notices for spending
+        # the queue did not do itself.
+        held = await self._held_by_budget()
+        counts = await self._db.get_queue_counts()
+        active = not held and self._is_in_schedule()
+        waiting = bool(counts.get("pending"))
+        if active and waiting:
+            if await self._analyzer.health_check():
+                await self._process_pending()
+            elif self._watch is not None:
+                self._watch.note_unreachable()
+        if self._watch is not None:
+            await self._watch.check(active=active, waiting=waiting)
+
     def stop(self) -> None:
         self._running = False
 
@@ -151,6 +199,10 @@ class AnalysisQueue:
         the currently configured threshold.
         """
         return self._min_confidence
+
+    @min_confidence.setter
+    def min_confidence(self, value: float) -> None:
+        self._min_confidence = value
 
     # ------------------------------------------------------------------
     # Enqueue
@@ -166,6 +218,17 @@ class AnalysisQueue:
         await self._db.enqueue_for_analysis(clip_id, camera, clip_path)
         _LOGGER.debug("Enqueued clip %s for analysis", clip_id)
 
+    async def skip(self, clip: dict[str, Any]) -> None:
+        """Record a clip that is deliberately not being analyzed, so that the
+        AI tab can say how many there are.
+        """
+        clip_id = str(clip.get("id") or "")
+        camera = str(clip.get("camera") or "")
+        clip_path = str(clip.get("path") or "")
+        if not clip_id or not clip_path:
+            return
+        await self._db.record_skipped_analysis(clip_id, camera, clip_path)
+
     # ------------------------------------------------------------------
     # Processing
     # ------------------------------------------------------------------
@@ -178,7 +241,7 @@ class AnalysisQueue:
         _LOGGER.info("Processing %d pending clip(s) for AI analysis", len(pending))
 
         for i, item in enumerate(pending):
-            if not self._running:
+            if not self._running or await self._held_by_budget():
                 break
             await self._process_one(item)
             if self._analyzer.rate_limited:
@@ -195,6 +258,29 @@ class AnalysisQueue:
                 )
                 break
 
+    async def _held_by_budget(self) -> bool:
+        """True when the monthly budget has paused automatic analysis."""
+        if self._budget is None:
+            return False
+        return bool((await self._budget.check())["paused"])
+
+    async def _budget_limits(self) -> dict[str, Any]:
+        """Extra arguments for ``analyze_clip`` while only the second, paid
+        model has to be held back."""
+        if self._budget is None:
+            return {}
+        if (await self._budget.status())["escalation_paused"]:
+            return {"allow_escalation": False}
+        return {}
+
+    def _note_success(self) -> None:
+        if self._watch is not None:
+            self._watch.note_success()
+
+    def _note_failure(self, clip_id: str) -> None:
+        if self._watch is not None:
+            self._watch.note_failure(clip_id, refused=self._analyzer.rate_limited)
+
     async def _process_one(self, item: dict[str, Any]) -> None:
         clip_id = item["clip_id"]
         await self._db.update_queue_status(clip_id, "processing")
@@ -204,9 +290,7 @@ class AnalysisQueue:
             clip = await self._db.get_clip(clip_id)
             clip_timestamp = str(clip.get("timestamp", "")) if clip else ""
             clip_duration = float((clip or {}).get("duration") or 0)
-            anomaly_score = await compute_anomaly_score(
-                self._db, item["camera"], clip_timestamp, clip_duration
-            )
+            anomaly_score = await compute_anomaly_score(self._db, item["camera"], clip)
             recent_corrections = await self._db.get_prompt_corrections(item["camera"])
             # Only a clip's first analysis teaches the camera's learned
             # background. The queue can meet a clip that already has a verdict
@@ -224,13 +308,16 @@ class AnalysisQueue:
                 clip_duration=clip_duration,
                 recent_corrections=recent_corrections,
                 learn_scene=learn_scene,
+                **await self._budget_limits(),
             )
             await self._db.save_analysis(result)
             await self._db.update_queue_status(clip_id, "completed")
             self._log_result(clip_id, result)
+            self._note_success()
 
         except Exception as exc:  # noqa: BLE001
             retry_count = int(item.get("retry_count") or 0)
+            self._note_failure(clip_id)
             if self._analyzer.rate_limited:
                 # A rate limit or an empty account balance is a fact about
                 # the provider, not about this clip — it would have failed
@@ -376,16 +463,11 @@ class AnalysisQueue:
 
     @staticmethod
     def _parse_time(value: str) -> time | None:
-        """Parse ``"HH:MM"`` into a :class:`time`, or None if empty."""
-        value = value.strip()
-        if not value:
-            return None
-        try:
-            parts = value.split(":")
-            return time(int(parts[0]), int(parts[1]))
-        except (ValueError, IndexError):
+        """Parse ``"HH:MM"`` into a :class:`time`, or None if empty or invalid."""
+        parsed = parse_hhmm(value)
+        if parsed is None and value.strip():
             _LOGGER.warning("Invalid schedule time %r, ignoring", value)
-            return None
+        return parsed
 
     # ------------------------------------------------------------------
     # Status

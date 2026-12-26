@@ -93,4 +93,20 @@ describe('BulkBar', () => {
     })
     expect(complete.findAll('button').some((b) => b.text().includes('Select all'))).toBe(false)
   })
+
+  it('disables the delete button and shows progress text while deleting', () => {
+    const wrapper = mount(BulkBar, {
+      props: {
+        count: 2,
+        total: 2,
+        zipping: false,
+        deleting: true,
+        analyzing: false,
+        aiEnabled: false,
+        gdriveEnabled: false,
+      },
+    })
+    const button = wrapper.findAll('button').find((b) => b.text().includes('Deleting'))!
+    expect(button.attributes('disabled')).toBeDefined()
+  })
 })

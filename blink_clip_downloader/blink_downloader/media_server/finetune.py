@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from ..atomic_write import write_atomic
 from .core import _MediaServerBase
 from .support import (
     _FINETUNE_REQUIRES_MOONDREAM_CLOUD,
@@ -192,8 +193,9 @@ class FineTuneRoutesMixin(_MediaServerBase):
         model_id = MoondreamFineTuneManager.get_model_id(finetune_id, step)
         self._analyzer.set_finetune_model(model_id)
         try:
-            self._FINETUNE_STATE_FILE.write_text(
-                json.dumps({"active_model_id": model_id}, indent=2)
+            write_atomic(
+                self._FINETUNE_STATE_FILE,
+                json.dumps({"active_model_id": model_id}, indent=2),
             )
         except OSError as exc:
             # The hot-swap above already took effect for this running

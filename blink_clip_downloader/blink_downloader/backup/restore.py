@@ -13,6 +13,11 @@ and may be run twice. So it only ever *adds*:
   case the real record replaces it.
 * Everything else is matched on what identifies it (a camera, a person and
   their photo, a battery reading) and added only if no such row exists.
+* The one exception is what a camera has learned (its activity baselines, clip
+  lengths, scene backgrounds and vehicle position). Those are running totals,
+  and a new install has one for a camera after a single clip, so the backup's
+  takes its place when it was built from more clips. A second restore finds
+  the counts equal and changes nothing.
 * The downloader's list of what it has fetched is unioned, and the clip
   manifest gains only the lines it lacks.
 * A settings file is written only where there is none, unless replacing was
@@ -34,20 +39,23 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..atomic_write import write_atomic
 from ..database import BACKUP_TABLES, ClipDatabase
 from ..database.backup import (
     ANALYSIS_TABLE,
+    BASELINES_TABLE,
     FEEDBACK_TABLE,
     ROLE_CHILD,
     ROLE_ROOT,
     BackupTable,
+    History,
     RestoreSession,
+    in_local_hours,
 )
 from ..library_scanner import IMPORTED_CLIP_ID_PREFIX, clip_media_present
 from .archive import PROBLEM_TEXT, BackupArchive, BackupError, MemberInfo, Problem
@@ -95,6 +103,8 @@ class TableOutcome:
     seen: int = 0
     added: int = 0
     skipped: int = 0
+    #: Learned rows here that the backup's fuller history replaces.
+    updated: int = 0
 
     def to_json(self) -> dict[str, Any]:
         # What the page shows: ``seen`` is the merge's own bookkeeping.
@@ -361,6 +371,9 @@ class _Merge:
     async def _merge_independent(
         self, table: BackupTable, report: TableOutcome
     ) -> None:
+        if table.history:
+            await self._merge_learned(table, report)
+            return
         existing = await self._session.existing_keys(table.name)
         async for rows in _batches(self._archive, table.name):
             report.seen += len(rows)
@@ -374,6 +387,50 @@ class _Merge:
                 await self._session.insert_rows(table.name, fresh)
             report.added += len(fresh)
             report.skipped += len(rows) - len(fresh)
+
+    # -- what the cameras have learned ---------------------------------------
+
+    async def _merge_learned(self, table: BackupTable, report: TableOutcome) -> None:
+        """Add the learned rows missing here, and replace those with less
+        history than the backup's."""
+        here = await self._session.existing_history(table.name)
+        async for rows in _batches(self._archive, table.name):
+            report.seen += len(rows)
+            if table.name == BASELINES_TABLE:
+                rows = in_local_hours(rows)
+            fresh, fuller = _weigh(table, rows, here, report)
+            if self._apply:
+                await self._session.insert_rows(table.name, fresh)
+                for history, row in fuller:
+                    await self._session.replace_history(table.name, history, row)
+            report.added += len(fresh)
+
+
+def _weigh(
+    table: BackupTable,
+    rows: list[dict[str, Any]],
+    here: dict[tuple[Any, ...], dict[str, int]],
+    report: TableOutcome,
+) -> tuple[list[dict[str, Any]], list[tuple[History, dict[str, Any]]]]:
+    """The learned rows that are new here, and those holding more history than
+    what is here. *here* is updated to what each row will then hold."""
+    fresh: list[dict[str, Any]] = []
+    fuller: list[tuple[History, dict[str, Any]]] = []
+    for row in rows:
+        key = tuple(row[column] for column in table.key)
+        counts = {h.samples: row.get(h.samples) or 0 for h in table.history}
+        have = here.get(key)
+        if have is None:
+            here[key] = counts
+            fresh.append(row)
+            continue
+        wins = [h for h in table.history if counts[h.samples] > have[h.samples]]
+        for history in wins:
+            have[history.samples] = counts[history.samples]
+            fuller.append((history, row))
+        report.updated += bool(wins)
+        report.skipped += not wins
+    return fresh, fuller
 
 
 async def _merge(
@@ -434,13 +491,7 @@ def _preview_entry(entry: DataFile | DataDir, members: list[str]) -> FileOutcome
 def _write_checked(target: Path, data: bytes, expected: MemberInfo) -> None:
     """Write *data* to *target* atomically, then read it back and compare."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    scratch = target.with_name(target.name + ".restoring")
-    try:
-        scratch.write_bytes(data)
-        os.replace(scratch, target)
-    except OSError:
-        scratch.unlink(missing_ok=True)
-        raise
+    write_atomic(target, data)
     if hashlib.sha256(target.read_bytes()).hexdigest() != expected.sha256:
         raise OSError(f"{target.name} did not read back the way it was written")
 
@@ -581,7 +632,7 @@ def _ledger_check(database: DatabaseOutcome) -> Check:
     unbalanced = [
         t.label
         for t in database.tables
-        if t.seen != t.rows or t.added + t.skipped != t.seen
+        if t.seen != t.rows or t.added + t.updated + t.skipped != t.seen
     ]
     return Check(
         "Every record in the backup was restored or deliberately left alone",

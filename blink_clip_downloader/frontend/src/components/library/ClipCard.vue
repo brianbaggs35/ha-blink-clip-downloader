@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, useId } from 'vue'
 import Tag from 'primevue/tag'
 import { clipThumbUrl } from '../../api/clips'
 import { fmtDur, fmtSize, fmtTs } from '../../api/constants'
@@ -10,6 +10,10 @@ withDefaults(defineProps<{ clip: ClipListItem; selected: boolean; selectable?: b
   selectable: true,
 })
 defineEmits<{ click: []; check: [] }>()
+
+// The button's label replaces its content for a screen reader, so what a
+// search matched is attached to it as its description.
+const snippetId = useId()
 
 const thumbFailed = ref(false)
 </script>
@@ -28,7 +32,13 @@ const thumbFailed = ref(false)
        whose padding box starts exactly where .thumb-wrap's did, so it lands
        in the same corner it always has. -->
   <div class="clip-card" :class="{ selected }" :data-id="clip.id">
-    <button type="button" class="clip-open" :aria-label="`Open the clip from ${clip.camera}`" @click="$emit('click')">
+    <button
+      type="button"
+      class="clip-open"
+      :aria-label="`Open the clip from ${clip.camera}`"
+      :aria-describedby="clip.search_snippet?.length ? snippetId : undefined"
+      @click="$emit('click')"
+    >
       <div class="thumb-wrap">
         <img v-if="!thumbFailed" :src="clipThumbUrl(clip.id)" loading="lazy" alt="" @error="thumbFailed = true" />
         <div v-else class="no-thumb">
@@ -53,6 +63,13 @@ const thumbFailed = ref(false)
           <span v-if="clip.duration">⏱ {{ fmtDur(clip.duration) }}</span>
           <span>{{ fmtSize(clip.size_bytes) }}</span>
           <Tag v-for="tag in clip.tags" :key="tag" :value="tag" class="tag-pill" />
+        </div>
+        <!-- v-text, never v-html: these words come from an AI provider. -->
+        <div v-if="clip.search_snippet?.length" :id="snippetId" class="clip-snippet">
+          <template v-for="(part, index) in clip.search_snippet" :key="index">
+            <mark v-if="part.hit" v-text="part.text" />
+            <span v-else v-text="part.text" />
+          </template>
         </div>
       </div>
     </button>

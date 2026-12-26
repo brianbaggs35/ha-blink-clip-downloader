@@ -1,0 +1,1 @@
+Removed the `openai_escalation_model` option, deprecated since 5.0.0. If you still have it saved, you do not need to do anything: the add-on turns it into **Enable Tier-2 Escalation**, **AI Escalation Provider** and **AI Escalation Model** when it starts, and takes the old option out of your saved configuration. Escalation settings you had already turned on are left as they are.

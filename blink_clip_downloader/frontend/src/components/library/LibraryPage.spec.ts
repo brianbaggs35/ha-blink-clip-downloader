@@ -26,6 +26,7 @@ async function selectOption(wrapper: ReturnType<typeof mountLibrary>, selectId: 
 vi.mock('@videojs/html/video/player', () => ({}))
 vi.mock('@videojs/html/video/skin', () => ({}))
 
+import Select from 'primevue/select'
 import ClipModal from './ClipModal.vue'
 import LibraryPage from './LibraryPage.vue'
 import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
@@ -113,6 +114,18 @@ function jsonResponse(body: unknown, ok = true) {
   } as Response
 }
 
+function allDeleted(ids: string[]) {
+  return { deleted: ids, missing: [], failed: [], drive_failed: 0 }
+}
+
+/** A bulk delete answer in which only *id* stayed, its file being stuck. */
+function allBut(id: string) {
+  return (_url: string, opts?: RequestInit) => {
+    const ids = JSON.parse(opts?.body as string).ids as string[]
+    return { ...allDeleted(ids.filter((i) => i !== id)), failed: [{ id, reason: 'file' }] }
+  }
+}
+
 function mockFetch(overrides: Record<string, unknown> = {}, clips = [clip()]) {
   vi.stubGlobal(
     'fetch',
@@ -124,6 +137,8 @@ function mockFetch(overrides: Record<string, unknown> = {}, clips = [clip()]) {
           return Promise.resolve(jsonResponse(body))
         }
       }
+      if (url === '/api/clips/bulk-delete')
+        return Promise.resolve(jsonResponse(allDeleted(JSON.parse(opts?.body as string).ids)))
       if (url.startsWith('/api/clips/') && url.includes('/star'))
         return Promise.resolve(jsonResponse({ id: 'c1', starred: true }))
       if (url.startsWith('/api/clips/')) return Promise.resolve(jsonResponse(clips[0]))
@@ -241,6 +256,71 @@ describe('LibraryPage', () => {
     const lastCall = vi.mocked(fetch).mock.calls.at(-1)?.[0] as string
     expect(lastCall).toContain('search=front')
     wrapper.unmount()
+  })
+
+  it('offers relevance only while searching, and goes back to newest when the search is cleared', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    // Read from the Select itself: opening and closing its overlay just to look
+    // leaves it mid-transition for the pick that follows.
+    const sortChoices = () => {
+      const select = wrapper.findAllComponents(Select).find((c) => c.element.id === 'sort-order')!
+      return (select.props('options') as { label: string }[]).map((o) => o.label)
+    }
+    expect(sortChoices()).not.toContain('🔎 Relevance')
+    await wrapper.find('#search').setValue('package')
+    expect(sortChoices()).toContain('🔎 Relevance')
+    await selectOption(wrapper, 'sort-order', '🔎 Relevance')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(lastClipsUrl()).toContain('sort=relevance')
+
+    await wrapper.find('#search').setValue('  ')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(lastClipsUrl()).toContain('sort=newest')
+    expect(lastClipsUrl()).not.toContain('search=')
+
+    // A sort that still makes sense without a search is left alone.
+    await wrapper.find('#search').setValue('van')
+    await selectOption(wrapper, 'sort-order', '⬇ Oldest')
+    await wrapper.find('#search').setValue('')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(lastClipsUrl()).toContain('sort=oldest')
+  })
+
+  it('says a search is limited by the date range, and searches all time on request', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="search-scope"]').exists()).toBe(false)
+
+    await wrapper.find('#search').setValue('package')
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    const scope = wrapper.find('[data-testid="search-scope"]')
+    expect(scope.text()).toContain('Searching only clips from the last 7 days.')
+
+    await scope.find('button').trigger('click')
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    expect(lastClipsUrl()).toContain('search=package')
+    expect(lastClipsUrl()).not.toContain('since=')
+    expect(wrapper.find('[data-testid="search-scope"]').exists()).toBe(false)
+  })
+
+  it('leaves the date range note out when a search found nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockFetch({}, [])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await wrapper.find('#search').setValue('unicorn')
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    // The empty state already offers to show all time.
+    expect(wrapper.find('[data-testid="search-scope"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('No clips found')
   })
 
   it('switches camera immediately without debounce', async () => {
@@ -487,47 +567,118 @@ describe('LibraryPage', () => {
     confirm.settle(true)
     await clickPromise
     await flushPromises()
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/clips/c1', expect.objectContaining({ method: 'DELETE' }))
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+      '/api/clips/bulk-delete',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ ids: ['c1'] }) }),
+    )
+    expect(useToastStore().message).toBe('Deleted 1 clip(s)')
+    expect(wrapper.find('#bulk-bar').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('bulk delete continues deleting the rest even if one clip fails to delete', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string, opts?: RequestInit) => {
-        if (url === '/api/clips/c1' && opts?.method === 'DELETE') return Promise.reject(new Error('boom'))
-        if (url === '/api/clips/c2' && opts?.method === 'DELETE')
-          return Promise.resolve(jsonResponse({ deleted: true, gdrive_deleted: null }))
-        if (url.startsWith('/api/clips/')) return Promise.resolve(jsonResponse(clip()))
-        if (url.startsWith('/api/clips')) return Promise.resolve(jsonResponse([clip({ id: 'c1' }), clip({ id: 'c2' })]))
-        if (url.startsWith('/api/cameras')) return Promise.resolve(jsonResponse(CAMERAS))
-        if (url.startsWith('/api/stats')) return Promise.resolve(jsonResponse(STATS))
-        if (url.startsWith('/api/tags')) return Promise.resolve(jsonResponse(['delivery']))
-        if (url.startsWith('/api/ai/status')) return Promise.resolve(jsonResponse(AI_STATUS))
-        if (url.startsWith('/api/storage/gdrive/status'))
-          return Promise.resolve(
-            jsonResponse({ configured: false, connected: false, account_email: '', folder_id: '', folder_name: '' }),
-          )
-        return Promise.reject(new Error(`unexpected fetch ${url} ${opts?.method}`))
-      }),
+  async function deleteSelected(wrapper: ReturnType<typeof mountLibrary>) {
+    const clickPromise = findByText(wrapper, 'Delete selected').trigger('click')
+    await flushPromises()
+    useConfirmStore().settle(true)
+    await clickPromise
+    await flushPromises()
+  }
+
+  async function selectAll(wrapper: ReturnType<typeof mountLibrary>) {
+    await findByText(wrapper, 'Select').trigger('click')
+    await findByText(wrapper, 'Select all').trigger('click')
+  }
+
+  it('bulk delete says which clips stayed, and keeps them selected', async () => {
+    mockFetch({ '/api/clips/bulk-delete': allBut('c2') }, [clip({ id: 'c1' }), clip({ id: 'c2' })])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await selectAll(wrapper)
+    await deleteSelected(wrapper)
+    expect(useToastStore().message).toBe(
+      'Deleted 1 of 2 clip(s). 1 not deleted and still selected (the video file could not be removed)',
+    )
+    expect(useToastStore().isError).toBe(true)
+    expect(wrapper.find('#sel-count').text()).toBe('1 selected')
+    wrapper.unmount()
+  })
+
+  it('reloads every page that was showing when a clip stays selected', async () => {
+    const full = Array.from({ length: 48 }, (_, i) => clip({ id: `p${i}` }))
+    mockFetch({
+      '/api/clips?': (url: string) => (url.includes('offset=48') ? [clip({ id: 'last' })] : full),
+      '/api/clips/bulk-delete': allBut('last'),
+    })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+    await selectAll(wrapper)
+    vi.mocked(fetch).mockClear()
+    await deleteSelected(wrapper)
+    const pages = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => c[0] as string)
+      .filter((u) => u.startsWith('/api/clips?'))
+    expect(pages.map((u) => u.includes('offset=48'))).toEqual([false, true])
+    expect(wrapper.find('.clip-card[data-id="last"]').classes()).toContain('selected')
+    wrapper.unmount()
+  })
+
+  it('stops reloading pages once something else asks for the list', async () => {
+    const full = Array.from({ length: 48 }, (_, i) => clip({ id: `p${i}` }))
+    mockFetch({ '/api/clips?': full, '/api/clips/bulk-delete': allBut('p0') })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+    await selectAll(wrapper)
+    // Hold the reload's first page back while another refresh comes in.
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    let release = () => {}
+    let held = false
+    vi.mocked(fetch).mockImplementation((url, opts) => {
+      if (!held && String(url).startsWith('/api/clips?')) {
+        held = true
+        return new Promise((resolve) => (release = () => resolve(answer(url, opts))))
+      }
+      return answer(url, opts)
+    })
+    vi.mocked(fetch).mockClear()
+    await deleteSelected(wrapper)
+    useRefreshStore().bump()
+    await flushPromises()
+    release()
+    await flushPromises()
+    const pages = vi
+      .mocked(fetch)
+      .mock.calls.map((c) => c[0] as string)
+      .filter((u) => u.startsWith('/api/clips?'))
+    expect(pages.some((u) => u.includes('offset=48'))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('does not start a second bulk delete while one is running', async () => {
+    let release = () => {}
+    mockFetch()
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((url, opts) =>
+      url === '/api/clips/bulk-delete'
+        ? new Promise((resolve) => (release = () => resolve(answer(url, opts))))
+        : answer(url, opts),
     )
     const wrapper = mountLibrary()
     await flushPromises()
-    await findByText(wrapper, 'Select').trigger('click')
-    const selectAllBtn = wrapper.findAll('button').find((b) => b.text().includes('Select all'))!
-    await selectAllBtn.trigger('click')
-    const confirm = useConfirmStore()
-    const deleteBtn = wrapper.findAll('button').find((b) => b.text().includes('Delete selected'))!
-    const clickPromise = deleteBtn.trigger('click')
+    await selectAll(wrapper)
+    await deleteSelected(wrapper)
+    const button = findByText(wrapper, 'Deleting')
+    expect(button.attributes('disabled')).toBeDefined()
+    wrapper.findComponent({ name: 'BulkBar' }).vm.$emit('delete')
     await flushPromises()
-    confirm.settle(true)
-    await clickPromise
+    expect(useConfirmStore().open).toBe(false)
+    release()
     await flushPromises()
-    // Both deletes were attempted (Promise.all didn't short-circuit on c1's
-    // rejection) and the flow completed normally rather than throwing.
-    expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/clips/c2', expect.objectContaining({ method: 'DELETE' }))
-    const toast = useToastStore()
-    expect(toast.message).toBe('Deleted 2 clip(s)')
+    expect(vi.mocked(fetch).mock.calls.filter((c) => c[0] === '/api/clips/bulk-delete')).toHaveLength(1)
     wrapper.unmount()
   })
 
@@ -549,6 +700,28 @@ describe('LibraryPage', () => {
     await clickPromise
     await flushPromises()
     expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/ai/analyze/c1', expect.objectContaining({ method: 'POST' }))
+    wrapper.unmount()
+  })
+
+  it('asks again before bulk analyze once the budget is used up, and stops on "no"', async () => {
+    mockFetch({
+      '/api/ai/status': { ...AI_STATUS, enabled: true },
+      '/api/ai/budget': { enabled: true, paused: true },
+    })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Select').trigger('click')
+    await wrapper.find('.clip-open').trigger('click')
+    const confirmStore = useConfirmStore()
+    const analyzeBtn = wrapper.findAll('button').find((b) => b.text().includes('Analyze selected'))!
+    await analyzeBtn.trigger('click')
+    await flushPromises()
+    confirmStore.settle(true)
+    await flushPromises()
+    expect(confirmStore.title).toBe('AI budget used up')
+    confirmStore.settle(false)
+    await flushPromises()
+    expect(vi.mocked(fetch)).not.toHaveBeenCalledWith('/api/ai/analyze/c1', expect.anything())
     wrapper.unmount()
   })
 
@@ -1255,95 +1428,154 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
-  it('responds to a cross-tab date filter request from the Status tab', async () => {
+  const dayParams = () => new URL(lastClipsUrl(), 'http://x').searchParams
+  const clipsCalls = () => vi.mocked(fetch).mock.calls.filter((c) => (c[0] as string).startsWith('/api/clips?')).length
+  async function pickDay(date: string) {
+    useDateFilterStore().requestDate(date)
+    await flushPromises()
+  }
+  async function afterDebounce() {
+    await new Promise((resolve) => setTimeout(resolve, 420))
+    await flushPromises()
+  }
+
+  it('shows the day picked on the Status tab, as a date for the server to bound', async () => {
     mockFetch()
     const wrapper = mountLibrary()
     await flushPromises()
-    const callsBefore = vi.mocked(fetch).mock.calls.length
-    useDateFilterStore().requestDate('2026-01-05')
+    const before = clipsCalls()
+    await pickDay('2026-01-05')
+
+    expect(dayParams().get('date')).toBe('2026-01-05')
+    expect(dayParams().has('since')).toBe(false)
+    expect(dayParams().has('until')).toBe(false)
+    expect(dayParams().get('archived')).toBe('all')
+    const chip = wrapper.find('.lib-day-filter')
+    expect(chip.text()).toContain(
+      new Date('2026-01-05T12:00:00').toLocaleDateString(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+    )
+    // One request, not a second one from the filter watcher's debounce.
+    await afterDebounce()
+    expect(clipsCalls()).toBe(before + 1)
+  })
+
+  it('clears the other filters for a picked day, so it lists what the chart counted', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
     await flushPromises()
-    expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBefore)
-    const lastCall = vi.mocked(fetch).mock.calls.at(-1)?.[0] as string
-    expect(lastCall).toContain('since=2026-01-05T00%3A00%3A00Z')
+    useLibraryStore().selectCamera('front')
+    await wrapper.find('#search').setValue('porch')
+    await wrapper.find('#lib-filter-starred').setValue(true)
+    await afterDebounce()
+    expect(dayParams().get('camera')).toBe('front')
+
+    await pickDay('2026-01-05')
+    await afterDebounce()
+
+    expect([...dayParams().keys()].sort()).toEqual(['archived', 'date', 'limit', 'offset', 'sort'])
     wrapper.unmount()
   })
 
-  it('does not let a stale loadClipsForDate response overwrite a newer date request', async () => {
-    const day1Clip = clip({ id: 'day1', camera: 'Day1Cam' })
-    const day2Clip = clip({ id: 'day2', camera: 'Day2Cam' })
-    let resolveDay1: (() => void) | undefined
-    let resolveDay2: (() => void) | undefined
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) => {
-        if (url.startsWith('/api/clips') && url.includes('since=2026-01-05')) {
-          return new Promise((resolve) => {
-            resolveDay1 = () => resolve(jsonResponse([day1Clip]))
-          })
-        }
-        if (url.startsWith('/api/clips') && url.includes('since=2026-01-06')) {
-          return new Promise((resolve) => {
-            resolveDay2 = () => resolve(jsonResponse([day2Clip]))
-          })
-        }
-        if (url.startsWith('/api/clips')) return Promise.resolve(jsonResponse([]))
-        if (url.startsWith('/api/cameras')) return Promise.resolve(jsonResponse(CAMERAS))
-        if (url.startsWith('/api/stats')) return Promise.resolve(jsonResponse(STATS))
-        if (url.startsWith('/api/tags')) return Promise.resolve(jsonResponse(['delivery']))
-        if (url.startsWith('/api/ai/status')) return Promise.resolve(jsonResponse(AI_STATUS))
-        return Promise.reject(new Error(`unexpected fetch ${url}`))
-      }),
-    )
+  it('keeps the picked day through Load more, sorting, filtering and a refresh', async () => {
+    const page = Array.from({ length: 48 }, (_, i) => clip({ id: `p${i}` }))
+    mockFetch({}, page)
     const wrapper = mountLibrary()
     await flushPromises()
-    useDateFilterStore().requestDate('2026-01-05')
-    await flushPromises()
-    useDateFilterStore().requestDate('2026-01-06')
-    await flushPromises()
-    expect(resolveDay1).toBeDefined()
-    expect(resolveDay2).toBeDefined()
+    await pickDay('2026-01-05')
 
-    // Resolve the later-fired (2026-01-06) request first, then the earlier
-    // (2026-01-05) one -- simulating the stale response arriving last.
-    resolveDay2?.()
+    await findByText(wrapper, 'Load more…').trigger('click')
     await flushPromises()
-    resolveDay1?.()
+    expect(dayParams().get('date')).toBe('2026-01-05')
+    expect(dayParams().get('offset')).toBe('48')
+
+    await selectOption(wrapper, 'sort-order', '⬇ Oldest')
+    useLibraryStore().selectCamera('front')
+    await afterDebounce()
+    expect(dayParams().get('date')).toBe('2026-01-05')
+    expect(dayParams().get('sort')).toBe('oldest')
+    expect(dayParams().get('camera')).toBe('front')
+
+    const before = clipsCalls()
+    useRefreshStore().bump()
+    await flushPromises()
+    expect(clipsCalls()).toBeGreaterThan(before)
+    expect(dayParams().get('date')).toBe('2026-01-05')
+  })
+
+  it('returns to all dates when the day chip is removed', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await pickDay('2026-01-05')
+
+    await wrapper.find('button[aria-label="Clear date filter"]').trigger('click')
+    await afterDebounce()
+
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(false)
+    expect(dayParams().has('date')).toBe(false)
+    expect(dayParams().has('since')).toBe(false)
+
+    // Picking the same day again brings the chip back.
+    await pickDay('2026-01-05')
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(true)
+  })
+
+  it('drops the picked day when a date range is chosen instead', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await pickDay('2026-01-05')
+
+    await selectOption(wrapper, 'date-range', 'Today')
+    await afterDebounce()
+
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(false)
+    expect(dayParams().has('date')).toBe(false)
+    expect(dayParams().has('since')).toBe(true)
+  })
+
+  it('names the day when nothing matches on it, and offers all time', async () => {
+    mockFetch({}, [])
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await pickDay('2026-01-05')
+
+    expect(wrapper.text()).toMatch(/There are none on .*2026/)
+    await findByText(wrapper, 'Show all time').trigger('click')
+    await afterDebounce()
+
+    expect(wrapper.find('.lib-day-filter').exists()).toBe(false)
+    expect(dayParams().has('date')).toBe(false)
+  })
+
+  it('does not let a stale response for one day overwrite a newer one', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    const answers: Record<string, (body: unknown) => void> = {}
+    const rest = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, opts) => {
+      const date = new URL(input as string, 'http://x').searchParams.get('date')
+      if (!date) return rest(input, opts)
+      return new Promise((resolve) => {
+        answers[date] = (body) => resolve(jsonResponse(body))
+      })
+    })
+    await pickDay('2026-01-05')
+    await pickDay('2026-01-06')
+
+    answers['2026-01-06']([clip({ id: 'day2', camera: 'Day2Cam' })])
+    await flushPromises()
+    answers['2026-01-05']([clip({ id: 'day1', camera: 'Day1Cam' })])
     await flushPromises()
 
     expect(wrapper.text()).toContain('Day2Cam')
     expect(wrapper.text()).not.toContain('Day1Cam')
-    wrapper.unmount()
-  })
-
-  it('suppresses the failure toast for an abandoned (since-superseded) loadClipsForDate request', async () => {
-    let rejectDay1: ((e: Error) => void) | undefined
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) => {
-        if (url.startsWith('/api/clips') && url.includes('since=2026-01-05')) {
-          return new Promise((_resolve, reject) => {
-            rejectDay1 = reject
-          })
-        }
-        if (url.startsWith('/api/clips')) return Promise.resolve(jsonResponse([]))
-        if (url.startsWith('/api/cameras')) return Promise.resolve(jsonResponse(CAMERAS))
-        if (url.startsWith('/api/stats')) return Promise.resolve(jsonResponse(STATS))
-        if (url.startsWith('/api/tags')) return Promise.resolve(jsonResponse(['delivery']))
-        if (url.startsWith('/api/ai/status')) return Promise.resolve(jsonResponse(AI_STATUS))
-        return Promise.reject(new Error(`unexpected fetch ${url}`))
-      }),
-    )
-    const wrapper = mountLibrary()
-    await flushPromises()
-    useDateFilterStore().requestDate('2026-01-05')
-    await flushPromises()
-    useDateFilterStore().requestDate('2026-01-06')
-    await flushPromises()
-    expect(rejectDay1).toBeDefined()
-    rejectDay1?.(new Error('boom'))
-    await flushPromises()
-    expect(wrapper.text()).not.toContain('Failed to load clips')
-    wrapper.unmount()
   })
 
   it('polls stats/cameras every 60s while the modal is closed', async () => {
@@ -1384,7 +1616,12 @@ describe('LibraryPage', () => {
       'fetch',
       vi.fn((url: string) => {
         if (url === '/api/clips/export-zip')
-          return Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(blob) } as unknown as Response)
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'X-Export-Clips': '1', 'X-Export-Left-Out': '{}' }),
+            blob: () => Promise.resolve(blob),
+          } as unknown as Response)
         return Promise.reject(new Error(`unexpected ${url}`))
       }),
     )
@@ -1402,19 +1639,25 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
-  it('shows a toast when ZIP export fails', async () => {
+  it.each([
+    [
+      'the server gives a reason',
+      () => Promise.resolve(new Response('No clip files found on disk', { status: 404 })),
+      'ZIP export failed: No clip files found on disk',
+    ],
+    ['the request never gets an answer', () => Promise.reject(new TypeError('offline')), 'ZIP export failed'],
+  ])('says the ZIP export failed when %s', async (_case, answer, message) => {
     mockFetch()
     const wrapper = mountLibrary()
     await flushPromises()
     await findByText(wrapper, 'Select').trigger('click')
     await wrapper.find('.clip-open').trigger('click')
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.resolve({ ok: false, status: 500 } as Response)),
-    )
+    vi.stubGlobal('fetch', vi.fn(answer))
+    const show = vi.spyOn(useToastStore(), 'show')
     const zipBtn = wrapper.findAll('button').find((b) => b.text().includes('ZIP'))!
     await zipBtn.trigger('click')
     await flushPromises()
+    expect(show).toHaveBeenCalledWith(message, true, 8000)
     expect(wrapper.text()).not.toContain('Zipping')
     wrapper.unmount()
   })
@@ -1922,9 +2165,9 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
-  it('shows a toast when loading clips for a cross-tab date fails', async () => {
+  it('shows a toast when loading a picked day fails', async () => {
     mockFetch()
-    const wrapper = mountLibrary()
+    mountLibrary()
     await flushPromises()
     vi.stubGlobal(
       'fetch',
@@ -1932,9 +2175,7 @@ describe('LibraryPage', () => {
     )
     useDateFilterStore().requestDate('2026-01-05')
     await flushPromises()
-    // Non-fatal: the page keeps whatever clips it had rather than crashing.
-    expect(wrapper.exists()).toBe(true)
-    wrapper.unmount()
+    expect(useToastStore().message).toBe('Failed to load clips')
   })
 
   it('bulk delete does nothing when the confirmation is declined', async () => {

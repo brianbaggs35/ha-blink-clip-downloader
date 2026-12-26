@@ -17,6 +17,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
+from unittest.mock import patch
 
 import aiohttp
 import pytest
@@ -401,7 +402,6 @@ async def test_tokens_are_zero_when_replicate_does_not_report_them(
         body["metrics"] = metrics
     fake.create_replies = [lambda _i: (201, body)]
     a = _analyzer(server)
-    a._last_prompt_tokens = 99  # a stale count from the previous call
     await a._call_model([_FRAME], "p")
     assert (a.last_prompt_tokens, a.last_completion_tokens) == (0, 0)
 
@@ -439,11 +439,109 @@ async def test_frames_whose_answers_do_not_parse_still_beat_no_answer(
     replicate: tuple[FakeReplicate, TestServer],
 ) -> None:
     fake, server = replicate
-    answers = iter(["", "something unstructured", _CALM])
+    answers = iter(["something unstructured", _CALM])
     fake.create_replies = [lambda _i: (201, _prediction(output=next(answers)))]
     a = _analyzer(server, model="anthropic/claude-4.5-sonnet")
-    text = await a._call_model([_FRAME, _FRAME, _FRAME], "p")
+    text = await a._call_model([_FRAME, _FRAME], "p")
     assert json.loads(text)["suspicious"] is False
+
+
+@pytest.mark.parametrize("alarm_first", [True, False])
+async def test_a_prose_alarm_is_not_hidden_by_a_clear_verdict(
+    replicate: tuple[FakeReplicate, TestServer], alarm_first: bool
+) -> None:
+    fake, server = replicate
+    alarm = "Someone is attempting a break-in; this is theft of the parked car."
+    answers = iter([alarm, _CALM] if alarm_first else [_CALM, alarm])
+    fake.create_replies = [lambda _i: (201, _prediction(output=next(answers)))]
+    a = _analyzer(server, model="anthropic/claude-4.5-sonnet")
+    a._suspicious_keywords = ["theft"]
+
+    assert await a._call_model([_FRAME, _FRAME], "p") == alarm
+
+
+# A frame's answer with no verdict in it: nothing, or JSON cut off before one.
+_CUT_OFF = '{"description": "A person is'
+
+
+@pytest.mark.parametrize("unjudged", ["", _CUT_OFF])
+async def test_a_frame_that_got_no_verdict_stops_the_others_clearing_the_clip(
+    replicate: tuple[FakeReplicate, TestServer],
+    caplog: pytest.LogCaptureFixture,
+    unjudged: str,
+) -> None:
+    fake, server = replicate
+    answers = iter([_CALM, unjudged, _CALM])
+    fake.create_replies = [
+        lambda _i: (
+            201,
+            _prediction(
+                output=[next(answers)],
+                metrics={"input_token_count": 100, "output_token_count": 10},
+            ),
+        )
+    ]
+    a = _analyzer(server, model="anthropic/claude-4.5-sonnet")
+
+    with caplog.at_level(logging.WARNING):
+        assert await a._call_model([_FRAME, _FRAME, _FRAME], "p") == ""
+
+    assert "1 of 3 frames got no verdict" in caplog.text
+    assert a.transient_error is True
+    # The frames that were answered were still billed.
+    assert (a.last_prompt_tokens, a.last_completion_tokens) == (300, 30)
+
+
+@pytest.mark.parametrize(
+    "alarm",
+    [
+        _ALARM,
+        "Someone is attempting a break-in; this is theft of the parked car.",
+    ],
+)
+async def test_a_suspicious_frame_is_reported_despite_an_unjudged_one(
+    replicate: tuple[FakeReplicate, TestServer], alarm: str
+) -> None:
+    fake, server = replicate
+    answers = iter(["", alarm])
+    fake.create_replies = [lambda _i: (201, _prediction(output=[next(answers)]))]
+    a = _analyzer(server, model="anthropic/claude-4.5-sonnet")
+    a._suspicious_keywords = ["theft"]
+
+    text = await a._call_model([_FRAME, _FRAME], "p")
+
+    assert a.parse_response(text)[0] is True
+
+
+async def test_a_cut_off_answer_that_still_states_its_verdict_counts(
+    replicate: tuple[FakeReplicate, TestServer],
+) -> None:
+    fake, server = replicate
+    answers = iter(['{"suspicious": false, "confidence": 0.9, "descr', _CALM])
+    fake.create_replies = [lambda _i: (201, _prediction(output=[next(answers)]))]
+    a = _analyzer(server, model="anthropic/claude-4.5-sonnet")
+
+    text = await a._call_model([_FRAME, _FRAME], "p")
+
+    assert a.parse_response(text)[0] is False
+
+
+async def test_the_failed_analysis_says_why_the_clip_was_not_cleared(
+    replicate: tuple[FakeReplicate, TestServer],
+) -> None:
+    fake, server = replicate
+    answers = iter([_CALM, ""])
+    fake.create_replies = [lambda _i: (201, _prediction(output=[next(answers)]))]
+    a = _analyzer(server, model="anthropic/claude-4.5-sonnet")
+
+    async def two_frames(_path: str, _duration: float = 0.0) -> list[bytes]:
+        return [_FRAME, _OTHER_FRAME]
+
+    with (
+        patch.object(a, "extract_frames", side_effect=two_frames),
+        pytest.raises(RuntimeError, match="1 of 2 frames got no verdict"),
+    ):
+        await a.analyze_clip("/clip.mp4", "c1", "Front Door")
 
 
 async def test_a_frame_that_fails_fails_the_clip(

@@ -11,20 +11,24 @@ archive filter, and both read the same columns.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from .core import _DatabaseBase
+from .search import add_search, add_snippets, clean_search
 from .sql import (
     _WHERE_CAMERA,
     _WHERE_SINCE,
     _WHERE_UNTIL,
     _affected,
+    _like_literal,
     _local_day_bounds,
-    _local_utc_offset_sql,
     _qm,
     _row_to_dict,
+    local_date_bounds,
 )
 
 
@@ -158,11 +162,15 @@ class ClipLibraryMixin(_DatabaseBase):
         filesystem (glob + unlink) rather than by clip ID, so it doesn't
         leave an orphaned DB row (and orphaned analysis_results/
         analysis_queue rows) behind for a file that no longer exists.
+
+        An archived clip keeps its record: its video is in the ZIP, and the
+        file retention found is only one the archiver was stopped before it
+        could delete.
         """
         if self._pool is None:
             return False
         status = await self._pool.execute(
-            _qm("DELETE FROM clips WHERE file_path=?"), file_path
+            _qm("DELETE FROM clips WHERE file_path=? AND archived=FALSE"), file_path
         )
         return _affected(status) > 0
 
@@ -189,6 +197,25 @@ class ClipLibraryMixin(_DatabaseBase):
             return None
         row = await self._pool.fetchrow(_qm("SELECT * FROM clips WHERE id=?"), clip_id)
         return _row_to_dict(row) if row else None
+
+    async def get_clips_sharing_name(self, file_path: str) -> list[dict[str, Any]]:
+        """Clips saved as *file_path*, or as it with a clip ID added.
+
+        What the downloader asks to tell whose file a name is (see
+        clip_paths.py): ``{id, camera, file_path, timestamp, network_id}``.
+        """
+        if self._pool is None:
+            return []
+        path = Path(file_path)
+        rows = await self._pool.fetch(
+            _qm(
+                "SELECT id, camera, file_path, timestamp, network_id FROM clips "
+                "WHERE file_path=? OR starts_with(file_path, ?)"
+            ),
+            file_path,
+            str(path.with_name(f"{path.stem}_id")),
+        )
+        return [_row_to_dict(r) for r in rows]
 
     async def get_clips_missing_duration(self) -> list[dict[str, Any]]:
         """Clips with no known duration, for app.py's startup backfill.
@@ -222,7 +249,14 @@ class ClipLibraryMixin(_DatabaseBase):
         back", and the Library sends the first from its filter bar and the
         second from its paging controls.
 
-        sort values: "newest" | "oldest" | "camera" | "size" | "duration"
+        sort values: "newest" | "oldest" | "camera" | "size" | "duration" |
+        "relevance" (the best match of the search first; newest first when
+        there is no search)
+
+        A search matches the camera name, tags, the latest analysis summary,
+        detected objects and security events (see ``search.py``), and each
+        result then carries a ``search_snippet`` of ``{"text", "hit"}``
+        pieces saying what matched.
 
         Every returned clip includes a ``notified`` boolean (True if the
         clip's *most recent* AI analysis result was/would be suspicious at
@@ -275,7 +309,7 @@ class ClipLibraryMixin(_DatabaseBase):
         starred = f.starred
         source = f.source
         tag = f.tag
-        search = f.search
+        search = clean_search(f.search)
         archived = f.archived
         archive_path = f.archive_path
         notified_only = f.notified_only
@@ -321,11 +355,11 @@ class ClipLibraryMixin(_DatabaseBase):
             where.append("source = ?")
             params.append(source)
         if tag:
-            where.append("tags LIKE ?")
-            params.append(f'%"{tag}"%')
-        if search:
-            where.append("(LOWER(camera) LIKE LOWER(?) OR id LIKE ?)")
-            params += [f"%{search}%", f"%{search}%"]
+            where.append("tags LIKE ? ESCAPE '\\'")
+            # The column holds JSON, so the tag is looked for as it is written
+            # there: a quote, a backslash or a non-ASCII letter is escaped.
+            params.append(f"%{_like_literal(json.dumps(tag))}%")
+        found = add_search(where, params, search, sort)
         if notified_only:
             where.append(notified_exists)
             params.append(min_confidence)
@@ -336,21 +370,25 @@ class ClipLibraryMixin(_DatabaseBase):
             "newest": "timestamp DESC",
             "oldest": "timestamp ASC",
             "camera": "LOWER(camera) ASC, timestamp DESC",
-            "size": "size_bytes DESC",
-            "duration": "duration DESC",
+            "size": "size_bytes DESC, timestamp DESC",
+            "duration": "duration DESC, timestamp DESC",
         }
-        order = _sort_map.get(sort, "timestamp DESC")
+        # Ending every sort on the primary key leaves no two clips tied, so
+        # LIMIT/OFFSET pages cannot repeat one clip and skip another.
+        order = f"{found.order or _sort_map.get(sort, 'timestamp DESC')}, id"
 
         sql = (
-            f"SELECT *, {notified_exists} AS notified, "
-            f"{face_recognized_exists} AS face_recognized FROM clips "
+            f"SELECT clips.*, {notified_exists} AS notified, "
+            f"{face_recognized_exists} AS face_recognized FROM clips {found.join} "
             f"{'WHERE ' + ' AND '.join(where) if where else ''} "
             f"ORDER BY {order} LIMIT ? OFFSET ?"
         )
-        params = [min_confidence, *params, limit, offset]
+        params = [min_confidence, *params, *found.params, limit, offset]
 
         rows = await self._pool.fetch(_qm(sql), *params)
-        return [_row_to_dict(r) for r in rows]
+        clips = [_row_to_dict(r) for r in rows]
+        await add_snippets(self._pool, search, clips)
+        return clips
 
     async def get_archive_groups(
         self,
@@ -473,11 +511,32 @@ class ClipLibraryMixin(_DatabaseBase):
         rows = await self._pool.fetch("SELECT file_path FROM clips")
         return {r["file_path"] for r in rows}
 
+    async def get_recorded_clip_times(
+        self, exclude_id_prefix: str
+    ) -> list[dict[str, Any]]:
+        """``{camera, file_path, timestamp}`` of every clip whose id does not
+        start with *exclude_id_prefix*.
+
+        What retention may delete: the prefix leaves out the rows the library
+        scan made from whatever files it found under ``download_path``, which
+        are not proof that the add-on wrote them.
+        """
+        if self._pool is None:
+            return []
+        rows = await self._pool.fetch(
+            _qm(
+                "SELECT camera, file_path, timestamp FROM clips "
+                "WHERE NOT starts_with(id, ?)"
+            ),
+            exclude_id_prefix,
+        )
+        return [_row_to_dict(r) for r in rows]
+
     async def get_clips_to_archive(self, older_than_days: int) -> list[dict[str, Any]]:
-        """Clips old enough to compress into a monthly ZIP.
+        """Clips old enough to move into a monthly ZIP.
 
         A clip restored from a backup without its video (``media_missing``) is
-        left out: there is nothing to compress, and the archiver deletes the
+        left out: there is nothing to archive, and the archiver deletes the
         row of any clip whose file has gone.
         """
         if self._pool is None:
@@ -520,6 +579,24 @@ class ClipLibraryMixin(_DatabaseBase):
         )
         return [_row_to_dict(r) for r in rows]
 
+    async def get_clips_by_id_prefix(self, prefix: str) -> list[dict[str, Any]]:
+        """``{id, file_path, timestamp}`` of each clip whose id starts so."""
+        if self._pool is None:
+            return []
+        rows = await self._pool.fetch(
+            _qm("SELECT id, file_path, timestamp FROM clips WHERE starts_with(id, ?)"),
+            prefix,
+        )
+        return [_row_to_dict(r) for r in rows]
+
+    async def set_clip_timestamp(self, clip_id: str, timestamp: str) -> None:
+        """Correct when a clip says it was recorded."""
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm("UPDATE clips SET timestamp=? WHERE id=?"), timestamp, clip_id
+        )
+
     async def get_media_missing_clips(self) -> list[dict[str, Any]]:
         """``{id, file_path, archived, archive_path}`` of every clip a restore
         kept without its video, for startup to see which have since turned up."""
@@ -547,13 +624,16 @@ class ClipLibraryMixin(_DatabaseBase):
         """Clips not yet backed up to Google Drive, for the "Back Up Existing
         Clips Now" action. Always includes archived clips (both backup
         policies cover them); *include_unarchived* additionally includes
-        regular clips too, matching the "all_clips" policy.
+        regular clips too, matching the "all_clips" policy. A clip whose
+        backup the cleanup rules deleted was uploaded once already, so it is
+        left out.
         """
         if self._pool is None:
             return []
         rows = await self._pool.fetch(
             _qm(
                 "SELECT * FROM clips WHERE gdrive_backed_up=FALSE "
+                "AND COALESCE(gdrive_uploaded_at, '')='' "
                 "AND (archived=TRUE OR ?=TRUE) ORDER BY timestamp"
             ),
             include_unarchived,
@@ -673,32 +753,32 @@ class ClipLibraryMixin(_DatabaseBase):
         return sorted(all_tags)
 
     async def get_activity_data(self, days: int = 7) -> list[dict[str, Any]]:
-        """Return per-hour clip counts for the last *days* days.
+        """Return per-hour clip counts for today and the *days* days before it.
 
         Each row: ``{"date": "YYYY-MM-DD", "hour": 0-23, "count": n}``, both
-        in the household's local calendar day/hour (see
-        :func:`_local_utc_offset_sql`) rather than the UTC ones the
-        pinned-UTC session (see ``init()``) would otherwise read back —
-        without this, evenings in any timezone behind UTC show up as the
-        next day. Useful for rendering an activity heat-map in the UI.
+        in the household's local calendar day/hour, each clip converted with
+        the UTC offset of its own date. The window starts at a local midnight,
+        so every day listed is a whole one and its total is what the Library
+        lists for that date (see :func:`local_date_bounds`).
         """
         if self._pool is None:
             return []
-        cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
-        tz = _local_utc_offset_sql()
+        first_day = datetime.now().date() - timedelta(days=days)
         rows = await self._pool.fetch(
-            _qm(
-                f"""
-                SELECT
-                    to_char(timestamp::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS date,
-                    EXTRACT(HOUR FROM timestamp::timestamptz AT TIME ZONE INTERVAL '{tz}')::int AS hour,
-                    COUNT(*) AS count
-                FROM clips
-                WHERE timestamp >= ?
-                GROUP BY date, hour
-                ORDER BY date, hour
-                """
-            ),
-            cutoff,
+            _qm("SELECT timestamp FROM clips WHERE timestamp >= ?"),
+            local_date_bounds(first_day)[0],
         )
-        return [dict(r) for r in rows]
+        counts: Counter[tuple[str, int]] = Counter()
+        for row in rows:
+            try:
+                recorded = datetime.fromisoformat(row["timestamp"])
+            except ValueError:
+                continue
+            if recorded.tzinfo is None:
+                recorded = recorded.replace(tzinfo=UTC)
+            local = recorded.astimezone()
+            counts[local.date().isoformat(), local.hour] += 1
+        return [
+            {"date": day, "hour": hour, "count": count}
+            for (day, hour), count in sorted(counts.items())
+        ]

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ClipAiPanel from './ClipAiPanel.vue'
+import { useConfirmStore } from '../../stores/confirm'
 import { usePromptOverlayStore } from '../../stores/promptOverlay'
 import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
@@ -704,6 +705,29 @@ describe('ClipAiPanel', () => {
     expect(wrapper.findAll('button').find((b) => b.text().includes('Analyze Now'))).toBeTruthy()
   })
 
+  it('says why the server could not analyze the clip', async () => {
+    const reason = 'No frames could be extracted: the video file is empty'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/ai/analyze/c1')
+          return Promise.resolve(new Response(JSON.stringify({ error: reason }), { status: 500 }))
+        return Promise.resolve(jsonResponse(null))
+      }),
+    )
+    const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+    await wrapper.find('.ai-panel-hdr').trigger('click')
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Analyze Now'))!
+      .trigger('click')
+    await flushPromises()
+    expect(useToastStore().message).toBe(`Analysis failed: ${reason}`)
+    expect(useToastStore().isError).toBe(true)
+    expect(wrapper.text()).toContain('Not analyzed yet')
+  })
+
   it('keeps showing the existing result if a re-analyze attempt fails', async () => {
     // Regression test: a transient re-analyze failure must not hide the
     // still-valid previous result behind a blanket "Failed to load
@@ -1182,6 +1206,45 @@ describe('ClipAiPanel', () => {
     expect(useRefreshStore().tick).toBeGreaterThan(tickBefore)
   })
 
+  describe('a closed panel', () => {
+    // Closing only clips the body from view; `inert` is what keeps its buttons
+    // from being pressed (e2e/clip-ai-panel-sparse.spec.ts proves it in a browser).
+    it('keeps its body inert until it is opened, and again once closed', async () => {
+      mockFetch({ '/api/ai/results/c1': RESULT, '/api/ai/feedback/c1': null, '/api/ai/faces': { faces: [] } })
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      const body = wrapper.find('.ai-panel-body')
+      expect(body.attributes('inert')).toBeDefined()
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      await flushPromises()
+      expect(body.attributes('inert')).toBeUndefined()
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      expect(body.attributes('inert')).toBeDefined()
+    })
+
+    it('offers no face report while the enrolled names are still being read', async () => {
+      let answerNames!: (value: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) => {
+          if (url === '/api/ai/results/c1') return Promise.resolve(jsonResponse(RESULT))
+          if (url === '/api/ai/feedback/c1') return Promise.resolve(jsonResponse(null))
+          if (url === '/api/ai/faces') return new Promise<Response>((resolve) => (answerNames = resolve))
+          return Promise.reject(new Error(`unexpected ${url}`))
+        }),
+      )
+      const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+      await flushPromises()
+      await wrapper.find('.ai-panel-hdr').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Loading')
+      expect(wrapper.text()).not.toContain('Wrong match')
+      answerNames(jsonResponse({ faces: [] }))
+      await flushPromises()
+      expect(wrapper.text()).toContain('Wrong match')
+    })
+  })
+
   describe('face recognition feedback', () => {
     it('offers both "Report a missed face match" and "Wrong match" when no bypass applied on this clip', async () => {
       mockFetch({ '/api/ai/results/c1': RESULT, '/api/ai/feedback/c1': null })
@@ -1469,5 +1532,21 @@ describe('ClipAiPanel', () => {
       expect(wrapper.text()).toContain('Report a missed face match')
       expect(wrapper.text()).not.toContain('Reported')
     })
+  })
+
+  it('asks before analyzing once the budget is used up, and stops on "no"', async () => {
+    mockFetch({
+      '/api/ai/results/c1': null,
+      '/api/ai/budget': { enabled: true, paused: false, escalation_paused: true },
+    })
+    const wrapper = mount(ClipAiPanel, { props: { clipId: 'c1' } })
+    await wrapper.find('.ai-panel-hdr').trigger('click')
+    await flushPromises()
+    const button = wrapper.findAll('button').find((b) => b.text().includes('Analyze Now'))!
+    await button.trigger('click')
+    await flushPromises()
+    useConfirmStore().settle(false)
+    await flushPromises()
+    expect(fetch).not.toHaveBeenCalledWith('/api/ai/analyze/c1', expect.anything())
   })
 })

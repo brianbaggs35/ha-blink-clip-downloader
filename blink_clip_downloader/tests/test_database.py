@@ -7,8 +7,10 @@ import inspect
 import json
 import os
 import re
-import time
-from datetime import UTC, datetime, timedelta
+import time as time_module
+from collections import Counter
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock
 
@@ -22,15 +24,18 @@ from blink_downloader.database import (
     _local_day_bounds,
     _row_to_dict,
     _severities_at_or_above,
+    local_date_bounds,
 )
 from blink_downloader.database import cameras as cameras_module
 from blink_downloader.database.cameras import CLIP_HISTORY_TABLES
+from blink_downloader.database.core import relabel_utc_hours
 from blink_downloader.security import (
     SecurityEvent,
     SecurityEventType,
     Severity,
     VehicleSignature,
 )
+from blink_downloader.security.routine import ROUTINE_VISIT_MAX_ANOMALY
 from blink_downloader.vision import DetectedObject
 from tests.conftest import TEST_DB_DSN
 
@@ -71,7 +76,7 @@ def _local_timezone(tz_name: str):
     """
     original = os.environ.get("TZ")
     os.environ["TZ"] = tz_name
-    time.tzset()
+    time_module.tzset()
     try:
         yield
     finally:
@@ -79,7 +84,7 @@ def _local_timezone(tz_name: str):
             del os.environ["TZ"]
         else:
             os.environ["TZ"] = original
-        time.tzset()
+        time_module.tzset()
 
 
 def _local_boundary_case() -> tuple[str, bool]:
@@ -328,8 +333,35 @@ async def test_delete_clip_by_path(db: ClipDatabase) -> None:
     assert await db.get_clip("clip1") is None
 
 
+async def test_delete_clip_by_path_keeps_an_archived_clip(db: ClipDatabase) -> None:
+    """A source file left behind by a stopped archive run is only a spare
+    copy: retention deleting it must not take the record of the archived one."""
+    await db.add_clip(_make_clip())
+    await db.mark_archived("clip1", "/share/blink-clips/archives/a.zip")
+    assert await db.delete_clip_by_path("/share/blink-clips/clip1.mp4") is False
+    assert await db.get_clip("clip1") is not None
+
+
 async def test_delete_clip_by_path_nonexistent_returns_false(db: ClipDatabase) -> None:
     assert await db.delete_clip_by_path("/no/such/file.mp4") is False
+
+
+async def test_get_recorded_clip_times_leaves_out_library_scan_rows(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip())
+    await db.add_clip(_make_clip("import-abc123"))
+
+    rows = await db.get_recorded_clip_times("import-")
+
+    assert [(r["camera"], r["file_path"]) for r in rows] == [
+        (_make_clip()["camera"], _make_clip()["path"])
+    ]
+    assert rows[0]["timestamp"] == _make_clip()["timestamp"]
+
+
+async def test_get_recorded_clip_times_without_a_database() -> None:
+    assert await ClipDatabase().get_recorded_clip_times("import-") == []
 
 
 async def test_delete_clip_cascades_to_analysis_tables(db: ClipDatabase) -> None:
@@ -1507,9 +1539,8 @@ async def test_get_activity_data_excludes_old_clips(db: ClipDatabase) -> None:
 
 
 async def test_get_activity_data_counts_correctly(db: ClipDatabase) -> None:
-    # date/hour are bucketed by local time (see database._local_utc_offset_sql),
-    # not the UTC fields a bare timestamptz cast would read back under the
-    # pinned-UTC session — so the expected bucket must be derived from the
+    # date/hour are bucketed by local time (see get_activity_data),
+    # not the UTC fields of the stored timestamp — so the expected bucket must be derived from the
     # local wall clock too, not base's own UTC hour/date, or this test would
     # only pass by coincidence in a UTC-local test environment.
     base = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -1546,6 +1577,82 @@ async def test_get_activity_data_buckets_by_local_calendar_day(
     assert len(matching) == 1
     assert matching[0]["count"] == 1
     assert (local_date == today_local) == is_local_today
+
+
+@pytest.mark.parametrize(
+    "tz_name", ["America/New_York", "Australia/Lord_Howe", "Asia/Kolkata", "UTC"]
+)
+async def test_activity_totals_match_the_clips_listed_for_each_day(
+    db: ClipDatabase,
+    tz_name: str,
+) -> None:
+    """The chart's bar for a day and the Library's clips for that date must
+    agree, also for days on the other side of a DST change (BCD-170)."""
+    with _local_timezone(tz_name):
+        # Just after and just before midnight, on the days around both of
+        # 2024's DST changes and on a day far from either.
+        local_days = [
+            date(2024, month, day)
+            for month, day in ((1, 15), (3, 10), (3, 11), (7, 1), (11, 3), (11, 4))
+        ]
+        for n, day in enumerate(local_days):
+            for m, clock in enumerate((time(0, 5), time(23, 55))):
+                instant = datetime.combine(day, clock).astimezone(UTC)
+                await db.add_clip(
+                    _make_clip(f"d{n}-{m}", timestamp=instant.isoformat())
+                )
+        data = await db.get_activity_data(days=10_000)
+        listed = {}
+        for day in local_days:
+            since, until = local_date_bounds(day)
+            listed[day.isoformat()] = await db.get_clips(
+                ClipFilters(since=since, until=until)
+            )
+
+    totals: Counter[str] = Counter()
+    for row in data:
+        totals[row["date"]] += row["count"]
+        assert row["hour"] in (0, 23)
+    assert totals == {day.isoformat(): 2 for day in local_days}
+    assert {day: len(clips) for day, clips in listed.items()} == totals
+
+
+def test_local_date_bounds_follow_the_length_of_the_day() -> None:
+    with _local_timezone("America/New_York"):
+        assert local_date_bounds(date(2024, 3, 10)) == (
+            "2024-03-10T05:00:00+00:00",
+            "2024-03-11T03:59:59.999999+00:00",
+        )
+        assert local_date_bounds(date(2024, 11, 3)) == (
+            "2024-11-03T04:00:00+00:00",
+            "2024-11-04T04:59:59.999999+00:00",
+        )
+
+
+async def test_get_activity_data_starts_at_a_local_midnight(db: ClipDatabase) -> None:
+    """The oldest day on the chart is a whole one, not the part of it that
+    happens to be within the last 7 x 24 hours."""
+    first_midnight = datetime.combine(
+        datetime.now().date() - timedelta(days=7), time.min
+    ).astimezone(UTC)
+    await db.add_clip(_make_clip("in", timestamp=first_midnight.isoformat()))
+    await db.add_clip(
+        _make_clip("out", timestamp=(first_midnight - timedelta(seconds=1)).isoformat())
+    )
+    data = await db.get_activity_data(days=7)
+    assert sum(row["count"] for row in data) == 1
+
+
+async def test_get_activity_data_reads_odd_timestamps(db: ClipDatabase) -> None:
+    """A time without an offset is UTC; one that is no time at all is left out."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    await db.add_clip(
+        _make_clip("naive", timestamp=now.replace(tzinfo=None).isoformat())
+    )
+    await db.add_clip(_make_clip("garbled", timestamp="not-a-time"))
+    data = await db.get_activity_data(days=1)
+    local = now.astimezone()
+    assert data == [{"date": local.date().isoformat(), "hour": local.hour, "count": 1}]
 
 
 async def test_get_activity_data_without_init() -> None:
@@ -2681,6 +2788,66 @@ async def test_get_failed_analysis_queue_returns_error_details(
     assert failed[0]["retry_count"] == 2
 
 
+async def test_requeue_failed_analyses_gives_fresh_attempts(db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip("c1"))
+    await db.add_clip(_make_clip("c2"))
+    await db.add_clip(_make_clip("c3"))
+    for clip_id in ("c1", "c2", "c3"):
+        await db.enqueue_for_analysis(clip_id, "Front Door", f"/old/{clip_id}.mp4")
+    await db.requeue_for_retry("c1", retry_count=3, error="transient")
+    await db.update_queue_status("c1", "failed", error="boom")
+    await db.update_queue_status("c2", "failed", error="boom")
+    await db.update_queue_status("c3", "completed")
+
+    files = {r["clip_id"]: r["file_path"] for r in await db.get_failed_analysis_files()}
+    assert files == {
+        "c1": "/share/blink-clips/c1.mp4",
+        "c2": "/share/blink-clips/c2.mp4",
+    }
+    assert [r["clip_id"] for r in await db.get_failed_analysis_files("c2")] == ["c2"]
+
+    # c3 is not failed, so asking for it changes nothing.
+    assert await db.requeue_failed_analyses(["c1", "c3"]) == 1
+
+    pending = await db.get_pending_analysis()
+    assert [p["clip_id"] for p in pending] == ["c1"]
+    assert pending[0]["retry_count"] == 0
+    assert pending[0]["error_message"] == ""
+    assert pending[0]["completed_at"] == ""
+    # The clip's current path, not the one it was first queued with.
+    assert pending[0]["clip_path"] == "/share/blink-clips/c1.mp4"
+    assert await db.get_queue_counts() == {
+        "pending": 1,
+        "processing": 0,
+        "completed": 1,
+        "failed": 1,
+        "skipped": 0,
+    }
+
+
+async def test_resolve_failed_analysis_only_touches_a_failed_row(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip("c1"))
+    await db.add_clip(_make_clip("c2"))
+    await db.enqueue_for_analysis("c1", "A", "/c1.mp4")
+    await db.enqueue_for_analysis("c2", "A", "/c2.mp4")
+    await db.update_queue_status("c1", "failed", error="boom")
+
+    await db.resolve_failed_analysis("c1")
+    await db.resolve_failed_analysis("c2")
+
+    counts = await db.get_queue_counts()
+    assert (counts["completed"], counts["failed"], counts["pending"]) == (1, 0, 1)
+
+
+async def test_failed_analysis_retry_without_init_does_nothing() -> None:
+    database = ClipDatabase()
+    assert await database.get_failed_analysis_files() == []
+    assert await database.requeue_failed_analyses(["c1"]) == 0
+    await database.resolve_failed_analysis("c1")
+
+
 async def test_get_failed_analysis_queue_excludes_other_statuses(
     db: ClipDatabase,
 ) -> None:
@@ -2710,7 +2877,13 @@ async def test_analysis_operations_without_init() -> None:
     assert await d.get_analysis_stats() == {}
     assert await d.get_pending_analysis() == []
     counts = await d.get_queue_counts()
-    assert counts == {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+    assert counts == {
+        "pending": 0,
+        "processing": 0,
+        "completed": 0,
+        "failed": 0,
+        "skipped": 0,
+    }
 
 
 # ------------------------------------------------------------------
@@ -3428,6 +3601,72 @@ async def test_clear_ai_usage_stats_without_init() -> None:
 
 
 # ------------------------------------------------------------------
+# Tokens billed for analyses that failed
+# ------------------------------------------------------------------
+
+
+async def test_failed_analysis_usage_joins_the_totals_but_not_the_clips(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip("c1"))
+    await db.add_analysis_result(_make_analysis_tokens("c1", "llava:7b", 100, 50))
+    await db.add_failed_analysis_usage("ollama", "llava:7b", 200, 20)
+    await db.add_failed_analysis_usage("ollama", "llava:7b", 300, 30)
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 40, 4, escalated=True)
+
+    stats = await db.get_token_usage_stats()
+
+    assert stats["total_analyses"] == 1
+    assert stats["total_escalations"] == 0
+    assert stats["total_escalation_tokens"] == 44
+    assert (stats["total_tokens_prompt"], stats["total_tokens_completion"]) == (
+        640,
+        104,
+    )
+    failed = [m for m in stats["by_model"] if m.get("failed")]
+    assert [(m["model"], m["escalated"], m["analyses"]) for m in failed] == [
+        ("llava:7b", False, 2),
+        ("gpt-4o", True, 1),
+    ]
+    assert failed[0]["provider"] == "ollama"
+    assert failed[0]["tokens_prompt"] == 500
+
+    daily = await db.get_daily_usage_stats()
+    assert sum(r["tokens_prompt"] for r in daily if r.get("failed")) == 540
+
+
+async def test_failed_analysis_usage_counts_toward_the_budget_ledger(
+    db: ClipDatabase,
+) -> None:
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 1_000_000, 0)
+
+    rows = await db.get_unpriced_ai_spend("0", "9999")
+
+    assert [(r["provider"], r["model"], r["tokens_prompt"]) for r in rows] == [
+        ("openai", "gpt-4o", 1_000_000)
+    ]
+
+
+async def test_failed_analysis_usage_with_no_tokens_is_not_recorded(
+    db: ClipDatabase,
+) -> None:
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 0, 0)
+    await ClipDatabase().add_failed_analysis_usage("openai", "gpt-4o", 1, 1)
+
+    assert (await db.get_token_usage_stats())["by_model"] == []
+    assert await db.get_unpriced_ai_spend("0", "9999") == []
+
+
+async def test_clear_stats_hides_earlier_failed_usage(db: ClipDatabase) -> None:
+    await db.add_failed_analysis_usage("openai", "gpt-4o", 10, 1)
+
+    await db.clear_ai_usage_stats()
+
+    assert (await db.get_token_usage_stats())["by_model"] == []
+    assert await db.get_daily_usage_stats() == []
+
+
+# ------------------------------------------------------------------
 # Daily usage history (AI Usage tab's "last 14 days" table)
 # ------------------------------------------------------------------
 
@@ -3590,8 +3829,7 @@ async def test_get_anomaly_score_returns_zero_below_threshold(db: ClipDatabase) 
 
 
 async def test_get_anomaly_score_activates_at_threshold(db: ClipDatabase) -> None:
-    for _ in range(30):
-        await db.record_clip_baseline("Backyard", 14, 5.0)
+    await _habit(db, "Backyard", 14, 5.0, events=30)
     # All events are at hour 14; querying hour 14 should score 0.0 (common hour)
     score = await db.get_anomaly_score("Backyard", 14, 5.0)
     assert score == 0.0
@@ -3618,11 +3856,261 @@ async def test_get_anomaly_score_capped_at_one(db: ClipDatabase) -> None:
 async def test_record_clip_baseline_zero_duration_skips_duration_stats(
     db: ClipDatabase,
 ) -> None:
-    for _ in range(30):
-        await db.record_clip_baseline("Porch", 9, 0.0)
-    # No duration stats recorded; score should not include duration component
+    await _habit(db, "Porch", 9, 0.0, events=30)
     score = await db.get_anomaly_score("Porch", 9, 0.0)
     assert score == 0.0
+
+
+# A clip is in its camera's baseline before anything scores it, so it must not
+# be evidence that its own hour is normal (BCD-165).
+
+
+async def _habit(
+    db: ClipDatabase, camera: str, hour: int, duration: float, *, events: int
+) -> None:
+    """Record *events* clips at *hour*, spread over up to five earlier days."""
+    days = min(5, events)
+    for n in range(events):
+        await db.record_clip_baseline(
+            camera, hour, duration, day=f"2026-01-{1 + n * days // events:02d}"
+        )
+
+
+async def _baseline_row(db: ClipDatabase, camera: str, hour: int) -> dict[str, Any]:
+    assert db._pool is not None
+    row = await db._pool.fetchrow(
+        "SELECT count, day_count, last_day FROM camera_baselines "
+        "WHERE camera=$1 AND hour=$2",
+        camera,
+        hour,
+    )
+    assert row is not None
+    return dict(row)
+
+
+async def test_every_clip_of_a_first_visit_at_an_hour_is_unusual(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Porch", 8, 5.0, events=30)
+    scores = []
+    for n in range(6):
+        await db.add_clip(_make_clip(f"night-{n}", camera="Porch"))
+        await db.record_clip_baseline(
+            "Porch", 3, 5.0, clip_id=f"night-{n}", day="2026-02-01"
+        )
+        clip = await db.get_clip(f"night-{n}")
+        assert clip is not None
+        scores.append(clip["arrival_anomaly_score"])
+
+    assert scores == [0.5] + [0.35] * 5
+    assert min(scores) >= ROUTINE_VISIT_MAX_ANOMALY
+
+
+async def test_an_hour_becomes_ordinary_after_three_different_days(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Porch", 8, 5.0, events=30)
+    scores = []
+    for day in ("2026-02-01", "2026-02-02", "2026-02-03", "2026-02-04"):
+        scores.append(await db.get_anomaly_score("Porch", 3, 5.0))
+        await db.record_clip_baseline("Porch", 3, 5.0, day=day)
+
+    assert scores == [0.5, 0.35, 0.35, 0.0]
+    assert await _baseline_row(db, "Porch", 3) == {
+        "count": 4,
+        "day_count": 4,
+        "last_day": "2026-02-04",
+    }
+
+
+async def test_a_counted_clip_cannot_supply_the_third_day(db: ClipDatabase) -> None:
+    await _habit(db, "Porch", 8, 5.0, events=30)
+    await _habit(db, "Porch", 3, 5.0, events=3)
+
+    assert await db.get_anomaly_score("Porch", 3, 5.0) == 0.0
+    assert await db.get_anomaly_score("Porch", 3, 5.0, counted=True) == 0.35
+
+
+async def test_an_older_clip_that_arrives_late_does_not_count_a_day(
+    db: ClipDatabase,
+) -> None:
+    for day in ("2026-02-02", "2026-02-02", "2026-02-01"):
+        await db.record_clip_baseline("Porch", 3, 5.0, day=day)
+
+    assert await _baseline_row(db, "Porch", 3) == {
+        "count": 3,
+        "day_count": 1,
+        "last_day": "2026-02-02",
+    }
+
+
+async def test_a_clip_recorded_without_a_day_counts_as_today(
+    db: ClipDatabase,
+) -> None:
+    await db.record_clip_baseline("Porch", 3, 5.0)
+
+    row = await _baseline_row(db, "Porch", 3)
+    assert row["last_day"] == datetime.now().astimezone().date().isoformat()
+
+
+async def test_history_from_before_days_were_counted_is_kept(
+    db: ClipDatabase,
+) -> None:
+    assert db._pool is not None
+    await db._pool.execute(
+        "INSERT INTO camera_baselines (camera, hour, count, hour_basis) VALUES "
+        "('Porch', 8, 30, 'local'), ('Porch', 3, 5, 'local'), "
+        "('Porch', 4, 1, 'local')"
+    )
+
+    assert await db.get_anomaly_score("Porch", 3, 5.0) == 0.0
+    assert await db.get_anomaly_score("Porch", 4, 5.0) == 0.35
+
+    await db.record_clip_baseline("Porch", 4, 5.0, day="2026-02-01")
+    assert await _baseline_row(db, "Porch", 4) == {
+        "count": 2,
+        "day_count": 2,
+        "last_day": "2026-02-01",
+    }
+
+
+async def test_a_rename_keeps_the_days_of_the_longer_history(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Old", 3, 5.0, events=3)
+    await db.record_clip_baseline("New", 3, 5.0, day="2026-02-01")
+    assert db._pool is not None
+    await db._pool.execute(
+        "INSERT INTO camera_baselines (camera, hour, count, hour_basis) "
+        "VALUES ('Old', 4, 7, 'local')"
+    )
+
+    await db.rename_camera("Old", "New")
+
+    assert await _baseline_row(db, "New", 3) == {
+        "count": 4,
+        "day_count": 3,
+        "last_day": "2026-02-01",
+    }
+    assert await _baseline_row(db, "New", 4) == {
+        "count": 7,
+        "day_count": 7,
+        "last_day": None,
+    }
+
+
+async def test_the_first_clip_ever_in_an_hour_gets_the_top_score(
+    db: ClipDatabase,
+) -> None:
+    for _ in range(30):
+        await db.record_clip_baseline("Porch", 8, 5.0)
+    await db.add_clip(_make_clip("night", camera="Porch"))
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="night")
+
+    clip = await db.get_clip("night")
+    assert clip is not None
+    assert clip["arrival_anomaly_score"] == 0.5
+    assert await db.get_anomaly_score("Porch", 3, 5.0, counted=True) == 0.5
+
+
+async def test_later_clips_do_not_change_the_score_a_clip_arrived_with(
+    db: ClipDatabase,
+) -> None:
+    for _ in range(30):
+        await db.record_clip_baseline("Porch", 8, 5.0)
+    await db.add_clip(_make_clip("night", camera="Porch"))
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="night")
+    for _ in range(20):
+        await db.record_clip_baseline("Porch", 3, 5.0)
+    # Recording it again (a reset download tracker) keeps the first answer.
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="night")
+
+    clip = await db.get_clip("night")
+    assert clip is not None
+    assert clip["arrival_anomaly_score"] == 0.5
+
+
+async def test_no_score_is_kept_while_the_history_is_too_short(
+    db: ClipDatabase,
+) -> None:
+    await db.add_clip(_make_clip("early", camera="Porch"))
+    await db.record_clip_baseline("Porch", 3, 5.0, clip_id="early")
+
+    clip = await db.get_clip("early")
+    assert clip is not None
+    assert clip["arrival_anomaly_score"] is None
+
+
+async def test_a_counted_clip_is_not_part_of_the_threshold(db: ClipDatabase) -> None:
+    for _ in range(29):
+        await db.record_clip_baseline("Porch", 8, 5.0)
+    await db.record_clip_baseline("Porch", 3, 5.0)
+
+    assert await db.get_anomaly_score("Porch", 3, 5.0, counted=True) == 0.0
+
+
+async def test_a_counted_clip_is_left_out_of_the_average_length(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Porch", 8, 10.0, events=30)
+    await db.record_clip_baseline("Porch", 8, 42.0)
+
+    # Against the others' 10s this is 4.2 times as long; against an average
+    # that includes itself it would only be 3.8.
+    assert await db.get_anomaly_score("Porch", 8, 42.0, counted=True) == 0.25
+    assert await db.get_anomaly_score("Porch", 8, 42.0) == 0.1
+
+
+async def test_a_length_that_was_never_averaged_leaves_the_average_alone(
+    db: ClipDatabase,
+) -> None:
+    await _habit(db, "Porch", 8, 1.0, events=31)
+
+    assert await db.get_anomaly_score("Porch", 8, 500.0, counted=True) == 0.25
+
+
+async def test_utc_hour_baselines_are_moved_to_local_hours_once(
+    db: ClipDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Imported here so that the module-level name ``time`` can be whatever the
+    # other tests in this file need it to be.
+    import time as system_clock
+
+    assert db._pool is not None
+    insert = "INSERT INTO camera_baselines (camera, hour, count) VALUES ($1, $2, $3)"
+    # As an upgrade (or a backup from before it) leaves them: no hour_basis.
+    await db._pool.execute(insert, "Porch", 1, 5)
+    await db._pool.execute(insert, "Porch", 2, 7)
+    monkeypatch.setenv("TZ", "EST5")
+    system_clock.tzset()
+    try:
+        for _ in range(2):
+            d2 = ClipDatabase(TEST_DB_DSN)
+            await d2.init()
+            await d2.close()
+    finally:
+        monkeypatch.undo()
+        system_clock.tzset()
+
+    rows = await db._pool.fetch(
+        "SELECT hour, count, hour_basis FROM camera_baselines ORDER BY hour"
+    )
+    assert [tuple(r) for r in rows] == [(20, 5, "local"), (21, 7, "local")]
+
+
+async def test_a_moved_utc_row_does_not_add_to_a_local_one(db: ClipDatabase) -> None:
+    assert db._pool is not None
+    await db.record_clip_baseline("Porch", 4, 5.0)
+    await db._pool.execute(
+        "INSERT INTO camera_baselines (camera, hour, count) VALUES ('porch', 4, 9)"
+    )
+    async with db._pool.acquire() as conn:
+        await relabel_utc_hours(conn)
+    await db.rename_camera("Porch", "Door")
+
+    rows = await db._pool.fetch("SELECT camera, hour_basis FROM camera_baselines")
+    assert rows
+    assert {(r["camera"], r["hour_basis"]) for r in rows} == {("Door", "local")}
 
 
 async def test_get_anomaly_score_uninitialised_db() -> None:
@@ -3639,9 +4127,9 @@ async def test_total_camera_events_uninitialised_db() -> None:
     assert await d._total_camera_events("Camera") == 0
 
 
-async def test_hour_event_count_uninitialised_db() -> None:
+async def test_hour_history_uninitialised_db() -> None:
     d = ClipDatabase()
-    assert await d._hour_event_count("Camera", 8) == 0
+    assert await d._hour_history("Camera", 8) == (0, 0)
 
 
 async def test_score_duration_anomaly_uninitialised_db() -> None:
@@ -3699,41 +4187,34 @@ async def test_record_clip_baseline_uninitialised_db() -> None:
 
 async def test_get_anomaly_score_very_rare_hour(db: ClipDatabase) -> None:
     """hour_count < expected * 0.15 → score += 0.35 (line 642)."""
-    # 200 events at hour 8 → expected_per_hour = 200/24 ≈ 8.33
-    # 0.15 threshold ≈ 1.25 → hour_count=1 qualifies as very rare
-    for _ in range(200):
-        await db.record_clip_baseline("Patio", 8, 5.0)
-    # Add exactly 1 event at hour 6 so it is very rare but not zero
-    await db.record_clip_baseline("Patio", 6, 5.0)
+    # 500 events at hour 8 → expected_per_hour = 503/24 ≈ 21
+    # 0.15 threshold ≈ 3.1 → hour_count=3 qualifies as very rare
+    await _habit(db, "Patio", 8, 5.0, events=500)
+    # Three days at hour 6, so only the count makes it very rare
+    await _habit(db, "Patio", 6, 5.0, events=3)
     score = await db.get_anomaly_score("Patio", 6, 0.0)
-    assert score >= 0.35
+    assert score == 0.35
 
 
 async def test_get_anomaly_score_uncommon_hour(db: ClipDatabase) -> None:
     """hour_count in [0.15, 0.35) of expected → score += 0.15 (line 644)."""
-    # 200 events at hour 8 → expected ≈ 8.33; 0.15 threshold ≈ 1.25, 0.35 ≈ 2.9
-    # hour_count=2 is in [1.25, 2.9) → uncommon
-    for _ in range(200):
-        await db.record_clip_baseline("Pool", 8, 5.0)
-    await db.record_clip_baseline("Pool", 10, 5.0)
-    await db.record_clip_baseline("Pool", 10, 5.0)
+    # 300 events at hour 8 → expected ≈ 12.6; 0.15 threshold ≈ 1.9, 0.35 ≈ 4.4
+    # hour_count=3 is in [1.9, 4.4) → uncommon
+    await _habit(db, "Pool", 8, 5.0, events=300)
+    await _habit(db, "Pool", 10, 5.0, events=3)
     score = await db.get_anomaly_score("Pool", 10, 0.0)
-    assert score >= 0.15
-    assert score < 0.5  # not in the very-rare or zero-seen range
+    assert score == 0.15
 
 
 async def test_get_anomaly_score_slight_duration_anomaly(db: ClipDatabase) -> None:
     """duration ratio in (2.5, 4.0) → score += 0.1 (line 660)."""
     # Need at least 10 duration samples and a known average
     # Record 10 clips with duration=5.0 → avg_duration=5.0
-    for _ in range(30):
-        await db.record_clip_baseline("Gate", 12, 5.0)
-    for _ in range(10):
-        await db.record_clip_baseline("Gate", 12, 5.0)
+    await _habit(db, "Gate", 12, 5.0, events=40)
     # A clip at a normal hour (hour 12 has many events → hour_count not zero)
     # Duration 15.0 → ratio = 15/5 = 3.0, which is in (2.5, 4.0) → slight anomaly
     score = await db.get_anomaly_score("Gate", 12, 15.0)
-    assert score >= 0.1
+    assert score == 0.1
 
 
 # ------------------------------------------------------------------
@@ -5738,3 +6219,24 @@ async def test_upgrading_clears_a_vehicle_fingerprint_measured_the_old_way(
         assert kept.histogram == tuple([0.9] * 64)
     finally:
         await restarted.close()
+
+
+async def test_get_clips_sharing_name_finds_a_name_and_its_id_copies(
+    db: ClipDatabase,
+) -> None:
+    for clip_id, path in (
+        ("1", "/share/c/Front_Door.mp4"),
+        ("2", "/share/c/Front_Door_id2.mp4"),
+        ("3", "/share/c/Front_Door_2.mp4"),
+        ("4", "/share/c/FrontXDoor_id4.mp4"),
+    ):
+        await db.add_clip({"id": clip_id, "camera": "Front Door", "path": path})
+
+    rows = await db.get_clips_sharing_name("/share/c/Front_Door.mp4")
+
+    assert sorted(row["id"] for row in rows) == ["1", "2"]
+    assert {"id", "camera", "file_path", "timestamp", "network_id"} <= set(rows[0])
+
+
+async def test_get_clips_sharing_name_without_a_database() -> None:
+    assert await ClipDatabase().get_clips_sharing_name("/share/c/a.mp4") == []

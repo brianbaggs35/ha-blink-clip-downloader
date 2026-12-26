@@ -12,6 +12,7 @@ import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import SecurityFeedTile from './SecurityFeedTile.vue'
+import PageIntro from '../layout/PageIntro.vue'
 
 // {label, value} pairs, not raw numbers - PrimeVue's SelectButton passes
 // each option through to a ToggleButton whose onLabel/offLabel props
@@ -135,10 +136,10 @@ watch(
 <template>
   <div class="secfeed-page">
     <h2>Security Feed</h2>
-    <p class="page-intro">
+    <PageIntro>
       A grid of near-live snapshots from your Blink cameras. Each tile shows whatever image the add-on's own poll cycle
       most recently cached — no extra load on Blink's API beyond what this add-on already does.
-    </p>
+    </PageIntro>
 
     <Message severity="info" size="small" :closable="false" class="secfeed-info-banner">
       Tiles only change when Blink itself records new motion on that camera — this isn't a continuous live feed, and
@@ -213,15 +214,10 @@ watch(
 
 <style scoped>
 .secfeed-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   min-width: 0;
   width: 100%;
-}
-
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
 }
 
 .secfeed-info-banner {
@@ -274,9 +270,6 @@ watch(
 }
 
 @media (max-width: 600px) {
-  .secfeed-page {
-    padding: 1rem;
-  }
   .secfeed-grid {
     /* Whatever column count is configured for desktop, a phone-width
        screen can't usefully honor it - auto-fill/minmax (the same

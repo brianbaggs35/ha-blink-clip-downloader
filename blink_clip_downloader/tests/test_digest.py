@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -35,6 +35,9 @@ def _make_digest(
             {"camera": "Front Door", "today": 3, "this_week": 10},
             {"camera": "Back Yard", "today": 2, "this_week": 8},
         ]
+    )
+    db.get_digest_counts = AsyncMock(
+        return_value={"new_by_camera": {"front door": 3, "back yard": 2}, "flagged": 0}
     )
 
     digest = DailyDigest(
@@ -144,6 +147,99 @@ async def test_send_omits_camera_breakdown_when_no_camera_stats(
 
 
 # ------------------------------------------------------------------
+# What a digest covers
+# ------------------------------------------------------------------
+
+
+async def test_first_digest_covers_the_last_24_hours(tmp_path: Path) -> None:
+    digest, _, db = _make_digest(tmp_path)
+    until = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
+    await digest.send(until)
+    since, end, prefix = db.get_digest_counts.await_args.args
+    assert (since, end) == (
+        "2026-12-21T08:00:00+00:00",
+        "2026-12-22T08:00:00+00:00",
+    )
+    assert prefix == "import-"
+
+
+async def test_each_digest_starts_where_the_last_one_ended(tmp_path: Path) -> None:
+    """Nothing falls between two digests or is counted twice, even when the
+    second one is late and even across a restart."""
+    digest, _, db = _make_digest(tmp_path, digest_time="00:00")
+    await digest.check_and_send()
+    first_until = db.get_digest_counts.await_args.args[1]
+
+    restarted, _, later_db = _make_digest(tmp_path, digest_time="00:00")
+    restarted._last_sent = date.today() - timedelta(days=1)
+    await restarted.check_and_send()
+    since, until, _ = later_db.get_digest_counts.await_args.args
+    assert since == first_until
+    assert until > since
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        # Written before the end of the window was remembered.
+        {"last_sent": "2026-12-21"},
+        {"last_sent": "2026-12-21", "covered_until": "not a time"},
+        # The clock has since moved back.
+        {"last_sent": "2026-12-21", "covered_until": "2027-01-01T00:00:00+00:00"},
+    ],
+)
+async def test_unusable_window_start_falls_back_to_24_hours(
+    tmp_path: Path, state: dict[str, str]
+) -> None:
+    (tmp_path / "last_digest.json").write_text(json.dumps(state))
+    digest, _, db = _make_digest(tmp_path)
+    await digest.send(datetime(2026, 12, 22, 8, 0, tzinfo=UTC))
+    assert db.get_digest_counts.await_args.args[0] == "2026-12-21T08:00:00+00:00"
+
+
+async def test_send_reports_new_and_flagged_clips_and_one_library_total(
+    tmp_path: Path,
+) -> None:
+    digest, notifier, db = _make_digest(tmp_path)
+    db.get_stats.return_value |= {"archived_count": 2}
+    db.get_digest_counts.return_value |= {"flagged": 1}
+    await digest.send()
+    message = notifier.notify.await_args.args[0]
+    assert "  Since             : " in message
+    assert "  New clips         : 5\n  Flagged suspicious: 1\n" in message
+    # 42 listed + 2 archived, the clips the 95 MB belongs to.
+    assert "Library total     : 44 clips (95 MB), 2 archived" in message
+    assert "Front Door: 3 new, 10 this week" in message
+
+
+async def test_send_leaves_out_flagged_and_archived_when_there_are_none(
+    tmp_path: Path,
+) -> None:
+    digest, notifier, _ = _make_digest(tmp_path)
+    await digest.send()
+    message = notifier.notify.await_args.args[0]
+    assert "suspicious" not in message
+    assert "archived" not in message
+
+
+async def test_camera_list_puts_the_cameras_with_new_clips_first(
+    tmp_path: Path,
+) -> None:
+    digest, notifier, db = _make_digest(tmp_path)
+    db.get_camera_stats.return_value = [
+        {"camera": f"Quiet {n}", "this_week": 9} for n in range(5)
+    ] + [{"camera": "Side Gate", "this_week": 1}]
+    db.get_digest_counts.return_value = {
+        "new_by_camera": {"side gate": 1},
+        "flagged": 0,
+    }
+    await digest.send()
+    message = notifier.notify.await_args.args[0]
+    assert "By camera (top 5):\n  • Side Gate: 1 new, 1 this week" in message
+    assert "Quiet 4" not in message
+
+
+# ------------------------------------------------------------------
 # State file persistence
 # ------------------------------------------------------------------
 
@@ -216,5 +312,26 @@ def test_save_last_sent_oserror_is_logged(tmp_path: Path) -> None:
     digest, _, _ = _make_digest(tmp_path)
     digest._last_sent = date.today()
 
-    with patch("pathlib.Path.write_text", side_effect=OSError("disk full")):
+    with patch("os.fsync", side_effect=OSError("disk full")):
         digest._save_last_sent()  # must not raise
+
+
+@pytest.mark.parametrize(
+    ("sent", "notify_ha", "expected"),
+    [
+        (True, True, "Daily digest sent (5 clips today)"),
+        (False, False, "Daily digest not sent (5 clips today): notify_ha is off"),
+        (False, True, "Daily digest could not be sent to Home Assistant"),
+    ],
+)
+async def test_send_logs_what_really_happened(
+    tmp_path: Path, caplog, sent: bool, notify_ha: bool, expected: str
+) -> None:
+    digest, notifier, _ = _make_digest(tmp_path)
+    notifier.notify = AsyncMock(return_value=sent)
+    notifier.enabled = notify_ha
+
+    with caplog.at_level(logging.INFO):
+        await digest.send()
+
+    assert [r.getMessage() for r in caplog.records] == [expected]

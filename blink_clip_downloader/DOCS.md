@@ -31,6 +31,26 @@ After starting, the clip library is accessible two ways:
   sign in over an encrypted connection too, see
   [HTTPS on the direct port](#https-on-the-direct-port).
 
+On a phone, the introduction at the top of a tab is cut to three lines. Press
+**Show more** to read the rest of it.
+
+### Changing the direct port
+
+If something else on your Home Assistant host already uses port 8099, or you
+want the direct URL on a different port, open the add-on's **Configuration**
+tab, and under **Network** change the number next to `8099/tcp` (the HTTPS
+port, `8100/tcp`, is changed the same way), then save and restart. The sidebar
+panel is not affected. Clearing the number closes the direct port and leaves
+the sidebar panel working. Anything you pointed at the old port, such as YAML
+copied from the Automations tab, needs the new number.
+
+The `media_server_port` option used to look like a way to do this, but it only
+moved the add-on's own web server, while the sidebar panel and the port
+mapping kept pointing at 8099, so any other value left both with nothing to
+reach. It is deprecated: a saved value is ignored, and a value other than 8099
+logs a warning at start-up. Remove it from the configuration to clear the
+warning. It is still accepted so that an existing install keeps starting.
+
 ### Direct access sign-in
 
 The sidebar panel is protected by Home Assistant itself: nobody reaches it
@@ -177,17 +197,16 @@ This add-on is **fully compatible** with the built-in Home Assistant Blink integ
 | **Purpose** | Live camera view, motion sensors, arm/disarm | Clip archiving, library & playback |
 | **Auth storage** | HA's own credential storage | `/data/auth_credentials.json` |
 | **API session** | Independent | Independent |
-| **HA entities** | `binary_sensor.blink_*`, `camera.blink_*` | `sensor.blink_downloader_status` |
+| **HA entities** | A motion sensor per camera, such as `binary_sensor.front_door_motion`, and more | `sensor.blink_downloader_status` |
 
 Each authenticates with Blink separately and holds its own session token.
 They do not share state and cannot interfere with each other.
 
 > **Tip:** If you want automations that react to motion *and* archive clips, the
-> recommended setup is: let the HA Blink integration own `binary_sensor.blink_*`
-> entities for motion triggers, and enable `watch_ha_events` in this add-on so that
-> every time a motion sensor fires, the add-on immediately polls Blink for the new
-> clip — combining real-time alerts from the integration with permanent local storage
-> from the add-on.
+> recommended setup is: let the HA Blink integration own the motion sensors and
+> keep `watch_ha_events` on in this add-on, so that when a motion sensor turns on
+> the add-on polls Blink for the new clip without waiting for its next regular
+> poll (see **Event-Driven Instant Download** below).
 
 > **API rate limits:** Both systems make independent API calls to Blink.  With default
 > settings (`poll_interval: 300`) the combined traffic is well within Blink's rate
@@ -239,6 +258,20 @@ Enter the 6-digit code from your authenticator app or SMS directly in the browse
 no SSH or file editing required.
 
 The overlay dismisses automatically once the code is accepted and the library loads.
+If Blink asks for another code later, the overlay comes back ready for it, with no
+page reload needed.
+Home Assistant also shows a notification saying a code is wanted (see
+[Problems that are always reported](#problems-that-are-always-reported)).
+
+### If nobody enters the code
+
+Each new code means signing in to Blink again, so the add-on doesn't keep sending
+them. The overlay waits 10 minutes, then the add-on sends a second code. After
+another hour with no answer it sends a third, and then no more. The overlay stays
+open, and a code you type is still tried at once.
+
+Press **Send a new code** in the overlay whenever you want another one, for
+example when the last one has expired. Restarting the add-on also sends one.
 
 After a successful login, auth tokens are cached in `/data/auth_credentials.json`
 and reused on subsequent starts. You will only be prompted for 2FA again if the
@@ -249,6 +282,23 @@ refresh token expires (typically after 30+ days with the add-on stopped).
 > ```bash
 > echo "123456" > /data/two_fa_code.txt
 > ```
+
+### When Blink can't be reached
+
+A network drop, a timeout, a Blink outage or "too many requests" while signing
+in does not count against your saved sign-in. The add-on keeps the cached
+tokens, says it can't reach Blink, and tries again by itself: after 1 minute,
+then 2, 4 and 8, and every 10 minutes from then on. You don't need to restart
+it or enter a new 2FA code.
+
+The same applies if Blink fails just after accepting your 2FA code: the add-on
+keeps the new sign-in, says it can't reach Blink, and connects by itself
+without asking for another code. If Blink fails before the sign-in is complete,
+the overlay stays open and asks you to enter the code again.
+
+Only when Blink turns the sign-in down does the add-on clear the saved tokens.
+If it turns down the username and password too, the add-on stops trying, so the
+account isn't locked, and asks you to fix them and restart.
 
 ---
 
@@ -265,39 +315,63 @@ refresh token expires (typically after 30+ days with the add-on stopped).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `download_path` | `/share/blink-clips` | Absolute path for saved clips (must be under `/share/`) |
+| `download_path` | `/share/blink-clips` | Absolute path for saved clips, normally a sub-folder under `/share/` (see below) |
 | `organize_by_camera` | `true` | Create a sub-folder per camera name |
 | `organize_by_date` | `true` | Create a sub-folder per recording date (`YYYY-MM-DD`) |
 | `filename_format` | `{camera}_{timestamp}` | Clip filename template (see tokens below) |
+
+Give the add-on its own sub-folder, such as `/share/blink-clips`. Pointing
+`download_path` at a whole Home Assistant folder (`/share`, `/media`,
+`/config`, ...) works and logs a warning at start-up: everything in that folder
+then counts towards `max_storage_gb`. A system folder (`/`, `/data`, `/etc`,
+`/usr`, `/var`, `/ssl` and the like) or a relative path is refused with an error
+in the log, and `/share/blink-clips` is used instead.
 
 #### Filename format tokens
 
 | Token | Example | Meaning |
 |-------|---------|---------|
 | `{camera}` | `Front_Door` | Camera name (special chars replaced with `_`) |
-| `{timestamp}` | `20240615_083000` | `YYYYMMDD_HHMMSS` in UTC |
+| `{timestamp}` | `20240615_083000` | `YYYYMMDD_HHMMSS` in local time |
 | `{date}` | `2024-06-15` | Date part only |
 | `{time}` | `083000` | Time part only |
 | `{id}` | `99001` | Blink clip ID |
+
+Two different clips are never merged because of their names. When a name is
+already another clip's (`{camera}_{date}` names every clip of a day alike), the
+later clip gets its Blink ID added, for example
+`Front_Door_2024-06-15_id99002.mp4`.
+
+A clip that is already on disk is not saved a second time. If the add-on has no
+record of an existing file (after a reinstall, say) and its name does not say
+which clip it is, the clip is downloaded once to compare the two, and the new
+copy is removed when they are identical.
 
 ### Polling
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `poll_interval` | `300` | Seconds between regular polls (30–3600) |
-| `max_clips_per_poll` | `50` | Maximum clips downloaded in one cycle |
+| `max_clips_per_poll` | `50` | Maximum clips downloaded in one cycle, from the cloud and [Sync Module local storage](#sync-module-local-storage) together |
 
 On a first-ever poll (fresh install, or reconnecting the Blink account after
 `/data` was wiped — e.g. an uninstall/reinstall), the initial download window
 looks back **6 hours**, not further — a normal restart or upgrade always
-resumes from wherever the last real poll left off instead. If AI analysis is
-enabled, only the **5 most recent** clips from any single download batch are
-queued for automatic analysis, regardless of how many clips that batch
-contains; the rest still download and appear in the library normally, just
-without auto-analysis, so a fresh reconnect can't silently burn through a
-large batch of API tokens re-analyzing a backlog. Any clip is always
-analyzable on demand via **Analyze Now** (or **Bulk select → 🔬 Analyze
-selected** for several at once) regardless of this cap.
+resumes from wherever the last real poll left off instead. Which of the
+downloaded clips are analysed by AI is described next.
+
+#### Which clips are analysed automatically
+
+With AI analysis enabled, **every clip recorded in the last hour (plus one
+`poll_interval`) is queued**, however many arrive together. Older clips are a
+backlog, for example on a first run or after the add-on or Blink was down: of
+those, only the **5 most recent** of each download batch are queued, so a
+reconnect can't silently spend API tokens on hours of old footage. The others
+download and appear in the library as usual. The AI tab's Queue Status card says
+how many clips were left out this way, and any of them can be analysed with
+**Analyze Now** (or **Bulk select → 🔬 Analyze selected** for several at once).
+Cameras with automatic analysis switched off, and Live View recordings, are never
+queued and are not counted.
 
 #### How a clip is never skipped
 
@@ -331,12 +405,140 @@ recorded. The Status tab's Blink Connection card shows
 asked for again) and **Downloads given up (7 days)** whenever either is
 above zero.
 
+#### When a step after a download fails
+
+A downloaded clip still has to be added to the library, announced (the
+`blink_clip_downloaded` event and your webhook), queued for AI analysis and,
+with the `all_clips` backup policy, queued for Google Drive. The add-on keeps
+the clip on a to-do list until this has worked, so a database that is
+restarting or a full disk delays a clip instead of losing it: the next poll
+finishes what is left, also after a restart. A clip is never announced twice,
+and one clip's failure doesn't hold up the others. A clip whose video has
+been deleted in the meantime is taken off the list.
+
+#### When a housekeeping step fails
+
+A poll also checks batteries and camera health, archives and deletes old clips,
+sends the daily digest and updates the Home Assistant sensors. Each of these runs
+on its own: if one fails, for example because the archive folder is on a network
+share that is offline, the log names it and the rest of the poll, downloading
+included, still happens. A step that keeps failing is logged when it starts and
+then once an hour, and again when it works.
+
+One step waits for another. When `archive_after_days` is lower than
+`retention_days`, **retention is skipped on a poll whose archiving run failed**,
+so an archive folder that is away does not get clips deleted unarchived. The
+download folder then keeps growing until archiving works again, and the storage
+limit applies as usual.
+
+A single clip that cannot be archived, for example because the archive disk is
+full, is logged and kept in the same way: retention leaves that clip alone until
+it has been archived, and deletes the other expired clips as usual. The
+storage limit's `delete_oldest` can still remove it, so that downloads go on.
+
 ### Retention & Quota
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `retention_days` | `30` | Auto-delete clips older than N days (0 = keep forever) |
-| `max_storage_gb` | `10.0` | Stop downloading when the folder exceeds N GB (0 = unlimited) |
+| `max_storage_gb` | `10.0` | The size limit of the download folder in GB (0 = unlimited) |
+| `retention_keep_suspicious` | `false` | Never delete clips flagged as suspicious, by age or to make room, nor their Google Drive backups |
+| `storage_full_action` | `stop` | At the limit, `stop` pauses downloading; `delete_oldest` deletes the oldest unprotected clips |
+
+**By default, reaching the limit only pauses downloading.** The daily digest,
+battery alerts, archiving, retention, AI analysis and the Home Assistant sensors
+carry on, and nothing is deleted to make room. Home Assistant gets one **Blink
+Downloader: Storage Full** persistent notification (sent even with `notify_ha`
+off) that says how much of the folder is clips and other files, how much is
+monthly archives and how much is protected. Downloads resume as soon as the
+folder is under the limit, and the notification is dismissed once it is under
+95% of it.
+
+#### Protected clips
+
+Neither `retention_days` nor `delete_oldest` deletes a protected clip:
+
+- **starred** clips, always (star a clip in the Library);
+- clips **flagged as suspicious**, with `retention_keep_suspicious` on. The
+  latest analysis of a clip decides, unless you answered it: a clip you marked
+  **Not a threat** is no longer kept for that verdict, and one you reported as a
+  missed threat is. The Google Drive [Backup
+  Cleanup](#keeping-backups-in-check-retention-and-quota) rules keep these
+  clips' backups too;
+- clips **still waiting for their Google Drive upload**, while Drive is
+  connected or waiting to be signed in again. An upload that failed for good
+  does not keep its clip, and neither does a disconnected account.
+
+The **Protected Clips** card on the Storage tab shows how many clips each rule
+is keeping and how much space they use. Archived clips are not counted there:
+of the cleanup rules, only the [archive age limit](#archive-age-limit) deletes
+monthly ZIPs. Protection needs the clip library (`enable_library_db`).
+
+#### Deleting the oldest clips to make room
+
+With `storage_full_action: delete_oldest`, when the folder reaches
+`max_storage_gb` the add-on deletes the oldest unprotected clips (and their
+thumbnails), one at a time, until it is under the limit, and downloading carries
+on. **A clip deleted this way is gone for good**, even if it had not been
+archived yet, so with Drive backing up archived clips only, it never reaches
+Drive. Copies already on Google Drive are not touched. The folder then stays
+close to the limit, which any "storage nearly full" automation of yours will see.
+
+- Only clips the add-on downloaded are deleted, as with
+  [retention](#what-retention-deletes). Monthly archives and other files in the
+  folder count toward the limit but are never deleted for it.
+- If deleting every unprotected clip would still leave the folder at the limit
+  (protected clips, archives or other files fill it on their own), **nothing is
+  deleted**, downloading pauses and the notification says so.
+- It needs the clip library (`enable_library_db`); without it the add-on only
+  pauses.
+- A limit set well below what the folder already holds deletes clips right away,
+  so check the Storage tab's figures before turning it on.
+
+The monthly ZIPs in `archives/` count toward the limit, and `retention_days`
+does not remove them. To free that space, delete a whole monthly archive on the
+Storage tab, or set an [archive age limit](#archive-age-limit); deleting single
+archived clips does not shrink the ZIP, though deleting the last one
+[removes it](#deleting-archived-clips).
+
+#### What retention deletes
+
+Retention skips [protected clips](#protected-clips). Otherwise it only deletes
+clips this add-on downloaded, and their thumbnails.
+Other videos and photos under `download_path` are left alone, as are your own
+folders, including empty ones. A file counts as the add-on's when:
+
+- the clip library has a record of downloading it, or
+- it has no record (`enable_library_db` off, or files left over from an earlier
+  install) but sits where the add-on puts clips and is named the way it names
+  them: `filename_format` (or the default) with a date and time, a camera on your
+  account in the name or the folder (the two must match when there are both),
+  and a date folder that matches the name. The `_id<number>` ending added to
+  keep two clips' names apart is allowed for.
+
+A clip's age is counted from **when it was recorded**, not from when the file
+was written, so copying or restoring a clip does not restart its time. A clip
+that is already older than `retention_days` when it is downloaded (for example
+from a Sync Module's local storage) is deleted at the next check.
+
+A file that cannot be identified is kept. That can happen to a leftover clip
+with no record if `filename_format` has changed since it was saved, or has no
+date and time in it (`{id}` alone, for example). Delete such files yourself.
+
+#### Videos the add-on did not download
+
+After a reinstall, the add-on adds the clips still under `download_path` back to
+the library. It does this at start-up, and again once signed in to Blink, when it
+knows your camera names. It takes only files that pass the test above for a clip
+with no record. Other videos in the folder, including ones you copy there
+yourself, are not listed, archived or given a thumbnail.
+
+Releases up to 6.2.5 added every `.mp4` there. Those entries stay in the
+library, but their files are no longer archived or given thumbnails. Deleting
+one in the Library still deletes the file, and backing up all clips to Google
+Drive still includes it. A video that was archived before is in one of the
+`download_path/archives/blink_archive_YYYY-MM.zip` files, ready to be copied
+back out.
 
 The Status tab's Storage card and the Library's storage figure show how much the clips use in MB while it is under 1 GB and in GB, to two decimals (for example `14.21 GB`), from 1 GB up, the same unit as the Free and Quota figures beside it.
 
@@ -349,6 +551,15 @@ The Status tab's Storage card and the Library's storage figure show how much the
 | `time_window_start` | `""` | `HH:MM` — only download clips recorded at or after this time |
 | `time_window_end` | `""` | `HH:MM` — only download clips recorded at or before this time |
 | `min_clip_duration` | `0` | Skip clips shorter than N seconds (0 = keep all). Blink's clip list does not report a duration for every account or clip type; a clip whose length it does not report is kept rather than dropped, since the real duration is only knowable after downloading the file. |
+
+**Time options.** `time_window_start`, `time_window_end`,
+[`digest_time`](#daily-digest), `ai_schedule_start` and `ai_schedule_end` take a 24-hour
+local time, and `7:00` means the same as `07:00`. Both window options may be used alone,
+and a start later than the end runs overnight (`22:00` to `06:00`). A value that is not a
+time, such as `25:99` or `7pm`, does not stop the add-on: the log names the option at
+start-up, and the option is treated as not set. That side of the download window then has
+no limit, the digest goes out at 08:00, and the AI schedule, which needs both ends, does
+not restrict analysis.
 
 ### Download Options
 
@@ -363,15 +574,63 @@ The Status tab's Storage card and the Library's storage figure show how much the
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `notify_ha` | `false` | Send a persistent HA notification when new clips arrive (also covers the daily digest and system events — 2FA/auth/storage). Off by default: a continuously-syncing account can download clips every poll cycle, and a notification per download quickly becomes noise. See `notify_ha_suspicious` below for an alert scoped to suspicious clips only. |
+| `notify_ha` | `false` | Send a persistent HA notification when new clips arrive (also covers the daily digest and system events — 2FA/auth). The [Storage Full](#retention--quota) notice is sent even when this is off. Off by default: a continuously-syncing account can download clips every poll cycle, and a notification per download quickly becomes noise. See `notify_ha_suspicious` below for an alert scoped to suspicious clips only. |
 | `ha_notification_title` | `"Blink Clip Downloaded"` | Title for HA notifications |
+
+### Problems that are always reported
+
+A sign-in or 2FA problem stops new clips being downloaded, and a full Google
+Drive stops them being backed up, so none of these waits for `notify_ha`. Each
+raises one Home Assistant notification and takes it down again when the problem
+ends:
+
+| Problem | Cleared when |
+|---------|--------------|
+| Blink rejected the username or password, or the add-on configuration has an error | You fix it, restart, and the add-on signs in |
+| The add-on has failed to sign in to Blink five times in a row (about 15 minutes) | It signs in |
+| Blink wants a 2FA verification code | The code is accepted |
+| Google Drive is full, so [backups to Drive](#storage-tab--google-drive-backup) are paused | You press **Resume Uploads**, or disconnect Google Drive |
+| Backups to Drive have reached the [size limit you set](#keeping-backups-in-check-retention-and-quota), so new ones are waiting | There is room again, you change the limit, or you disconnect Google Drive |
+
+Each one also goes out once on whichever [alert channels](#ai-alerts-extended-notifications)
+you have turned on (mobile push, email, Discord), with no AI analysis needed.
+
+### Health check and watchdog
+
+`/health` answers on port 8099 without signing in:
+
+```json
+{"status": "ok", "sign_in": "connected", "last_poll_age_seconds": 42}
+```
+
+`sign_in` is `connected`, `authenticating`, `needs_2fa`, `error` or
+`disconnected`. `last_poll_age_seconds` counts from the last poll that finished
+without an error (`null` before the first one). It names no camera and no
+account.
+
+The add-on's container health check asks `/health` every 30 seconds. Turn on
+**Watchdog** on the add-on's page to have Home Assistant restart it when the
+check fails three times in a row. A running add-on fails it only by not
+answering at all or by answering
+`"status": "stalled"` (HTTP 503): the signed-in poll loop has made no progress
+for an hour. Being signed out, waiting for a 2FA code and a Blink outage all
+answer 200, so they never cause a restart loop. With the web UI turned off, port
+8099 still answers `/health` and nothing else.
 
 ### Extra Features
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `webhook_url` | `""` | POST clip metadata to this URL after each download |
+| `webhook_url` | `""` | POST clip metadata to this URL after each download. A failed call logs only the server's address, never the path or query, which often hold a secret |
 | `create_clip_manifest` | `true` | Append metadata to `/data/clip_manifest.json` |
+
+### Home Assistant Entities
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `ha_camera_entities` | `true` | Publish the [sensors for each camera](#sensors-for-the-connection-and-each-camera). Turning it off removes them; the connection and analysis count sensors stay. |
+| `ha_suspicious_minutes` | `10` | How long a camera's suspicious sensor stays on after a suspicious clip (1 to 1440). |
+| `ha_entity_names` | `false` | Put the names of recognized people in the summaries those sensors carry. Off, they read "a household member". Home Assistant keeps entity attributes in its history. |
 
 ### Clip Library Database
 
@@ -384,11 +643,19 @@ The Status tab's Storage card and the Library's storage figure show how much the
 | Option | Default | Description |
 |--------|---------|-------------|
 | `enable_media_server` | `true` | Start the built-in web UI |
-| `media_server_port` | `8099` | TCP port for the web UI (also the ingress port) |
+| `media_server_port` | *(unset)* | **Deprecated and ignored.** The web UI always listens on port 8099, see [Changing the direct port](#changing-the-direct-port) |
 | `direct_access_login` | `true` | Ask for a Home Assistant username and password on the direct port. The sidebar panel never asks. See [Direct access sign-in](#direct-access-sign-in). |
 | `ssl` | `false` | Also serve the web UI over HTTPS on port 8100 and move direct-port sign-in there. Needs a certificate in `/ssl`. See [HTTPS on the direct port](#https-on-the-direct-port). |
 | `certfile` | `fullchain.pem` | Certificate (chain) file name inside `/ssl`. Only used with `ssl` on. |
 | `keyfile` | `privkey.pem` | Private key file name inside `/ssl`. Only used with `ssl` on. |
+
+#### On a phone
+
+On a narrow screen, such as the Home Assistant app on a phone, the sidebar
+becomes one bar at the top: the name of the tab you are on, the connection dot,
+**Refresh**, **Sync** and a menu button. The menu button opens every tab by
+name, the camera list and the theme, shortcuts, notification, About and sign-out
+buttons. Choosing a tab or a camera closes it, as does Escape.
 
 #### An empty Library
 
@@ -404,7 +671,9 @@ so, rather than opening on an empty grid. The list is paged on the server (48 cl
 as a small one. Clips that have moved into a monthly ZIP (see `archive_after_days`) are listed
 too, marked **Archived**; opening one takes it out of its ZIP into `/data/archive_cache` (the
 20 most recently opened are kept) and plays it from there, so archiving never makes the Library
-look empty. The Storage tab still manages the ZIPs. Reconnecting Google Drive does not change
+look empty. Deleting a clip, or its whole monthly archive (by hand or by the
+[archive age limit](#archive-age-limit)), deletes that copy too, and the folder is emptied each
+time the add-on starts. The Storage tab still manages the ZIPs. Reconnecting Google Drive does not change
 which clips the Library lists. If the newest clip is older than you expect, the add-on has not
 stored a newer one: the Status tab shows the newest clip's date, and a warning when Blink has
 listed no new clip for 12 hours (the add-on also sends a Home Assistant notification, once
@@ -418,7 +687,7 @@ succeeds with an empty list, so nothing looks wrong, but nothing new is download
 ([blinkpy issue 1354](https://github.com/fronzbot/blinkpy/issues/1354)). Add-on versions
 6.2.3 and later read the newer clip list (`/api/v4/accounts/<id>/media`) that the Blink app
 uses: 6.2.3 made that request itself, and from 6.2.4 on the add-on uses `blinkpy`'s own
-(`blinkpy` 0.26.0 or newer). There is no fallback to the old list any more. Clips you already
+(`blinkpy` 0.26.1 or newer). There is no fallback to the old list any more. Clips you already
 have are never touched. If Blink lists nothing new for 12 hours, the Status tab and a Home
 Assistant notification say so; check that clips appear in the Blink app, then look for
 `Blink has listed no new clips` in the add-on log.
@@ -427,11 +696,22 @@ Assistant notification say so; check that clips appear in the Blink app, then lo
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `watch_ha_events` | `true` | Subscribe to HA `state_changed` events for instant download |
+| `watch_ha_events` | `true` | Fast-poll when a Blink motion sensor in Home Assistant turns on |
 | `fast_poll_duration` | `120` | Seconds to stay in fast-poll mode after a motion event |
 | `fast_poll_interval` | `15` | Poll interval (seconds) while in fast-poll mode |
 | `post_motion_delay` | `30` | Seconds to wait after motion clears before polling (5–300) |
 | `event_cameras` | `[]` | Only fast-poll for motion from these cameras (empty = all) |
+
+The motion sensors are the ones Home Assistant's own
+[Blink integration](https://www.home-assistant.io/integrations/blink/) creates. The add-on finds
+them in Home Assistant's entity registry, so it does not matter what they are called: a renamed
+sensor still works, and a motion sensor from another integration is ignored. A sensor of your own
+named `binary_sensor.blink_<camera>_motion` (a template sensor, say) counts too. The add-on log says
+how many it found (`Watching 3 Blink motion sensor(s)`), or warns that it found none.
+
+The integration itself only asks Blink for news every few minutes, so its motion sensor turns on no
+sooner than that. To react faster, have an automation refresh the integration's entities more often
+(the `homeassistant.update_entity` action), at the cost of more calls to Blink.
 
 > **Tip:** Blink typically takes 15–60 seconds to encode and upload a clip after
 > motion ends. The default `post_motion_delay` of 30 s is a good starting point;
@@ -441,15 +721,27 @@ Assistant notification say so; check that clips appear in the Blink app, then lo
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `digest_enabled` | `true` | Send a daily HA notification with a download summary |
+| `digest_enabled` | `true` | Send a daily HA notification with a download summary. Needs `notify_ha` on; with it off the log says the digest was not sent |
 | `digest_time` | `"08:00"` | Local time to send the digest (24-hour, e.g. `"08:00"`) |
+
+Each digest covers the time since the previous one (the last 24 hours for the first):
+the clips added to the library in that time, how many of the clips first analyzed then
+are flagged suspicious, and each camera's new clips beside its week. A clip is counted
+when it is downloaded, so one that arrives just after a digest is in the next one. The
+library total includes archived clips.
 
 ### ZIP Archiving
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `archive_enabled` | `false` | Compress old clips into monthly ZIP files |
+| `archive_enabled` | `false` | Group old clips into monthly ZIP files |
 | `archive_after_days` | `21` | Clips older than N days are archived (1–365) |
+
+**Archiving does not make clips smaller.** Video is already compressed, so the
+clips are stored in the ZIP as they are. Archiving keeps old months tidy, one
+file each, but the space they use still counts toward `max_storage_gb`. ZIPs
+made by earlier releases used compression and keep working, also when new clips
+are added to them.
 
 **`archive_after_days` must be lower than `retention_days`** (see
 [Retention & Quota](#retention--quota) above, default `30`). Retention
@@ -460,6 +752,8 @@ clips before archiving ever gets a chance to preserve them, and little to
 nothing reaches your ZIP archives (or Google Drive, under the
 `archived_only` backup policy) no matter how long the add-on runs. A
 startup log warning calls this out if your configuration has it backwards.
+If archiving fails altogether, retention waits for it (see
+[When a housekeeping step fails](#when-a-housekeeping-step-fails)).
 
 Eligibility is per clip, not per month: a clip is swept in the moment it
 turns `archive_after_days` old, checked once per poll cycle. A practical
@@ -474,6 +768,68 @@ everything currently eligible archived immediately rather than waiting for
 it to trickle in over the rest of the poll cycle's schedule, use **Run
 Archiving Now** on the Storage tab's Archived Clips section, which sweeps
 the full current backlog on demand.
+
+#### Deleting archived clips
+
+Deleting one archived clip removes its Library record; its video stays inside the
+month's ZIP. When you delete the **last** clip the Library has in a ZIP, the ZIP
+is deleted too.
+
+A ZIP in `download_path/archives/` that the Library has no clips for, such as one
+emptied this way by an earlier release, or one kept from before a reinstall, is
+listed on the Storage tab as **No clips in the library** when no filter is set.
+The add-on never deletes it on its own, because it cannot tell what is inside: copy
+it somewhere else if you might want it, then delete it from the list. New clips
+are not added to such a ZIP; they go into a numbered one beside it
+(`blink_archive_YYYY-MM_2.zip`).
+
+#### Archive age limit
+
+Monthly archives are kept for ever unless you set an age limit on the Storage
+tab, under **Archived Clips** (not on the add-on's Configuration tab). With a
+limit of 1 to 3650 days, each check for new clips deletes the monthly ZIPs whose
+**whole month** is older than that, together with their clips' Library records
+and thumbnails. With `30`, January's archive goes early in March, 30 days after
+the month ended, so a clip can be kept up to a month longer than the number
+says. **Clips deleted this way are gone for good.**
+
+Before a limit that would delete something is saved, the page shows how many
+archives and clips it covers and asks you to confirm. Nothing is deleted at that
+moment: it happens at the next check for new clips, so setting the limit back to
+`0` before then keeps everything. The card also says how many older months are
+being kept, and why. A change takes effect without a restart. The limit is not
+part of a [backup](#backup--restore), so set it again after restoring onto a
+new install.
+
+A month is kept, whole, while its ZIP holds any of these:
+
+- a **starred** clip;
+- a clip flagged as **suspicious**, with `retention_keep_suspicious` on;
+- a clip still **waiting for its Google Drive upload**;
+- a clip restored from a backup without its ZIP, until the file is back.
+
+The same rules decide what [counts as protected](#protected-clips). Copies
+already on Google Drive are not touched (Drive has its own limits on the Storage
+tab). A clip that was never queued for Drive is not waited for, so use **Back Up
+Existing Clips Now** first if you want copies. Only ZIPs the add-on made, in
+`download_path/archives/`, are deleted; an archive the Library has no clips for
+is left alone. The age limit works on existing archives also with
+`archive_enabled` off, and needs the clip library (`enable_library_db`).
+
+**Stopping the add-on while it is archiving is safe.** A power cut, an update
+or a restart part way through costs no clip: the month's ZIP is put back as
+it was at the next start, and the clip that was being added is archived again.
+For this, a small `.journal` file sits beside a ZIP while a clip is being
+added to it (and a `.part` file while a new ZIP is being made). Leave them
+there; the add-on removes them.
+
+**A damaged archive is reported, never deleted.** If a ZIP cannot be opened
+(a failing disk, an incomplete copy), Home Assistant shows a notification
+naming it. The file and the Library records of its clips are kept, but those
+clips will not play until you restore the file from a backup, or repair it
+with `zip -FF`, under the same name. Meanwhile, new clips from that month go
+into a numbered ZIP beside it (`blink_archive_2026-09_2.zip`). Deleting the
+archive on the Storage tab still removes it and its records.
 
 ### Google Drive Backup
 
@@ -504,6 +860,42 @@ for a connected USB drive, fetches the clip list via the Blink cloud API (no dir
 access is required), and downloads any new clips into the same folder structure as cloud
 clips. Local-storage clips are indexed in the database with `source = "local_storage"`.
 
+**Which clips on the drive are downloaded:** the same settings as for cloud clips, with two
+differences that come from the drive's clip list saying little about each clip:
+
+- `camera_filter`, `time_window_start` and `time_window_end` apply as they do to cloud
+  clips. A clip they leave out stays on the drive, so it is downloaded if you later change
+  the setting to include it.
+- `min_clip_duration` is checked after downloading, because the list has no durations. A
+  clip that is too short is deleted from the add-on's folder again (never from the drive)
+  and is not downloaded a second time, even if you lower the setting.
+- `motion_only` cannot apply, because the list does not say what triggered a clip.
+- `max_clips_per_poll` counts cloud and drive clips together. Cloud clips go first, then
+  drive clips, newest first; the rest follow on later polls, so the first sync of a full
+  drive is spread over several polls.
+
+A drive clip that fails to download is retried with the same growing delay as a cloud clip
+(see [How a clip is never skipped](#how-a-clip-is-never-skipped)) and does not hold up the
+others. After it is given up on, it is tried again a week after its first failure, since it
+is still on the drive.
+
+**A full USB drive:** when Blink reports a Sync Module's drive as full, the **Sync Module**
+tab shows **Local Storage full** with a warning. Blink may not save new clips to a full
+drive, so free up space or format it in the Blink app. With `download_local_storage` on, the
+add-on also logs one warning and still asks for the clips already on the drive, downloading
+them if Blink allows it; that part has not been tried with a real full drive.
+
+**How full the USB drive is:** where a Sync Module reports it, the **Sync Module** tab
+shows **USB drive 42% used**, and Home Assistant gets
+[`sensor.blink_usb_storage`](#sensors). At 90% full, and again if Blink reports the drive
+as full, the add-on creates one Home Assistant notification (even with `notify_ha` off),
+which it takes down once the drive is below 85%. The figure is read about every 15 minutes
+and nothing on the drive is changed. It does not need `download_local_storage`.
+
+Blink does not document this reading. It has only been seen to work on a Sync Module 2.
+If your Sync Module does not report it, you see no percentage, no sensor and no
+notification, and nothing else changes; the add-on asks again once a day.
+
 ### Logging
 
 | Option | Default | Description |
@@ -528,6 +920,27 @@ default**; set `ai_analysis_enabled: true` to turn it on.
 | `ai_check_interval` | `60` | Seconds between analysis batch runs |
 | `ai_schedule_start` | `""` | Only run analysis after this time (`HH:MM`; empty = always) |
 | `ai_schedule_end` | `""` | Only run analysis before this time (`HH:MM`; empty = always) |
+| `ai_outage_alert_minutes` | `60` | Say so when analysis has not worked for this many minutes (see [When analysis stops working](#when-analysis-stops-working); `0` = off) |
+
+### When analysis stops working
+
+An expired API key, a provider outage or an empty balance leaves clips waiting or
+marked failed, and suspicious-activity alerts stop. After
+`ai_outage_alert_minutes` of that, one notice says so: a Home Assistant
+notification (even with `notify_ha` off), plus the mobile app, email and Discord
+channels that are turned on. Another follows once a clip is analyzed again, and it
+replaces the first in Home Assistant.
+
+The notice goes out when, for that long:
+
+- the provider has not answered, or has refused requests (a rate limit or an
+  empty balance), with clips waiting; or
+- at least three clips have failed and none has been analyzed.
+
+Only time when analysis was meant to run counts. Nothing is counted or sent
+outside `ai_schedule_start` / `ai_schedule_end`, with AI analysis turned off, or
+while the [monthly budget](#monthly-ai-budget) has paused it, which has a notice
+of its own. Clips marked failed stay that way until you retry them on the AI tab.
 
 ### AI Providers
 
@@ -563,10 +976,27 @@ counting work the same way.
 | `ollama_model` | `""` | Model name (same as local Ollama) |
 | `ollama_cloud_api_key` | `""` | API key from [ollama.com/settings/keys](https://ollama.com/settings/keys) |
 
+When Ollama reports a usage or rate limit (HTTP 429), or that usage credit has run
+out or a payment failed (HTTP 402), queued clips wait: the queue pauses its batch,
+uses none of a clip's retries, and tries again at its next check. Analysis carries
+on by itself once the limit has reset or the account has been topped up.
+
 #### Moondream Cloud — `moondream_cloud`
 
 Sends frames to the [Moondream Cloud API](https://docs.moondream.ai/api). Billed per
 request; reasoning mode is enabled by default for better spatial analysis.
+
+A request that fails is never read as "nothing there". If Moondream cannot detect or
+answer on a frame (a rejected key, a rate limit, a server error, a timeout or an
+unreadable reply), the clip is not marked as clear: the analysis fails, is retried like
+any other provider failure, and shows the reason under **Failed Analyses** if it keeps
+failing. An answer for a frame that was cut off before its verdict counts the same way.
+A suspicious result from another frame of the same clip is still reported. All of this
+applies to Moondream Local too, when the model fails on a frame or cuts off its answer.
+
+With a protected vehicle, a frame showing another vehicle beside it and no person or
+animal is not flagged, whether Moondream's answer is whole or cut off after saying it is
+suspicious. Cars parking near yours are routine.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -683,7 +1113,10 @@ fit it, which is how a vision model Replicate publishes later works without a ne
 release. A model that takes a list of images gets the whole clip in one request. A
 model that takes **one** image (Claude) is asked once per frame and the most
 alarming answer is kept, which costs more requests and more input tokens than a
-single call; seeing several requests for one clip is expected, not a fault. A model with no
+single call; seeing several requests for one clip is expected, not a fault. If any frame
+gets no verdict (an empty answer, or one cut off before it), the other frames cannot clear
+the clip: the analysis fails and is retried like any failed one, unless a frame has
+already shown something suspicious. A model with no
 image input, or none for a prompt, is rejected with a message saying so.
 
 **Usage and cost.** Replicate's API carries no prices; each official model's page
@@ -712,6 +1145,13 @@ wasted spend or wasted time. When `ai_escalation_enabled` is on, every clip is f
 analyzed with the normal `ai_provider`/model (tier 1). Only clips tier 1 flags as
 suspicious are re-analyzed by `ai_escalation_provider` (tier 2) for a closer second
 opinion, and the tier-2 verdict — not tier 1's — is what gets recorded and alerted on.
+If tier 2's answer is not the JSON asked for, or does not say whether the clip is suspicious
+(an empty object or an error, for example), tier 1's verdict is kept.
+
+Cameras that view your [protected car](#vehicles-tab--protected-vehicle-monitoring) or a marked asset
+are checked harder: a clip tier 1 calls quiet is double-checked too, and if either model
+says it is suspicious, that wins. A plain-text answer (or JSON cut off after its verdict)
+that reports suspicious activity counts, but it can never clear a flag.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -730,19 +1170,15 @@ The AI tab's Fetch Models picker works for the escalation model too, once
 pick from the list, and copy the id to paste into `ai_escalation_model`, the same
 copy-to-clipboard flow the tier-1 model picker already uses.
 
-> **Deprecated as of 5.0.0:** `openai_escalation_model` (OpenAI-only, second
-> OpenAI model) is deprecated in favor of
-> `ai_escalation_enabled`/`ai_escalation_provider`/`ai_escalation_model`
-> above, which work for every provider, not just OpenAI — leave it blank on
-> any new configuration. It was briefly removed from this add-on's
-> Configuration options entirely in 5.0.0, which caused installs that
-> already had it set to permanently log an "unknown option" warning from
-> the Supervisor (a value can still be present in your saved options with
-> no matching schema entry to validate it against); it's back in
-> Configuration, clearly marked deprecated, purely to stop that warning. If
-> you already had `openai_escalation_model` set, nothing changes for you:
-> it's still read and automatically promoted to `ai_escalation_enabled=true`
-> + `ai_escalation_provider="openai"` + `ai_escalation_model` on startup.
+> **Removed in 6.3.0:** the `openai_escalation_model` option, deprecated since
+> 5.0.0 (and replaced by the three options above in 4.0.0). There is nothing to
+> do if you still have it saved: at its first start the add-on turns it into
+> the three options above and takes it out of your saved configuration. If
+> `ai_escalation_enabled` is already on, or `ai_provider` is not `openai` (the
+> old option did nothing then), your settings are left as they are and only the
+> old option is taken out. Home Assistant may log that the old option "does not
+> exist in the schema" during the update. If the add-on cannot save the change,
+> its log says so; escalation still works, and it tries again at the next start.
 
 #### Prompt caching (Anthropic and OpenAI)
 
@@ -782,6 +1218,50 @@ blocks big enough to move are the protected-vehicle rules and the output
 rules, and re-ordering those changes how clips are judged — not a trade
 worth making for a few cents a month.
 
+### Monthly AI budget
+
+The **AI Usage** tab has a **Monthly Budget** card for paid providers. Enter an
+amount in US dollars (0, the default, is off) and choose what happens when it is
+used up:
+
+- **Only warn me** (default): a notice goes out and analysis carries on.
+- **Pause automatic analysis**: the add-on stops making paid calls of its own
+  until the next month or until you raise the budget.
+
+You are notified at 80% and at 100%, once each per month and budget amount, as a
+Home Assistant notification (even with `notify_ha` off) and on the alert
+channels you have set up (phone, email, Discord).
+
+While paused:
+
+- New clips are still downloaded and stay **waiting** for analysis. They are not
+  marked clear, so no alert is raised for them either. The AI and Status tabs say
+  so, and how many are waiting.
+- **Analyze Now**, **Test Analysis** and bulk analyze still work after you
+  confirm, and Security Assistant questions are still answered. Both count toward
+  the month.
+- When analysis resumes, clips that arrived in the last 24 hours are analyzed.
+  Older ones are moved to the AI tab's **Failed Analyses** list with that reason,
+  where you can retry any or all of them. This keeps a long pause from delaying
+  new alerts or using up the new month's budget on old footage.
+- If your first model is local (Ollama or Moondream Local) and only the
+  [escalation](#two-tier-escalation-any-provider) model is paid, clips keep being
+  analyzed by the first model and only the second one is held back.
+
+The figures are **estimates**: the tokens each request reported, at the
+provider's list price. The provider's billing page has the actual charge.
+
+- A month is a calendar month in Home Assistant's time zone.
+- Deleting clips or pressing **Clear Stats** does not give money back to the
+  budget.
+- A model the add-on has no price for (Ollama Cloud, or an unlisted model name)
+  cannot be budgeted, and the card says so instead of showing $0.
+- An analysis that fails counts for the tokens its requests reported before it
+  failed, and so does every retry.
+- Not counted: a request that got no reply, so no token count (a timeout, for
+  instance), object detection run on Hugging Face, and Moondream fine-tuning.
+- Local providers cost nothing and are never paused.
+
 ### Analysis Prompt & Behaviour
 
 | Option | Default | Description |
@@ -789,24 +1269,55 @@ worth making for a few cents a month.
 | `ai_prompt` | _(see config.yaml)_ | Global prompt sent to the AI for each clip. Must request a JSON response with `"suspicious"`, `"confidence"`, and `"description"` keys. |
 | `ai_car_description` | `""` | Description of a vehicle to protect (e.g. `"Silver Kia Forte, parked in the driveway"`). When set, the AI applies strict distance rules and flags anyone within ~2 feet of the vehicle as suspicious. |
 | `ai_car_cameras` | `[]` | Camera names for which car-proximity rules apply. Must match your Blink camera name (capitals are ignored). Leave empty to apply to all cameras. Cameras not listed focus only on their own description, preventing false positives on cameras that cannot see the car. Easier to set via the **Vehicles** tab in the web UI, which lists your actual cameras instead of requiring you to type the name. |
-| `ai_min_confidence` | `0.5` | Minimum confidence threshold (0.0–1.0) for sending suspicious-activity alerts. Clips are still analysed and stored; only alert dispatch is gated. The default matches the confidence floor the AI prompt itself uses for a genuine suspicious verdict, so low-confidence hedges don't spam notifications. Set to `0.0` to send alerts for every result, or higher (e.g. `0.7`) to only alert when the AI is very certain. |
-| `ai_suspicious_keywords` | _(list)_ | Words that trigger a suspicious flag when found in an AI plain-text response (used as fallback when the AI does not return valid JSON). |
+| `ai_min_confidence` | `0.5` | Minimum confidence threshold (0.0–1.0) for sending suspicious-activity alerts. Clips are still analysed and stored; only alert dispatch is gated. The default matches the confidence floor the AI prompt itself uses for a genuine suspicious verdict, so low-confidence hedges don't spam notifications. Set to `0.0` to send alerts for every result, or higher (e.g. `0.7`) to only alert when the AI is very certain. It can also be changed in the Biometrics tab's [Detection settings](#detection-settings) window, which then wins over this option. |
+| `ai_suspicious_keywords` | _(list)_ | Words that trigger a suspicious flag when an AI plain-text response uses them (the fallback when the AI does not return valid JSON). See [Answers that are not valid JSON](#answers-that-are-not-valid-json). |
+
+#### Answers that are not valid JSON
+
+Small local models sometimes answer in prose, and any model's answer can be cut
+off by its token limit. The add-on reads such an answer in this order:
+
+1. **The verdict it states.** A `suspicious` value that can still be read in
+   broken JSON, or on a line of its own such as `Suspicious: no`, is used, with
+   the confidence and description if those are there too.
+2. **A failed analysis**, when the answer was meant to be JSON and no verdict can
+   be read from it: cut off or broken, or whole but saying neither yes nor no,
+   such as an empty object, an error message or a description alone. It is
+   retried, and the clip is marked failed if it keeps happening, instead of being
+   recorded as clear or given a guessed verdict. A whole JSON answer with no
+   verdict is still flagged if it uses one of your suspicious keywords: in its
+   description when it has one, or under other field names when it does not.
+3. **The suspicious keywords**, for prose. A keyword the answer denies does not
+   count: "not suspicious", "no signs of theft or vandalism" and "nothing
+   suspicious" raise no flag. Only plain denials are recognised, so an unusual
+   wording still counts.
+
+JSON that gives a verdict but no description is accepted, and the clip's summary
+says that the model gave none. A verdict written as a word is read too: `"yes"`
+or `"true"` flags the clip and `"no"` or `"false"` does not.
+
+This also holds when a clip is analyzed one frame at a time (the `sequential`
+frame strategy, a one-image Replicate model, and the Moondream providers). A
+frame answered in prose that uses a suspicious keyword flags the clip, even if
+the other frames are clear.
 
 ### Frame Extraction
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `ai_max_frames` | `5` | How many frames are **sent to the AI** per clip (1–100). This is the number that drives API cost. It is not how many are extracted — see below. |
+| `ai_max_frames` | `5` | How many frames are **sent to the AI** for a clip of 30 seconds or less (1–100). This is the number that drives API cost. It is not how many are extracted — see below. |
+| `ai_max_frames_long_clips` | `0` | How many frames are sent for a clip **over 30 seconds** (0–120). `0` sends twice `ai_max_frames`. |
 | `ai_frame_interval` | `2.0` | The **widest** gap between the frames ffmpeg extracts (0.5–30). This sets how dense the pool of *candidates* is, not how many reach the AI. A clip too short to fill that pool at this spacing is sampled more often instead — never less. |
 | `ai_frame_strategy` | `"adaptive"` | How the frames that are sent get chosen out of that pool (see below). |
 
-The two numbers do different jobs, and it is worth being precise because
-guessing wrong here is how people end up paying for frames they did not need.
+The frame counts and the interval do different jobs, and it is worth being
+precise because guessing wrong here is how people end up paying for frames they did not need.
 
 **Extraction** pulls one frame every `ai_frame_interval` seconds, for enough
 frames to cover a whole 60-second clip — at the defaults that is 30 frames, and
 it does not depend on `ai_max_frames` in any ordinary configuration. **Selection**
-then picks `ai_max_frames` of those to actually send. So raising
+then picks `ai_max_frames` of those to actually send (on a longer clip, the
+long-clip number below). So raising
 `ai_max_frames` buys you a denser sample of the clip, never a *longer* stretch of
 it: coverage is already the whole clip.
 
@@ -821,24 +1332,35 @@ frames are *sent* is still `ai_max_frames`. The one exception is `"sequential"`,
 which sends one request per frame and on a very short clip was previously sending
 fewer than the budget you configured.
 
-Clips estimated at over 30 seconds get **twice** `ai_max_frames` — 10 rather than
-5 at the defaults — because one budget spread over 60 seconds samples half as
-densely as the same budget over 30, and a Blink clip can be either. Budget for
-that when picking a paid model: a long clip costs double a short one.
+**Clips over 30 seconds have their own number**, `ai_max_frames_long_clips`
+(Blink clips run up to 60 seconds). Left at `0` they get **twice**
+`ai_max_frames` — 10 rather than 5 at the defaults — because one budget spread
+over 60 seconds samples half as densely as the same budget over 30. Set it to
+spend more or less than that on long clips, without changing what a short clip
+costs. **More frames cost more**: at `20`, a long clip costs about twice what it
+does at `10`. The add-on's log says at start-up how many frames a short and a
+long clip send, and so does the **Current Provider** card on the AI Usage tab.
+
+When you set a number here, the add-on extracts frames closely enough to supply
+it, down to one every half second, so a 40-second clip can supply at most 80. A
+larger setting sends every frame the clip has. It also means more frames for
+ffmpeg and the computer-vision stages to work through. A clip whose length is
+unknown is sampled every `ai_frame_interval` seconds, so it sends no more than
+that yields.
 
 #### Frame Strategies
 
 `"adaptive"`, `"smart"` and `"uniform"` all send the same number of frames in a
 single request, so **they cost exactly the same** — there is no cheaper option to
-trade accuracy for. `ai_max_frames` is the only lever on token cost.
+trade accuracy for. The two frame counts are the only levers on token cost.
 `"sequential"` is the expensive one: it re-sends the whole prompt with every
 frame, roughly 2.6× a single call at the defaults.
 
 | Value | Behaviour |
 |-------|-----------|
-| `"adaptive"` | **(Default since 6.0.6 — recommended.)** Spends the budget on the clip's one busiest stretch rather than spreading it. `"smart"` enforces a minimum gap between picks so they cover the whole timeline, which means a six-second event inside a 60-second clip gets **exactly one frame** — and stays at one however high `ai_max_frames` goes, so the doubled budget a long clip receives buys no extra look at what actually happened. This one takes the peak-motion frame, the first and last for context, then works outward from the peak through the event before spending anything elsewhere. If a clip has no single concentrated event — steady wind, a slow pan, or two separate bursts several seconds apart — it falls back to `"smart"` and picks identically, so it is never the worse choice, only a different one when there is something to aim at. |
-| `"smart"` | Ranks the extracted pool by inter-frame motion-diff (PIL) and sends the peak-motion frame, the first frame and the last frame, then fills any remaining budget by motion score while enforcing a minimum spacing so the picks spread across the clip instead of clustering on one burst. When the budget is smaller than three the peak wins first — a single frame of the scene *before* anything happened is rarely worth sending. It also asks ffmpeg for 2× `ai_max_frames` candidates — which raises the pool above the 60-second coverage floor only if `ai_max_frames` is above 15 at the default interval, but is also what decides how finely a short clip gets sampled. Best accuracy for a given number of API calls. |
-| `"sequential"` | Chooses frames exactly as `"smart"` does, then sends each one as its own AI call and keeps the most alarming answer (suspicious beats non-suspicious; higher confidence breaks a tie). Useful when a model reads one image better than a batch — but note it costs one request per frame rather than one per clip. Works with all eight providers. |
+| `"adaptive"` | **(Default since 6.0.6 — recommended.)** Spends the budget on the clip's one busiest stretch rather than spreading it. `"smart"` enforces a minimum gap between picks so they cover the whole timeline, which means a six-second event inside a 60-second clip gets **exactly one frame** — and stays at one however high the frame count goes, so the larger budget a long clip receives buys no extra look at what actually happened. This one takes the peak-motion frame, the first and last for context, then works outward from the peak through the event before spending anything elsewhere. If a clip has no single concentrated event — steady wind, a slow pan, or two separate bursts several seconds apart — it falls back to `"smart"` and picks identically, so it is never the worse choice, only a different one when there is something to aim at. |
+| `"smart"` | Ranks the extracted pool by inter-frame motion-diff (PIL) and sends the peak-motion frame, the first frame and the last frame, then fills any remaining budget by motion score while enforcing a minimum spacing so the picks spread across the clip instead of clustering on one burst. When the budget is smaller than three the peak wins first — a single frame of the scene *before* anything happened is rarely worth sending. It also asks ffmpeg for 2× as many candidates as the clip will send — which raises the pool above the 60-second coverage floor only if `ai_max_frames` is above 15 at the default interval, but is also what decides how finely a short clip gets sampled. Best accuracy for a given number of API calls. |
+| `"sequential"` | Chooses frames exactly as `"smart"` does, then sends each one as its own AI call and keeps the most alarming answer (suspicious beats non-suspicious; higher confidence breaks a tie). Useful when a model reads one image better than a batch — but note it costs one request per frame rather than one per clip. If any frame gets no answer (a failed request, or an answer cut off before its verdict), the other frames cannot clear the clip: the analysis fails and is retried like any failed one, unless a frame has already shown something suspicious. Works with all eight providers. |
 | `"uniform"` | Skips motion analysis entirely and spaces the frames it sends evenly across the whole extracted pool. Pick this only if you specifically want sampling that ignores what is happening: because it never looks at motion, it can send the AI **no frames of the event at all** when that event was brief. On the same set of simulated clips used to compare the others, that happened on 2 of 14 — a car passing early in the clip, and someone arriving near the end. Kept for existing configurations. |
 
 ### Per-Camera Configuration
@@ -979,6 +1501,20 @@ download. This
 data powers an **anomaly score** (0.0–1.0) computed for every clip that goes through AI
 analysis.
 
+A clip is scored against what the camera saw **before** it, so the first clip ever
+recorded in an hour gets the highest score for that hour (0.5). One visit is
+usually several clips, so an hour is not ordinary just because it has some
+history: until the camera has seen it on **three different days**, it scores at
+least 0.35 (very rare). A camera upgraded from 6.2.5 or earlier has no record of
+days, so each clip it had already counted stands in for one. The score is kept
+with the clip when it is downloaded, so analyzing it again later gives the same
+figure. Hours are your local ones, so a daily routine stays at the same hour when
+the clocks change. When you update from 6.2.5 or earlier, the history already
+learned (which was kept in UTC) is moved once to local hours using the current
+time difference; the part recorded under the other daylight saving setting lands
+one hour out and evens out as new clips arrive. A backup made by 6.2.5 or earlier
+is moved the same way the next time the add-on starts after restoring it.
+
 - **Anomaly score 0.0–0.5:** Normal activity for this camera and time of day.
 - **Anomaly score ≥ 0.6:** The AI prompt automatically includes a **BEHAVIOR ALERT**
   flag, telling the model to apply heightened scrutiny.
@@ -1116,14 +1652,14 @@ you'll see them report unavailable there.
 | `ai_enhanced_detection_enabled` | `false` | Frame preprocessing (CLAHE contrast enhancement + light denoising, OpenCV), object detection + tracking (YOLO + ByteTrack, via Ultralytics), monocular depth estimation (Depth Anything V2, via transformers), and pixel-level contact segmentation (SAM2, via transformers) — one switch for all four. Depth estimation and contact segmentation have always required object detection to run at all, and there was no real value in toggling preprocessing/detection independently, so earlier versions' four separate settings just multiplied untested on/off combinations without a matching benefit. Adds a code-computed **OBJECT DETECTION** hint (what was detected — people, vehicles, and animals — and how close a detected person or animal is to a detected vehicle), a **TRACKING** hint (lingering/casing vs. briefly passing through, via ByteTrack's frame-to-frame continuity), a **DEPTH ESTIMATE** hint ("overlapping in the 2D frame" vs. "actually at the same distance from the camera" — catches the case where a person or animal only *looks* close to the protected vehicle because of the camera angle), and a **CONTACT ANALYSIS** hint (refining a bounding-box overlap into an actual touching-or-not judgment, e.g. a dog jumping on the car vs. merely standing nearby, using each object's real visible outline). Vehicle-distance/depth/contact language only ever applies on a camera actually designated to view the protected vehicle (`ai_car_cameras`) — other cameras stay isolated even if they happen to detect an unrelated car. Detected objects also show up as a compact chip summary (e.g. "🧍 2 people 🚗 1 car") in the Library clip modal's AI panel — a quick at-a-glance count, not a bounding-box overlay, so it stays out of the way for anyone with this feature off. Each chip's number is how many distinct ones **appeared in the clip**, not how many boxes the detector stored: it runs over every sampled frame, so one parked car across a twelve-frame clip is one car, not twelve. They are counted by the tracker's own identities, the same ones the security layer groups its events by — so the chips and a "2 separate people were tracked" event can never disagree — which also means the count is only as good as the tracking, and tracking is only as good as the number of frames analyzed. One correction is made for anything that is not a person: the tracker can lose a parked car for a few frames and give it a new identity when it sees it again, so two identities whose boxes sit in the same place and were never in the same frame count as one (this is what showed 8 cars for a clip with 6). People are always counted by the tracker's identities, with one exception: a person the detector boxed twice in the same frame (the upper body inside the whole body, which the tracker can give an identity of its own) is one person, in these chips and in the "separate people" event alike — a box counts as the same person when at least 70% of it lies inside a more confident person box in that frame. Two people standing apart, or one partly in front of another, are still two. Hover a chip for the raw box total behind it and the detector's best confidence. Frames are sampled seconds apart, so someone who has moved between two of them cannot be matched to their earlier box; they are still detected and counted in every frame they appear in, but a box that could not be matched carries no tracker identity (and so does not count toward the TRACKING hint or "separate people" events). |
 | `ai_vision_backend` | `local` | Where the object-detection stage runs: `local` (on this device) or `huggingface` (on Hugging Face's servers, for hardware that cannot run the model). **`huggingface` uploads the sampled clip frames** — read *Running object detection on Hugging Face* below before turning it on. |
 | `ai_remote_detection_model` | `facebook/detr-resnet-50` | The Hugging Face object-detection model used when `ai_vision_backend` is `huggingface`. Its serverless inference currently serves `facebook/detr-resnet-50` and `facebook/detr-resnet-101`. |
-| `ai_object_detection_model` | `yolo26n.pt` | Which Ultralytics model the detection stage above runs. YOLO26 (`yolo26n/s/m/l/x.pt`) is the current generation — end-to-end inference, lighter and more accurate than YOLO11 at every size — and is the default; `yolo11n/s/m/l/x.pt` are **deprecated**: they still work, so an existing configuration keeps running and still starts, but they will be removed in a later release and a warning naming the option is logged at start-up while one is selected (the add-on never switches your model for you, because a different model detects differently). YOLO27 will be added when Ultralytics publishes weights for it — as of ultralytics 8.4.216 it is announced but not released. "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; "s"/"m"/"l"/"x" trade speed for accuracy, with "x" (extra-large) the most accurate and much slower. Small subjects are where the sizes differ most: measured on 75 real dogs rendered into camera clips, a dog about 100px tall in a 1080p frame was found at night 2 times with `yolo26n`, 16 with `yolo26s` and 21 with `yolo26m` (13, 29 and 39 by day), at roughly 2× and 5× nano's detection time, with no more phantom animals in scenes that had none. If a pet or other small animal keeps going unnoticed, try `yolo26s` first. |
+| `ai_object_detection_model` | `yolo26n.pt` | Which Ultralytics model the detection stage above runs. YOLO26 (`yolo26n/s/m/l/x.pt`) is the current generation — end-to-end inference, lighter and more accurate than YOLO11 at every size — and is the default; `yolo11n/s/m/l/x.pt` are **deprecated**: a configuration that still names one keeps starting, but the add-on loads the **YOLO26 model of the same size** instead (`yolo11s.pt` becomes `yolo26s.pt`), downloading it once on first use, and logs a warning naming the option at start-up. Your saved option is not rewritten, so choose the YOLO26 model on the Configuration page to stop the warning; the YOLO11 choices will be removed in a later release. If the YOLO26 file cannot be downloaded or loaded and the YOLO11 file is already on the device, the YOLO11 one keeps running until the add-on is restarted, when the switch is tried again. YOLO27 will be added when Ultralytics publishes weights for it — as of December 2026 it is announced but not released. "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; "s"/"m"/"l"/"x" trade speed for accuracy, with "x" (extra-large) the most accurate and much slower. Small subjects are where the sizes differ most: measured on 75 real dogs rendered into camera clips, a dog about 100px tall in a 1080p frame was found at night 2 times with `yolo26n`, 16 with `yolo26s` and 21 with `yolo26m` (13, 29 and 39 by day), at roughly 2× and 5× nano's detection time, with no more phantom animals in scenes that had none. If a pet or other small animal keeps going unnoticed, try `yolo26s` first. |
 | `ai_depth_estimation_model` | `depth-anything/Depth-Anything-V2-Small-hf` | Which Depth Anything V2 checkpoint the depth-estimation stage above runs. "Small" (default) is fastest/lightest and Apache-2.0 licensed; "Base"/"Large" are more accurate but slower/heavier, and are licensed CC-BY-NC-4.0 (**non-commercial use only**) by their publisher, unlike Small's Apache-2.0 — fine for this add-on's typical personal home-security use, but confirm that licensing fits your own situation before choosing either. |
 | `ai_face_recognition_enabled` | `false` | Local-only face recognition (facenet-pytorch by default; an experimental OpenCV backend is selectable, see `ai_face_recognition_backend`) to suppress alerts for enrolled household members — see below. Kept as its own toggle since it's privacy-sensitive rather than just heavier compute. |
-| `ai_face_recognition_ignore_unclear_faces` | `false` | Whether a face too poor to identify still counts as a possible stranger. Off keeps the suspicious-flag bypass exactly as strict as it has always been: every face that matches nobody blocks it, so one blurred frame of a household member can stop a whole clip being marked recognized. On, such a face is set aside instead — only when it is a poor look or a clear likeness of someone recognized in the clip, and a different recognized person nearby can account for each one. See **Unclear faces** under the Biometrics tab below for exactly when, what it measured, and what it costs, and the **Recognition results** panel for how many of your own clips it would change. It needs enough pixels on a face, so raise `ai_face_recognition_resolution` to `high` or `very_high` with it. Face data stays on the device either way, and the hint sent to the AI provider stays nameless. |
+| `ai_face_recognition_ignore_unclear_faces` | `false` | Whether a face too poor to identify still counts as a possible stranger. Off keeps the suspicious-flag bypass exactly as strict as it has always been: every face that matches nobody blocks it, so one blurred frame of a household member can stop a whole clip being marked recognized. On, such a face is set aside instead — only when it is a poor look or a clear likeness of someone recognized in the clip, and a different recognized person nearby can account for each one. See **Unclear faces** under the Biometrics tab below for exactly when, what it measured, and what it costs, and the **Recognition results** panel for how many of your own clips it would change. It needs enough pixels on a face, so raise `ai_face_recognition_resolution` to `high` or `very_high` with it. Face data stays on the device either way, and the hint sent to the AI provider stays nameless. It can also be changed in the Biometrics tab's [Detection settings](#detection-settings) window, which then wins over this option. |
 | `ai_face_recognition_backend` | `facenet` | Which models find and compare faces. `facenet` (the default) is facenet-pytorch's MTCNN + InceptionResnetV1, what every enrollment so far was made with and the only backend whose thresholds were measured. `opencv` is an **experimental, opt-in** alternative: YuNet (detection) and SFace (recognition), both run by `opencv-python-headless`, which is actively maintained and needs no PyTorch. The two cannot be compared with each other, so after switching everyone must be enrolled again — see **Switching the face-recognition backend** under the Biometrics tab below before changing it. |
 | `ai_face_recognition_resolution` | `standard` | How much detail faces are matched with — face recognition's equivalent of the other stages' model size, since it has one recognition network and what there is to trade is pixels per face. `standard` uses the 640px-wide frames analysis already extracts; `high` (960px) and `very_high` (1280px) look again at the same moments in more detail. Measured on a face about 60px wide in a 1080p frame (someone a few metres from the camera), standard recognized it 11 times in 30, high 27 and very high 30, with no wrong-person match at any setting, at roughly 1.2× and 1.7× the face stage's CPU time. The Biometrics tab's clip scans use the same resolution, and a face matches best against photos enrolled at the same one — after changing it, scan a clip of each person again (the tab points out which photos were captured at the old one). Photos you upload are shrunk to at most 1280px on the long side before faces are looked for; a JPEG, including the multi-picture HDR photos newer phones take, is decoded at a reduced size straight away (a 108-megapixel phone photo needs about a tenth of the memory), and any other format over 50 million pixels is refused rather than risk running a small device out of memory. |
 | `ai_pose_estimation_enabled` | `false` | Body-keypoint (pose) estimation for whoever is nearest the protected vehicle, on the one frame the depth and contact stages already examine. Adds three facts a bounding box cannot give: an arm extended toward the vehicle (trying a handle, reaching through a window), an arm raised above shoulder height, and a crouched or bent-over posture. Its own small model, downloaded on first use. |
-| `ai_pose_model` | `yolo26n-pose.pt` | Which Ultralytics pose checkpoint the stage above runs. YOLO26-pose is the current generation, matching the object detector's own default; `yolo11n/s/m/l/x-pose.pt` are deprecated in the same way (still work, warned about at start-up, to be removed in a later release). "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; larger sizes are more accurate and much slower. All output the same 17 COCO keypoints. |
+| `ai_pose_model` | `yolo26n-pose.pt` | Which Ultralytics pose checkpoint the stage above runs. YOLO26-pose is the current generation, matching the object detector's own default; `yolo11n/s/m/l/x-pose.pt` are deprecated in the same way: the YOLO26-pose model of the same size is loaded instead, with the same fallback to an already downloaded YOLO11 file. "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; larger sizes are more accurate and much slower. All output the same 17 COCO keypoints. |
 | `ai_audio_analysis_enabled` | `false` | Sound-event classification of the clip's own audio track (an Audio Spectrogram Transformer fine-tuned on Google's AudioSet, via transformers). Adds an **AUDIO** hint naming what it heard — breaking glass, a raised voice, a car alarm, a door, footsteps, a power tool, a dog — as weak supporting evidence the model has to reconcile with the frames, never as a verdict of its own. It **classifies sound and never transcribes speech**: no words are read, nothing is sent anywhere, and the model runs on the same machine as the add-on (see *Audio analysis and privacy* below). A general "animal" label is never reported by itself, because the classifier can rate it above its floor on a clip with no animal in it; a specific animal sound such as a dog, a cat or a bark is reported as usual. Clips from a camera with no microphone, or with it switched off, produce no hint at all — the stage detects that in the same pass it uses to read the audio, so it costs nothing on installs that have no audio to analyze. Independent of `ai_enhanced_detection_enabled`: this one reads the clip file, not the sampled frames. |
 | `ai_audio_model` | *(blank)* | Optional override for the audio-classification checkpoint the stage above runs. Blank uses the tested default (`MIT/ast-finetuned-audioset-10-10-0.4593`). Any Hugging Face `audio-classification` model works; a checkpoint whose class names don't resemble AudioSet's will mostly be filtered out as irrelevant, so only change this if you know the labels the model emits. |
 | `ai_cv_concurrency` | `1` | How many of these heavy stages may run at once. Clips are analyzed one at a time and the stages run one after another within a clip, so this changes nothing for clip analysis itself; it decides whether a stage started from elsewhere — a clip scan on the **Biometrics** tab — may run alongside the clip being analyzed. The default of `1` makes it wait its turn, which stops several large models from being resident and computing simultaneously. Raise it only on hardware with real spare capacity. |
@@ -1230,10 +1766,11 @@ weak evidence that has to agree with the frames before it counts for anything.
 And sound carries past what the camera can see, so a clip may be tagged with
 something happening entirely out of frame; the hint says that too. Only sounds
 plausibly relevant to security are passed on at all, above 15% confidence,
-and only the three most confident of those — except that a sound that raises
-a security event (breaking glass, a gunshot, an alarm) is always one of the
-three, however many everyday sounds such as speech or footsteps score higher.
-The security layer reads every relevant sound, not just those three.
+and only the three most confident of those — except that a sound a security
+event can come from (glass or smashing, a gunshot, an alarm) is kept ahead of
+everyday sounds such as speech or footsteps once it reaches 50%, even when they
+score higher. The security layer reads every relevant sound, not just those
+three.
 
 **It never delays a verdict.** An audio hint is supporting evidence, so this stage
 is explicitly not allowed to be the reason an analysis is late:
@@ -1294,9 +1831,18 @@ appear on the Security Events tab.
 
 | Heard | Event | What it does |
 |---|---|---|
-| Breaking glass, shattering, smashing | `glass_break_heard` | Critical. On its own, enough to pass the default `ai_risk_alert_threshold` and flag the clip — **even if nothing at all was visible**. |
+| Glass breaking or shattering (see below) | `glass_break_heard` | Critical. On its own, enough to pass the default `ai_risk_alert_threshold` and flag the clip — **even if nothing at all was visible**. |
 | A gunshot or explosion | `gunshot_heard` | Critical, same as above. |
 | A car alarm, house alarm, smoke detector, siren | `alarm_heard` | Contributes real risk, but deliberately not enough to raise an alert on its own — a passing emergency siren matches it. |
+
+**Clinking glass is not breaking glass.** The classifier has a general *Glass*
+label, which any glass sound can get, and a *Smash, crash* label for anything
+smashing. Neither raises an event alone, so bottles that only clink on their way
+into a recycling bin stay a hint. One of them raises `glass_break_heard` when the
+same clip also has another breaking sound (*Shatter*, *Breaking*, or the other
+of the two) at 15% or more, so a loud clatter heard as two of these still
+raises it. *Shatter* raises it alone. The 50% and 15% figures are judgement
+calls that have not been measured on real camera audio.
 
 A sound needs **50% confidence** to become one of these, against the 15% it
 needs merely to be mentioned to the AI. The gap is the point: a hint is
@@ -1308,7 +1854,11 @@ door, a power tool — stays a hint and raises nothing. The test each of the
 three above passes is that an ordinary household does not produce it on a
 normal day; an event that fires daily is noise wearing a security label, and a
 power tool means a break-in on one property and a Saturday afternoon on
-another.
+another. An alarm clock is an everyday sound too, so it stays a hint and raises
+no `alarm_heard`. The model files it under its general "Alarm" sound and usually
+hears both, so when it is at least 50% sure of the alarm clock, the general
+"Alarm" raises nothing either. A car alarm, fire alarm, smoke detector or siren
+heard in the same clip still does.
 
 Two properties of these events matter more than the weights:
 
@@ -1353,9 +1903,13 @@ detection off, it simply produces nothing.
 | Option | Default | What it does |
 |---|---|---|
 | `ai_security_events_enabled` | `true` | Turns the whole layer on. Produces the security events, the risk score, the evidence-quality score, the **SECURITY EVIDENCE** and **WHICH VEHICLE IS PROTECTED** prompt sections, and the Security Events tab's timeline. |
-| `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
+| `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames` and `ai_max_frames_long_clips`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
 | `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. `0` disables the override and leaves the model's verdict final. |
 | `ai_routine_door_use_enabled` | `false` | Lets a clip the model flagged *while unsure of itself* be cleared when the whole clip is one person's brief trip through a door marked on the Assets tab. Aimed at a front door whose owner unlocks it with their back to the camera. Learns from your *Not a threat* verdicts on that camera's door visits. **Off by default** — unlike the face bypass it does not know who the person was. Needs `ai_enhanced_detection_enabled`, `ai_security_events_enabled` and `ai_temporal_scan_frames` above `0`. See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). |
+
+`ai_risk_alert_threshold` and `ai_routine_door_use_enabled` can also be changed in
+the Biometrics tab's [Detection settings](#detection-settings) window, which then
+wins over the option.
 
 #### Why the frames it scans are different from the frames the AI sees
 
@@ -1731,8 +2285,8 @@ anything about ordinary door use, and nothing is cleared:
 
 - **A face that contradicts it** (see the table below).
 - **An hour this camera rarely sees activity in** — the Smart Security Brain's
-  anomaly score for the clip is **0.35 or more**: a rarely used hour, or one it
-  has never seen, or an uncommon hour with a clip of unusual length (the score
+  anomaly score for the clip is **0.35 or more**: a rarely used hour, one it
+  has seen on fewer than three different days, or an uncommon hour with a clip of unusual length (the score
   adds the hour's rarity and the clip's length) — unless a household member was
   positively matched. (A new
   install with under 30 events of history has no such score yet, so the hour is
@@ -1865,11 +2419,18 @@ deliberately all-or-nothing: a single stranger, or someone recognized but
 not (or no longer) approved, standing next to an approved family member
 still gets the clip flagged normally (the one optional exception is **Unclear faces**, below). With object detection on
 (`ai_enhanced_detection_enabled`), that
-includes a stranger whose face never shows (back to the camera, hood up):
-if more people are confidently seen together in one frame than approved
-people were recognized, the flag stays. That catches most such strangers,
-not all — one who never stands beside the resident, or is too far away or
-dark to detect, still isn't counted. Turn a person's approval off (without
+includes a stranger whose face never shows (back to the camera, hood up).
+The clip's sampled frames are split into stretches, each starting when
+somebody is in view and ending at a frame with nobody, and every stretch
+needs as many approved people recognized in it as are confidently seen
+together in one of its frames. So a resident's face at the start of a clip
+does not clear somebody who turns up alone later, and if object detection
+failed for the clip, it is not cleared at all. Somebody who takes a
+resident's place between two sampled frames, with no empty frame between
+them, is still not told apart, and one who is too far away or dark to detect
+still isn't counted. With `ai_temporal_scan_frames` at `0` only the frames
+sent to the AI are checked. This check can be turned off in
+[Detection settings](#detection-settings). Turn a person's approval off (without
 deleting them) to keep recognizing/labeling someone — e.g. a regular visitor
 — without granting them bypass trust. Enrolled photos and the approved flag
 can be managed per person (rename, approve/un-approve, or remove every photo
@@ -1878,6 +2439,35 @@ A person counts as approved only when every photo enrolled under their name is,
 which is how the Biometrics tab shows them. (If a restored backup brought back an
 approved photo of someone whose approval you had switched off, they stay unapproved
 until you switch them on again.)
+
+<a id="detection-settings"></a>**Detection settings.** The button in the
+top corner of the Biometrics tab opens a window that sets how clips are cleared
+and when alerts are sent. **Save** applies it to clips analyzed from then on,
+without a restart; clips already analyzed keep their verdict.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Clear a clip when an approved face is recognized | on | Off: no flag is cleared by a face, the security score is not lowered for a known person and the AI is not told one is there. The Library badge and names still work. |
+| Check who is there at each moment | on | Every stretch of the clip needs its own recognized people (see **Approved for bypass** above). Off: the earlier rule, which only compares the most people seen in any one frame with the number of approved people recognized anywhere in the clip, and clears on faces alone if detection failed. |
+| An approved face must be seen in at least | 1 frame | Up to 5 sampled frames. A higher number stops one lucky match from clearing a clip, and also keeps a brief, genuine visit flagged. |
+| Ignore unclear faces | the add-on option (off) | See **Unclear faces** below. |
+| Clear a brief, uncertain trip through a marked door | the add-on option (off) | See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). The window says what else it needs when something is missing. |
+| Name recognized people in summaries | on | Off: notifications say "A person". |
+| Send an alert when the AI is at least this sure | the add-on option (50%) | `ai_min_confidence`. Your Correct / Incorrect answers still adjust it for each camera. |
+| Flag a clip anyway at this security score | the add-on option (75) | `ai_risk_alert_threshold`; 0 turns it off. |
+
+The four settings that also have an add-on option follow that option until you
+change them here. A changed one says so, with a button that goes back to the
+configuration. **Use defaults** goes back for all of them. The settings are kept
+in the add-on's data and are part of a backup. If that file is ever damaged,
+clearing is switched off until you turn it back on in the window and save, and
+the log says so.
+
+Turning on **Check who is there at each moment** (the default, also for
+existing installs) can leave more of your own household's clips flagged than
+before: a person seen while their face is turned away in every frame of a
+stretch is now counted, where one good view anywhere in the clip used to be
+enough. How often has not been measured on real camera footage.
 
 **Unclear faces** (`ai_face_recognition_ignore_unclear_faces`, off by
 default). The bypass counts every face that matches nobody as a possible
@@ -1980,8 +2570,9 @@ a clip did not count as recognized without reading logs:
   recognition needs to judge one, which at the default `standard` resolution is
   most faces: raise `ai_face_recognition_resolution`); only unclear faces matched
   nobody; unclear faces with no recognized person to put them down to; someone
-  enrolled who is not approved; more people seen at once than faces recognized
-  (needs object detection); a frame that could not be examined.
+  enrolled who is not approved; somebody seen who no recognized face accounts
+  for at that moment (needs object detection); a clip that could not be fully
+  checked, because a frame or object detection failed.
 - **What Ignore Unclear Faces would change.** With the setting off, the panel
   says how many clips it would count as recognized; with it on, how many it
   has. That is the quickest way to tell whether it is worth turning on for your
@@ -2087,6 +2678,28 @@ deleted. A `mobile_app_target` that is not a companion app (a notify group,
 say) keeps getting plain text, and if Home Assistant ever refuses the richer
 push, the plain one is sent instead.
 
+### When an alert cannot be sent
+
+A suspicious-activity alert is saved, once for each enabled channel, before it
+is sent. If a send fails because of a passing problem (the network is down, the
+server times out or is busy, Home Assistant is restarting), that channel tries
+again after 30 seconds, 2 minutes and then every 10 minutes. An alert still
+undelivered after about 2 hours is dropped, with a line in the log. An alert
+that was delayed says so and says when the clip was recorded. One channel that
+is failing does not hold up the others, and alerts still waiting are sent
+after a restart. In the rare case where the connection drops just as a message
+is accepted, it can arrive twice.
+
+A problem that trying again cannot fix is not retried: a webhook that no longer
+exists, a refused mail login, a rejected Home Assistant token or a channel that
+is switched on with a setting missing. Each channel's last problem, and how
+many alerts are waiting, are shown under **Automations → Notification
+Channels**. When a channel fails for good, or three times in a row, one Home
+Assistant notification says so.
+
+This needs `enable_library_db` (on by default); without it each alert gets one
+attempt. Low-battery alerts are sent once.
+
 | Option | Default | Description |
 |--------|---------|-------------|
 | `alert_include_image` | `true` | Attach the clip's key frame to companion app, email and Discord alerts |
@@ -2129,7 +2742,7 @@ credentials work before turning real alerts on.
 | `notify_ha_suspicious` | `false` | Create a Home Assistant persistent notification for suspicious clips |
 
 Independent of `notify_ha` (see [HA Notifications](#ha-notifications) above),
-which covers every new clip download plus the daily digest and system events
+which covers every new clip download plus the daily digest
 — enable this instead if you only want an in-HA alert for suspicious clips
 specifically, without the per-download noise `notify_ha` also produces. Like
 `notify_ha`, this shows in HA's own notification panel, not as a phone push
@@ -2153,12 +2766,92 @@ for the first time never alerts retroactively for a camera that's already
 low when you turn it on — only a genuine transition observed after that
 counts.
 
+### Camera Health Alerts
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `camera_health_alerts_enabled` | `false` | Alert when a camera or Sync Module goes offline, or a camera has weak Wi-Fi |
+| `camera_health_alert_minutes` | `15` | How long the problem has to last first (5 to 1440) |
+
+A camera that stops recording is easy to miss. Each poll cycle the add-on reads
+what Blink last reported about every Sync Module and camera:
+
+- **Offline:** Blink says the device is offline.
+- **Weak Wi-Fi:** a camera's signal is -75 dBm or worse, or 1 bar or less of 5.
+  It counts as good again at -70 dBm, or 2 bars.
+
+A problem has to last `camera_health_alert_minutes` before anything is said, so a
+brief Wi-Fi drop does not nag. A device then gets one alert: a Home Assistant
+persistent notification of its own, plus the mobile push, email and Discord
+channels above. Once it has been well for as long, the notification is dismissed
+and the other channels are told it recovered. A camera that stays offline is not
+announced again, including after a restart.
+
+The **Camera Health** card on the Status tab and `sensor.blink_camera_health`
+work whether or not alerts are on. The sensor's state is the number of confirmed
+problems, with the device names in `offline`, `weak_wifi` and
+`sync_modules_offline`. With `camera_filter` set, only those cameras are watched.
+
+Good to know:
+
+- Blink does not report every reading for every model. A missing one shows as
+  **Not reported** and never raises an alert. So does a Mini or doorbell that
+  Blink lists as offline with no firmware version, which is how some newer models
+  appear while working.
+- While a Sync Module is offline, the cameras that connect through it are not
+  alerted one by one. The module's alert names them. A Mini or doorbell connects
+  to your Wi-Fi by itself and is judged on its own.
+- A check only happens when the add-on could refresh from Blink, so during a
+  Blink outage or while signed out nothing new is raised.
+- The Wi-Fi limits are a judgement call, not a measurement. They have not been
+  tested against every camera model.
+
 ---
 
 ## Web Library UI
 
 The built-in web interface lets you browse, search, play, star, tag, and delete clips
 from any browser without leaving Home Assistant.
+
+Clips that tie on the chosen sort keep one fixed order, so loading more pages
+never shows a clip twice or passes one over.
+
+### Searching your clips
+
+The search box finds clips by what was stored about them, such as `white van` or
+`package`:
+
+| It searches | For example |
+|---|---|
+| The AI's description from each clip's **latest** analysis | `courier`, `ladder` |
+| Objects detected in the clip (with Enhanced Detection) | `dog`, `truck` |
+| Security events (with the security layer) | `glass break`, `loitering` |
+| Tags | `delivery` |
+| Camera names and clip ids, or any part of one | `drive`, `front door` |
+
+- **Every word must match**, though not all in the same place: `driveway van`
+  finds a van described on the Driveway camera.
+- **`"white van"`** in quotes matches the words next to each other. `cat or dog`
+  matches either, and `van -driver` leaves out clips that mention a driver.
+- **Whole words**, read as English: `package` also finds `packages`, and `walking`
+  finds `walks`. `pack` does not find `package` (parts of a camera name or clip id
+  are the exception). Common words such as `the` are skipped. A description in
+  another language is matched on its words as written.
+- **`%` and `_`** are ordinary characters, not wildcards.
+- The other filters still apply. The Library opens on **This week**, so while you
+  search with a date range a line above the results says so, with **Search all
+  time** beside it.
+- Choose **Relevance** in the sort list to put the best match first. It is offered
+  only while there is something to search for.
+- Each result shows the part of the description that matched, with the words
+  marked.
+
+Searching happens in the add-on's own database: it makes no AI request and sends
+nothing anywhere. Clips that were never analyzed can still be found by camera,
+tag, detected object or clip id. If face recognition put a person's name into a
+description, searching for that name finds it. The first start after updating
+adds your existing clips to the search index, which takes a few seconds for tens
+of thousands of clips.
 
 ### Features
 
@@ -2168,7 +2861,12 @@ from any browser without leaving Home Assistant.
   newest/oldest/camera/size/duration, starred filter, and a camera sidebar. The
   storage stat shows both free disk space and, when `max_storage_gb` is
   configured, how much of that quota is used — since a large amount of free disk
-  space doesn't mean much if the configured quota is small.
+  space doesn't mean much if the configured quota is small. A day opened from
+  the Status tab's activity chart shows as a **Showing** *date* chip above the
+  grid: the camera selection and the other filters are cleared, so the grid lists
+  what that bar counted. The day stays while you load more, sort or filter
+  further, until you remove the chip (which returns to all dates) or pick a date
+  range.
 - **Status tab** — a per-camera battery strip at the top (Normal/Low, color-coded,
   with the camera's own temperature underneath in °C — hover it for °F — as of
   the last refresh; nothing is shown for a camera that reports none, and the
@@ -2179,7 +2877,9 @@ from any browser without leaving Home Assistant.
   above for the matching alert), Blink connection status (with **Retrying
   downloads** and **Downloads given up (7 days)** rows whenever a clip is
   failing to download — see [How a clip is never skipped](#how-a-clip-is-never-skipped)),
-  library stats, per-camera breakdown, a 7-day activity chart, and an **AI Analysis** card
+  library stats, per-camera breakdown, a 7-day activity chart (click a day's bar
+  to open its clips in the Library; days are whole calendar days in Home
+  Assistant's time zone, also across a clock change), and an **AI Analysis** card
   showing provider name, online/offline status, model, pending queue count, and
   suspicious-clip count.
 - **AI tab** — AI provider configuration (with a Fetch Models picker for both the
@@ -2187,11 +2887,24 @@ from any browser without leaving Home Assistant.
   Camera Configurations panel (descriptions/custom prompts), AI Usage statistics,
   and a **Test Analysis** button that runs a full analysis on the most recently
   downloaded clip to confirm the AI backend is working end-to-end. The Queue Status
-  card's **Failed** count opens the list of clips whose analysis failed; click a
+  card also says how many older clips were
+  [left out of automatic analysis](#which-clips-are-analysed-automatically). Its
+  **Failed** count opens the list of clips whose analysis failed; click a
   failure's summary line to open the **whole error** with the camera, clip, time and
   retries, and **Copy error** to put it on the clipboard. For a call the AI provider
   rejected, the error includes what the provider reported (a wrong key, an unknown
-  model, a refused request), not just "returned an empty response".
+  model, a refused request), not just "returned an empty response". After fixing the
+  cause, **Retry** on a row (or **Retry All**) puts the clip back in the analysis queue
+  with its retries unused. It runs like any queued clip: inside the analysis schedule
+  if you set one, and with the usual alert if it is found suspicious. A clip whose
+  video is no longer on disk (archived or deleted) cannot be retried and stays in the
+  list; the tab says how many. Running **Analyze Now** on a failed clip also takes it
+  off the list once it has been analyzed.
+  A clip that no picture can be read from (an empty, damaged or partly downloaded
+  video, or a failing ffmpeg) is never marked as clear: its analysis fails with the
+  reason, the queue retries it, and **Analyze Now** and **Test Analysis** show the same
+  reason. Versions before 6.3.0 saved such a clip as clear, with the summary "No frames
+  could be extracted"; analyze it again to replace that.
 - **Models tab** — reference info on each AI provider's capabilities.
 - **Security Assistant tab** — a chat that answers questions about your cameras, clips,
   events, battery health, arming and face-recognition counts, with several named
@@ -2240,23 +2953,44 @@ from any browser without leaving Home Assistant.
   no cost. The rates are copied from the providers' published price lists in each
   release, so they can lag a price change; the provider's billing page has the actual
   spend. Moondream Cloud shows request count with a billing note.
+  A clip's tokens are the total of every request made for it: one per frame with the
+  `sequential` frame strategy (or a one-image Replicate model), plus the escalation
+  model's. An analysis that fails still counts the tokens its requests reported:
+  they are in the totals and the daily, weekly and monthly figures, and the
+  per-model breakdown lists them on their own **(failed attempts)** rows, where
+  the Analyses column counts attempts. They never count as clips analyzed.
+  Deleting a clip, by hand, by retention or by the storage limit, does not take its
+  tokens, cost or analyses out of these figures: what was spent stays until
+  **Clear Stats**. (Usage of clips deleted before 6.3.0 was not kept.)
   When `ai_escalation_enabled` is on, escalated analyses appear as their own row
   and count toward a separate "Escalations" total.
   Questions asked on the Security Assistant tab show as their own tiles (questions, tokens,
   cost) and are included in the totals — see [Security Assistant](#security-assistant).
   A **Clear Stats** button resets these counters — handy after switching providers
   so old usage doesn't keep piling into the total — without touching per-clip
-  analysis history.
+  analysis history. The [Monthly AI budget](#monthly-ai-budget) is set on the same
+  tab.
 - **Bulk select** — star, delete, export multiple clips as a ZIP archive,
   **analyze** them all with AI at once (behind a confirmation dialog stating the
   exact count, since analysis spends real provider tokens; capped at 25 clips per
   batch and processed one at a time rather than all in parallel), or **upload**
   them to Google Drive (once connected — see the Storage tab) via a folder
   picker that lets you choose an existing folder or create a new one.
+  A ZIP holds up to **100** clips; select more and you are told before anything
+  is made. Archived clips are taken out of their monthly ZIP, and clips that
+  share a file name get the camera and time put in front of it. A clip that
+  cannot be included is counted in the message and listed in `not-included.txt`
+  inside the ZIP. A bulk delete reports how many clips were really deleted; one
+  whose video file cannot be removed stays in the library and stays selected.
+- **Readable in both themes** — status colours, labels and buttons keep a contrast
+  of at least 4.5:1 against their background in the light and the dark theme.
 - **Tag management** — add/remove freeform tags per clip; filter the library by tag.
 - **Browser notifications** — opt-in desktop notifications when new clips arrive.
-- **Dark/Light theme** — automatically follows the OS/browser preference; a ☀/🌙
-  toggle in the nav bar lets you override. Preference is saved across page loads.
+- **Dark/Light theme** — inside Home Assistant the add-on takes the light or dark
+  look Home Assistant is showing and changes with it; on the direct port (and in a
+  dashboard card that points at it) it follows the phone or computer. The
+  light/dark button picks the other look, and that pick is remembered by the
+  browser. Press the button back to the surrounding look to start following again.
 
 ### Keyboard shortcuts
 
@@ -2264,6 +2998,7 @@ The same keys work whether or not the picture has focus. Where the player
 has its own meaning for a key (`↑ ↓` volume, `L` seek forward), the
 shortcuts below win, except that a focused Volume or Seek slider keeps its
 own arrow keys (the arrows move that slider, not the clip).
+The reminder of these keys under the picture is not shown on touch screens.
 
 | Key | Action |
 |-----|--------|
@@ -2287,17 +3022,31 @@ time, directly in the web UI — no separate app or RTSP client needed.
 
 - Open the **Live View** tab and pick a camera; the stream starts within a
   few seconds.
+- Blink sometimes turns a live view request down (usually because it is busy
+  with another command) or does not answer it. The add-on then asks up to two
+  more times, a couple of seconds apart, before saying the live view could not
+  be started. The add-on log records when this happens.
 - Uses blinkpy's live-view session API against your existing, already
   logged-in Blink account — no second sign-in, no extra port, and nothing
   about the normal clip-download/AI-analysis pipeline is affected.
+- When Blink ends or drops a stream, the add-on notices at once and tells
+  Blink the live view is over, so it does not stay open on Blink's side.
 - Only one camera streams at a time across the whole install — picking a
   different camera (from any browser tab) stops the previous stream first.
   A second tab watching the *same* camera joins the existing stream instead
   of starting a new one.
+- If the camera you switch to can't start, a message says why and the tab goes
+  back to the camera picker. If the request never reached the add-on, the stream
+  you were watching stays on screen.
+- Blink limits how long one live view runs. When a stream ends or fails, the
+  tab goes back to the camera picker and keeps the reason on screen until you
+  pick a camera again.
 - A session stops automatically after a period of inactivity, always after
   a 30-minute safety cap, and immediately when you navigate away from the
   tab — there's also a **Stop** button for stopping it manually at any
-  time.
+  time. If you leave while a camera is still starting, then come back and
+  pick the same camera, it carries on starting. **Stop** also takes away a
+  message saying the video could not be played.
 
 ### Limitations
 
@@ -2380,6 +3129,11 @@ detection per camera — the same arm/disarm state as the Blink app itself.
   serial number, online/offline status, and whether Local Storage is
   active. Each camera card shows its own arm switch plus online/offline and
   battery status.
+- A Blink Mini or doorbell with no Sync Module appears as its own module, and
+  both its module and camera cards show what Blink reports for the device
+  itself. Where Blink reports no status, or lists one of these as offline with
+  no firmware version (which is how some newer models appear while working),
+  the card says **Status unknown** rather than Offline.
 - Disarming the entire system (via the hero button or a sync module's own
   switch, if it's the last one still armed) asks for confirmation first,
   since it stops every camera on that module from recording on motion.
@@ -2439,8 +3193,9 @@ Under the sync modules, the **Schedules** card arms or disarms on set days and t
   straight away and stays until the next poll has asked Blink, so a switch
   does not jump back to its old position while you wait for that poll.
 - A switch only says **armed** or **disarmed** once Blink has accepted the
-  command. If Blink could not be reached, you get an error toast and the
-  tab reloads what the add-on knows instead.
+  command. If Blink could not be reached, you get an error toast, the
+  switch goes back to where it was and the tab reloads what the add-on knows
+  instead. Cancelling the disarm question leaves the switch on.
 - Renaming a camera in the Blink app: from 6.2.3 on, clips recorded before the
   rename keep the name the camera had then (the Library's camera list still
   shows it for those clips), while settings, battery history, enrolled faces and
@@ -2595,7 +3350,7 @@ saw.
 ## Storage Tab — Google Drive Backup
 
 The Storage tab has two parts: an **Archived Clips** list (view/delete clips
-`archive_enabled` has already compressed into ZIP files), and a **Google
+`archive_enabled` has already moved into ZIP files), and a **Google
 Drive Backup** card that connects a Google account and uploads clips there
 as an extra copy.
 
@@ -2604,25 +3359,28 @@ expanded archive. The camera and from/to date filters at the top of the
 Archived Clips section apply to both the archive list and the clips inside an
 expanded archive, including archives containing multiple cameras. Selecting
 only the left date includes that entire calendar day; selecting both dates
-includes the full inclusive range. Expanded archives load 50 clips per page and
-keep a fixed-height scroll area so moving between pages does not shift the
-surrounding Storage page.
+includes the full inclusive range. Expanded archives load 50 clips per page. An
+archive holding more than 50 also has a list beside its page numbers to show
+100 or 200 per page instead; that choice applies to every archive until you
+reload the page. Each expanded archive keeps a fixed-height scroll area, so
+moving between pages does not shift the surrounding Storage page.
 
 Deleting an archive also removes its clips' Google Drive backups, moving
 each to Drive's own trash (recoverable there for ~30 days) rather than
-erasing it outright, and then trashing the `<date>/<camera>` folders they
-came from — but only the ones Drive confirms are empty, so a folder holding
-anything else is left alone. The confirmation toast says how many backups
-went. If a backup could not be removed, the add-on log now carries Drive's
-own reason; this is not a permissions limit, since the `drive.file` scope
-the add-on uses covers deleting files it uploaded itself.
+erasing it outright. The `<date>/<camera>` folders they were in stay in Drive,
+even when empty: the add-on only sees files it made, so a folder holding files
+you put there yourself looks empty to it. Delete empty folders in Drive if you
+want them gone. The confirmation toast says how many backups went. If a
+backup could not be removed, the add-on log carries Drive's own reason; this is
+not a permissions limit, since the `drive.file` scope the add-on uses covers
+deleting files it uploaded itself.
 
 Each archive's header has a **Delete archive** button (next to the
 collapse/expand toggle) for removing every clip in that ZIP at once,
 instead of deleting them one at a time — useful for clearing out an old
 month's archive in a single action. It asks for confirmation first and
-also removes any Google Drive backups of the clips it contains, along
-with the ZIP file itself.
+also removes the clips' thumbnails, any Google Drive backups of the clips
+it contains, and the ZIP file itself.
 
 The steps below are also available in-app — click the ⓘ button next to
 **Google Drive Setup** on the Storage tab for the same walkthrough without
@@ -2673,10 +3431,13 @@ Everything past that one-time registration happens in the app itself:
 
 Backup policy (also settable from the same card):
 
-- **Archived clips only** (default) — clips `archive_enabled` compresses
+- **Archived clips only** (default) — clips `archive_enabled` moves
   into a ZIP are automatically queued for backup once connected.
 - **All clips** — every downloaded clip is queued for backup, not just
   archived ones.
+
+Clips you archive yourself, with **Run Archiving Now** or an automation that
+calls it, are queued in the same way.
 
 A **Back Up Existing Clips Now** button queues everything already eligible
 under the current policy — without it, connecting Drive for the first time
@@ -2691,7 +3452,11 @@ folder all stay exactly as they are, and queued clips stay queued. The
 choice survives a restart.
 
 The queue also pauses *itself* when Google Drive reports the account is
-full, and says so on the tab and as a notification. Nothing is retried in
+full, and says so on the tab and in a **Google Drive Full** notification (sent
+even if `notify_ha` is off, and also to the alert channels you have turned on;
+see [Problems that are always reported](#problems-that-are-always-reported)).
+The notification is removed once you resume, which can take until the queue's
+next check (`gdrive_check_interval`, five minutes by default). Nothing is retried in
 that state, on purpose: a full Drive clears when you delete something or
 buy more space, not on a timer, so every attempt in between is a round
 trip to be told the same thing. Free up space, then press **Resume
@@ -2725,15 +3490,23 @@ sign-in and forgets everything, folder included.
 
 ### Failed uploads
 
-An individual clip can fail to upload — a dropped connection, a Drive API
-error, a source file that has since gone — without affecting the rest of
-the queue. When at least one has, a **Failed Uploads** list appears on the
+A network outage or a temporary Google Drive error (a timeout or a server
+error) does not fail a clip. It stays **queued**, behind the other waiting
+clips, and the add-on tries again by itself: after five minutes, then at
+longer and longer gaps up to once an hour, until an upload works. The card
+says it is waiting while it does.
+
+A clip that trying again cannot help — a source file that has since gone,
+or a request Google Drive refuses — is recorded as failed, with the reason,
+without affecting the rest of the queue. A **Google Drive Upload Failed**
+notification is sent for the first one (even if `notify_ha` is off), and not
+again until the list below has been emptied. When at least one has failed, a **Failed Uploads** list appears on the
 Google Drive card showing each one's camera and error message, a page at a
 time, with the full count and a one-line summary of the distinct reasons.
 
 **Retry** (per clip) and **Retry All Failed** reset the clips back to
 pending, so they are picked up by the same upload queue as anything else;
-either also clears a rate-limit hold-off, since pressing Retry usually
+either also clears a hold-off, since pressing Retry usually
 means you believe the problem is gone. **Back Up Existing Clips Now** above
 retries every failed clip as part of its normal sweep.
 
@@ -2741,6 +3514,50 @@ retries every failed clip as part of its normal sweep.
 them — for the ones that are never going to succeed. Clearing removes only
 the queue row: the clip itself is untouched, is not marked as backed up,
 and remains eligible for backup later.
+
+### Keeping backups in check (retention and quota)
+
+Once a backup folder is chosen, the **Backup Cleanup** card sets how long
+backups are kept and how much space they may use. **Both limits are off (0)
+until you set them**, so upgrading deletes nothing.
+
+| Setting | What it does |
+|---------|--------------|
+| **Delete backups older than (days)** | Moves backups older than this to Google Drive's trash. A backup's age counts from the day it was uploaded, not the day the clip was recorded. |
+| **Size limit for backups (GB)** | The most space the add-on's backups may use. |
+| **When the size limit is reached** | **Stop uploading** (the default, deletes nothing): new clips wait in the queue until there is room, and a clip removed from this device while it waits cannot be backed up. **Delete the oldest backups**: the oldest recordings go first to make room. |
+
+What the rules apply to:
+
+- Only files in the connected backup folder's date and camera folders
+  (`<folder>/<YYYY-MM-DD>/<camera>/`), which is where the add-on uploads
+  clips. Your other Drive files, backups made by the Backup & Restore tab and
+  clips you uploaded to another folder are never touched.
+- A backup whose clip is **starred** in the Library is never deleted, nor one
+  whose clip is **flagged as suspicious** while `retention_keep_suspicious` is
+  on (decided as under [Protected clips](#protected-clips)). Protected backups
+  still count towards the size limit, so if they fill it on their own, new
+  uploads wait even with **Delete the oldest backups** chosen. The protection
+  follows the clip in the Library, so a backup whose clip is no longer in the
+  Library is treated like any other.
+
+Good to know:
+
+- If saving would delete something straight away, you are told how many files
+  and asked first. After that the rules are applied every hour.
+- Deleted backups go to Drive's trash, where you can recover them for about 30
+  days. Google counts trashed files against your storage until then, so empty
+  the trash in Drive if you need the space now.
+- A backup the rules deleted is not uploaded again by **Back Up Existing Clips
+  Now**. Uploading that clip from the Library by hand does upload it again.
+- While the size limit holds uploads back, the card says so and a
+  notification is raised, even if `notify_ha` is off.
+- Changing the backup folder leaves the old folder's files as they are; the
+  rules follow the new one. Moving a backup somewhere else in Drive keeps it.
+- Empty date and camera folders are left in place, because the add-on cannot
+  see files you may have put in them yourself.
+- Two installs that share one backup folder each apply their own rules to
+  everything in it, so give each its own folder.
 
 ### What this does and doesn't do
 
@@ -2753,12 +3570,14 @@ and remains eligible for backup later.
   but not the bytes inside its shared monthly ZIP file (a ZIP can't have a
   single member removed without rewriting the whole archive) — local disk
   space for that ZIP isn't reclaimed by deleting one clip from it.
-- The folder browser only ever lists and creates **folders** — it never
-  shows or touches files of any other kind, so there's nothing here that
-  could interact with unrelated files elsewhere in your Drive. The clip
-  list itself is always this add-on's own upload record, not a live scan of
-  the folder's contents — a file you drop into that folder yourself via
-  Drive's own app stays completely invisible to this add-on.
+- The folder browser lists every folder, however many there are. Before an
+  upload makes a date or camera folder it looks for one of that name; if Drive
+  cannot be asked, the upload waits instead of making a second one.
+- The folder browser only ever lists and creates **folders**. The only other
+  files the add-on reads are the ones it uploaded to the backup folder, to
+  count them and apply the cleanup rules above. A file you drop into that
+  folder yourself via Drive's own app stays invisible to this add-on: the
+  `drive.file` permission does not let it see it.
 - **Refresh** on the Connection card (shown once Drive is connected) re-reads
   the account, the quota, the backup queue and the folder list. A folder this
   add-on created, including one made in another open tab, shows up after a
@@ -2778,8 +3597,35 @@ Everything this add-on has learned is kept under `/data`, which Home Assistant
 removes when the add-on is uninstalled. The **Backup & Restore** tab saves it into
 one ZIP and puts it back, so a reinstall — of the add-on, or of Home Assistant
 itself — does not start you from scratch. Home Assistant's own backups cover the
-add-on's data too; this is a smaller, portable copy that you can keep anywhere,
-move to another install, and look inside before restoring.
+add-on's data too (see below); this is a smaller, portable copy that you can keep
+anywhere, move to another install, and look inside before restoring.
+
+The files the add-on keeps there (your settings, the download history, sign-ins)
+are each replaced whole or not at all. A power cut, a restart or a full disk
+during a save leaves the previous file as it was, and a save that fails on a
+settings page says so.
+
+### Home Assistant backups
+
+A Home Assistant backup that includes this add-on **stops it while its data is
+copied and starts it again afterwards**, so the database is never copied while it
+is being written to. For that short time the web UI, Live View and alerts are
+unavailable. Clips recorded meanwhile stay in Blink's cloud and are downloaded and
+analysed once the add-on is back. An add-on that was already stopped is backed up
+as it is and stays stopped.
+
+| | Home Assistant backup | Backup & Restore tab |
+|---|---|---|
+| The add-on | Stopped for the copy | Keeps running |
+| Holds | Everything in `/data`: the database itself, settings, sign-ins, the Moondream package | The records and settings listed below, without passwords or sign-ins |
+| Leaves out | Downloaded models and clips unpacked from archive ZIPs, which are fetched or made again when needed | The same, and everything under *Not in a backup* below |
+| Restores | Replaces the add-on's data with the backup's | Adds what is missing, and [fills out thin learned camera history](#learned-camera-history) |
+
+Neither holds the clip videos: include the **share** folder in your Home Assistant
+backup to keep those.
+
+Backups made with a version before 6.3.0 copied the database while it was running
+and may not restore to a working library, so make a new one after updating.
 
 ### What a backup holds
 
@@ -2787,9 +3633,12 @@ move to another install, and look inside before restoring.
 |------|------|
 | The clip library | Clips, their AI analyses, object detections, security events, your thumbs-up/down feedback and face-match reports |
 | Security Assistant | Your chats and the tokens they used (what the AI Usage tab shows for the assistant) |
+| AI spending | What the monthly budget has counted |
+| Failed analyses' usage | The tokens billed for analyses that failed, as the AI Usage tab shows them |
+| Deleted clips' usage | The token counts of analyses whose clip has since been deleted, which the AI Usage tab still counts |
 | Enrolled faces | Photos and face data for the people on the Biometrics tab (optional, see below) |
 | What each camera has learned | Where the protected vehicle parks, hourly activity baselines, clip-length statistics, scene backgrounds, battery history, the AI Usage reset point |
-| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window |
+| Settings | Camera settings, camera rename history, the protected-vehicle description, protected assets, the Security Feed layout, the arming schedules, the Moondream fine-tune choice, the Security Assistant's model and window, the Biometrics tab's detection and alert settings, the monthly AI budget |
 | Reference pictures | The frames vehicle zones and protected assets were drawn on |
 | Download history | The list of clips already fetched from Blink, so a restored install does not fetch and analyse them again; and the clip manifest (`clip_manifest.json`) |
 
@@ -2852,7 +3701,9 @@ privacy banner.
 
 ### What a restore does and does not do
 
-A restore **only adds**, and running it twice changes nothing the second time.
+A restore **adds** what is missing and deletes nothing. Learned camera history is the
+one thing it replaces without being asked (see below). Running it twice changes
+nothing the second time.
 
 - A clip whose id is already in the library is left exactly as it is — analysis,
   stars and tags included — and so is everything in the backup that belongs to it,
@@ -2861,12 +3712,15 @@ A restore **only adds**, and running it twice changes nothing the second time.
   doubled. The one exception is the stand-in the library scan creates when it
   finds a video with no record (after a reinstall, for everything still in
   `download_path`): if that record has no analysis, star or tag, the real record
-  replaces it.
-- Enrolled faces (matched on name and photo), camera baselines, vehicle positions,
-  battery readings and the AI Usage reset point are added only where no row with
-  the same identity exists. A Security Assistant chat that is already here is left
-  exactly as it is, messages and name included; one that is not is added, and a
-  token record already here is not added twice.
+  replaces it. The scan takes a clip's time from its file name, read in your
+  Home Assistant time zone (names dated before 12 August 2026 are read as UTC,
+  which is how they were written then). Clips that 6.2.5 or earlier imported
+  with the wrong time are corrected once, at the first start after updating.
+- Enrolled faces (matched on name and photo), battery readings and the AI Usage
+  reset point are added only where no row with the same identity exists. A Security
+  Assistant chat that is already here is left exactly as it is, messages and name
+  included; one that is not is added, and a token record already here is not added
+  twice.
 - The list of already-downloaded clips is merged into the running downloader's
   (written straight away), and the clip manifest gains only the lines it lacks.
 - A settings file or reference picture is written only where there is none. Tick
@@ -2879,6 +3733,18 @@ A restore **only adds**, and running it twice changes nothing the second time.
   reported against it and does not stop the others.
 - A clip that appears while the restore runs — the downloader fetching it again —
   is left as the add-on wrote it.
+
+#### Learned camera history
+
+The hourly activity baselines, clip-length statistics, scene backgrounds and
+vehicle positions are running totals, one per camera. A new install has one for a
+camera as soon as it records a single clip, so here the version **built from more
+clips wins**: the backup's replaces the one on this install, and one built from as
+many or more here is left alone. Daylight and night backgrounds are weighed
+separately. The summary and the report say how many records are replaced.
+
+If you swapped a camera for a new one after the backup was made, the old camera's
+history can win this way. It is relearned as the new camera records.
 
 **Clips restored without their video.** If the video is not on the device, the clip
 comes back as a record only: analysis, stars and tags intact, nothing to play. The
@@ -2920,6 +3786,13 @@ The add-on writes three sensors, once at startup and once per poll cycle:
 | `sensor.blink_downloader_status` | Total clips downloaded (lifetime) | `total_downloaded`, `session_downloads`, `used_mb`, `free_gb`, `last_download` |
 | `sensor.blink_local_storage` | Percent of the local clip library in use | `basis`, `percent_used`, `clips_used_gb`, `clips_used_mb`, `quota_gb`, `disk_free_gb`, `disk_total_gb` |
 | `sensor.blink_cloud_storage` | Percent of the cloud backup account in use | `provider`, `configured`, `connected`, `unlimited`, `used_gb`, `drive_files_gb`, `total_gb`, `free_gb`, `pending_uploads`, `failed_uploads`, `uploaded_clips`, `uploads_paused`, `pause_reason` |
+| `sensor.blink_camera_health` | Number of cameras and Sync Modules offline or with weak Wi-Fi (see [Camera Health Alerts](#camera-health-alerts)) | `offline`, `weak_wifi`, `sync_modules_offline` |
+
+A fourth, `sensor.blink_usb_storage`, appears only once a Sync Module reports how full its
+USB drive is (see [Sync Module Local Storage](#sync-module-local-storage)). Its state is
+the percentage used on the fullest drive; `drives` lists each module's percentage and
+`full` says whether any drive is reported full. It turns `unknown` while there is no
+current reading.
 
 Notes on the two storage sensors:
 
@@ -2942,17 +3815,62 @@ Notes on the two storage sensors:
   which is the wanted behaviour; `0` would read as "empty" and could clear a
   threshold alert.
 
+### Sensors for the connection and each camera
+
+These let an automation or a dashboard follow a condition, such as "while the
+front door is flagged", without reading events.
+
+| Entity | State | Key attributes |
+|---|---|---|
+| `binary_sensor.blink_downloader_connected` | On while the add-on is signed in to Blink and Blink answers | |
+| `sensor.blink_downloader_pending_analyses` | Clips waiting for AI analysis, or being analyzed | |
+| `sensor.blink_downloader_failed_analyses` | Clips whose AI analysis failed | |
+| `binary_sensor.blink_<camera>_suspicious` | On for a set time after a suspicious clip from that camera | `camera`, `until`, `clip_id`, `severity`, `risk_score`, `confidence`, `event_type`, `summary`, `recorded_at` |
+| `sensor.blink_<camera>_last_verdict` | When that camera's latest verdict was reached (timestamp) | `camera`, `clip_id`, `suspicious`, `severity`, `risk_score`, `confidence`, `event_type`, `summary`, `recorded_at` |
+| `image.blink_<camera>_last_frame` | The key frame of that camera's latest analyzed clip | |
+
+- `<camera>` is the camera's name in lower case with underscores, so "Front
+  Door" is `front_door`. A name with no Latin letters or digits gets
+  `camera_` and a short code instead, and two names that come out alike are
+  numbered (`_2`).
+- The two analysis counts and the sensors of each camera need
+  [AI analysis](#ai-video-analysis) and the clip library. A camera appears
+  once the add-on has signed in, and follows the camera filter.
+- The suspicious sensor turns on for what would send an alert: a suspicious
+  verdict at or above the camera's confidence threshold. A new suspicious clip
+  starts the time again. Marking that clip **Not a threat**, on the phone or
+  in the Library, switches it off early. It is still right after a restart of
+  the add-on: it stays on for what is left of the time.
+- Renaming a camera in Blink renames its sensors, and a camera removed from
+  the account loses them a few minutes later. Automations written against the
+  old entity ids need the new ones. The last frame comes back with the next
+  analyzed clip.
+- **With MQTT set up in Home Assistant** (an MQTT broker and the MQTT
+  integration, using the default `homeassistant` discovery prefix), the
+  entities are announced by MQTT discovery: they are grouped as one device per
+  camera, can be renamed and assigned to areas, and read *unavailable* while
+  the add-on is stopped. The add-on publishes through Home Assistant, so it
+  needs no broker address or password.
+- **Without MQTT** they are written through Home Assistant's API. They work in
+  automations and dashboards but are not grouped into devices or editable in
+  the UI, there is no last frame image, and they come back within a minute
+  after Home Assistant restarts.
+
+No port has to be opened for any of them.
+
 ### Events
 
 | Event | Fired | Data |
 |---|---|---|
 | `blink_clip_downloaded` | Each clip, as it lands on disk | `clip_id`, `camera`, `path`, `timestamp`, `size_bytes`, `duration`, `source` |
-| `blink_clip_analyzed` | Each finished AI analysis, suspicious or not | `clip_id`, `camera`, `is_suspicious`, `confidence`, `summary`, `risk_score`, `severity`, `event_type`, `evidence_quality`, `face_recognized`, `assets`, `model`, `path` |
+| `blink_clip_analyzed` | Each finished automatic AI analysis, suspicious or not | `clip_id`, `camera`, `is_suspicious`, `confidence`, `summary`, `risk_score`, `severity`, `event_type`, `evidence_quality`, `face_recognized`, `assets`, `model`, `path` |
 | `blink_camera_battery_low` | A camera transitions to low battery | `camera`, `battery_state`, `battery_level`, `battery_voltage` |
 
-`blink_clip_analyzed` fires for every completed analysis, not only the
-suspicious ones — filter on `is_suspicious` (and, if you use the structured
-security layer, `risk_score`) in the automation. The raw model response and
+`blink_clip_analyzed` fires for every analysis the automatic queue completes,
+not only the suspicious ones — filter on `is_suspicious` (and, if you use the
+structured security layer, `risk_score`) in the automation. **Analyze now** and
+**Test Analysis** do not fire it. `path` is where the clip's video is saved, the
+same path `blink_clip_downloaded` carries. The raw model response and
 the full prompt are deliberately left out: every fired event is stored in
 Home Assistant's recorder, and neither belongs there. `assets` lists the
 assets marked on the [Assets tab](#assets-tab--marking-the-things-you-want-protected)
@@ -3163,17 +4081,22 @@ Downloaded clips are saved under the `share` folder, accessible via:
   usually a clip Blink deleted, or one whose video Blink never finished
   processing.
 
+**The 2FA code has expired or never arrived**
+- Press **Send a new code** in the overlay. See [If nobody enters the code](#if-nobody-enters-the-code).
+
 **2FA loop keeps triggering**
 - Your refresh token may have expired. Delete `/data/auth_credentials.json` and restart.
 
 **Storage keeps filling up**
 - Lower `retention_days` or `max_storage_gb`.
-- Enable `archive_enabled` to compress old clips into ZIP files.
+- With archiving on, set an [archive age limit](#archive-age-limit) on the Storage tab to delete
+  old monthly archives. Archiving alone frees no space.
 - Add cameras to `camera_filter` to limit which cameras are archived.
 
 **Clips are missing after motion events**
 - Increase `post_motion_delay` — Blink can take up to 60 s to upload a clip.
-- Enable `watch_ha_events` and ensure your Blink motion sensors are in HA.
+- Enable `watch_ha_events` and add Home Assistant's Blink integration, whose motion sensors the
+  add-on watches. The add-on log says how many it found, or warns `No Blink motion sensors found`.
 
 **Web UI shows blank / API errors via HA sidebar**
 - The add-on uses HA ingress, which automatically proxies the panel URL. No manual
@@ -3224,6 +4147,12 @@ Downloaded clips are saved under the `share` folder, accessible via:
   reply. A model that thinks before it answers can use the whole allowance;
   choose one that answers directly. OpenAI and Anthropic requests give up after
   two minutes, like every other provider.
+
+**Clips fail analysis, and the error says the answer "gave no verdict"**
+- The model started a JSON reply that was cut off, or was malformed, before it
+  said whether the clip was suspicious. See
+  [Answers that are not valid JSON](#answers-that-are-not-valid-json). If it keeps
+  happening, choose a model that answers more briefly.
 
 **AI responses contain technical terms like "bounding box" or "normalized"**
 - Update to v3.0.1 or later. Prior versions did not suppress internal spatial data
@@ -3276,5 +4205,9 @@ never returns results**
 **Local-storage clips from the Sync Module USB drive are not downloading**
 - Enable `download_local_storage: true` in the add-on configuration.
 - Verify that the USB drive is detected by the Sync Module (check the Blink app).
+- If the **Sync Module** tab says **Local Storage full**, free up space or format the drive
+  in the Blink app.
+- No **USB drive % used** figure on the **Sync Module** tab means that Sync Module has not
+  reported one. Downloading clips from the drive does not depend on it.
   The add-on fetches the clip list via the Blink cloud API, so internet access is
   required even for "local" storage clips.

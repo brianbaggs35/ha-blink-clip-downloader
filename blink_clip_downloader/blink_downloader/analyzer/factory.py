@@ -52,6 +52,8 @@ class AnalyzerSettings:
 
     car_description: str = ""
     max_frames: int = 3
+    #: Frames for a clip over 30 seconds; 0 is twice max_frames.
+    max_frames_long_clips: int = 0
     frame_interval: float = 2.0
     suspicious_keywords: list[str] | None = None
     camera_prompts: dict[str, str] | None = None
@@ -314,5 +316,11 @@ def create_analyzer(
         else:
             analyzer.set_escalation_analyzer(tier2)
 
+    # Tier 1 alone picks the frames; tier 2 is handed the ones it chose.
+    analyzer.set_long_clip_frames(settings.max_frames_long_clips)
+    _LOGGER.info(
+        "AI frames per clip: %d up to 30 seconds, %d over 30 seconds",
+        *analyzer.frames_per_clip,
+    )
     analyzer.set_prompt_debug(store_prompt_debug)
     return analyzer

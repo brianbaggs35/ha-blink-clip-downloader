@@ -20,6 +20,7 @@ from ..security import (
     box_iou,
 )
 from . import runtime
+from .yolo_weights import load_yolo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -148,13 +149,9 @@ class PoseEstimator:
         with runtime._native_import_lock:
             from ultralytics import YOLO  # type: ignore[import-not-found]
 
-            model_path = self._model_name
-            if os.path.basename(model_path) == model_path:
-                os.makedirs(runtime._YOLO_MODEL_CACHE_DIR, exist_ok=True)
-                model_path = os.path.join(runtime._YOLO_MODEL_CACHE_DIR, model_path)
-            _LOGGER.info("Loading YOLO pose model '%s'", self._model_name)
-            self._model = YOLO(model_path)
-            _LOGGER.info("YOLO pose model '%s' ready", self._model_name)
+            self._model = load_yolo(
+                YOLO, self._model_name, label="pose", logger=_LOGGER
+            )
 
     async def ensure_ready(self) -> bool:
         """Ensure the model is loaded. Returns True when ready.

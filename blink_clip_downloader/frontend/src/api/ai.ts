@@ -6,6 +6,7 @@ import type {
   AiUsagePeriods,
   AnalysisFailure,
   AnalysisResultDict,
+  AnalysisRetryResult,
   CameraConfig,
   CheckpointsResponse,
   DetectedBoxesResponse,
@@ -34,6 +35,11 @@ export function getAiUsage(): Promise<AiUsage> {
 
 export function getFailedAnalysisQueue(): Promise<AnalysisFailure[]> {
   return apiGet('/api/ai/queue/failed')
+}
+
+/** Requeue one failed analysis, or with no *clipId* every one of them. */
+export function retryFailedAnalyses(clipId?: string): Promise<AnalysisRetryResult> {
+  return apiPost('/api/ai/queue/retry', clipId ? { clip_id: clipId } : undefined)
 }
 
 export function getAiUsagePeriods(): Promise<AiUsagePeriods> {

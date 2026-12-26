@@ -6,7 +6,9 @@ import asyncio
 import json
 import logging
 import os
+import time
 import time as _time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,13 +16,33 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
 
-from blink_downloader.app import BlinkClipDownloaderApp
-from blink_downloader.downloader import AuthenticationError, TwoFARequired
+from blink_downloader.app import BlinkClipDownloaderApp, _format_size
+from blink_downloader.archiver import ClipArchiver
+from blink_downloader.downloader import (
+    AuthenticationError,
+    BlinkTwoFARequiredError,
+    TwoFARequired,
+)
+from blink_downloader.poll_health import STALL_AFTER_SECONDS, PollHealth
+from blink_downloader.problem_notices import ProblemNotices
+from blink_downloader.sign_in import BlinkUnavailable
+from blink_downloader.storage import StorageManager
+from blink_downloader.usb_storage import UsbUsage
+from blink_downloader.zip_journal import append_member
 from tests.snapshot_helpers import whole_jpeg
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def health_listener(monkeypatch):
+    """Keep run() from binding the watchdog's real port (base_config has the
+    web UI off, so the /health-only listener would start)."""
+    serve = AsyncMock(return_value=None)
+    monkeypatch.setattr("blink_downloader.app.serve_health", serve)
+    return serve
 
 
 @pytest.fixture
@@ -31,10 +53,17 @@ def app(base_config):
     a._downloader.disconnect = AsyncMock()
     a._downloader.download_new_clips = AsyncMock(return_value=[])
     a._notifier.notify = AsyncMock(return_value=True)
+    a._notifier.announce = AsyncMock(return_value=True)
+    a._notifier.dismiss = AsyncMock(return_value=True)
     a._notifier.fire_event = AsyncMock(return_value=True)
     a._notifier.update_sensor = AsyncMock(return_value=True)
     a._notifier.call_webhook = AsyncMock(return_value=True)
     a._notifier.close = AsyncMock()
+    a._problems = ProblemNotices(
+        announce=AsyncMock(return_value=True),
+        dismiss=AsyncMock(return_value=True),
+        send_to_channels=AsyncMock(),
+    )
     a._storage.apply_retention_policy_paths = MagicMock(return_value=[])
     a._storage.is_over_quota = MagicMock(return_value=False)
     a._storage.disk_stats = MagicMock(return_value={"used_mb": 1.0, "free_gb": 99.0})
@@ -42,6 +71,15 @@ def app(base_config):
     # try to write to /data/downloaded_clips.json in the test environment.
     a._tracker.save = MagicMock()
     return a
+
+
+def _announced(app) -> list[str]:
+    """The ids of the persistent notifications raised, in order."""
+    return [call.args[2] for call in app._problems._announce.await_args_list]
+
+
+def _dismissed(app) -> list[str]:
+    return [call.args[0] for call in app._problems._dismiss.await_args_list]
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +149,27 @@ async def test_poll_cycle_checks_battery_monitor(app):
     app._battery_monitor.check_and_alert.assert_awaited_once_with()
 
 
-async def test_poll_cycle_checks_battery_before_quota_early_return(app):
+@pytest.mark.parametrize(("refreshed", "checks"), [(True, 1), (False, 0)])
+async def test_poll_cycle_checks_camera_health_only_on_fresh_readings(
+    app, refreshed, checks
+):
+    app._downloader.refresh_camera_state = AsyncMock(return_value=refreshed)
+    app._camera_health.check = AsyncMock()
+
+    await app._poll_cycle()
+
+    assert app._camera_health.check.await_count == checks
+
+
+async def test_camera_health_follows_the_current_camera_filter(app):
+    app._downloader.get_health_snapshot = MagicMock(return_value=[])
+    app._camera_health._snapshot = app._downloader.get_health_snapshot
+    app._config.camera_filter = ["Porch"]
+
+    assert app._camera_health._camera_filter() == ["Porch"]
+
+
+async def test_poll_cycle_checks_battery_when_the_library_is_full(app):
     """Battery monitoring has nothing to do with download quota — a full
     library must not silently stop battery checks every cycle."""
     app._storage.is_over_quota = MagicMock(return_value=True)
@@ -316,14 +374,17 @@ def test_load_camera_name_aliases_handles_invalid_files(tmp_path):
 async def test_camera_rename_alias_write_failure_is_retried(app, tmp_path):
     app._db.rename_camera = AsyncMock()
     app._media_server.rename_camera = AsyncMock()
+    aliases = tmp_path / "aliases.json"
+    aliases.write_text('{"Old": "Front Door"}')
     with (
-        patch(
-            "blink_downloader.app.CAMERA_NAME_ALIASES_FILE", tmp_path / "aliases.json"
-        ),
-        patch.object(Path, "write_text", side_effect=OSError("disk full")),
+        patch("blink_downloader.app.CAMERA_NAME_ALIASES_FILE", aliases),
+        patch("os.fsync", side_effect=OSError("disk full")),
         pytest.raises(OSError, match="disk full"),
     ):
         await app._handle_camera_renamed("Front Door", "Entryway")
+
+    assert json.loads(aliases.read_text()) == {"Old": "Front Door"}
+    assert list(tmp_path.glob(".*.tmp")) == []
 
 
 async def test_camera_replacement_resets_battery_history_and_ai_baselines(app):
@@ -410,17 +471,113 @@ async def test_poll_cycle_mix_of_skipped_and_new_clips(app):
     assert app._session_downloads == 1
 
 
-async def test_poll_cycle_quota_exceeded_skips_download(app):
+async def test_poll_cycle_quota_exceeded_pauses_only_the_download_step(app):
+    """A full library stops downloading; the rest of the cycle still runs."""
     app._storage.is_over_quota = MagicMock(return_value=True)
+    app._config.download_local_storage = True
+    app._downloader.download_local_storage_clips = AsyncMock(return_value=[])
+    app._downloader.backfill_thumbnails = AsyncMock(return_value=0)
+    app._digest.check_and_send = AsyncMock()
+    app._write_stats = AsyncMock()
 
     await app._poll_cycle()
 
     app._downloader.download_new_clips.assert_not_awaited()
-    app._notifier.notify.assert_awaited_once()
-    notify_call = app._notifier.notify.call_args
-    assert (
-        "quota" in notify_call[0][0].lower() or "storage" in notify_call[0][0].lower()
-    )
+    app._downloader.download_local_storage_clips.assert_not_awaited()
+    app._downloader.backfill_thumbnails.assert_awaited_once()
+    app._digest.check_and_send.assert_awaited_once()
+    app._write_stats.assert_awaited_once()
+    assert app._media_server.extra_status["disk"] == {
+        "used_mb": 1.0,
+        "free_gb": 99.0,
+    }
+
+
+async def test_a_full_library_is_announced_once_with_clips_and_archives(app, caplog):
+    """One notice per episode, under a fixed id, saying what fills the folder."""
+    download_path = app._config.download_path
+    (download_path / "archives").mkdir(parents=True)
+    (download_path / "Front").mkdir()
+    (download_path / "Front" / "clip.mp4").write_bytes(b"x" * 1024 * 1024)
+    (download_path / "archives" / "2026-11.zip").write_bytes(b"x" * 3 * 1024 * 1024)
+    app._storage.is_over_quota = MagicMock(return_value=True)
+
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.app"):
+        await app._poll_cycle()
+        await app._poll_cycle()
+        await app._poll_cycle()
+
+    app._notifier.announce.assert_awaited_once()
+    message = app._notifier.announce.call_args[0][0]
+    assert "1.0 MB of clips and other files, 3.0 MB of monthly archives" in message
+    assert app._notifier.announce.call_args.kwargs == {
+        "title": "Blink Downloader: Storage Full",
+        "notification_id": "blink_storage_full",
+    }
+    assert caplog.text.count("storage limit") == 1
+    app._notifier.notify.assert_not_awaited()
+    app._notifier.dismiss.assert_not_awaited()
+
+
+async def test_a_full_library_notice_that_failed_to_send_is_tried_again(app, caplog):
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    app._notifier.announce = AsyncMock(side_effect=[False, True])
+
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.app"):
+        for _ in range(3):
+            await app._poll_cycle()
+
+    assert app._notifier.announce.await_count == 2
+    assert caplog.text.count("storage limit") == 1
+
+
+async def test_the_full_library_notice_is_dismissed_once_there_is_room(app):
+    """Downloads resume under the limit; the notice stays until there is some
+    margin, so a single expired clip does not raise it all over again."""
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    await app._poll_cycle()
+
+    app._storage.is_over_quota = MagicMock(return_value=False)
+    app._storage.is_below_quota_share = MagicMock(return_value=False)
+    await app._poll_cycle()
+    app._downloader.download_new_clips.assert_awaited_once()
+    app._notifier.dismiss.assert_not_awaited()
+
+    # Full again within the same episode: nothing new is said.
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    await app._poll_cycle()
+    app._notifier.announce.assert_awaited_once()
+
+    app._storage.is_over_quota = MagicMock(return_value=False)
+    app._storage.is_below_quota_share = MagicMock(return_value=True)
+    await app._poll_cycle()
+    await app._poll_cycle()
+    app._notifier.dismiss.assert_awaited_once_with("blink_storage_full")
+    app._storage.is_below_quota_share.assert_called_once_with(0.95)
+
+    # A later episode is announced again.
+    app._storage.is_over_quota = MagicMock(return_value=True)
+    await app._poll_cycle()
+    assert app._notifier.announce.await_count == 2
+
+
+async def test_a_notice_left_from_before_a_restart_is_dismissed_once(app):
+    """Also retried until Home Assistant takes it."""
+    app._notifier.dismiss = AsyncMock(side_effect=[False, True])
+
+    for _ in range(3):
+        await app._poll_cycle()
+
+    assert app._notifier.dismiss.await_count == 2
+    app._notifier.announce.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("size", "shown"),
+    [(0, "0.0 MB"), (5 * 1024**2, "5.0 MB"), (int(1.5 * 1024**3), "1.50 GB")],
+)
+def test_storage_sizes_are_shown_as_the_web_ui_does(size, shown):
+    assert _format_size(size) == shown
 
 
 async def test_poll_cycle_calls_retention(app):
@@ -455,6 +612,34 @@ async def test_poll_cycle_retention_skips_db_cleanup_when_library_db_disabled(ap
     await app._poll_cycle()
 
     app._db.delete_clip_by_path.assert_not_awaited()
+
+
+async def test_poll_cycle_retention_is_told_which_files_are_the_add_ons(app):
+    """Recorded clips and known cameras decide what retention may delete."""
+    app._config.enable_library_db = True
+    app._db.get_recorded_clip_times = AsyncMock(
+        return_value=[
+            {"camera": "Old Name", "file_path": "/share/a.mp4", "timestamp": "t1"}
+        ]
+    )
+    app._downloader.list_camera_names = MagicMock(return_value=["Front Door"])
+
+    await app._poll_cycle()
+
+    app._db.get_recorded_clip_times.assert_awaited_once_with("import-")
+    app._storage.apply_retention_policy_paths.assert_called_once_with(
+        {"/share/a.mp4": "t1"}, {"Old Name", "Front Door"}, set()
+    )
+
+
+async def test_poll_cycle_retention_reads_no_records_without_a_library(app):
+    app._config.enable_library_db = False
+    app._db.get_recorded_clip_times = AsyncMock()
+
+    await app._poll_cycle()
+
+    app._db.get_recorded_clip_times.assert_not_awaited()
+    app._storage.apply_retention_policy_paths.assert_called_once_with({}, set(), set())
 
 
 async def test_poll_cycle_logs_when_archiver_compresses_clips(app):
@@ -514,7 +699,7 @@ async def test_poll_cycle_archiver_runs_before_retention(app):
         call_order.append("archive")
         return []
 
-    def _fake_retention():
+    def _fake_retention(*_args):
         call_order.append("retention")
         return []
 
@@ -524,6 +709,63 @@ async def test_poll_cycle_archiver_runs_before_retention(app):
     await app._poll_cycle()
 
     assert call_order == ["archive", "retention"]
+
+
+async def test_retention_keeps_a_clip_that_could_not_be_archived(app, tmp_path):
+    """One clip failing to go into its ZIP does not fail the run, so without
+    this retention would delete it with no copy of it anywhere."""
+    old = datetime.now(UTC) - timedelta(days=45)
+    folder = app._config.download_path / "Cam" / f"{old:%Y-%m-%d}"
+    folder.mkdir(parents=True)
+    stuck, fine = (folder / f"Cam_{old:%Y%m%d}_{n}.mp4" for n in ("010000", "020000"))
+    clips = []
+    for number, path in enumerate((stuck, fine)):
+        path.write_bytes(b"video")
+        clips.append(
+            {
+                "id": str(number),
+                "camera": "Cam",
+                "file_path": str(path),
+                "timestamp": old.isoformat(),
+            }
+        )
+    thumbnail = stuck.with_suffix(".jpg")
+    thumbnail.write_bytes(b"picture")
+
+    app._config.enable_library_db = True
+    app._archiver = ClipArchiver(app._db, tmp_path / "archives", 10, enabled=True)
+    app._storage = StorageManager(
+        app._config.download_path, 0, 30, True, True, "{camera}_{timestamp}"
+    )
+    app._db.get_clips_to_archive = AsyncMock(return_value=clips)
+    app._db.mark_archived = AsyncMock()
+    app._db.get_recorded_clip_times = AsyncMock(return_value=clips)
+    app._db.get_cleanup_clips = AsyncMock(return_value=[])
+    app._db.delete_clip_by_path = AsyncMock()
+
+    def _no_room_for_the_stuck_one(zip_path, src, arcname):
+        if src == stuck:
+            raise OSError("No space left on device")
+        append_member(zip_path, src, arcname)
+
+    with patch("blink_downloader.archiver.append_member", _no_room_for_the_stuck_one):
+        await app._archiver.run()
+    # The other clip is gone from disk already, into the ZIP.
+    assert not fine.exists()
+
+    await app._remove_expired_clips()
+
+    assert stuck.exists()
+    assert thumbnail.exists()
+    app._db.delete_clip_by_path.assert_not_awaited()
+
+    # Once it can be archived it leaves the folder through the ZIP.
+    app._db.get_clips_to_archive.return_value = clips[:1]
+    await app._archiver.run()
+    await app._remove_expired_clips()
+
+    assert not stuck.exists()
+    assert app._db.mark_archived.await_args.args[0] == "0"
 
 
 # ---------------------------------------------------------------------------
@@ -679,6 +921,29 @@ async def test_on_clips_downloaded_enqueues_for_analysis_when_configured(app):
     await app._on_clips_downloaded(clips)
 
     app._analysis_queue.enqueue.assert_awaited_once_with(clips[0])
+
+
+async def test_new_clips_join_the_baselines_oldest_first_before_being_queued(app):
+    """Each clip is scored against what came before it, so all of a batch is
+    recorded, in order, before anything is handed to the analysis queue."""
+    calls: list[str] = []
+    app._config.enable_library_db = True
+    app._db.record_clip_baseline = AsyncMock(
+        side_effect=lambda **kw: calls.append(f"baseline {kw['clip_id']}")
+    )
+    app._db.add_clip = AsyncMock()
+    app._analysis_queue = MagicMock()
+    app._analysis_queue.enqueue = AsyncMock(
+        side_effect=lambda clip: calls.append(f"queue {clip['id']}")
+    )
+    clips = [
+        {"id": "new", "camera": "C", "timestamp": "2024-06-01T09:00:00+00:00"},
+        {"id": "old", "camera": "C", "timestamp": "2024-06-01T08:00:00+00:00"},
+    ]
+
+    await app._on_clips_downloaded(clips)
+
+    assert calls == ["baseline old", "baseline new", "queue new", "queue old"]
 
 
 async def test_on_clips_downloaded_skips_disabled_camera_analysis(app):
@@ -1006,8 +1271,13 @@ async def test_on_clips_downloaded_records_baseline_when_library_db_enabled(app)
 
     await app._on_clips_downloaded(clips)
 
+    local = datetime.fromisoformat("2024-06-01T08:30:00+00:00").astimezone()
     app._db.record_clip_baseline.assert_awaited_once_with(
-        camera="Front Door", hour=8, duration=12.0
+        camera="Front Door",
+        hour=local.hour,
+        duration=12.0,
+        clip_id="1",
+        day=local.date().isoformat(),
     )
 
 
@@ -1333,7 +1603,7 @@ async def test_reimport_library_no_log_when_nothing_imported(app):
 
 
 async def test_run_2fa_required_sends_notification_and_retries(app):
-    """2FA timeout sends an HA notification; app stays alive and retries."""
+    """2FA timeout is not fatal; the app stays alive and retries."""
     app._reconnect_interval = 0  # no sleep between retries in tests
     attempt = 0
 
@@ -1351,10 +1621,57 @@ async def test_run_2fa_required_sends_notification_and_retries(app):
 
     await app.run()
 
-    app._notifier.notify.assert_awaited_once()
-    title = app._notifier.notify.call_args.kwargs.get("title", "")
-    assert "2FA" in title
     assert attempt == 2  # retried at least once
+
+
+async def test_a_day_of_unanswered_2fa_prompts_sends_three_codes(app):
+    """Three password sign-ins (each sends a code), then none until asked."""
+    del app._downloader.connect  # the real one
+    sign_ins = 0
+
+    class _Blink:
+        def __init__(self, **_kwargs):
+            self.account_id = None
+            self.auth = MagicMock()
+
+        async def start(self):
+            nonlocal sign_ins
+            sign_ins += 1
+            raise BlinkTwoFARequiredError
+
+        async def send_2fa_code(self, _code):
+            self.account_id = 7
+            return True
+
+    async def _until(condition):
+        async with asyncio.timeout(5):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    app._running = True
+    app._reconnect_interval = 60  # not waited after a prompt
+    app._downloader._config.two_fa_timeout = 0.02
+    with (
+        patch("blink_downloader.downloader.Blink", _Blink),
+        patch("blink_downloader.downloader._SECOND_TWO_FA_PROMPT_SECONDS", 0.05),
+    ):
+        connecting = asyncio.create_task(app._connect_with_retry())
+        await _until(lambda: sign_ins == 3)
+        await asyncio.sleep(0.3)  # many times the two waits
+        assert sign_ins == 3
+        assert app._downloader.auth_state == "needs_2fa"
+
+        assert app._downloader.request_new_two_fa_code() is True
+        await _until(lambda: sign_ins == 4 and app._downloader.two_fa_prompt == 4)
+
+        app._downloader.submit_two_fa_code("123456")
+        assert await asyncio.wait_for(connecting, 5) is True
+    await app._downloader._session.close()
+
+
+async def test_shutting_down_stops_waiting_for_a_2fa_code(app):
+    app._handle_shutdown()
+    assert app._downloader._two_fa_wait_cancelled is True
 
 
 # ---------------------------------------------------------------------------
@@ -1482,12 +1799,19 @@ async def test_run_e2e_mode_skips_library_maintenance(app):
     app._reimport_library = AsyncMock()
     app._backfill_clip_durations = AsyncMock()
     app._archiver.prune_orphaned_archives = AsyncMock()
+    app._alert_outbox.run = AsyncMock()
 
     await app.run()
 
     app._reimport_library.assert_not_awaited()
     app._backfill_clip_durations.assert_not_awaited()
     app._archiver.prune_orphaned_archives.assert_not_awaited()
+    # Alerts saved before a restart are retried without waiting for Blink.
+    app._alert_outbox.run.assert_called_once()
+
+
+def test_alerts_are_saved_and_retried_through_the_outbox(app):
+    assert app._alert_dispatcher._outbox is app._alert_outbox
 
 
 async def test_run_invalid_credentials_marks_disconnected(app):
@@ -1560,6 +1884,29 @@ async def test_connect_with_retry_retries_on_error(app):
     assert attempt == 3
 
 
+async def test_connect_with_retry_backs_off_up_to_the_cap(app, caplog):
+    """While Blink cannot be reached the wait doubles, then stays at the cap."""
+    app._running = True
+    delays = []
+    errors = [BlinkUnavailable("HTTP 503"), RuntimeError("boom")] * 4
+
+    async def _connect():
+        if errors:
+            raise errors.pop(0)
+
+    async def _wait(seconds):
+        delays.append(seconds)
+        return True
+
+    app._downloader.connect = _connect
+    app._interruptible_wait = _wait
+
+    assert await app._connect_with_retry() is True
+    assert delays == [60, 120, 240, 480, 600, 600, 600, 600]
+    assert "keeping the saved sign-in" in caplog.text
+    app._notifier.notify.assert_not_awaited()
+
+
 async def test_connect_with_retry_returns_false_on_sigterm(app):
     """Returns False immediately when _running is cleared during a retry wait."""
     app._running = True
@@ -1604,28 +1951,6 @@ async def test_connect_with_retry_interruptible_wait_returns_false(app, monkeypa
     assert sleep_calls == 1
 
 
-async def test_connect_with_retry_notifies_on_two_fa_timeout(app):
-    """TwoFARequired triggers an HA notification before retrying."""
-    app._running = True
-    app._reconnect_interval = 0
-    attempt = 0
-
-    async def _connect():
-        nonlocal attempt
-        attempt += 1
-        if attempt == 1:
-            raise TwoFARequired("timeout")
-        app._running = False
-        raise RuntimeError("stop")
-
-    app._downloader.connect = _connect
-
-    await app._connect_with_retry()
-
-    app._notifier.notify.assert_awaited_once()
-    assert "2FA" in app._notifier.notify.call_args.kwargs.get("title", "")
-
-
 async def test_connect_with_retry_stops_on_authentication_error(app):
     """AuthenticationError sends a notification and stops retrying to prevent account lockout."""
     app._running = True
@@ -1650,8 +1975,7 @@ async def test_connect_with_retry_stops_on_authentication_error(app):
 
     assert result is False
     assert attempt == 1  # did NOT retry — would risk account lockout
-    app._notifier.notify.assert_awaited_once()
-    assert "Authentication" in app._notifier.notify.call_args.kwargs.get("title", "")
+    assert _announced(app) == ["blink_downloader_sign_in"]
     assert app._downloader.auth_state == "error"
 
 
@@ -2318,6 +2642,7 @@ def test_ci_e2e_mode_replaces_only_external_media_server_collaborators(
     assert fixtures is not None
     assert app._live_view is fixtures.live_view
     assert app._media_server._two_fa_callback == fixtures.auth.submit_two_fa
+    assert app._media_server._new_two_fa_code_callback == fixtures.auth.request_new_code
     assert app._media_server._auth_state_getter == fixtures.auth.status
     assert app._media_server._list_camera_names == fixtures.list_camera_names
     assert app._media_server._get_camera_snapshot == fixtures.get_camera_snapshot
@@ -3280,7 +3605,7 @@ async def test_storage_sensors_report_the_drive_quota_when_connected(app):
 
 async def test_storage_sensors_are_published_when_the_quota_stops_downloads(app):
     """A full library is exactly when a storage-threshold automation needs
-    the sensor to be current, and that path returns early."""
+    the sensor to be current."""
     app._storage.is_over_quota = MagicMock(return_value=True)
 
     await app._poll_cycle()
@@ -3696,3 +4021,316 @@ async def test_finish_startup_logs_the_model_of_the_new_providers(
 
     assert f"provider={provider}, model={expected}" in caplog.text
     assert "(auto)" not in caplog.text
+
+
+async def test_damaged_archive_is_announced(app: BlinkClipDownloaderApp) -> None:
+    app._notifier.announce = AsyncMock(return_value=True)
+    path = app._config.download_path / "archives" / "blink_archive_2026-09.zip"
+
+    assert app._archiver._on_damaged is not None
+    assert await app._archiver._on_damaged(path) is True
+
+    args = app._notifier.announce.await_args
+    assert args is not None
+    assert path.name in args.args[0]
+    assert "kept" in args.args[0]
+    assert args.kwargs["notification_id"].endswith("blink_archive_2026-09")
+
+
+# ---------------------------------------------------------------------------
+# Problems that are reported whatever notify_ha says (BCD-158)
+# ---------------------------------------------------------------------------
+
+
+async def test_problems_reach_home_assistant_with_notify_ha_off(base_config):
+    """Through the real notifier: a 2FA prompt raises one persistent
+    notification with notify_ha off, and signing in dismisses it."""
+    base_config.notify_ha = False
+    base_config.supervisor_token = "token"
+    app = BlinkClipDownloaderApp(base_config)
+    posts: list[tuple[str, dict]] = []
+
+    async def _post(url, payload):
+        posts.append((url.rsplit("/", 1)[-1], payload))
+        return True
+
+    app._notifier._post = _post
+    app._downloader.connect = AsyncMock()
+    app._running = True
+    prompt = app._downloader._on_two_fa_required
+    assert prompt is not None
+
+    await prompt()
+    await prompt()
+
+    assert [name for name, _ in posts] == ["create"]
+    assert posts[0][1]["notification_id"] == "blink_downloader_two_fa"
+
+    assert await app._connect_with_retry() is True
+
+    assert [name for name, _ in posts] == ["create", "dismiss", "dismiss"]
+    assert posts[2][1] == {"notification_id": "blink_downloader_two_fa"}
+
+
+async def test_connecting_dismisses_the_sign_in_and_2fa_notices(app):
+    app._running = True
+
+    assert await app._connect_with_retry() is True
+
+    assert _dismissed(app) == ["blink_downloader_sign_in", "blink_downloader_two_fa"]
+    assert _announced(app) == []
+
+
+async def test_two_fa_prompt_raises_a_notice(app):
+    await app._downloader._on_two_fa_required()
+
+    assert _announced(app) == ["blink_downloader_two_fa"]
+
+
+@pytest.mark.parametrize("failure", [BlinkUnavailable, RuntimeError])
+async def test_blink_unreachable_is_reported_after_five_failed_attempts(app, failure):
+    app._running = True
+    app._reconnect_interval = 0
+    attempts = 0
+
+    async def _connect():
+        nonlocal attempts
+        attempts += 1
+        if attempts < 5:
+            assert _announced(app) == []
+        if attempts == 7:
+            app._running = False
+        raise failure("no network")
+
+    app._downloader.connect = _connect
+
+    assert await app._connect_with_retry() is False
+
+    assert _announced(app) == ["blink_downloader_sign_in"]
+    app._problems._send_to_channels.assert_awaited_once()
+
+
+async def test_config_error_mode_reports_the_problem(app):
+    app._config.startup_error = "username is required and cannot be empty"
+    app._startup_poll_interval = 0.0
+    app._running = True
+    app._shutdown = AsyncMock()
+
+    async def _stop_running() -> None:
+        await asyncio.sleep(0)
+        app._running = False
+
+    stopper = asyncio.create_task(_stop_running())
+    await app._run_config_error_mode()
+    await stopper
+
+    assert _announced(app) == ["blink_downloader_sign_in"]
+    message = app._problems._announce.await_args_list[0].args[0]
+    assert "username is required" in message
+
+
+async def test_health_reports_sign_in_state_and_is_not_stalled_while_signing_in(app):
+    app._downloader.auth_state = "needs_2fa"
+
+    assert app._health_report() == {
+        "status": "ok",
+        "sign_in": "needs_2fa",
+        "last_poll_age_seconds": None,
+    }
+
+
+async def test_only_a_successful_poll_cycle_counts_as_the_last_poll(app):
+    app._running = True
+    app._wait_with_trigger_check = AsyncMock()
+    ages: list[int | None] = []
+
+    async def _cycle():
+        ages.append(app._health_report()["last_poll_age_seconds"])
+        if len(ages) == 1:
+            raise RuntimeError("Blink is down")
+        if len(ages) == 3:
+            app._running = False
+
+    app._poll_cycle = _cycle
+
+    await app._run_poll_loop()
+
+    assert ages == [None, None, 0]
+
+
+async def test_reconnecting_mid_run_does_not_count_as_a_stuck_loop(app):
+    now = 0.0
+    app._health = PollHealth(clock=lambda: now)
+    app._health.start_polling()
+    app._media_server.extra_status = {}
+    stalled: list[bool] = []
+
+    async def _connect():
+        nonlocal now
+        now += 2 * STALL_AFTER_SECONDS
+        stalled.append(app._health.stalled())
+        return True
+
+    app._connect_with_retry = _connect
+
+    assert await app._reconnect_after_auth_failure(RuntimeError("expired")) is True
+
+    assert stalled == [False]
+    assert app._health.stalled() is False
+
+
+@pytest.mark.parametrize(
+    ("enabled", "starts"),
+    [(True, False), (False, True)],
+)
+async def test_health_is_served_on_its_own_only_without_the_web_ui(
+    app, health_listener, enabled, starts
+):
+    app._config.enable_media_server = enabled
+
+    await app._start_health_listener()
+
+    assert health_listener.await_count == (1 if starts else 0)
+
+
+async def test_shutdown_closes_the_health_listener(app):
+    app._health_runner = MagicMock(cleanup=AsyncMock())
+    app._db.close = AsyncMock()
+
+    await app._shutdown()
+
+    app._health_runner.cleanup.assert_awaited_once()
+
+
+async def test_a_downloaded_clip_counts_as_poll_progress(app):
+    now = 0.0
+    app._health = PollHealth(clock=lambda: now)
+    app._health.start_polling()
+    now = STALL_AFTER_SECONDS + 1
+
+    app._downloader._on_progress()
+
+    assert app._health.stalled() is False
+
+
+# ---------------------------------------------------------------------------
+# Sync Module USB drive usage (BCD-215)
+# ---------------------------------------------------------------------------
+
+
+def _usb_drive(app, percent: int, *, full: bool = False) -> None:
+    """Give the app's downloader one module with a reading of *percent*."""
+    sync = SimpleNamespace(sync_id=55)
+    app._downloader._sync_modules = MagicMock(return_value={"Home": sync})
+    app._downloader._usb._readings[55] = (
+        UsbUsage(percent, full),
+        time.monotonic(),
+    )
+    app._downloader.check_usb_drives = AsyncMock()
+
+
+async def test_a_filling_usb_drive_is_announced_once(app):
+    _usb_drive(app, 92)
+
+    await app._check_usb_drives()
+    await app._check_usb_drives()
+
+    app._notifier.announce.assert_awaited_once()
+    message = app._notifier.announce.await_args.args[0]
+    assert "'Home' is 92% full" in message
+    assert app._notifier.announce.await_args.kwargs["notification_id"] == (
+        "blink_usb_drive_full_55"
+    )
+
+
+async def test_a_full_usb_drive_is_said_to_be_full(app):
+    _usb_drive(app, 100, full=True)
+
+    await app._check_usb_drives()
+
+    assert "'Home' is full" in app._notifier.announce.await_args.args[0]
+
+
+async def test_a_usb_notice_that_did_not_arrive_is_sent_again(app):
+    _usb_drive(app, 92)
+    app._notifier.announce = AsyncMock(side_effect=[False, True])
+
+    for _ in range(3):
+        await app._check_usb_drives()
+
+    assert app._notifier.announce.await_count == 2
+
+
+async def test_the_usb_notice_is_taken_down_once_there_is_room(app):
+    _usb_drive(app, 92)
+    await app._check_usb_drives()
+    app._downloader._usb._ended.add(55)
+    app._downloader._usb._readings.clear()
+    app._notifier.dismiss = AsyncMock(side_effect=[False, True])
+
+    for _ in range(3):
+        await app._check_usb_drives()
+
+    assert app._notifier.dismiss.await_count == 2
+    app._notifier.dismiss.assert_awaited_with("blink_usb_drive_full_55")
+
+
+async def test_no_usb_reading_means_no_sensor_and_no_notice(app):
+    await app._check_usb_drives()
+
+    app._notifier.announce.assert_not_awaited()
+    app._notifier.update_sensor.assert_not_awaited()
+
+
+async def test_the_poll_cycle_reads_the_usb_drives(app):
+    app._downloader.check_usb_drives = AsyncMock()
+
+    await app._poll_cycle()
+
+    app._downloader.check_usb_drives.assert_awaited_once()
+
+
+def test_keep_suspicious_reaches_the_drive_cleanup_rules(base_config):
+    base_config.retention_keep_suspicious = True
+
+    app = BlinkClipDownloaderApp(base_config)
+
+    assert app._gdrive_queue.retention._keep_suspicious
+
+
+# ---------------------------------------------------------------------------
+# The AI outage notice
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("minutes", "watched"), [(60, True), (0, False)])
+def test_the_outage_watcher_follows_its_option(base_config, minutes, watched):
+    import dataclasses
+
+    config = dataclasses.replace(
+        base_config,
+        ai_analysis_enabled=True,
+        ollama_url="http://localhost:11434",
+        ai_outage_alert_minutes=minutes,
+    )
+
+    built = BlinkClipDownloaderApp(config)
+
+    assert built._analysis_queue is not None
+    assert (built._analysis_watch is not None) is watched
+    assert built._analysis_queue._watch is built._analysis_watch
+
+
+async def test_a_leftover_outage_notice_is_taken_down_with_analysis_off(app):
+    with patch("blink_downloader.app.forget_outage", AsyncMock()) as forget:
+        await app._finish_startup()
+
+    forget.assert_awaited_once_with(app._notifier.dismiss)
+
+
+async def test_the_outage_notice_is_left_alone_while_analysis_is_watched(app):
+    app._analysis_watch = MagicMock()
+    with patch("blink_downloader.app.forget_outage", AsyncMock()) as forget:
+        await app._finish_startup()
+
+    forget.assert_not_awaited()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time as time_module
 from datetime import UTC, datetime, time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,7 +15,10 @@ from blink_downloader.analysis_queue import (
     AnalysisQueue,
     compute_anomaly_score,
     describe_error,
+    local_day,
+    local_hour,
 )
+from blink_downloader.analysis_watch import AnalysisWatch
 from blink_downloader.analyzer import AnalysisResult, ClipAnalyzer
 from blink_downloader.database import ClipDatabase
 
@@ -1076,21 +1080,58 @@ async def test_a_failing_dispatch_still_lets_the_analyzed_event_fire(
 async def test_the_anomaly_score_is_asked_for_the_hour_the_clip_was_recorded() -> None:
     db = MagicMock()
     db.get_anomaly_score = AsyncMock(return_value=0.4)
+    stamp = "2024-06-01T03:30:00+00:00"
 
-    score = await compute_anomaly_score(db, "Porch", "2024-06-01T03:30:00+00:00", 12.0)
+    score = await compute_anomaly_score(
+        db, "Porch", {"timestamp": stamp, "duration": 12}
+    )
 
     assert score == 0.4
-    db.get_anomaly_score.assert_awaited_once_with(camera="Porch", hour=3, duration=12.0)
+    db.get_anomaly_score.assert_awaited_once_with(
+        camera="Porch",
+        hour=datetime.fromisoformat(stamp).astimezone().hour,
+        duration=12.0,
+        counted=True,
+    )
 
 
-async def test_a_clip_with_no_timestamp_is_scored_for_the_current_hour() -> None:
+async def test_a_score_kept_when_the_clip_arrived_is_the_one_used() -> None:
+    db = MagicMock()
+    db.get_anomaly_score = AsyncMock(return_value=0.0)
+
+    clip = {"timestamp": "2024-06-01T03:30:00+00:00", "arrival_anomaly_score": 0.5}
+
+    assert await compute_anomaly_score(db, "Porch", clip) == 0.5
+    db.get_anomaly_score.assert_not_awaited()
+
+
+async def test_a_clip_with_no_record_is_scored_for_the_current_hour() -> None:
     db = MagicMock()
     db.get_anomaly_score = AsyncMock(return_value=0.1)
+    now = datetime(2024, 6, 1, 22, 5, tzinfo=UTC)
     with patch("blink_downloader.analysis_queue.datetime") as clock:
-        clock.now.return_value = datetime(2024, 6, 1, 22, 5, tzinfo=UTC)
-        assert await compute_anomaly_score(db, "Porch", "", 0.0) == 0.1
+        clock.now.return_value = now
+        assert await compute_anomaly_score(db, "Porch", None) == 0.1
 
-    db.get_anomaly_score.assert_awaited_once_with(camera="Porch", hour=22, duration=0.0)
+    db.get_anomaly_score.assert_awaited_once_with(
+        camera="Porch", hour=now.astimezone().hour, duration=0.0, counted=False
+    )
+
+
+def test_a_daily_routine_keeps_its_hour_when_the_clocks_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TZ", "America/Halifax")
+    time_module.tzset()
+    try:
+        winter = local_hour("2024-01-15T11:00:00+00:00")
+        summer = local_hour("2024-07-15T10:00:00+00:00")
+        assert winter == summer == 7
+        # The date is the local one too.
+        assert local_day("2024-01-15T02:00:00+00:00") == "2024-01-14"
+    finally:
+        monkeypatch.undo()
+        time_module.tzset()
 
 
 @pytest.mark.parametrize("timestamp", ["", "not-a-timestamp"])
@@ -1101,7 +1142,7 @@ async def test_an_anomaly_score_that_cannot_be_computed_is_zero(
     db.get_anomaly_score = AsyncMock(side_effect=RuntimeError("db error"))
 
     with caplog.at_level(logging.DEBUG, logger="blink_downloader.analysis_queue"):
-        assert await compute_anomaly_score(db, "Porch", timestamp, 5.0) == 0.0
+        assert await compute_anomaly_score(db, "Porch", {"timestamp": timestamp}) == 0.0
 
     assert "Could not compute anomaly score for camera Porch" in caplog.text
 
@@ -1143,3 +1184,79 @@ async def test_a_failed_clip_stores_the_whole_error_for_the_details(
 
     failed = await db.get_failed_analysis_queue()
     assert failed[0]["error_message"] == f"RuntimeError: {message}"
+
+
+# ---------------------------------------------------------------------------
+# Telling the AI outage watcher what happened
+# ---------------------------------------------------------------------------
+
+
+async def _run_one_cycle(queue: AnalysisQueue) -> None:
+    async def stop_instead(_seconds: float) -> None:
+        queue.stop()
+
+    with patch("asyncio.sleep", stop_instead):
+        await queue.start()
+
+
+def _watched_queue(analyzer: MagicMock, db: ClipDatabase) -> tuple[Any, MagicMock]:
+    watch = MagicMock(spec=AnalysisWatch)
+    queue = AnalysisQueue(
+        analyzer=analyzer,
+        db=db,
+        dispatcher=None,
+        check_interval=1,
+        watch=watch,
+    )
+    return queue, watch
+
+
+async def test_a_failed_health_check_is_noted(db: ClipDatabase) -> None:
+    queue, watch = _watched_queue(_make_analyzer_mock(healthy=False), db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    await _run_one_cycle(queue)
+
+    watch.note_unreachable.assert_called_once_with()
+    watch.check.assert_awaited_once_with(active=True, waiting=True)
+
+
+async def test_a_success_is_noted(db: ClipDatabase) -> None:
+    queue, watch = _watched_queue(_make_analyzer_mock(), db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    await _run_one_cycle(queue)
+
+    watch.note_success.assert_called_once_with()
+    watch.note_failure.assert_not_called()
+    watch.note_unreachable.assert_not_called()
+
+
+@pytest.mark.parametrize("rate_limited", [True, False])
+async def test_a_failure_is_noted(db: ClipDatabase, rate_limited: bool) -> None:
+    analyzer = _make_analyzer_mock(rate_limited=rate_limited)
+    analyzer.analyze_clip = AsyncMock(side_effect=RuntimeError("no"))
+    queue, watch = _watched_queue(analyzer, db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    await _run_one_cycle(queue)
+
+    watch.note_failure.assert_called_once_with("c1", refused=rate_limited)
+    watch.note_success.assert_not_called()
+
+
+async def test_the_watcher_is_told_when_analysis_is_not_meant_to_run(
+    db: ClipDatabase,
+) -> None:
+    queue, watch = _watched_queue(_make_analyzer_mock(healthy=False), db)
+    await db.add_clip(_add_clip("c1"))
+    await db.enqueue_for_analysis("c1", "Front Door", "/clips/c1.mp4")
+
+    with patch.object(queue, "_is_in_schedule", return_value=False):
+        await _run_one_cycle(queue)
+
+    watch.note_unreachable.assert_not_called()
+    watch.check.assert_awaited_once_with(active=False, waiting=True)

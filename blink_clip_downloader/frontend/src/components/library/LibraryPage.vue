@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
 import { readLocal, writeLocal } from '../../localStorage'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
+import Chip from 'primevue/chip'
 import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import ProgressBar from 'primevue/progressbar'
 import ScrollTop from 'primevue/scrolltop'
 import {
   deleteClip,
+  deleteClips,
   exportZip,
   getCameras,
   getStats,
@@ -15,11 +18,14 @@ import {
   listClips,
   starClip,
   type ClipFilters,
+  type SortOrder,
 } from '../../api/clips'
 import { analyzeClipNow, getAiStatus } from '../../api/ai'
 import { fmtUsedStorage } from '../../api/constants'
+import { describeApiError } from '../../api/client'
 import { getGDriveStatus } from '../../api/gdrive'
 import type { ClipListItem, LibraryStats } from '../../api/types'
+import { deleteMessage, zipMessage, type BulkMessage } from '../../composables/bulkResults'
 import { useConfirm } from '../../composables/useConfirm'
 import { useCapabilitiesStore } from '../../stores/capabilities'
 import { useClipViewerStore } from '../../stores/clipViewer'
@@ -41,6 +47,7 @@ const PAGE_SIZE = 48
 
 const toast = useToastStore()
 const confirm = useConfirm()
+const confirmOverBudget = useBudgetConfirm()
 const capabilities = useCapabilitiesStore()
 const connection = useConnectionStore()
 const refresh = useRefreshStore()
@@ -51,9 +58,12 @@ const library = useLibraryStore()
 // Filters
 const search = ref('')
 const dateRange = ref('week')
+// One day picked on the Status tab's activity chart, `YYYY-MM-DD` in the
+// add-on's time zone; '' for none. It and dateRange are never both set.
+const dayFilter = ref('')
 const sourceFilter = ref('')
 const tagFilter = ref('')
-const sortOrder = ref<'newest' | 'oldest' | 'camera' | 'size' | 'duration'>('newest')
+const sortOrder = ref<SortOrder>('newest')
 const starredOnly = ref(false)
 const notifiedOnly = ref(false)
 const recognizedOnly = ref(false)
@@ -83,16 +93,17 @@ const loadingInitial = ref(false)
 const selectMode = ref(false)
 const selectedIds = ref<Set<string>>(new Set())
 const zipping = ref(false)
+const deleting = ref(false)
 const bulkAnalyzing = ref(false)
 const gdriveConnected = ref(false)
 const showUploadModal = ref(false)
 // Bulk-analyze runs each clip through the same synchronous analyze-now
 // endpoint the per-clip "Analyze Now"/"Re-analyze" buttons use, one at a
-// time — not in parallel like bulkStar/bulkDelete/bulkZip. Firing many of
+// time — not in parallel like bulkStar. Firing many of
 // these concurrently would send that many simultaneous requests to the AI
 // provider at once with no rate-limit/concurrency protection (unlike the
 // background analysis queue, which already throttles). Capped for the same
-// reason ZIP export caps at 25: a very large selection would otherwise tie
+// reason ZIP export has a cap: a very large selection would otherwise tie
 // up the browser tab (and spend real API tokens) for a long time with no
 // way to stop partway through.
 const BULK_ANALYZE_MAX = 25
@@ -163,9 +174,35 @@ const DATE_RANGE_LABELS: Record<string, string> = {
   month: 'in the last 30 days',
 }
 
+const dayLabel = computed(() =>
+  // Noon, so the label names the same day in every browser time zone.
+  new Date(`${dayFilter.value}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }),
+)
+
+const SEARCH_SCOPES: Record<string, string> = {
+  today: 'from today',
+  yesterday: 'from yesterday',
+  week: 'from the last 7 days',
+  month: 'from the last 30 days',
+}
+
+/** Said while a search is limited by a date range. The Library opens on This
+ *  week, so an older clip would otherwise just seem not to exist. */
+const searchScope = computed(() => (search.value.trim() ? (SEARCH_SCOPES[dateRange.value] ?? '') : ''))
+// With nothing to search for there is no best match to sort by.
+watch(search, (text) => {
+  if (!text.trim() && sortOrder.value === 'relevance') sortOrder.value = 'newest'
+})
+
 const filtersActive = computed(
   () =>
     !!search.value.trim() ||
+    !!dayFilter.value ||
     !!dateRange.value ||
     !!sourceFilter.value ||
     !!tagFilter.value ||
@@ -188,7 +225,7 @@ const emptyReason = computed(() => {
   const total = libraryClipCount()
   if (!filtersActive.value || total <= 0) return null
   const parts = [`Nothing matches the current filters, but your library holds ${total.toLocaleString()} clips.`]
-  const range = DATE_RANGE_LABELS[dateRange.value]
+  const range = dayFilter.value ? `on ${dayLabel.value}` : DATE_RANGE_LABELS[dateRange.value]
   if (range) parts.push(`There are none ${range}.`)
   const newest = stats.value?.newest_clip_at
   if (newest) {
@@ -202,8 +239,11 @@ const emptyReason = computed(() => {
  *  Library widened itself to all time, so the clips shown are older than the
  *  range the page says it is on (BCD-61). */
 const widenedNotice = ref('')
+// Picking a date range replaces a day picked on the chart.
 watch(dateRange, (range) => {
-  if (range) widenedNotice.value = ''
+  if (!range) return
+  widenedNotice.value = ''
+  dayFilter.value = ''
 })
 
 /** The Library opens on This week. When that is empty but the library is
@@ -226,9 +266,14 @@ function widenEmptyDefaultRange() {
   dateRange.value = ''
 }
 
+function clearDates() {
+  dateRange.value = ''
+  dayFilter.value = ''
+}
+
 function clearFilters() {
   search.value = ''
-  dateRange.value = ''
+  clearDates()
   sourceFilter.value = ''
   tagFilter.value = ''
   starredOnly.value = false
@@ -248,6 +293,9 @@ function buildFilters(page: number): ClipFilters {
   }
   if (library.currentCamera !== 'all') filters.camera = library.currentCamera
   if (search.value.trim()) filters.search = search.value.trim()
+  // A picked day is sent as a date: only the server knows the add-on's time
+  // zone, which the activity chart counted it in.
+  if (dayFilter.value) filters.date = dayFilter.value
   const since = sinceDate(dateRange.value)
   if (since) filters.since = since
   const until = untilDate(dateRange.value)
@@ -261,7 +309,7 @@ function buildFilters(page: number): ClipFilters {
 }
 
 // Multiple independent triggers (debounced filters, the camera watch,
-// refresh.tick, dateFilter.seq) can call loadClips/loadClipsForDate
+// refresh.tick, dateFilter.seq) can call loadClips
 // concurrently with no inherent ordering — whichever request's promise
 // resolves last would otherwise win regardless of which was fired most
 // recently. requestSeq is a monotonically increasing token: each call
@@ -294,26 +342,6 @@ async function loadClips(page: number, silent = false) {
     if (seq === requestSeq && !silent) toast.show('Failed to load clips', true)
   } finally {
     if (seq === requestSeq) loadingInitial.value = false
-  }
-}
-
-async function loadClipsForDate(date: string) {
-  const seq = ++requestSeq
-  currentPage.value = 0
-  try {
-    const result = await listClips({
-      since: `${date}T00:00:00Z`,
-      until: `${date}T23:59:59Z`,
-      limit: PAGE_SIZE,
-      offset: 0,
-      sort: sortOrder.value,
-      includeArchived: true,
-    })
-    if (seq !== requestSeq) return
-    clips.value = result
-    hasMore.value = result.length === PAGE_SIZE
-  } catch {
-    if (seq === requestSeq) toast.show('Failed to load clips', true)
   }
 }
 
@@ -400,10 +428,13 @@ async function refreshLibrary() {
 }
 
 let debounceTimer: ReturnType<typeof setTimeout>
-watch([search, dateRange, sourceFilter, tagFilter, sortOrder, starredOnly, notifiedOnly, recognizedOnly], () => {
-  clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => loadClips(0), 380)
-})
+watch(
+  [search, dateRange, dayFilter, sourceFilter, tagFilter, sortOrder, starredOnly, notifiedOnly, recognizedOnly],
+  () => {
+    clearTimeout(debounceTimer)
+    debounceTimer = setTimeout(() => loadClips(0), 380)
+  },
+)
 // The Recognized stat/filter above are hidden once face recognition reports
 // itself unavailable (same guard as the Biometrics tab in AppSidebar) - if
 // that happens while the filter is checked, clear it too rather than
@@ -432,10 +463,23 @@ watch(
   () => refresh.tick,
   () => loadAll(true),
 )
+/** Show exactly what one bar of the activity chart counted: every clip of
+ *  that day, so the other filters are cleared. The day then stays through
+ *  Load more, sorting, further filtering and refreshes until it is removed. */
+async function showDay(date: string) {
+  clearFilters()
+  widenedNotice.value = ''
+  dayFilter.value = date
+  // Load now rather than after the filter watcher's debounce, which has
+  // been scheduled by the time nextTick resolves.
+  await nextTick()
+  clearTimeout(debounceTimer)
+  void loadClips(0)
+}
 watch(
   () => dateFilter.seq,
   () => {
-    if (dateFilter.date) void loadClipsForDate(dateFilter.date)
+    if (dateFilter.date) void showDay(dateFilter.date)
   },
 )
 watch(
@@ -484,8 +528,7 @@ async function bulkStar() {
   // Per-clip, not Promise.all's all-or-nothing: one failed request used to
   // reject the whole batch, so the clips that *were* starred showed no
   // toast, the selection stayed open and the grid never reloaded — leaving
-  // the successful half invisible until a manual refresh. Same handling
-  // bulkDelete beside this already uses.
+  // the successful half invisible until a manual refresh.
   const results = await Promise.all(
     ids.map((id) =>
       starClip(id, true).then(
@@ -503,30 +546,60 @@ async function bulkStar() {
   void loadClips(0)
   void loadStats()
 }
+// Long enough to read a message that says what was left out, and why.
+const PARTIAL_TOAST_MS = 8000
+
+function showBulkMessage({ text, isError }: BulkMessage) {
+  toast.show(text, isError, isError ? PARTIAL_TOAST_MS : undefined)
+}
+
+/** Reload every page that was showing, so a clip that stays selected is still there. */
+async function reloadShownPages() {
+  const lastPage = currentPage.value
+  for (let page = 0; page <= lastPage; page++) {
+    const expected = requestSeq + 1
+    await loadClips(page)
+    // Something else (a filter, another camera) asked for the list meanwhile.
+    if (requestSeq !== expected) return
+  }
+}
+
 async function bulkDelete() {
-  if (!selectedIds.value.size) return
+  if (!selectedIds.value.size || deleting.value) return
   if (!(await confirm(`Delete ${selectedIds.value.size} clip(s) permanently?`))) return
-  const ids = [...selectedIds.value]
-  await Promise.all(ids.map((id) => deleteClip(id).catch(() => {})))
-  toast.show(`Deleted ${ids.length} clip(s)`)
-  toggleSelectMode(false)
-  void loadClips(0)
-  void loadStats()
+  deleting.value = true
+  try {
+    const result = await deleteClips([...selectedIds.value])
+    showBulkMessage(deleteMessage(result))
+    // Whatever could not be deleted stays selected, ready to try again.
+    const gone = new Set([...result.deleted, ...result.missing])
+    selectedIds.value = new Set([...selectedIds.value].filter((id) => !gone.has(id)))
+    if (selectedIds.value.size) {
+      void reloadShownPages()
+    } else {
+      toggleSelectMode(false)
+      void loadClips(0)
+    }
+    void loadStats()
+  } finally {
+    deleting.value = false
+  }
 }
 async function bulkZip() {
   if (!selectedIds.value.size) return
   zipping.value = true
   try {
-    const blob = await exportZip([...selectedIds.value])
-    const url = URL.createObjectURL(blob)
+    const result = await exportZip([...selectedIds.value])
+    const url = URL.createObjectURL(result.blob)
     const a = document.createElement('a')
     a.href = url
     a.download = 'blink-clips.zip'
     a.click()
     URL.revokeObjectURL(url)
-    toast.show(`Downloaded ${selectedIds.value.size} clip(s) as ZIP`)
-  } catch {
-    toast.show('ZIP export failed', true)
+    showBulkMessage(zipMessage(result))
+  } catch (error) {
+    const reason = describeApiError(error, '')
+    toast.show(reason ? `ZIP export failed: ${reason}` : 'ZIP export failed', true, PARTIAL_TOAST_MS)
   } finally {
     zipping.value = false
   }
@@ -539,7 +612,7 @@ async function bulkAnalyze() {
   const question = capped
     ? `Analyze the first ${BULK_ANALYZE_MAX} of ${allIds.length} selected clips with AI? This uses real API tokens and may take a while.`
     : `Analyze ${ids.length} clip(s) with AI? This uses real API tokens and may take a while.`
-  if (!(await confirm(question))) return
+  if (!(await confirm(question)) || !(await confirmOverBudget())) return
 
   bulkAnalyzing.value = true
   let succeeded = 0
@@ -553,7 +626,7 @@ async function bulkAnalyze() {
           })
           .catch(() => {
             // One clip failing (e.g. a transient provider error) must not abort
-            // the rest of the batch — matches bulkDelete's per-item .catch().
+            // the rest of the batch.
           }),
       Promise.resolve(),
     )
@@ -800,6 +873,19 @@ onUnmounted(() => {
       </div>
     </Panel>
 
+    <div v-if="dayFilter" class="lib-day-filter">
+      <Chip :label="`Showing ${dayLabel}`" removable>
+        <template #removeicon>
+          <button type="button" class="lib-day-remove" aria-label="Clear date filter" @click="dayFilter = ''">✕</button>
+        </template>
+      </Chip>
+    </div>
+
+    <div v-if="searchScope && clips.length" class="lib-search-scope" data-testid="search-scope">
+      <span>Searching only clips {{ searchScope }}.</span>
+      <Button text size="small" label="Search all time" @click="dateRange = ''" />
+    </div>
+
     <GDriveUploadModal
       v-if="showUploadModal"
       :clip-ids="[...selectedIds]"
@@ -812,6 +898,7 @@ onUnmounted(() => {
       :count="selectedIds.size"
       :total="clips.length"
       :zipping="zipping"
+      :deleting="deleting"
       :analyzing="bulkAnalyzing"
       :ai-enabled="aiEnabled"
       :gdrive-enabled="gdriveConnected"
@@ -835,7 +922,7 @@ onUnmounted(() => {
             <template v-else>Try adjusting filters or tap Sync to fetch new clips.</template>
           </EmptyState>
           <div v-if="emptyReason" class="empty-actions">
-            <Button v-if="dateRange" size="small" label="Show all time" @click="dateRange = ''" />
+            <Button v-if="dateRange || dayFilter" size="small" label="Show all time" @click="clearDates" />
             <Button outlined size="small" label="Clear all filters" @click="clearFilters" />
           </div>
         </div>

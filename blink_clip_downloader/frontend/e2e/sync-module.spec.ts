@@ -124,6 +124,28 @@ test('shows the sync module info and every one of its cameras @standalone', asyn
   await expect(garageCard.getByText('Offline', { exact: true })).toBeVisible()
 })
 
+test('does not call a Mini that Blink says nothing about offline @standalone', async ({ page }) => {
+  // What the add-on sends for a Mini with no Sync Module when Blink reports no
+  // status for it: its stand-in module and its one camera are both unknown.
+  const mini = {
+    ...LOCAL_STORAGE_MODULE,
+    name: 'Porch Mini',
+    status: 'unknown',
+    online: null,
+    local_storage: false,
+    cameras: [{ ...LOCAL_STORAGE_MODULE.cameras[0], name: 'Porch Mini', online: null, battery_state: null }],
+  }
+  await page.route('**/api/sync-modules', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([mini]) }),
+  )
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
+
+  const tab = page.locator('#page-syncmodule')
+  await expect(tab.getByText('Status unknown')).toHaveCount(2)
+  await expect(tab.getByText('Offline', { exact: true })).toHaveCount(0)
+})
+
 test('starts with the system fully armed @standalone', async ({ page }) => {
   await expect(page.locator('.system-hero-title')).toHaveText('System Armed')
   await expect(page.locator('.system-hero')).toHaveClass(/system-hero-armed/)
@@ -288,4 +310,43 @@ test("clicking a local-storage clip opens it in the Library tab's modal, without
 
   await modal.locator('.modal-close').click()
   await expect(modal).not.toBeVisible()
+})
+
+test('warns that a full USB drive is full, and still lists its clips', async ({ page }) => {
+  await mockLocalStorageClips(page)
+  // Registered after the helper's own route, so it is the one that answers.
+  await page.route('**/api/sync-modules', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([{ ...LOCAL_STORAGE_MODULE, local_storage_full: true }]),
+    }),
+  )
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
+
+  const homeCard = page.locator('.sync-module-card', { hasText: 'Home' })
+  await expect(homeCard.getByText('Local Storage full')).toBeVisible()
+  await expect(homeCard.getByText("This Sync Module's USB drive is full")).toBeVisible()
+  await expect(homeCard.getByText('Local Storage active')).toHaveCount(0)
+  await expect(homeCard.getByText('Local Storage Clips (2)')).toBeVisible()
+})
+
+test('says how full the USB drive is, and warns when it is nearly full', async ({ page }) => {
+  await mockLocalStorageClips(page)
+  // Registered after the helper's own route, so it is the one that answers.
+  await page.route('**/api/sync-modules', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([{ ...LOCAL_STORAGE_MODULE, usb_storage_used: 93, local_storage_nearly_full: true }]),
+    }),
+  )
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
+
+  const homeCard = page.locator('.sync-module-card', { hasText: 'Home' })
+  await expect(homeCard.getByText('USB drive 93% used')).toBeVisible()
+  await expect(homeCard.getByText("This Sync Module's USB drive is nearly full")).toBeVisible()
+  await expect(homeCard.getByText('Local Storage active')).toBeVisible()
 })

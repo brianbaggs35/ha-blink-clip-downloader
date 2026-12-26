@@ -131,6 +131,31 @@ describe('TwoFAOverlay', () => {
     expect(input.element.tagName).toBe('INPUT')
     expect(input.attributes('autocomplete')).toBe('one-time-code')
   })
+  it('asks for a new code, then clears the box once it has been sent', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ requested: true }))
+    const wrapper = mount(TwoFAOverlay, { attachTo: document.body })
+    const auth = useAuthStore()
+    auth.state = 'needs_2fa'
+    await wrapper.vm.$nextTick()
+
+    const input = wrapper.find('input')
+    await input.setValue('123456')
+    await wrapper.find('button.two-fa-new-code').trigger('click')
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledWith('/api/auth/2fa/new-code', { method: 'POST' })
+    expect(wrapper.find('button.two-fa-new-code').attributes('disabled')).toBeDefined()
+
+    // Enter must not send the old code while the new one is on its way.
+    input.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    auth.twoFAPhase = 'idle'
+    await wrapper.vm.$nextTick()
+    await wrapper.vm.$nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(document.activeElement).toBe(input.element)
+    wrapper.unmount()
+  })
 })
 
 function flushPromises() {

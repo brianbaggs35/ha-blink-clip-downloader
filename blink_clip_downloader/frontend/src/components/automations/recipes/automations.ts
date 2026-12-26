@@ -8,10 +8,13 @@
  */
 
 import {
+  ALL_CAMERAS_VALUE,
   BATTERY_LOW_EVENT,
   CLIP_ANALYZED_EVENT,
   CLIP_DOWNLOADED_EVENT,
   CLOUD_STORAGE_SENSOR,
+  CONNECTED_SENSOR,
+  FAILED_ANALYSES_SENSOR,
   LOCAL_STORAGE_SENSOR,
   STATUS_SENSOR,
   cameraCondition,
@@ -22,6 +25,7 @@ import {
   notifyAction,
   pauseSwitchCondition,
   sourceCondition,
+  suspiciousSensor,
   timeWindowCondition,
 } from './shared'
 import {
@@ -1213,7 +1217,7 @@ const archiveWhenFull: Recipe = {
   group: 'Storage',
   icon: '🗜️',
   description:
-    'Compresses old clips into archives once storage passes a level you choose, instead of waiting for the next daily sweep or deleting anything.',
+    'Moves old clips into monthly ZIP archives once storage passes a level you choose, without waiting for the next poll. Archiving does not make clips smaller, so it frees no space.',
   target: 'automations.yaml',
   filename: 'blink-archive-when-full.yaml',
   fields: [
@@ -1249,7 +1253,7 @@ const archiveWhenFull: Recipe = {
     return joinLines([
       header(
         `Blink – archive when storage passes ${threshold}%`,
-        "Runs the add-on's archiver when local storage gets tight. Needs the rest_command from the Scripts & Helpers tab's \u201cArchive old clips now\u201d recipe.",
+        "Runs the add-on's archiver when local storage gets tight (this frees no space). Needs the rest_command from the Scripts & Helpers tab's \u201cArchive old clips now\u201d recipe.",
       ),
       'triggers:',
       '  - trigger: numeric_state',
@@ -1263,7 +1267,7 @@ const archiveWhenFull: Recipe = {
         ? notifyAction(
             stringValue(v, 'notify_service', 'notify.notify'),
             '🗜️ Blink is archiving old clips',
-            `Local storage passed ${threshold}% ({{ states('${LOCAL_STORAGE_SENSOR}') }}% now), so the archiver was asked to compress the oldest clips.`,
+            `Local storage passed ${threshold}% ({{ states('${LOCAL_STORAGE_SENSOR}') }}% now), so the archiver was asked to move old clips into ZIP archives. This does not free space.`,
           )
         : '',
     ])
@@ -1526,10 +1530,160 @@ const cloudBackupDisconnected: Recipe = {
   },
 }
 
+// ---------------------------------------------------------------------------
+// The add-on's own sensors (camera_entities.py)
+// ---------------------------------------------------------------------------
+
+const lightsWhileFlagged: Recipe = {
+  id: 'lights-while-flagged',
+  create: { kind: 'automation', objectId: 'blink_lights_while_flagged' },
+  name: 'Keep lights on while a camera is flagged',
+  group: 'Security',
+  icon: '🔦',
+  description:
+    "Follows each camera's own suspicious sensor: the lights come on with it and go off when the last one clears, after the time set in the add-on's options or a Not a threat tap.",
+  target: 'automations.yaml',
+  filename: 'blink-lights-while-flagged.yaml',
+  fields: [
+    {
+      key: 'lights',
+      label: 'Lights or switches',
+      type: 'text',
+      default: 'light.porch',
+      placeholder: 'light.porch, switch.driveway_floods',
+      help: 'Comma separated entity ids.',
+    },
+    camerasField,
+    {
+      key: 'after_dark',
+      label: 'Only after dark',
+      type: 'toggle',
+      default: false,
+      help: "Uses the sun's position, so it follows the seasons without you editing times.",
+    },
+  ],
+  build: (v: RecipeValues) => {
+    const chosen = listValue(v, 'cameras')
+    const known = chosen.length ? chosen : listValue(v, ALL_CAMERAS_VALUE)
+    const sensors = (known.length ? known : ['Front Door']).map(suspiciousSensor)
+    const lights = entityList(v, 'lights', 'light.porch')
+    const target = ['    target:', '      entity_id:', ...lights.map((id) => `        - ${yamlString(id)}`)]
+    const stillFlagged = `expand(${jinjaList(sensors)}) | selectattr('state', 'eq', 'on') | list | count`
+    const noneFlagged = `{{ ${stillFlagged} == 0 }}`
+    return joinLines([
+      header(
+        'Blink – lights on while a camera is flagged',
+        'Turns lights on while any of these cameras is flagged as suspicious.',
+        // restart: a second camera flagged meanwhile keeps waiting for both.
+        'restart',
+      ),
+      'triggers:',
+      '  - trigger: state',
+      '    entity_id:',
+      ...sensors.map((id) => `      - ${id}`),
+      '    to: "on"',
+      conditionsBlock([
+        boolValue(v, 'after_dark') ? joinLines(['  - condition: sun', '    after: sunset', '    before: sunrise']) : '',
+      ]),
+      'actions:',
+      '  - action: homeassistant.turn_on',
+      ...target,
+      `  - wait_template: ${yamlTemplate(noneFlagged, 4)}`,
+      '  - action: homeassistant.turn_off',
+      ...target,
+    ])
+  },
+}
+
+const blinkDisconnected: Recipe = {
+  id: 'blink-disconnected',
+  create: { kind: 'automation', objectId: 'blink_disconnected' },
+  name: 'Lost the connection to Blink',
+  group: 'Maintenance',
+  icon: '📡',
+  description:
+    'Tells you when the add-on has been signed out of Blink, unable to reach it, or not running for longer than a passing outage.',
+  target: 'automations.yaml',
+  filename: 'blink-disconnected.yaml',
+  fields: [
+    {
+      key: 'sustained',
+      label: 'Only after it stays that way for',
+      type: 'number',
+      default: 15,
+      min: 0,
+      max: 720,
+      suffix: 'min',
+      help: '0 notifies immediately, including for a restart.',
+    },
+    notifyField(),
+    criticalField,
+  ],
+  build: (v: RecipeValues) =>
+    joinLines([
+      header('Blink – connection lost', 'Notifies when the add-on stays disconnected from Blink.'),
+      'triggers:',
+      '  - trigger: state',
+      `    entity_id: ${CONNECTED_SENSOR}`,
+      '    to:',
+      '      - "off"',
+      '      - unavailable',
+      forDuration(numberValue(v, 'sustained', 15)),
+      conditionsBlock([]),
+      'actions:',
+      notifyAction(
+        stringValue(v, 'notify_service', 'notify.notify'),
+        '📡 Blink is not connected',
+        'Clips are not being downloaded. Open the Blink Clips panel to check the sign-in and the log.',
+        { critical: boolValue(v, 'critical') },
+      ),
+    ]),
+}
+
+const analysisFailures: Recipe = {
+  id: 'analysis-failures',
+  create: { kind: 'automation', objectId: 'blink_analysis_failures' },
+  name: 'Clips are failing AI analysis',
+  group: 'Maintenance',
+  icon: '🧯',
+  description:
+    'Tells you when clips pile up in the failed list: an expired API key or an empty balance leaves them unchecked.',
+  target: 'automations.yaml',
+  filename: 'blink-analysis-failures.yaml',
+  fields: [
+    {
+      key: 'above',
+      label: 'Alert above',
+      type: 'number',
+      default: 0,
+      min: 0,
+      max: 500,
+      suffix: 'failed clips',
+    },
+    notifyField(),
+  ],
+  build: (v: RecipeValues) =>
+    joinLines([
+      header('Blink – clips failing AI analysis', 'Notifies when AI analysis has been failing for some clips.'),
+      'triggers:',
+      '  - trigger: numeric_state',
+      `    entity_id: ${FAILED_ANALYSES_SENSOR}`,
+      `    above: ${numberValue(v, 'above', 0)}`,
+      conditionsBlock([]),
+      'actions:',
+      notifyAction(
+        stringValue(v, 'notify_service', 'notify.notify'),
+        '🧯 Blink: clips not analyzed',
+        `{{ states('${FAILED_ANALYSES_SENSOR}') }} clip(s) could not be analyzed. The AI tab shows why and can retry them.`,
+      ),
+    ]),
+}
+
 export const AUTOMATION_RECIPES: Recipe[] = [
   suspiciousAlert,
   assetActivity,
   securityLights,
+  lightsWhileFlagged,
   sirenOnSuspicious,
   castFeed,
   castOnNewClip,
@@ -1546,5 +1700,7 @@ export const AUTOMATION_RECIPES: Recipe[] = [
   batteryLow,
   batteryTodo,
   downloaderStalled,
+  blinkDisconnected,
+  analysisFailures,
   dailySummary,
 ]

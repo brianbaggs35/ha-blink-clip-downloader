@@ -172,6 +172,47 @@ class AnalysisResultsMixin(_DatabaseBase):
         )
         return results
 
+    async def get_digest_counts(
+        self, since: str, until: str, imported_prefix: str
+    ) -> dict[str, Any]:
+        """Return what happened in ``[since, until)`` for the daily digest.
+
+        ``new_by_camera`` (keyed by lower-cased name) counts clips by when they
+        reached the library, not when they were recorded, so a clip downloaded
+        after a digest falls in the next one. A file the library scan imported
+        counts only if it was also recorded since *since*, so re-importing an
+        old library is not news. ``flagged`` counts clips first analyzed in the
+        window whose latest verdict is suspicious.
+        """
+        if self._pool is None:
+            return {"new_by_camera": {}, "flagged": 0}
+        rows = await self._pool.fetch(
+            _qm(
+                "SELECT LOWER(camera) AS camera, COUNT(*) AS new FROM clips "
+                "WHERE downloaded_at >= ? AND downloaded_at < ? "
+                "AND (NOT starts_with(id, ?) OR timestamp >= ?) "
+                "GROUP BY LOWER(camera)"
+            ),
+            since,
+            until,
+            imported_prefix,
+            since,
+        )
+        flagged = await self._pool.fetchval(
+            _qm(
+                "SELECT COUNT(*) FROM (SELECT MIN(analyzed_at) AS first_at, "
+                "(ARRAY_AGG(is_suspicious ORDER BY analyzed_at DESC, id DESC))[1] "
+                "AS suspicious FROM analysis_results GROUP BY clip_id) AS clip "
+                "WHERE suspicious AND first_at >= ? AND first_at < ?"
+            ),
+            since,
+            until,
+        )
+        return {
+            "new_by_camera": {r["camera"]: r["new"] for r in rows},
+            "flagged": flagged or 0,
+        }
+
     async def _get_ai_usage_reset_at(self) -> str:
         """Return the AI Usage "Clear Stats" cutoff timestamp, or '' if never reset."""
         assert self._pool is not None
@@ -202,6 +243,9 @@ class AnalysisResultsMixin(_DatabaseBase):
     async def get_token_usage_stats(self) -> dict[str, Any]:
         """Return per-model token usage totals for the AI Usage tab.
 
+        Read from the ``analysis_usage`` view, so analyses of clips deleted
+        since still count.
+
         Escalation-model usage (see ``analysis_results.escalation_model``/
         ``escalation_provider``) is broken out into its own ``by_model``
         entries — tagged ``"escalated": True`` — rather than folded into the
@@ -216,6 +260,9 @@ class AnalysisResultsMixin(_DatabaseBase):
         ``escalation_provider`` differed across rows for the same model.
         ``MAX(escalation_provider)`` picks a representative non-empty
         provider for the row's label when one is available.
+
+        Tokens billed for analyses that failed are rows tagged ``"failed":
+        True``, whose ``analyses`` counts failed attempts, not clips.
         """
         empty: dict[str, Any] = {
             "total_analyses": 0,
@@ -247,7 +294,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                     COUNT(*)                             AS analyses,
                     COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
                     COALESCE(SUM(tokens_completion), 0)  AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {since_clause}
                 GROUP BY model
                 ORDER BY analyses DESC
@@ -270,7 +317,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                     COUNT(*)                                      AS analyses,
                     COALESCE(SUM(escalation_tokens_prompt), 0)     AS tokens_prompt,
                     COALESCE(SUM(escalation_tokens_completion), 0) AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {escalation_since_clause}
                 GROUP BY escalation_model
                 ORDER BY analyses DESC
@@ -314,6 +361,28 @@ class AnalysisResultsMixin(_DatabaseBase):
             d["escalated"] = False
             d["assistant"] = True
             by_model.append(d)
+        failed_rows = await self._pool.fetch(
+            _qm(
+                f"""
+                SELECT model,
+                       escalated,
+                       MAX(provider)                        AS provider,
+                       COUNT(*)                             AS analyses,
+                       COALESCE(SUM(tokens_prompt), 0)::BIGINT      AS tokens_prompt,
+                       COALESCE(SUM(tokens_completion), 0)::BIGINT  AS tokens_completion
+                FROM failed_analysis_usage
+                {"WHERE recorded_at > ?" if reset_at else ""}
+                GROUP BY model, escalated
+                ORDER BY analyses DESC
+                """
+            ),
+            *since_params,
+        )
+        for r in failed_rows:
+            d = dict(r)
+            d["assistant"] = False
+            d["failed"] = True
+            by_model.append(d)
 
         total_prompt = sum(int(m["tokens_prompt"]) for m in by_model)
         total_completion = sum(int(m["tokens_completion"]) for m in by_model)
@@ -321,7 +390,8 @@ class AnalysisResultsMixin(_DatabaseBase):
         total_escalations = sum(int(m["analyses"]) for m in escalation_rows)
         total_escalation_tokens = sum(
             int(m["tokens_prompt"]) + int(m["tokens_completion"])
-            for m in escalation_rows
+            for m in by_model
+            if m["escalated"]
         )
 
         assistant_prompt = sum(int(m["tokens_prompt"]) for m in assistant_rows)
@@ -345,7 +415,7 @@ class AnalysisResultsMixin(_DatabaseBase):
     async def get_daily_usage_stats(self, days: int = 14) -> list[dict[str, Any]]:
         """Return per-day, per-model token totals for the AI Usage tab's daily history.
 
-        Buckets ``analysis_results`` by local calendar day (see
+        Buckets ``analysis_usage`` by local calendar day (see
         :func:`_local_utc_offset_sql`), from ``analyzed_at``, over the
         trailing *days* days, respecting the same "Clear Stats" cutoff as
         :meth:`get_token_usage_stats`. One row per ``(day, model)`` pair —
@@ -353,7 +423,8 @@ class AnalysisResultsMixin(_DatabaseBase):
         ``"escalated"``) rather than merged, so callers can price each
         model's tokens at that model's own rate before summing to a per-day
         total (mirrors how :meth:`get_token_usage_stats` prices ``by_model``
-        rows). Days with no analysis activity are simply absent — this method
+        rows). Tokens billed for failed analyses are further rows, tagged
+        ``"failed"``. Days with no analysis activity are simply absent — this method
         does not zero-fill the range, keeping the result small.
         """
         if self._pool is None:
@@ -387,7 +458,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                        COUNT(*)                            AS analyses,
                        COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
                        COALESCE(SUM(tokens_completion), 0)  AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {where}
                 GROUP BY day, model
                 """
@@ -403,7 +474,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                        COUNT(*)                                       AS analyses,
                        COALESCE(SUM(escalation_tokens_prompt), 0)     AS tokens_prompt,
                        COALESCE(SUM(escalation_tokens_completion), 0) AS tokens_completion
-                FROM analysis_results
+                FROM analysis_usage
                 {where} AND escalation_model != ''
                 GROUP BY day, escalation_model
                 """
@@ -411,13 +482,13 @@ class AnalysisResultsMixin(_DatabaseBase):
             *params,
         )
 
-        assistant_conditions = [
+        recorded_conditions = [
             f"to_char(recorded_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') >= ?"
         ]
-        assistant_params: list[str] = [cutoff]
+        recorded_params: list[str] = [cutoff]
         if reset_at:
-            assistant_conditions.append("recorded_at > ?")
-            assistant_params.append(reset_at)
+            recorded_conditions.append("recorded_at > ?")
+            recorded_params.append(reset_at)
         assistant_rows = await self._pool.fetch(
             _qm(
                 f"""
@@ -427,14 +498,36 @@ class AnalysisResultsMixin(_DatabaseBase):
                        COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
                        COALESCE(SUM(tokens_completion), 0)  AS tokens_completion
                 FROM assistant_usage
-                WHERE {" AND ".join(assistant_conditions)}
+                WHERE {" AND ".join(recorded_conditions)}
                 GROUP BY day, model
                 """
             ),
-            *assistant_params,
+            *recorded_params,
+        )
+
+        failed_rows = await self._pool.fetch(
+            _qm(
+                f"""
+                SELECT to_char(recorded_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day,
+                       model,
+                       escalated,
+                       COUNT(*)                             AS analyses,
+                       COALESCE(SUM(tokens_prompt), 0)::BIGINT      AS tokens_prompt,
+                       COALESCE(SUM(tokens_completion), 0)::BIGINT  AS tokens_completion
+                FROM failed_analysis_usage
+                WHERE {" AND ".join(recorded_conditions)}
+                GROUP BY day, model, escalated
+                """
+            ),
+            *recorded_params,
         )
 
         daily: list[dict[str, Any]] = []
+        for r in failed_rows:
+            d = dict(r)
+            d["assistant"] = False
+            d["failed"] = True
+            daily.append(d)
         for r in primary_rows:
             d = dict(r)
             d["escalated"] = False

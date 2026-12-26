@@ -7,20 +7,22 @@ weekly and monthly buckets for the charts.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Any
 
 from aiohttp import web
 
+from ..ai_budget import parse_settings, price_lookup
 from .core import _MediaServerBase
+from .support import _AI_NOT_CONFIGURED
 
-_LOGGER = logging.getLogger(__name__)
+_BAD_BUDGET = "Give a monthly budget from 0 to 100000 and choose warn or pause."
+_NOT_SAVED = "The budget could not be saved. The add-on log says why."
 
 
 class UsageRoutesMixin(_MediaServerBase):
-    """Token usage: pricing, daily and period buckets."""
+    """Token usage: pricing, daily and period buckets, and the budget."""
 
     # Enough trailing days that the newest 12 month buckets are all fully
     # covered (the current one excepted, which is in progress by definition)
@@ -35,44 +37,12 @@ class UsageRoutesMixin(_MediaServerBase):
         app.router.add_get("/api/ai/usage", self._handle_ai_usage)
         app.router.add_get("/api/ai/usage/periods", self._handle_ai_usage_periods)
         app.router.add_delete("/api/ai/usage", self._handle_ai_usage_clear)
+        app.router.add_get("/api/ai/budget", self._handle_ai_budget)
+        app.router.add_put("/api/ai/budget", self._handle_ai_budget_save)
 
     async def _pricing_lookup(self) -> Callable[[str], tuple[float, float] | None]:
-        """The function that prices a model name found in the usage rows.
-
-        The configured analyzers get the first say, the static tables
-        (``lookup_model_pricing``) the rest: a provider that learns its rates
-        from its own API (Hugging Face) knows them for every model it
-        serves, which no table in this repo could, while OpenAI and
-        Anthropic rows still fall through to the tables as before. Tier 2 is
-        asked too, since its rows carry its own model name.
-        """
-        from ..analyzer import lookup_model_pricing
-
-        analyzers = []
-        if self._analyzer is not None:
-            analyzers.append(self._analyzer)
-            if self._analyzer.escalation_analyzer is not None:
-                analyzers.append(self._analyzer.escalation_analyzer)
-        for analyzer in analyzers:
-            try:
-                await analyzer.refresh_pricing()
-            except Exception:
-                # Prices are a courtesy on this page; a provider that cannot
-                # load its own must cost a row its figure, not the page.
-                _LOGGER.warning(
-                    "Could not load %s's prices; its rows show no cost",
-                    analyzer.provider_name,
-                    exc_info=True,
-                )
-
-        def lookup(model: str) -> tuple[float, float] | None:
-            for analyzer in analyzers:
-                price = analyzer.price_for_model(model)
-                if price is not None:
-                    return price
-            return lookup_model_pricing(model)
-
-        return lookup
+        """The function that prices a model name found in the usage rows."""
+        return await price_lookup(self._analyzer)
 
     async def _handle_ai_usage(self, _request: web.Request) -> web.Response:
         lookup_model_pricing = await self._pricing_lookup()
@@ -82,6 +52,8 @@ class UsageRoutesMixin(_MediaServerBase):
             assert self._analyzer is not None
             data["provider"] = self._analyzer.provider_name
             data["model"] = self._analyzer.model_name()
+            short, long_clip = self._analyzer.frames_per_clip
+            data["frames_per_clip"] = {"short": short, "long": long_clip}
             if hasattr(self._analyzer, "model_pricing"):
                 inp, out = self._analyzer.model_pricing()  # type: ignore[union-attr]
                 data["cost_per_1m_input"] = inp
@@ -148,8 +120,10 @@ class UsageRoutesMixin(_MediaServerBase):
         a local/free provider from being shown an invented $0.00.
 
         Escalation rows carry the same clip count as the tier-1 row they came
-        from, and an assistant row counts questions, not clips, so only tier-1
-        rows add to ``analyses`` — the others' tokens still count. Returned newest bucket first.
+        from, an assistant row counts questions and a failed row counts attempts
+        that analyzed nothing, so only completed tier-1 rows add to
+        ``analyses`` — the others' tokens still count. Returned newest bucket
+        first.
         """
         totals: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -167,7 +141,7 @@ class UsageRoutesMixin(_MediaServerBase):
             )
             tp = int(row.get("tokens_prompt") or 0)
             tc = int(row.get("tokens_completion") or 0)
-            if not row.get("escalated") and not row.get("assistant"):
+            if not any(row.get(k) for k in ("escalated", "assistant", "failed")):
                 entry["analyses"] += int(row.get("analyses") or 0)
             entry["tokens_prompt"] += tp
             entry["tokens_completion"] += tc
@@ -243,3 +217,21 @@ class UsageRoutesMixin(_MediaServerBase):
     async def _handle_ai_usage_clear(self, _request: web.Request) -> web.Response:
         await self._db.clear_ai_usage_stats()
         return web.json_response({"cleared": True})
+
+    async def _handle_ai_budget(self, _request: web.Request) -> web.Response:
+        if self._ai_budget is None:
+            return web.json_response({"enabled": False})
+        return web.json_response(await self._ai_budget.status())
+
+    async def _handle_ai_budget_save(self, request: web.Request) -> web.Response:
+        if self._ai_budget is None:
+            return web.json_response({"error": _AI_NOT_CONFIGURED}, status=400)
+        try:
+            settings = parse_settings(await request.json())
+        except ValueError:
+            return web.json_response({"error": _BAD_BUDGET}, status=400)
+        if not self._ai_budget.save(settings):
+            return web.json_response({"error": _NOT_SAVED}, status=500)
+        # Now rather than at the queue's next turn, so that a pause lifts (or
+        # starts) and its notice goes out as soon as the budget is saved.
+        return web.json_response(await self._ai_budget.check())

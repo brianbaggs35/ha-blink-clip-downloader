@@ -17,7 +17,15 @@
  *   https:// dashboard is blocked as mixed content.
  */
 
-import { ADDON_URL_DEFAULT } from './shared'
+import {
+  ADDON_URL_DEFAULT,
+  CONNECTED_SENSOR,
+  FAILED_ANALYSES_SENSOR,
+  PENDING_ANALYSES_SENSOR,
+  lastFrameImage,
+  lastVerdictSensor,
+  suspiciousSensor,
+} from './shared'
 import { slugify, trimTrailingChar, yamlString } from './types'
 
 export interface DashboardOptions {
@@ -34,6 +42,8 @@ export interface DashboardOptions {
   dashboardPath: string
   includeStorage: boolean
   includeStatus: boolean
+  /** The sensors the add-on publishes per camera (camera_entities.py). */
+  includeAlerts: boolean
   mode: 'cameras' | 'iframe'
   /** How the dashboard reaches Home Assistant: pasted into the raw
    * configuration editor of an existing dashboard, or registered as a
@@ -51,6 +61,7 @@ export const DEFAULT_DASHBOARD_OPTIONS: DashboardOptions = {
   dashboardPath: 'blink-cameras',
   includeStorage: true,
   includeStatus: true,
+  includeAlerts: false,
   mode: 'cameras',
   delivery: 'raw',
 }
@@ -171,6 +182,43 @@ function statusCards(): string[] {
   ]
 }
 
+/** One card per camera with its verdict sensors and, where MQTT makes one,
+ * the key frame of its latest analyzed clip. */
+function alertCards(options: DashboardOptions): string[] {
+  const cameras = options.cameras.length ? options.cameras : ['Front Door']
+  return [
+    ...cameras.flatMap((camera) => [
+      '      - type: entities',
+      `        title: ${yamlString(camera)}`,
+      '        entities:',
+      `          - entity: ${suspiciousSensor(camera)}`,
+      '            name: Suspicious',
+      `          - entity: ${lastVerdictSensor(camera)}`,
+      '            name: Last verdict',
+      // The image entity exists only with MQTT, so it hides itself elsewhere.
+      '      - type: conditional',
+      '        conditions:',
+      '          - condition: state',
+      `            entity: ${lastFrameImage(camera)}`,
+      '            state_not: unavailable',
+      '        card:',
+      '          type: picture-entity',
+      `          entity: ${lastFrameImage(camera)}`,
+      `          name: ${yamlString(camera)}`,
+      '          show_state: false',
+    ]),
+    '      - type: entities',
+    '        title: Blink analysis',
+    '        entities:',
+    `          - entity: ${CONNECTED_SENSOR}`,
+    '            name: Connected to Blink',
+    `          - entity: ${PENDING_ANALYSES_SENSOR}`,
+    '            name: Waiting for analysis',
+    `          - entity: ${FAILED_ANALYSES_SENSOR}`,
+    '            name: Failed analyses',
+  ]
+}
+
 /** The dashboard's URL segment, guaranteed to satisfy Home Assistant's rule
  * that a YAML dashboard's key contains a hyphen — without one it refuses to
  * register the dashboard at all. */
@@ -213,6 +261,7 @@ export function dashboardYaml(options: DashboardOptions): string {
     '    icon: mdi:cctv',
     '    cards:',
     ...cameraCards(options),
+    ...(options.includeAlerts ? alertCards(options) : []),
     ...(options.includeStorage ? storageCards() : []),
     ...(options.includeStatus ? statusCards() : []),
   ].join('\n')

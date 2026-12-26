@@ -8,6 +8,7 @@ import { fmtCost, fmtNum, providerLabel } from '../../api/constants'
 import type { AiUsage, AiUsagePeriods, PeriodUsageWire } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
 import { useToastStore } from '../../stores/toast'
+import BudgetCard from './BudgetCard.vue'
 import EmptyState from '../layout/EmptyState.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import ProviderNote from './ProviderNote.vue'
@@ -234,6 +235,8 @@ async function clearUsage() {
       <Button size="small" severity="danger" @click="clearUsage">🗑 Clear Stats</Button>
     </h2>
 
+    <BudgetCard />
+
     <div v-if="loading" style="padding: 2rem"><LoadingIndicator /></div>
     <template v-else-if="usage">
       <EmptyState v-if="showDisabledMsg" title="📊 No AI Usage Data">
@@ -300,6 +303,12 @@ async function clearUsage() {
             <div class="status-row">
               <span class="lbl">Model</span><span class="val">{{ usage.model || '—' }}</span>
             </div>
+            <div v-if="usage.frames_per_clip" class="status-row" data-testid="usage-frames-per-clip">
+              <span class="lbl">Frames per clip</span>
+              <span class="val"
+                >{{ usage.frames_per_clip.short }} up to 30 s, {{ usage.frames_per_clip.long }} over 30 s</span
+              >
+            </div>
             <ProviderNote :provider="usage.provider" :show-escalation-note="showEscalationNote" />
           </template>
         </Card>
@@ -322,7 +331,8 @@ async function clearUsage() {
                 <td>
                   {{ m.model || '—'
                   }}<span v-if="m.escalated" style="color: var(--muted); font-size: 0.75em"> (escalated)</span
-                  ><span v-if="m.assistant" style="color: var(--muted); font-size: 0.75em"> (assistant questions)</span>
+                  ><span v-if="m.assistant" style="color: var(--muted); font-size: 0.75em"> (assistant questions)</span
+                  ><span v-if="m.failed" style="color: var(--muted); font-size: 0.75em"> (failed attempts)</span>
                 </td>
                 <td style="text-align: right">{{ fmtNum(m.analyses || 0) }}</td>
                 <template v-if="showTokens">

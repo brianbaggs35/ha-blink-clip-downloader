@@ -84,9 +84,60 @@ describe('SyncModuleCard', () => {
     expect(wrapper.find('.sync-module-card').classes()).toContain('sync-module-disarmed')
   })
 
+  it('says the status is unknown rather than Offline when Blink does not say', () => {
+    const wrapper = mountCard(makeModule({ online: null, status: 'unknown', cameras: [] }))
+    expect(wrapper.text()).toContain('Status unknown')
+    expect(wrapper.text()).not.toContain('Offline')
+  })
+
   it('shows "Local Storage active" only when local_storage is true', () => {
     expect(mountCard(makeModule({ local_storage: true })).text()).toContain('Local Storage active')
     expect(mountCard(makeModule({ local_storage: false })).text()).not.toContain('Local Storage active')
+  })
+
+  it('says the USB drive is full, and what to do about it', () => {
+    const wrapper = mountCard(makeModule({ local_storage: true, local_storage_full: true }))
+    expect(wrapper.text()).toContain('Local Storage full')
+    expect(wrapper.text()).not.toContain('Local Storage active')
+    expect(wrapper.text()).toContain('USB drive is full')
+    // Clips already on the drive are still listed.
+    expect(wrapper.text()).toContain('Local Storage Clips (0)')
+  })
+
+  it('shows no full-drive warning for a drive with room', () => {
+    const wrapper = mountCard(makeModule({ local_storage: true, local_storage_full: false }))
+    expect(wrapper.text()).not.toContain('USB drive is full')
+  })
+
+  it('says how full the USB drive is, where the module reports it', () => {
+    const wrapper = mountCard(makeModule({ local_storage: true, usb_storage_used: 42 }))
+    expect(wrapper.text()).toContain('USB drive 42% used')
+    expect(wrapper.text()).not.toContain('nearly full')
+  })
+
+  it('shows an empty drive as 0% used', () => {
+    const wrapper = mountCard(makeModule({ local_storage: true, usb_storage_used: 0 }))
+    expect(wrapper.text()).toContain('USB drive 0% used')
+  })
+
+  it.each([undefined, null])('shows no usage when the module reports none (%s)', (usb_storage_used) => {
+    const wrapper = mountCard(makeModule({ local_storage: true, usb_storage_used }))
+    expect(wrapper.text()).not.toContain('% used')
+  })
+
+  it('warns when the USB drive is nearly full', () => {
+    const wrapper = mountCard(
+      makeModule({ local_storage: true, usb_storage_used: 93, local_storage_nearly_full: true }),
+    )
+    expect(wrapper.text()).toContain('USB drive is nearly full')
+  })
+
+  it('warns once, not twice, about a full drive', () => {
+    const wrapper = mountCard(
+      makeModule({ local_storage: true, local_storage_full: true, local_storage_nearly_full: true }),
+    )
+    expect(wrapper.findAll('.sm-usb-full')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('nearly full')
   })
 
   it("omits firmware/serial lines when the backend doesn't have them", () => {

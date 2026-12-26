@@ -21,6 +21,7 @@ from typing import Any
 from aiohttp import web
 
 from .. import protected_assets
+from ..atomic_write import write_atomic
 from ..database import ClipFilters
 from ..log_text import loggable
 from .core import _MediaServerBase
@@ -108,14 +109,18 @@ class AssetsRoutesMixin(_MediaServerBase):
         camera = request.match_info["camera"]
         snapshot = self._asset_snapshot_path(camera)
         if snapshot.exists():
-            return web.FileResponse(snapshot, headers={"Cache-Control": "no-cache"})
+            return web.FileResponse(
+                snapshot, headers={"Cache-Control": "private, no-cache"}
+            )
         clips = await self._db.get_clips(
             ClipFilters(camera=camera), limit=1, sort="newest"
         )
         fallback = Path(clips[0]["file_path"]).with_suffix(".jpg") if clips else None
         if fallback is None or not fallback.exists():
             raise web.HTTPNotFound(text="No frame available for this camera yet")
-        return web.FileResponse(fallback, headers={"Cache-Control": "no-cache"})
+        return web.FileResponse(
+            fallback, headers={"Cache-Control": "private, no-cache"}
+        )
 
     # -- writing ---------------------------------------------------------
 
@@ -297,7 +302,7 @@ class AssetsRoutesMixin(_MediaServerBase):
             self._ASSET_SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
             # The path is slugified to [a-z0-9-] plus a hash, so nothing the
             # camera name contains can reach the filesystem as a separator.
-            self._asset_snapshot_path(camera).write_bytes(frame)  # NOSONAR
+            write_atomic(self._asset_snapshot_path(camera), frame)  # NOSONAR
         except OSError as exc:
             _LOGGER.warning(
                 "Could not save the asset frame for %s: %s",

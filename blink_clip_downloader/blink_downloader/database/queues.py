@@ -10,13 +10,22 @@ where neither queue would ever look at it again.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .core import _DatabaseBase
+from .protection import SUSPICIOUS_CLIP_IDS
 from .sql import (
     _affected,
     _qm,
+)
+
+_ANALYSIS_STATUSES: tuple[str, ...] = (
+    "pending",
+    "processing",
+    "completed",
+    "failed",
+    "skipped",
 )
 
 
@@ -34,6 +43,29 @@ class QueuesMixin(_DatabaseBase):
                 INSERT INTO analysis_queue
                   (clip_id, camera, clip_path, status, queued_at)
                 VALUES (?, ?, ?, 'pending', ?)
+                ON CONFLICT (clip_id) DO NOTHING
+                """
+            ),
+            clip_id,
+            camera,
+            clip_path,
+            datetime.now(UTC).isoformat(),
+        )
+
+    async def record_skipped_analysis(
+        self, clip_id: str, camera: str, clip_path: str
+    ) -> None:
+        """Note a clip left out of automatic analysis. It stays 'skipped',
+        never claimed, until it is analyzed by hand.
+        """
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                """
+                INSERT INTO analysis_queue
+                  (clip_id, camera, clip_path, status, queued_at)
+                VALUES (?, ?, ?, 'skipped', ?)
                 ON CONFLICT (clip_id) DO NOTHING
                 """
             ),
@@ -104,11 +136,11 @@ class QueuesMixin(_DatabaseBase):
 
     async def get_queue_counts(self) -> dict[str, int]:
         if self._pool is None:
-            return {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+            return dict.fromkeys(_ANALYSIS_STATUSES, 0)
         rows = await self._pool.fetch(
             "SELECT status, COUNT(*) AS cnt FROM analysis_queue GROUP BY status"
         )
-        counts = {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+        counts = dict.fromkeys(_ANALYSIS_STATUSES, 0)
         for r in rows:
             counts[r["status"]] = r["cnt"]
         return counts
@@ -132,8 +164,94 @@ class QueuesMixin(_DatabaseBase):
         )
         return [dict(r) for r in rows]
 
+    async def get_failed_analysis_files(
+        self, clip_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Every failed analysis (or just *clip_id*'s) with its clip's current
+        video path, so a retry can tell which videos are still on disk. Unlike
+        :meth:`get_failed_analysis_queue` it has no limit.
+        """
+        if self._pool is None:
+            return []
+        sql = (
+            "SELECT q.clip_id, c.file_path FROM analysis_queue q "
+            "JOIN clips c ON c.id = q.clip_id WHERE q.status='failed'"
+        )
+        params: list[Any] = []
+        if clip_id is not None:
+            sql += " AND q.clip_id=?"
+            params.append(clip_id)
+        rows = await self._pool.fetch(_qm(sql), *params)
+        return [dict(r) for r in rows]
+
+    async def requeue_failed_analyses(self, clip_ids: list[str]) -> int:
+        """Put failed analyses back to 'pending' with their retries unused and
+        the clip's current video path. Only 'failed' rows change. Returns how
+        many did.
+        """
+        if self._pool is None or not clip_ids:
+            return 0
+        status = await self._pool.execute(
+            """
+            UPDATE analysis_queue q
+            SET status='pending', retry_count=0, queued_at=$1,
+                completed_at='', error_message='', clip_path=c.file_path
+            FROM clips c
+            WHERE c.id = q.clip_id AND q.status='failed'
+              AND q.clip_id = ANY($2::text[])
+            """,
+            datetime.now(UTC).isoformat(),
+            clip_ids,
+        )
+        return _affected(status)
+
+    async def resolve_failed_analysis(self, clip_id: str) -> None:
+        """Mark *clip_id*'s failed or skipped analysis completed, for a clip
+        that has since been analyzed by hand. A pending or running row is left
+        alone.
+        """
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                """
+                UPDATE analysis_queue
+                SET status='completed', completed_at=?, error_message=''
+                WHERE clip_id=? AND status IN ('failed', 'skipped')
+                """
+            ),
+            datetime.now(UTC).isoformat(),
+            clip_id,
+        )
+
+    async def set_aside_waiting_analyses(
+        self, older_than_hours: int, reason: str
+    ) -> int:
+        """Move clips that have waited longer than *older_than_hours* out of
+        the analysis queue, as failed with *reason*, so they can still be
+        retried. Returns how many."""
+        if self._pool is None:
+            return 0
+        now = datetime.now(UTC)
+        rows = await self._pool.fetch(
+            _qm(
+                "UPDATE analysis_queue SET status='failed', error_message=?, "
+                "completed_at=? WHERE status='pending' AND queued_at < ? "
+                "RETURNING clip_id"
+            ),
+            reason,
+            now.isoformat(),
+            (now - timedelta(hours=older_than_hours)).isoformat(),
+        )
+        return len(rows)
+
     async def enqueue_for_gdrive_upload(
-        self, clip_id: str, camera: str, clip_path: str, folder_id: str = ""
+        self,
+        clip_id: str,
+        camera: str,
+        clip_path: str,
+        folder_id: str = "",
+        again: bool = False,
     ) -> bool:
         """Queue *clip_id* for upload, or reset it to retry if it previously failed.
 
@@ -152,6 +270,10 @@ class QueuesMixin(_DatabaseBase):
         whether a row was actually inserted or reset, so callers can report
         an accurate count instead of assuming every call queued something
         new.
+
+        A backup the cleanup rules deleted is ``expired``, and only *again*
+        (a person asking for this clip by hand) queues it once more: the
+        automatic paths must not put back what a rule just removed.
         """
         if self._pool is None:
             return False
@@ -165,6 +287,7 @@ class QueuesMixin(_DatabaseBase):
                   SET status='pending', queued_at=EXCLUDED.queued_at,
                       error_message='', folder_id=EXCLUDED.folder_id
                   WHERE gdrive_upload_queue.status='failed'
+                     OR (gdrive_upload_queue.status='expired' AND ?)
                 """
             ),
             clip_id,
@@ -172,20 +295,68 @@ class QueuesMixin(_DatabaseBase):
             clip_path,
             datetime.now(UTC).isoformat(),
             folder_id,
+            again,
         )
         return _affected(status) > 0
 
-    async def get_pending_gdrive_uploads(self, limit: int = 10) -> list[dict[str, Any]]:
+    async def get_pending_gdrive_uploads(
+        self, limit: int = 10, outside_folder: str = ""
+    ) -> list[dict[str, Any]]:
+        """Uploads waiting, oldest first.
+
+        With *outside_folder* (the backup folder's id), only those sent by
+        hand to some other folder, which the backups' size limit does not
+        cover.
+        """
         if self._pool is None:
             return []
+        sql = "SELECT * FROM gdrive_upload_queue WHERE status='pending'"
+        params: list[Any] = []
+        if outside_folder:
+            sql += " AND folder_id NOT IN ('', ?)"
+            params.append(outside_folder)
         rows = await self._pool.fetch(
-            _qm(
-                "SELECT * FROM gdrive_upload_queue WHERE status='pending' "
-                "ORDER BY queued_at LIMIT ?"
-            ),
-            limit,
+            _qm(f"{sql} ORDER BY queued_at LIMIT ?"), *params, limit
         )
         return [dict(r) for r in rows]
+
+    async def get_protected_gdrive_file_ids(
+        self, keep_suspicious: bool = False
+    ) -> set[str] | None:
+        """Drive file ids the cleanup rules must never delete.
+
+        Starred clips', and suspicious clips' with *keep_suspicious*. None, not
+        an empty set, when the database cannot be asked.
+        """
+        if self._pool is None:
+            return None
+        sql = "SELECT gdrive_file_id FROM clips WHERE gdrive_file_id <> '' AND "
+        suspicious = f"id IN ({SUSPICIOUS_CLIP_IDS})"
+        wanted = f"(starred OR {suspicious})" if keep_suspicious else "starred"
+        rows = await self._pool.fetch(sql + wanted)
+        return {r["gdrive_file_id"] for r in rows}
+
+    async def expire_gdrive_backup(self, file_id: str) -> None:
+        """Record that the cleanup rules deleted the backup *file_id*.
+
+        The clip is no longer backed up, but keeps ``gdrive_uploaded_at`` so
+        "Back Up Existing Clips Now" does not upload it straight back.
+        """
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                """
+                WITH expired AS (
+                  UPDATE clips SET gdrive_backed_up=FALSE, gdrive_file_id=''
+                  WHERE gdrive_file_id=? RETURNING id
+                )
+                UPDATE gdrive_upload_queue SET status='expired'
+                WHERE clip_id IN (SELECT id FROM expired) AND status='completed'
+                """
+            ),
+            file_id,
+        )
 
     async def update_gdrive_queue_status(
         self, clip_id: str, status: str, error: str = ""
@@ -205,6 +376,27 @@ class QueuesMixin(_DatabaseBase):
             ),
             status,
             completed,
+            error,
+            clip_id,
+        )
+
+    async def defer_gdrive_upload(self, clip_id: str, error: str = "") -> None:
+        """Put a clip back to 'pending', behind the other waiting uploads.
+
+        For a failure that says nothing about the clip (see
+        GDriveUploadQueue._keep_for_later).
+        """
+        if self._pool is None:
+            return
+        await self._pool.execute(
+            _qm(
+                """
+                UPDATE gdrive_upload_queue
+                SET status='pending', queued_at=?, error_message=?
+                WHERE clip_id=?
+                """
+            ),
+            datetime.now(UTC).isoformat(),
             error,
             clip_id,
         )
@@ -291,5 +483,7 @@ class QueuesMixin(_DatabaseBase):
         )
         counts = {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
         for r in rows:
-            counts[r["status"]] = r["cnt"]
+            # "expired" rows (deleted by the cleanup rules) are only a marker.
+            if r["status"] in counts:
+                counts[r["status"]] = r["cnt"]
         return counts

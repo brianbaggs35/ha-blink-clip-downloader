@@ -60,11 +60,52 @@ fixed.
 Periodically polls the Blink API for new clips and saves them to `/share/blink-clips`
 (or a path you configure). Supports per-camera organisation, retention policies, storage
 quotas, Home Assistant notifications, per-camera battery monitoring with low-battery
-alerts (and each camera's temperature on the Status tab), and much more.
+alerts (and each camera's temperature on the Status tab), and much more. When the storage
+quota fills up, downloading pauses and Home Assistant gets one notice saying what fills the
+folder. You can instead have the oldest unprotected clips deleted to make room
+(`storage_full_action`, off by default).
+
+Cleanup never deletes a starred clip, a clip still waiting for its Google Drive upload or,
+if you choose, a suspicious one (its Drive backup included), and the Storage tab shows what is
+protected.
+
+A housekeeping step that fails, such as archiving to an offline share, no longer stops
+clips from downloading (see
+[When a housekeeping step fails](blink_clip_downloader/DOCS.md#when-a-housekeeping-step-fails)).
+
+Retention only ever deletes the clips and thumbnails the add-on downloaded, so other videos
+and photos kept in the same folder are safe.
+
+A failed Blink sign-in or a pending 2FA code, which both stop downloads, raises a
+Home Assistant notification even with routine notifications off, and goes out on your
+alert channels. Turn on the add-on's Watchdog switch to have a stuck
+add-on restarted. If Blink drops out just after accepting your 2FA code, the new
+sign-in is kept and no second code is needed. If nobody enters a 2FA code, the add-on
+sends at most three and then waits until you press **Send a new code**.
+
+The Status tab shows which cameras and Sync Modules are offline or have weak Wi-Fi, a
+`sensor.blink_camera_health` sensor counts them, and an alert can be turned on for a problem
+that lasts.
 
 A clip that fails to download is asked for again until it arrives, so a network blip, a
 busy burst of motion or a full `max_clips_per_poll` never silently drops footage. Clips waiting on a retry, and the rare clip that is still failing after six hours
 and is given up on, are shown on the web UI's Status tab.
+Clips from a Sync Module's USB drive follow the same camera, time window, length and
+per-poll settings as cloud clips.
+With AI analysis on, every recent clip is analyzed, however many arrive at once. Only an older backlog (a first run, or catching up after downtime) is limited, and the AI tab says how many clips that left out.
+A downloaded clip that could not be recorded or queued for analysis, for example while
+the database was restarting, is finished on the next poll.
+If AI analysis stops working, for example after an expired key or a provider outage, you
+are told after an hour (`ai_outage_alert_minutes`), and again when it recovers.
+
+With Home Assistant's own Blink integration set up, the add-on does not wait for its next
+poll: when one of the integration's motion sensors turns on, it fetches the new clip
+(`watch_ha_events`, on by default; see
+[event-driven download](blink_clip_downloader/DOCS.md#event-driven-instant-download)).
+
+Time settings, such as the download window and the daily digest time, are 24-hour local
+times (`7:00` and `07:00` both work). One that cannot be read is named in the log and
+ignored (see [Filtering](blink_clip_downloader/DOCS.md#filtering)).
 
 ## System Requirements
 
@@ -122,18 +163,48 @@ the direct-access port (`http://<ha-ip>:8099`), which since 6.0.8 asks for your
 network can use it. Home Assistant's own cameras and scripts that call that
 port use an access token, which the Automations tab adds to the YAML it
 generates. See [Direct access sign-in](blink_clip_downloader/DOCS.md#direct-access-sign-in)
-for the details, including how to turn it off. Optional HTTPS on port 8100
+for the details, including how to turn it off. To use another port, change it
+under **Network** on the add-on's Configuration tab (see
+[Changing the direct port](blink_clip_downloader/DOCS.md#changing-the-direct-port)).
+Optional HTTPS on port 8100
 reuses Home Assistant's existing `/ssl/fullchain.pem` and `/ssl/privkey.pem`
 by default; use a hostname covered by that certificate. See
 [HTTPS on the direct port](blink_clip_downloader/DOCS.md#https-on-the-direct-port).
 
+After a reinstall, clips still in the download folder are added back to the library, each
+at the time in its file name, read in your Home Assistant time zone. Other videos kept in
+that folder are left alone.
+
 The Library tab opens on **This week**. If nothing was recorded in that range, or any
 filter matches nothing, it says how many clips the library holds and when the newest one
-is from, and offers **Show all time** and **Clear all filters**. The camera counts in the
+is from, and offers **Show all time** and **Clear all filters**. Clicking a day on the
+Status tab's activity chart opens that day's clips here, marked by a date chip you can
+remove. The camera counts in the
 sidebar always count every clip, whatever the filters are. Clips moved into a monthly ZIP are
-listed too (marked **Archived**) and play from there. If the newest clip is older than you
+listed too (marked **Archived**) and play from there. Archiving groups old clips into one file per
+month; it does not make them smaller. Deleting the last clip of a ZIP deletes the ZIP too, and a
+ZIP the Library has no clips for is listed on the Storage tab so you can delete it. Archives are kept for ever unless you set an age limit on the
+Storage tab, which shows what it would delete and then removes a month once all of it is older than
+that, except months holding starred (or, if you keep those, suspicious) clips. The Storage tab lists the clips inside each
+ZIP 50, 100 or 200 to a page. Archiving is safe to interrupt, and a ZIP
+that will not open is reported and kept rather than deleted. A clip that cannot be added to
+its ZIP is kept until it can, even past `retention_days` (see
+[ZIP Archiving](blink_clip_downloader/DOCS.md#zip-archiving)). If the newest clip is older than you
 expect, the add-on has not stored a newer one: the Status tab warns, and Home Assistant gets a
 notification, when Blink lists no new clip for 12 hours.
+
+Your footage stays yours: clips and pictures are sent as private to your browser, so a proxy or
+CDN in front of Home Assistant is told not to keep them, and deleting a clip also deletes the
+copy made to play it from a ZIP. Deleting a whole monthly archive also removes its clips'
+thumbnails.
+
+**Select** lets you star, delete, analyze or download several clips at once. A ZIP holds up to
+100 of them, archived ones included, and a bulk download or delete says how many worked and
+why any did not.
+
+A network drop or a Blink outage doesn't sign you out. The add-on keeps your saved sign-in
+and tries again by itself; see
+[When Blink can't be reached](blink_clip_downloader/DOCS.md#when-blink-cant-be-reached).
 
 ### Updating from 4.0.2 or earlier
 
@@ -153,6 +224,10 @@ The add-on can analyse each downloaded clip using an AI vision model to detect
 suspicious activity. Enable this by setting `ai_analysis_enabled: true` and choosing
 a provider below.
 
+A JSON reply that gives no yes or no verdict, such as an empty object, an error
+message or a description alone, is never recorded as a clear clip. It is flagged if it
+uses one of your suspicious keywords, and otherwise the analysis fails and is retried.
+
 ### Ollama (Local LAN)
 
 Runs a vision model on a machine inside your network — no cloud fees.
@@ -163,6 +238,9 @@ Runs a vision model on a machine inside your network — no cloud fees.
    - `ai_provider: ollama`
    - `ollama_url: http://<your-ollama-host>:11434`
    - `ollama_model: llama3.2-vision` (or use **Fetch Models** in the web UI to pick one)
+
+Some local models write their verdict as a word: `"yes"` or `"true"` flags the clip,
+`"no"` or `"false"` does not.
 
 ### Ollama Cloud
 
@@ -175,7 +253,8 @@ Uses the hosted [Ollama Cloud API](https://ollama.com/cloud) — no local GPU re
    - `ollama_model: llama3.2-vision` (or another vision model available on the cloud)
 
 You can get some free usage but you will hit your limit fairly quickly if you have an
-active camera.
+active camera. Clips that arrive once the limit is reached stay queued and are analyzed
+after it resets.
 
 ### Moondream Cloud
 
@@ -188,6 +267,12 @@ cloud vision model.
    - `moondream_api_key: <your-api-key>`
 
 No model selection is needed; the cloud always uses the latest Moondream model.
+
+Moondream is asked about each frame in turn. A frame it could not be asked about, or
+whose answer was cut off before its verdict, cannot be cleared by the other frames: the
+analysis is retried, unless another frame has already shown something suspicious.
+A frame showing only another vehicle beside your protected one is not flagged, even if
+the answer was cut off after saying it was suspicious.
 
 ### Moondream Local
 
@@ -271,6 +356,11 @@ and [pricing](https://replicate.com/pricing). Billed to your Replicate account.
    - `replicate_model:` an official model such as `openai/gpt-4o-mini` (the
      default) or `google/gemini-2.5-flash`.
 
+A model that takes one image per request (Claude) is asked about each frame of a
+clip in turn. If any frame gets no verdict, the other frames cannot clear the
+clip and the analysis is retried. A frame answered in plain text that uses one
+of your suspicious keywords flags the clip, even if the other frames are clear.
+
 ## Protecting your car
 
 With AI analysis on, the **Vehicles** tab is where you tell the add-on which
@@ -279,6 +369,11 @@ zone around where it parks. The AI model is then instructed to flag a person
 touching, reaching into or lingering at that vehicle, or an animal jumping up
 on it, and to leave people who simply walk past alone. The zone matters even
 with one car in view, since it is how the add-on knows which car is yours.
+
+With two-tier escalation on (`ai_escalation_enabled`), cameras that can see the car
+are double-checked even when the first model sees nothing, and if either model
+reports suspicious activity, in the JSON asked for or in plain text, that wins. On
+any camera, a second answer that gives no verdict never clears a flagged clip.
 
 Turn on **Enhanced Detection & Tracking** (`ai_enhanced_detection_enabled`,
 off by default) and code measures the same things too. Object detection and
@@ -291,10 +386,19 @@ it, so that call is left to the AI model. Face recognition on the
 **Biometrics** tab can clear the routine clips of household members you
 enroll, such as getting in or out of their own car. It never clears a
 possible impact, a clip with someone it doesn't recognize, or evidence
-strong enough to raise an alert on its own. If the recognition models can't
+strong enough to raise an alert on its own. The settings button on that tab
+sets whether a recognized face clears clips at all, how strict that is, and when
+alerts are sent. If the recognition models can't
 be loaded, the Biometrics tab says why and that nothing is being recognized
 until it's fixed; the AI tab does the same for any optional vision model (object
 detection, depth, pose, contact segmentation, audio) that couldn't be loaded.
+The object and pose models are YOLO26. A configuration still naming a
+deprecated YOLO11 model keeps working: the add-on loads the YOLO26 model of the
+same size instead, and keeps using an already downloaded YOLO11 file if the new
+one cannot be fetched.
+Clips whose analysis failed, during a provider outage say, can be retried one
+at a time or all at once from the AI tab. A clip that no picture can be read from
+is reported as a failed analysis with the reason, never as clear.
 Recognition uses facenet-pytorch by default; an experimental, opt-in OpenCV
 backend (`ai_face_recognition_backend: opencv`, YuNet + SFace, no PyTorch)
 is available for installs that would rather not depend on it. The two cannot
@@ -331,7 +435,9 @@ Breaking glass, gunfire and alarms go further than a hint: they become real
 security events, scored and shown on the Security Events tab, and glass or gunfire
 alone is enough to flag a clip **even when nothing at all was visible** — which is
 the point, since a camera cannot see round a corner or in the dark. Everyday sounds
-(speech, footsteps, a dog, a door, a power tool) stay hints and raise nothing.
+(speech, footsteps, a dog, a door, a power tool, an alarm clock) stay hints and raise
+nothing, and so does glass that only clinks: the classifier has to hear it shatter or
+break.
 
 Nothing is uploaded, so it costs almost nothing. The frames a clip already sends run
 350-425 tokens each; the audio line is 96 tokens of text, and absent entirely when
@@ -355,9 +461,16 @@ that were nothing but someone going through the door have been marked
 **Not a threat**, a somewhat surer flag on another such clip is cleared too, and
 one door-visit clip you confirm as suspicious switches that off again (see
 [routine door use](blink_clip_downloader/DOCS.md#routine-door-use--coming-and-going-through-a-marked-door)).
+An hour a camera has only seen activity on one or two days still counts as unusual
+for it, so one night's visit does not make 3 a.m. ordinary.
 Home Assistant's own persistent notifications stay text only.
 Turn the pictures off with `alert_include_image`. Details are in
 [the docs](blink_clip_downloader/DOCS.md#what-a-suspicious-activity-alert-carries).
+
+An alert that cannot be sent, because your network or a mail server is down, is kept
+and [tried again](blink_clip_downloader/DOCS.md#when-an-alert-cannot-be-sent) for up to
+about two hours, one channel at a time on its own schedule, and it survives a restart.
+The **Automations** tab shows what went wrong last on each channel.
 
 ## Scheduled arming
 
@@ -367,6 +480,32 @@ runs at most once a day, only close to its time, and the tab shows what each one
 If Blink refuses the request the add-on retries for a few minutes and then tells you with a
 Home Assistant notification; if the add-on was not running at that time it does not run
 late. See [Scheduled arming](blink_clip_downloader/DOCS.md#scheduled-arming).
+If a change to arming or to a schedule is refused or cancelled, its switch keeps showing
+what is really set.
+
+The tab also shows whether each module and camera is online. A Blink Mini or doorbell with
+no Sync Module is judged by what Blink reports for the device itself, and reads **Status
+unknown** where Blink does not say.
+
+## Sensors in Home Assistant
+
+The add-on publishes a sensor for its connection to Blink, counts of clips waiting for or
+failing AI analysis, and for each camera a **suspicious** sensor that stays on for a set
+time after a suspicious clip, the time of its last verdict and, with MQTT set up in Home
+Assistant, the last key frame as an image. Where a Sync Module reports how full its USB
+drive is (seen so far on the Sync Module 2), the **Sync Module** tab shows it, a
+`sensor.blink_usb_storage` sensor carries it, and you are told when the drive is nearly
+full. The **Automations** tab has automations and a
+dashboard card that use them. See
+[the docs](blink_clip_downloader/DOCS.md#sensors-for-the-connection-and-each-camera).
+
+## Monthly AI budget
+
+Set a monthly limit for a paid AI provider on the **AI Usage** tab. You are warned
+at 80% and 100% of it, and you can choose to pause automatic analysis once it is
+used up; paused clips wait to be analyzed rather than being marked clear. Costs are
+estimates, and include what analyses that failed were billed. The AI Usage tab keeps counting what was spent on
+a clip after the clip is deleted, until you press **Clear Stats**. See [Monthly AI budget](blink_clip_downloader/DOCS.md#monthly-ai-budget).
 
 ## Cached prompts/tokens
 
@@ -421,6 +560,26 @@ Once Drive is connected, the **Refresh** button at the bottom of the Google
 Drive card re-reads the account, the quota and the folder list, so a folder
 created in another open tab appears without reloading the page.
 
+Uploads interrupted by a network outage or a temporary Drive error stay queued
+and are retried on their own; a clip that cannot be uploaded is listed on the
+card with its reason and announced in a notification.
+A date or camera folder that already exists is used again, however many folders
+the backup folder holds.
+
+A full Drive pauses uploads until you press **Resume Uploads**. It raises a
+notification that does not depend on `notify_ha`.
+
+Deleting a monthly archive moves its clips' backups to Drive's trash. The dated
+folders stay, even when empty, because the add-on cannot see files you put in
+them yourself.
+
+The **Backup Cleanup** card can delete backups older than a number of days and
+limit how much space they use, either by pausing uploads or by deleting the
+oldest first. Both limits are off until you set them, apply only to the clips
+the add-on uploaded to the backup folder, and never delete a starred clip's
+backup, nor a suspicious one's while `retention_keep_suspicious` is on. See [Keeping backups in
+check](blink_clip_downloader/DOCS.md#keeping-backups-in-check-retention-and-quota).
+
 See [Storage Tab — Google Drive
 Backup](blink_clip_downloader/DOCS.md#storage-tab--google-drive-backup) for
 the full walkthrough — including moving the OAuth consent screen to
@@ -432,6 +591,14 @@ Disconnected** notification, keeps your queued clips and backup folder, and
 retries quietly; if it never recovers, press **Reconnect Google Drive** on the
 card (see [When Google stops accepting the
 sign-in](blink_clip_downloader/DOCS.md#when-google-stops-accepting-the-sign-in)).
+
+## Searching your clips
+
+Type **white van** or **package** into the Library's search box to find clips by what
+the AI saw: descriptions, detected objects, security events, tags and camera names.
+Put words in quotes for a phrase, and sort by **Relevance** to see the best match
+first. It runs on the device and makes no AI request. See
+[Searching your clips](blink_clip_downloader/DOCS.md#searching-your-clips).
 
 ## Security Assistant
 
@@ -468,12 +635,20 @@ removes when the add-on is uninstalled. The **Backup & Restore** tab saves it
 into one ZIP — the clip library and its AI analysis, Security Assistant chats,
 enrolled faces (optional), what each camera has learned, and your settings — to download, or into your
 Google Drive once that is connected. Restoring shows you exactly what is in the
-file and what it will do before anything changes, only ever *adds* what is
-missing (it never overwrites or duplicates what you have, so it is safe to run
-twice), and checks its own result afterwards.
+file and what it will do before anything changes, *adds* what is missing and
+never duplicates what you have (so it is safe to run twice), and checks its own
+result afterwards. The one thing it replaces without being asked is learned
+camera history built from fewer clips than the backup's.
 
-A backup never contains a password or sign-in, and it does not contain the clip
-videos, which are too large for it. See [Backup &
+Home Assistant's own backups include the add-on's data as well: the add-on is
+stopped for the moment it takes to copy it, so the database is copied whole, and
+clips recorded meanwhile are downloaded once it is back.
+
+The add-on's own settings files are each saved whole or not at all, so a power
+cut or a full disk during a save leaves the previous settings in place.
+
+A backup made on the tab never contains a password or sign-in, and it does not
+contain the clip videos, which are too large for it. See [Backup &
 Restore](blink_clip_downloader/DOCS.md#backup--restore) for what is and is not
 included, how restoring treats clips whose video is not on the device, and when
 to restart the add-on afterwards.
@@ -493,7 +668,7 @@ they get merged. The CI pipeline includes:
 - Vue/Typescript type checks
 - Pytest (100% backend coverage)
 - Vitest (100% frontend coverage)
-- Playwright e2e (92% of all lines covered as of Sep. 18th, 2026 but always adding more)
+- Playwright e2e (97% of lines and 93% of branches covered as of Dec. 25th, 2026, but always adding more)
 - Sonarqube scans (a pull request with new SonarCloud issues fails CI, and the issues are listed in the job log and summary)
 - CodeQL code scanning (Python, TypeScript and the workflows)
 - zizmor audit of the workflow files, with every action pinned to a commit SHA

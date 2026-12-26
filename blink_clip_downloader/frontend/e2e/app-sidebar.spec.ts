@@ -8,8 +8,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('theme toggle switches the dark/light aria-label back and forth', async ({ page }) => {
-  // Defaults to dark (theme.ts: unset localStorage means dark, not a
-  // prefers-color-scheme lookup), so the toggle starts offering light.
+  // With nothing picked the app follows the device, which these specs set to
+  // dark (playwright.config.ts), so the toggle starts offering light.
   await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Switch to light theme' }).click()
@@ -40,7 +40,7 @@ test('the help button opens the keyboard shortcuts overlay', async ({ page }) =>
 
 test('the About dialog shows the repo links', async ({ page }) => {
   await page.getByRole('button', { name: 'About this app' }).click()
-  const dialog = page.getByRole('dialog', { name: 'About Blink Clips 6.2.5' })
+  const dialog = page.getByRole('dialog', { name: 'About Blink Clips 6.3.0' })
   await expect(dialog).toContainText('Built by Brian Baggs.')
   await expect(dialog.getByRole('link', { name: /ha-blink-clip-downloader/ })).toBeVisible()
 })

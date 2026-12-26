@@ -49,11 +49,15 @@ from typing import Any
 from PIL import Image
 
 import blink_downloader
+from blink_downloader.ai_budget import AIBudget
 from blink_downloader.analyzer import ClipAnalyzer
 from blink_downloader.analyzer.chat import ChatReply
 from blink_downloader.archiver import ClipArchiver
 from blink_downloader.arming_schedule import ArmingScheduler
+from blink_downloader.camera_health import CameraHealthMonitor
+from blink_downloader.clip_protection import ClipProtection
 from blink_downloader.database import ClipDatabase
+from blink_downloader.e2e_fixtures import E2EFixtures, stand_in_analysis
 from blink_downloader.gdrive_client import GDriveClient
 from blink_downloader.live_view import LiveViewManager
 from blink_downloader.media_server import MediaServer
@@ -61,6 +65,7 @@ from blink_downloader.media_server import faces as media_server_faces
 from blink_downloader.protected_assets import read_assets
 from blink_downloader.security import SecurityEvent, SecurityEventType, Severity
 from blink_downloader.security.vehicles import VehicleSignature
+from blink_downloader.storage import StorageManager
 from blink_downloader.tracker import ClipTracker
 from blink_downloader.vision import DetectedFace, DetectedObject, FaceEmbedder
 
@@ -289,6 +294,7 @@ class _FakeBlinkAuth:
         self.message = ""
         self._result_seq = 0
         self._result_ok: bool | None = None
+        self._prompt = 0
 
     def status(self) -> dict[str, object]:
         return {
@@ -296,7 +302,14 @@ class _FakeBlinkAuth:
             "message": self.message,
             "two_fa_result_seq": self._result_seq,
             "two_fa_result_ok": self._result_ok,
+            "two_fa_prompt": self._prompt,
         }
+
+    def request_new_code(self) -> bool:
+        if self.state != "needs_2fa":
+            return False
+        self._prompt += 1
+        return True
 
     def submit_two_fa(self, code: str) -> int:
         self._result_seq += 1
@@ -333,7 +346,8 @@ _ALL_TABLES = (
     "gdrive_upload_queue, "
     "camera_baselines, camera_duration_stats, camera_scene_baselines, "
     "analysis_feedback, face_enrollments, battery_history, "
-    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage"
+    "security_events, detected_objects, camera_vehicle_signatures, assistant_chats, assistant_usage, ai_spend, failed_analysis_usage, removed_analysis_usage, "
+    "alert_deliveries"
 )
 
 
@@ -446,6 +460,11 @@ _FAILED_ANALYSIS_ERROR = (
     "Provider reported: model 'e2e-model' not found (HTTP 404)"
 )
 
+# A second failed analysis, on the clip whose video really exists: the one the
+# AI tab's retry test can requeue (the first one's file is not on disk, so it
+# shows what retrying a clip with no video says).
+_RETRYABLE_ANALYSIS_ERROR = "Provider was offline for the retry e2e test"
+
 # A real, valid (not just placeholder bytes) short video, on _SCRATCH_CAMERA
 # so it doesn't inflate any real camera's count. Unlocks two things that
 # otherwise fail/404 in this environment: Biometrics' clip scan (the scan
@@ -542,6 +561,30 @@ def _battery_snapshot() -> list[dict[str, Any]]:
         }
         for camera, temperature_f in _TEMPERATURES_F.items()
     ]
+
+
+# Status tab camera health card: the real watcher over fixed readings (the ones
+# CI's HA run uses), checked twice with a clock set back so each problem has
+# lasted long enough to be confirmed. Alerts are off, as they are by default.
+async def _camera_health() -> CameraHealthMonitor:
+    async def accept(*_args: str) -> bool:  # NOSONAR
+        return True
+
+    async def nothing(*_args: str) -> None:  # NOSONAR
+        return None
+
+    now = datetime.now(UTC)
+    times = iter((now - timedelta(hours=1), now - timedelta(minutes=30)))
+    monitor = CameraHealthMonitor(
+        snapshot=E2EFixtures.health_snapshot,
+        announce=accept,
+        dismiss=accept,
+        send_to_channels=nothing,
+        clock=lambda: next(times),
+    )
+    await monitor.check()
+    await monitor.check()
+    return monitor
 
 
 def _fake_snapshot_jpeg() -> bytes:
@@ -770,6 +813,13 @@ async def _seed(db: ClipDatabase, archive_source_dir: Path) -> None:
     biometrics_clip["path"] = str(biometrics_source)
     biometrics_clip["duration"] = _BIOMETRICS_CLIP_DURATION
     await db.add_clip(biometrics_clip)
+    # See _RETRYABLE_ANALYSIS_ERROR's comment above.
+    await db.enqueue_for_analysis(
+        _BIOMETRICS_CLIP_ID, _SCRATCH_CAMERA, str(biometrics_source)
+    )
+    await db.update_queue_status(
+        _BIOMETRICS_CLIP_ID, "failed", error=_RETRYABLE_ANALYSIS_ERROR
+    )
 
     # source="snapshot" (not "pir"), same reasoning as the biometrics clip
     # just above: keeps this off library-filters.spec.ts's "pir" source-
@@ -955,6 +1005,26 @@ async def _seed(db: ClipDatabase, archive_source_dir: Path) -> None:
     await db.add_battery_reading("Backyard", "ok", 3, 172)
     await db.add_battery_reading("Backyard", "low", 0, 104)
 
+    await _seed_alert_history(db, now)
+
+
+async def _seed_alert_history(db: ClipDatabase, now: datetime) -> None:
+    """Past alerts for the Notification Channels card: one that never arrived
+    on Discord and one email that got through on a retry. Both are finished,
+    so an add-on running on this database never tries to send either."""
+    earlier = (now - timedelta(hours=2)).isoformat()
+    later = (now - timedelta(hours=1)).isoformat()
+    for channel, status, error in (
+        ("discord", "failed", "The server answered HTTP 404"),
+        ("email", "delivered", "Timed out waiting for an answer"),
+    ):
+        row = await db.add_alert_delivery(
+            f"e2e-alert-{channel}", channel, "{}", None, earlier
+        )
+        assert row is not None
+        await db.reschedule_alert_delivery(row, 1, later, error, earlier)
+        await db.finish_alert_delivery(row, status, 2, later)
+
 
 #: The asset the Assets tab starts with, on a camera whose clips have no
 #: real thumbnail: seeded straight into the redirected assets file, with a
@@ -1051,6 +1121,8 @@ async def _main() -> None:
     # picker shows (the unreachable server above has neither).
     analyzer.chat = _e2e_chat  # type: ignore[method-assign]
     analyzer.fetch_models = _e2e_chat_models  # type: ignore[method-assign]
+    # And the frames and verdict of the seeded clips the specs analyze.
+    stand_in_analysis(analyzer)
     # As app.py does at startup, so the seeded asset is live from the start.
     analyzer.update_protected_assets(read_assets(MediaServer._PROTECTED_ASSETS_FILE))
     fake_auth = _FakeBlinkAuth()
@@ -1091,8 +1163,10 @@ async def _main() -> None:
         clip_storage_dir=data_dir,
         direct_access_login=signin_on,
         two_fa_callback=fake_auth.submit_two_fa,
+        new_two_fa_code_callback=fake_auth.request_new_code,
         auth_state_getter=fake_auth.status,
         analyzer=analyzer,
+        ai_budget=AIBudget(db, analyzer),
         archiver=archiver,
         # On, as it would be for anyone using the Biometrics tab; the
         # "switched off" notice is covered by the page's Vitest spec.
@@ -1100,9 +1174,22 @@ async def _main() -> None:
         list_camera_names=_list_camera_names,
         get_camera_snapshot=_camera_snapshot,
         get_battery_snapshot=_battery_snapshot,
+        get_camera_health=(await _camera_health()).report,
         live_view=live_view,
         gdrive_client=gdrive,
         merge_downloaded_clip_ids=tracker.merge_downloaded,
+        # The real thing over the seeded clips, with the options at their
+        # defaults; it only ever reads here (nothing downloads).
+        clip_protection=ClipProtection(
+            db,
+            StorageManager(data_dir, 10.0, 30, True, True, "{camera}_{timestamp}"),
+            keep_suspicious=False,
+            delete_oldest=False,
+            library=True,
+            upload_waiting=lambda: False,
+            held_paths=list,
+            cameras=list,
+        ),
         get_sync_module_snapshot=sync_module.snapshot,
         arm_sync_module=sync_module.arm_module,
         arm_camera=sync_module.arm_camera,

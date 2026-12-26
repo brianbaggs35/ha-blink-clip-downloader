@@ -23,14 +23,17 @@ from aiohttp import web
 from ..arming_schedule import ArmingScheduler
 from ..backup import RestoreStaging
 from ..database import ClipDatabase
+from ..detection_settings import DetectionControls
 from ..face_enrollment import FaceCandidateStore
 from ..vision import FaceEmbedder, FaceModel
 from .access_control import AccessControl
 
 if TYPE_CHECKING:
+    from ..ai_budget import AIBudget
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
+    from ..clip_protection import ClipProtection
     from ..gdrive_client import GDriveClient
     from ..gdrive_queue import GDriveUploadQueue
     from ..ha_config import HAConfigWriter
@@ -47,29 +50,36 @@ class _MediaServerBase:
     _clip_storage_dir: Path
     _trigger_download: Callable[[], None] | None
     _two_fa_callback: Callable[[str], int] | None
+    _new_two_fa_code_callback: Callable[[], bool] | None
     _auth_state_getter: Callable[[], dict] | None
     _analyzer: BaseAnalyzer | None
     _analysis_queue: AnalysisQueue | None
+    _ai_budget: AIBudget | None
     _notification_dispatcher: NotificationDispatcher | None
     _ha_config_writer: HAConfigWriter | None
     _gdrive_client: GDriveClient | None
     _gdrive_queue: GDriveUploadQueue | None
     _archiver: ClipArchiver | None
+    _clip_protection: ClipProtection | None
     _live_view: LiveViewManager | None
     _moondream_api_key: str
     _prompt_debug_enabled: bool
     _face_recognition_enabled: bool
     _face_ignore_unclear: bool
+    _detection: DetectionControls
     _face_frame_width: int
     _face_backend: str
     _face_model: FaceModel
     _remote_vision: bool
+    # What /health answers (see poll_health.py).
+    _health_report: Callable[[], dict[str, Any]] | None
 
     # Narrow callables from BlinkDownloader, so no route module has to
     # import blinkpy or reach through LiveViewManager to get at a camera.
     _list_camera_names: Callable[[], list[str]] | None
     _get_camera_snapshot: Callable[[str], Awaitable[bytes | None]] | None
     _get_battery_snapshot: Callable[[], list[dict[str, Any]]] | None
+    _get_camera_health: Callable[[], dict[str, Any]] | None
     _update_auto_analysis_cameras: Callable[[set[str]], None] | None
     _get_sync_module_snapshot: Callable[[], list[dict[str, Any]]] | None
     _arm_sync_module: Callable[..., Awaitable[bool | None]] | None

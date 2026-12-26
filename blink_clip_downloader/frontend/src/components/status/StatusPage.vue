@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import Card from 'primevue/card'
 import Message from 'primevue/message'
 import Skeleton from 'primevue/skeleton'
+import BudgetBanner from '../budget/BudgetBanner.vue'
 import { getActivity, getCameras, getStats } from '../../api/clips'
 import { getAiStatus } from '../../api/ai'
 import { getBatteryStatus } from '../../api/battery'
@@ -11,6 +12,7 @@ import type { ActivityRow, AiStatus, BatteryStatus, CameraStat, LibraryStats } f
 import ActivityChart from './ActivityChart.vue'
 import BatteryHistoryModal from './BatteryHistoryModal.vue'
 import BatteryStatusStrip from './BatteryStatusStrip.vue'
+import CameraHealthCard from './CameraHealthCard.vue'
 import { useConnectionStore } from '../../stores/connection'
 import { useDateFilterStore } from '../../stores/dateFilter'
 import { useRefreshStore } from '../../stores/refresh'
@@ -104,6 +106,7 @@ watch(() => refresh.tick, load)
 <template>
   <div class="status-page">
     <h2>Status</h2>
+    <BudgetBanner />
     <div v-if="loading" id="status-grid" class="status-grid" style="width: 100%">
       <Card v-for="i in 4" :key="i">
         <template #title><Skeleton width="55%" height="1.1rem" /></template>
@@ -240,6 +243,8 @@ watch(() => refresh.tick, load)
             </div>
           </template>
         </Card>
+
+        <CameraHealthCard />
 
         <Card v-if="aiStatus?.enabled">
           <template #title><h3 style="margin: 0; font: inherit; color: inherit">🤖 AI Analysis</h3></template>

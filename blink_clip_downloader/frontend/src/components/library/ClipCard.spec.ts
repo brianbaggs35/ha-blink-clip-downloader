@@ -130,4 +130,30 @@ describe('ClipCard', () => {
     expect(wrapper.find('.clip-open .sel-check').exists()).toBe(false)
     expect(wrapper.find('.sel-check').exists()).toBe(true)
   })
+
+  it('shows what a search matched as text, marking the words and never as HTML', () => {
+    const found: ClipListItem = {
+      ...CLIP,
+      search_snippet: [
+        { text: 'A <img src=x onerror=alert(1)> courier leaves a ', hit: false },
+        { text: 'package', hit: true },
+        { text: ' <b>here</b>', hit: false },
+      ],
+    }
+    const wrapper = mount(ClipCard, { props: { clip: found, selected: false } })
+    const snippet = wrapper.find('.clip-snippet')
+    expect(snippet.element.textContent).toBe('A <img src=x onerror=alert(1)> courier leaves a package <b>here</b>')
+    expect(snippet.findAll('mark').map((m) => m.text())).toEqual(['package'])
+    expect(snippet.find('img').exists()).toBe(false)
+    expect(snippet.find('b').exists()).toBe(false)
+    expect(wrapper.find('.clip-open').attributes('aria-describedby')).toBe(snippet.attributes('id'))
+  })
+
+  it('shows no snippet outside a search, or when there is nothing to quote', () => {
+    for (const clip of [CLIP, { ...CLIP, search_snippet: [] }]) {
+      const wrapper = mount(ClipCard, { props: { clip, selected: false } })
+      expect(wrapper.find('.clip-snippet').exists()).toBe(false)
+      expect(wrapper.find('.clip-open').attributes('aria-describedby')).toBeUndefined()
+    }
+  })
 })

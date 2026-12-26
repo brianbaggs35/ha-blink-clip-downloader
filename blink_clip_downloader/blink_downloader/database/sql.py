@@ -10,7 +10,7 @@ reused from any mixin without an import cycle.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import asyncpg
@@ -23,6 +23,7 @@ __all__ = [
     "_WHERE_CAMERA",
     "_WHERE_SINCE",
     "_WHERE_UNTIL",
+    "local_date_bounds",
 ]
 
 # Shared WHERE-clause fragments for the camera/since/until clip filters that
@@ -58,6 +59,11 @@ def _affected(status: str) -> int:
         return 0
 
 
+def _like_literal(text: str) -> str:
+    """*text* as a ``LIKE`` pattern that matches only itself (``ESCAPE '\\'``)."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _row_to_dict(row: asyncpg.Record) -> dict[str, Any]:
     d = dict(row)
     try:
@@ -86,6 +92,19 @@ def _local_day_bounds(days_ago: int = 0) -> tuple[str, str]:
     start = local_midnight - timedelta(days=days_ago)
     end = start + timedelta(days=1)
     return start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat()
+
+
+def local_date_bounds(day: date) -> tuple[str, str]:
+    """First and last UTC instants of the local calendar *day*, as ISO-8601.
+
+    Both ends are inclusive, to match ``_WHERE_SINCE``/``_WHERE_UNTIL``. Each
+    midnight takes the UTC offset in force on that date, so the 23- and 25-hour
+    days around a DST change are bounded correctly. Raises ``OverflowError`` or
+    ``ValueError`` for a day at the very edge of what a datetime can hold.
+    """
+    start = datetime.combine(day, time.min).astimezone(UTC)
+    next_start = datetime.combine(day + timedelta(days=1), time.min).astimezone(UTC)
+    return start.isoformat(), (next_start - timedelta(microseconds=1)).isoformat()
 
 
 # Suspicious-feed period filter keywords accepted by get_suspicious_clips()/

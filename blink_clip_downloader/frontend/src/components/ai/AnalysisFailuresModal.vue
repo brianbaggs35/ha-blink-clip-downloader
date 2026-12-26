@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
-import { getFailedAnalysisQueue } from '../../api/ai'
-import type { AnalysisFailure } from '../../api/types'
+import { getFailedAnalysisQueue, retryFailedAnalyses } from '../../api/ai'
+import { describeApiError } from '../../api/client'
+import type { AnalysisFailure, AnalysisRetryResult } from '../../api/types'
 import { fmtTs } from '../../api/constants'
+import { useToastStore } from '../../stores/toast'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import ErrorDetailDialog from '../layout/ErrorDetailDialog.vue'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; retried: [] }>()
+const toast = useToastStore()
 
 const loading = ref(true)
+const busyId = ref<string | null>(null)
+const retryingAll = ref(false)
 const failures = ref<AnalysisFailure[]>([])
 const selected = ref<AnalysisFailure | null>(null)
 
@@ -43,6 +49,36 @@ async function load() {
   }
 }
 
+const clips = (n: number) => `${n} ${n === 1 ? 'clip' : 'clips'}`
+
+/** What a retry did, including the clips it could not take. */
+function report({ retried, missing }: AnalysisRetryResult) {
+  if (!retried && !missing) {
+    toast.show('Nothing to retry — it is no longer in the failed list')
+  } else if (!missing) {
+    toast.show(`Queued ${clips(retried)} for analysis`)
+  } else {
+    const gone = `${clips(missing)} could not be retried: the video is no longer on disk (archived or deleted)`
+    if (retried) toast.show(`Queued ${clips(retried)} for analysis. ${gone}`)
+    else toast.show(gone, true)
+  }
+}
+
+async function retry(clipId?: string) {
+  if (clipId) busyId.value = clipId
+  else retryingAll.value = true
+  try {
+    report(await retryFailedAnalyses(clipId))
+    await load()
+    emit('retried')
+  } catch (error) {
+    toast.show(describeApiError(error, 'Could not retry the analysis'), true)
+  } finally {
+    busyId.value = null
+    retryingAll.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -58,24 +94,49 @@ onMounted(load)
   >
     <div v-if="loading" style="padding: 1rem"><LoadingIndicator /></div>
     <p v-else-if="!failures.length" style="color: var(--muted); font-size: 0.85rem">No failed analyses.</p>
-    <div v-else class="failure-list">
-      <div v-for="item in failures" :key="item.clip_id" class="failure-row">
-        <div class="failure-row-header">
-          <span class="failure-camera">{{ item.camera }}</span>
-          <span class="failure-time">{{ fmtTs(item.completed_at) }}</span>
-        </div>
-        <button
-          type="button"
-          class="failure-message"
-          :aria-label="`Show the full error for ${item.camera}`"
-          @click="selected = item"
-        >
-          <span class="failure-summary">{{ summarize(item.error_message) }}</span>
-          <span class="failure-more">Show full error</span>
-        </button>
-        <span v-if="item.retry_count" class="failure-retries">Retried {{ item.retry_count }}×</span>
+    <template v-else>
+      <div class="failure-actions">
+        <Button
+          size="small"
+          severity="secondary"
+          outlined
+          label="Retry All"
+          :loading="retryingAll"
+          :disabled="retryingAll || busyId !== null"
+          @click="retry()"
+        />
       </div>
-    </div>
+      <div class="failure-list">
+        <div v-for="item in failures" :key="item.clip_id" class="failure-row">
+          <div class="failure-row-header">
+            <span class="failure-camera">{{ item.camera }}</span>
+            <span class="failure-time">{{ fmtTs(item.completed_at) }}</span>
+          </div>
+          <button
+            type="button"
+            class="failure-message"
+            :aria-label="`Show the full error for ${item.camera}`"
+            @click="selected = item"
+          >
+            <span class="failure-summary">{{ summarize(item.error_message) }}</span>
+            <span class="failure-more">Show full error</span>
+          </button>
+          <div class="failure-row-footer">
+            <span class="failure-retries">{{ item.retry_count ? `Retried ${item.retry_count}×` : '' }}</span>
+            <Button
+              size="small"
+              severity="secondary"
+              text
+              label="Retry"
+              :aria-label="`Retry the analysis for ${item.camera}`"
+              :loading="busyId === item.clip_id"
+              :disabled="retryingAll || busyId !== null"
+              @click="retry(item.clip_id)"
+            />
+          </div>
+        </div>
+      </div>
+    </template>
   </Dialog>
 
   <ErrorDetailDialog
@@ -89,6 +150,12 @@ onMounted(load)
 </template>
 
 <style scoped>
+.failure-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.75rem;
+}
+
 .failure-list {
   display: flex;
   flex-direction: column;
@@ -152,13 +219,18 @@ onMounted(load)
   display: block;
   margin-top: 0.2rem;
   font-size: 0.72rem;
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
 }
 
+.failure-row-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
 .failure-retries {
-  display: inline-block;
-  margin-top: 0.35rem;
   font-size: 0.72rem;
   color: var(--muted);
 }

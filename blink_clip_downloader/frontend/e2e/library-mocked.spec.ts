@@ -198,12 +198,10 @@ test('Select all, Cancel and an empty bulk action all leave the library as it wa
 test('deleting a selection asks first, and a decline deletes nothing', async ({ page }) => {
   await scriptLibrary(page, { total: 3 })
   let deletes = 0
-  await page.route(/\/api\/clips\/mock-clip-\d+$/, (route) => {
-    if (route.request().method() === 'DELETE') {
-      deletes++
-      return json(route, { deleted: true, gdrive_deleted: null })
-    }
-    return route.fallback()
+  await page.route('**/api/clips/bulk-delete', (route) => {
+    deletes++
+    const { ids } = route.request().postDataJSON() as { ids: string[] }
+    return json(route, { deleted: ids, missing: [], failed: [], drive_failed: 0 })
   })
   await page.goto('/')
   await page.locator('.clip-card').first().locator('.sel-check').click()
@@ -216,6 +214,33 @@ test('deleting a selection asks first, and a decline deletes nothing', async ({ 
   await page.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByText('Deleted 1 clip(s)')).toBeVisible()
   expect(deletes).toBe(1)
+})
+
+test('a delete that only partly works says so and keeps the rest selected', async ({ page }) => {
+  const all = await scriptLibrary(page, { total: 5 })
+  await page.route('**/api/clips/bulk-delete', (route) => {
+    const { ids } = route.request().postDataJSON() as { ids: string[] }
+    const deleted = ids.filter((id) => id !== 'mock-clip-002')
+    // The library the page reloads no longer holds what was deleted.
+    for (const id of deleted)
+      all.splice(
+        all.findIndex((c) => c.id === id),
+        1,
+      )
+    return json(route, { deleted, missing: [], failed: [{ id: 'mock-clip-002', reason: 'file' }], drive_failed: 0 })
+  })
+  await page.goto('/')
+  await page.locator('.clip-card').first().locator('.sel-check').click()
+  await page.getByRole('button', { name: /Select all 5/ }).click()
+  await page.getByRole('button', { name: /Delete selected/ }).click()
+  await page.getByRole('button', { name: 'Confirm' }).click()
+
+  await expect(
+    page.getByText('Deleted 4 of 5 clip(s). 1 not deleted and still selected (the video file could not be removed)'),
+  ).toBeVisible()
+  await expect(page.locator('.clip-card')).toHaveCount(1)
+  await expect(page.locator('#sel-count')).toHaveText('1 selected')
+  await expect(page.locator('.clip-card[data-id="mock-clip-002"]')).toHaveClass(/selected/)
 })
 
 test('a ZIP export that fails says so, and one that works downloads the file', async ({ page }) => {

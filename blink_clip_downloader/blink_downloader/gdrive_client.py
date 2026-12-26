@@ -29,6 +29,7 @@ from typing import Any, Literal
 import aiofiles
 import aiohttp
 
+from .gdrive_rules import CleanupRules
 from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
@@ -84,10 +85,16 @@ def _write_private(path: Path, text: str) -> None:
     """
     tmp_path = path.with_suffix(path.suffix + ".tmp")
     fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.chmod(tmp_path, 0o600)  # an older .tmp left by a crash keeps its mode
-    os.replace(tmp_path, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o600)  # an older .tmp left by a crash keeps its mode
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 _BACKUP_POLICIES = {"archived_only", "all_clips"}
@@ -97,6 +104,8 @@ _HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30)
 # small metadata calls above.
 _UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=1800)
 _QUOTA_CACHE_SECONDS = 60
+# A listing longer than this many pages of 1,000 is not read to the end.
+_MAX_LIST_PAGES = 200
 
 _JSON_ERRORS = (
     aiohttp.ClientError,
@@ -105,6 +114,14 @@ _JSON_ERRORS = (
     json.JSONDecodeError,
 )
 _HTTP_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError, OSError)
+# A request that failed for one of these may well work later: the network, or a
+# reply cut short or replaced on the way. Any other OSError is a local one.
+_TEMPORARY_ERRORS = (
+    aiohttp.ClientError,
+    asyncio.TimeoutError,
+    ConnectionError,
+    json.JSONDecodeError,
+)
 
 PollStatus = Literal["pending", "slow_down", "success", "expired", "denied", "error"]
 
@@ -113,6 +130,11 @@ PollStatus = Literal["pending", "slow_down", "success", "expired", "denied", "er
 # invalid, expired or revoked); ``failed`` is anything that says nothing about
 # the grant itself, such as a network error or a Google outage.
 RefreshOutcome = Literal["ok", "revoked", "failed"]
+
+
+def is_temporary_error(exc: BaseException) -> bool:
+    """Whether *exc* says nothing about the file, so trying later may work."""
+    return isinstance(exc, _TEMPORARY_ERRORS)
 
 
 @dataclass
@@ -168,6 +190,9 @@ class GDriveClient:
         # (see GDriveUploadQueue._pause_for_quota). Empty for a pause the
         # user chose, which needs no explaining back to them.
         self.pause_reason = ""
+        # How long backups are kept and how much they may use. Both are off
+        # until someone sets them on the Storage tab.
+        self.cleanup_rules = CleanupRules()
         self._session: aiohttp.ClientSession | None = None
 
         self.connected = False
@@ -180,6 +205,12 @@ class GDriveClient:
         self.needs_reauthorization = False
         self.rate_limited = False
         self.quota_exceeded = False
+        # What the upload queue reads after a failed attempt (see
+        # begin_attempt): whether trying again later may work, and what went
+        # wrong. A temporary failure is never un-noted by a later call, since
+        # one wrongly read as permanent is a clip that is never retried.
+        self.temporary_failure = False
+        self.upload_error = ""
 
         self._access_token = ""  # nosec B105
         self._refresh_token = ""  # nosec B105
@@ -286,6 +317,7 @@ class GDriveClient:
             )
             self.uploads_paused = bool(data.get("uploads_paused", False))
             self.pause_reason = str(data.get("pause_reason", "") or "")
+            self.cleanup_rules = CleanupRules.from_mapping(data)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Could not load Google Drive settings: %s", exc)
 
@@ -329,6 +361,20 @@ class GDriveClient:
         self.pause_reason = reason if paused else ""
         self._write_settings()
 
+    def set_cleanup_rules(self, rules: CleanupRules) -> None:
+        """Change how long backups are kept and how much they may use.
+
+        Saved before it takes effect: rules that could not be written must not
+        delete anything for the rest of this session and then be gone.
+        """
+        previous = self.cleanup_rules
+        self.cleanup_rules = rules
+        try:
+            self._write_settings()
+        except OSError:
+            self.cleanup_rules = previous
+            raise
+
     def _write_settings(self) -> None:
         """Persist every settings field at once.
 
@@ -344,6 +390,7 @@ class GDriveClient:
                 "backup_policy": self.backup_policy,
                 "uploads_paused": self.uploads_paused,
                 "pause_reason": self.pause_reason,
+                **self.cleanup_rules.as_dict(),
             },
             indent=2,
         )
@@ -381,6 +428,35 @@ class GDriveClient:
     @property
     def folder_name(self) -> str:
         return self._folder_name
+
+    def begin_attempt(self) -> None:
+        """Forget what went wrong last time, before trying an upload."""
+        self.rate_limited = False
+        self.quota_exceeded = False
+        self.temporary_failure = False
+        self.upload_error = ""
+
+    async def _note_refusal(self, resp: aiohttp.ClientResponse, doing: str) -> None:
+        """Note why Drive refused a request on the way to an upload."""
+        self.upload_error = f"Google Drive answered HTTP {resp.status} when {doing}"
+        if resp.status == 429:
+            self.rate_limited = True
+        elif resp.status == 403:
+            try:
+                body = await resp.json()
+            except _JSON_ERRORS:
+                body = {}
+            self._note_quota_or_rate_limit(body)
+        elif resp.status in (401, 408) or resp.status >= 500:
+            self.temporary_failure = True
+            if resp.status == 401:
+                self._expires_at = 0.0  # get a new access token next time
+
+    def _note_error(self, exc: BaseException) -> None:
+        """Note an exception raised on the way to an upload."""
+        if is_temporary_error(exc):
+            self.temporary_failure = True
+        self.upload_error = str(exc)[:500] or type(exc).__name__
 
     # ------------------------------------------------------------------
     # Device flow
@@ -500,14 +576,17 @@ class GDriveClient:
 
     async def _ensure_valid_token(self) -> bool:
         """Refresh the access token if near/past expiry. Returns True if usable."""
-        if not self._refresh_token or self.needs_reauthorization:
-            return False
-        if self._access_token and time.time() < self._expires_at - 60:
-            return True
-        outcome = await self._refresh_access_token()
-        if outcome == "revoked":
-            self._mark_reauthorization_needed()
-        return outcome == "ok"
+        if self._refresh_token and not self.needs_reauthorization:
+            if self._access_token and time.time() < self._expires_at - 60:
+                return True
+            outcome = await self._refresh_access_token()
+            if outcome == "ok":
+                return True
+            if outcome == "revoked":
+                self._mark_reauthorization_needed()
+        # No usable sign-in is nothing to do with the file being uploaded.
+        self.temporary_failure = True
+        return False
 
     async def _refresh_access_token(self) -> RefreshOutcome:
         """Trade the refresh token for a new access token, and keep it."""
@@ -611,43 +690,93 @@ class GDriveClient:
 
         Defaults to the Drive root, so the folder browser can drill down one
         level at a time (breadcrumb navigation) rather than showing every
-        folder in the account flattened into one list.
+        folder in the account flattened into one list. Empty when the listing
+        could not be read.
         """
-        if not await self._ensure_valid_token():
-            return []
-        try:
-            session = self._get_session()
-            async with session.get(
-                f"{_DRIVE_API}/files",
-                params={
-                    "q": (
-                        f"mimeType='{_FOLDER_MIME_TYPE}' and trashed=false "
-                        f"and '{parent_id}' in parents"
-                    ),
-                    "fields": "files(id,name,modifiedTime)",
-                    "pageSize": "200",
-                    "orderBy": "name",
-                },
-                headers=self._auth_headers(),
-                timeout=_HTTP_TIMEOUT,
-            ) as resp:
-                if resp.status == 429:
-                    self.rate_limited = True
-                if resp.status != 200:
-                    return []
-                data = await resp.json()
-        except _JSON_ERRORS as exc:
-            _LOGGER.warning("Could not list Google Drive folders: %s", exc)
-            return []
+        return await self._child_folders(parent_id) or []
 
+    async def _child_folders(self, parent_id: str) -> list[DriveFolder] | None:
+        """Every folder directly inside *parent_id*, or None.
+
+        None unless every page was read: get_or_create_folder_path would
+        otherwise make a second copy of a folder it did not see.
+        """
+        found = await self.list_files(
+            f"mimeType='{_FOLDER_MIME_TYPE}' and trashed=false "
+            f"and '{parent_id}' in parents",
+            "id,name,modifiedTime",
+            order_by="name",
+            doing="listing folders",
+        )
+        if found is None:
+            return None
         return [
             DriveFolder(
                 id=str(f["id"]),
                 name=str(f.get("name", "")),
                 modified_time=str(f.get("modifiedTime", "")),
             )
-            for f in data.get("files", [])
+            for f in found
         ]
+
+    async def list_files(
+        self, query: str, fields: str, order_by: str = "", doing: str = ""
+    ) -> list[dict[str, Any]] | None:
+        """Every file matching *query* that this add-on can see, or None.
+
+        None unless the whole listing was read: a caller deciding what to
+        delete must not mistake part of it for all of it.
+
+        *doing* says the listing is a step of an upload, so a failure is noted
+        for the upload queue to decide whether trying again can help.
+        """
+        if not await self._ensure_valid_token():
+            return None
+        found: list[dict[str, Any]] = []
+        page_token = ""  # nosec B105 -- a paging cursor, not a password
+        try:
+            session = self._get_session()
+            for _page in range(_MAX_LIST_PAGES):
+                params = {
+                    "q": query,
+                    "fields": f"nextPageToken,files({fields})",
+                    "pageSize": "1000",
+                }
+                if order_by:
+                    params["orderBy"] = order_by
+                if page_token:
+                    params["pageToken"] = page_token
+                data = await self._list_page(session, params, doing)
+                if data is None:
+                    return None
+                found.extend(data.get("files", []))
+                page_token = str(data.get("nextPageToken", ""))
+                if not page_token:
+                    return found
+        except _JSON_ERRORS as exc:
+            _LOGGER.warning("Could not list Google Drive files: %s", exc)
+            if doing:
+                self._note_error(exc)
+            return None
+        _LOGGER.warning("Google Drive listing is too long to read in full")
+        return None
+
+    async def _list_page(
+        self, session: aiohttp.ClientSession, params: dict[str, str], doing: str
+    ) -> dict[str, Any] | None:
+        """One page of a file listing, or None when Drive refused it."""
+        async with session.get(
+            f"{_DRIVE_API}/files",
+            params=params,
+            headers=self._auth_headers(),
+            timeout=_HTTP_TIMEOUT,
+        ) as resp:
+            if resp.status == 200:
+                return await resp.json()
+            _LOGGER.warning("Could not list Google Drive files: HTTP %d", resp.status)
+            if doing:
+                await self._note_refusal(resp, doing)
+            return None
 
     async def create_folder(
         self, name: str, parent_id: str = "root"
@@ -675,9 +804,11 @@ class GDriveClient:
                         loggable(name),
                         resp.status,
                     )
+                    await self._note_refusal(resp, "creating a folder")
                     return None
                 data = await resp.json()
         except _JSON_ERRORS as exc:
+            self._note_error(exc)
             _LOGGER.warning(
                 "Could not create Google Drive folder %r: %s",
                 loggable(name),
@@ -727,9 +858,10 @@ class GDriveClient:
                 cache_prefix = cache_key
                 continue
 
-            existing = next(
-                (f for f in await self.list_folders(parent) if f.name == part), None
-            )
+            folders = await self._child_folders(parent)
+            if folders is None:
+                return None
+            existing = next((f for f in folders if f.name == part), None)
             if existing is not None:
                 parent = existing.id
             else:
@@ -776,6 +908,7 @@ class GDriveClient:
             return None
         target_folder = folder_id or self._folder_id
         if not target_folder:
+            self.upload_error = "No Google Drive folder selected"
             _LOGGER.warning(
                 "Cannot upload %s — no Google Drive folder selected", remote_name
             )
@@ -797,15 +930,8 @@ class GDriveClient:
                 },
                 timeout=_HTTP_TIMEOUT,
             ) as resp:
-                if resp.status == 429:
-                    self.rate_limited = True
-                if resp.status == 403:
-                    try:
-                        body = await resp.json()
-                    except _JSON_ERRORS:
-                        body = {}
-                    self._note_quota_or_rate_limit(body)
                 if resp.status != 200:
+                    await self._note_refusal(resp, "starting the upload")
                     _LOGGER.warning(
                         "Could not start Google Drive upload for %s: HTTP %d",
                         remote_name,
@@ -836,10 +962,15 @@ class GDriveClient:
                         remote_name,
                         put_resp.status,
                     )
+                    await self._note_refusal(put_resp, "sending the file")
+                    # The upload session has gone; a new one will work.
+                    if put_resp.status in (404, 410):
+                        self.temporary_failure = True
                     return None
                 result = await put_resp.json()
         except _JSON_ERRORS as exc:
             _LOGGER.warning("Google Drive upload failed for %s: %s", remote_name, exc)
+            self._note_error(exc)
             return None
 
         return str(result.get("id", "")) or None
@@ -897,94 +1028,6 @@ class GDriveClient:
         except _HTTP_ERRORS as exc:
             _LOGGER.warning("Could not trash Google Drive file %s: %s", file_id, exc)
             return False
-
-    async def find_folder_path(
-        self, path_parts: list[str], root_id: str | None = None
-    ) -> str | None:
-        """Resolve a nested folder path, **without creating anything**.
-
-        The lookup-only counterpart to get_or_create_folder_path, for
-        callers that want to tidy up a folder that may or may not still be
-        there — creating it on the way to deleting it would be absurd.
-        Returns None as soon as any step is missing.
-        """
-        parent = root_id or self._folder_id
-        if not parent:
-            return None
-        cache_prefix = parent
-        for part in path_parts:
-            cache_key = f"{cache_prefix}/{part}"
-            cached = self._subfolder_cache.get(cache_key)
-            if cached:
-                parent = cached
-                cache_prefix = cache_key
-                continue
-            existing = next(
-                (f for f in await self.list_folders(parent) if f.name == part), None
-            )
-            if existing is None:
-                return None
-            parent = existing.id
-            self._subfolder_cache[cache_key] = parent
-            cache_prefix = cache_key
-        return parent
-
-    async def folder_is_empty(self, folder_id: str) -> bool:
-        """Whether *folder_id* holds nothing at all (files or subfolders).
-
-        Deliberately counts files as well as folders, unlike list_folders:
-        this gates deleting the folder, and "no subfolders" is not the same
-        question as "safe to remove". Anything the caller cannot see — a
-        file the user put there themselves — keeps the folder alive.
-
-        False on any error, so a failed lookup never reads as "empty".
-        """
-        if not await self._ensure_valid_token():
-            return False
-        try:
-            session = self._get_session()
-            async with session.get(
-                f"{_DRIVE_API}/files",
-                params={
-                    "q": f"'{folder_id}' in parents and trashed=false",
-                    "fields": "files(id)",
-                    "pageSize": "1",
-                },
-                headers=self._auth_headers(),
-                timeout=_HTTP_TIMEOUT,
-            ) as resp:
-                if resp.status == 429:
-                    self.rate_limited = True
-                if resp.status != 200:
-                    _LOGGER.warning(
-                        "Could not check whether Google Drive folder %s is empty: "
-                        "HTTP %d",
-                        folder_id,
-                        resp.status,
-                    )
-                    return False
-                data = await resp.json()
-        except _JSON_ERRORS as exc:
-            _LOGGER.warning(
-                "Could not check whether Google Drive folder %s is empty: %s",
-                folder_id,
-                exc,
-            )
-            return False
-        return not data.get("files")
-
-    def forget_folder(self, folder_id: str) -> None:
-        """Drop *folder_id* from the subfolder-path memo.
-
-        Needed after trashing it: the memo exists so a batch of uploads
-        sharing one date/camera folder resolves it once, and a stale entry
-        would send the next upload into a folder that is in the trash.
-        """
-        self._subfolder_cache = {
-            key: value
-            for key, value in self._subfolder_cache.items()
-            if value != folder_id
-        }
 
     async def get_quota(self) -> DriveQuota | None:
         now = time.time()

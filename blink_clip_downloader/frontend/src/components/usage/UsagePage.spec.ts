@@ -34,6 +34,8 @@ function basePeriods(overrides: Record<string, unknown> = {}) {
 function stubUsageFetch(usage: unknown, periods: unknown = basePeriods(), periodsOk = true) {
   const calls = { usage: 0, periods: 0 }
   const fetchMock = vi.fn((url: string) => {
+    // The budget card has its own spec; here it only has to stay out of the way.
+    if (String(url).includes('/api/ai/budget')) return Promise.resolve(jsonResponse({ enabled: false }))
     if (String(url).includes('/api/ai/usage/periods')) {
       calls.periods += 1
       return periodsOk
@@ -109,6 +111,24 @@ describe('UsagePage', () => {
     expect(wrapper.text()).toContain('claude-haiku-4-5')
     expect(wrapper.text()).toContain('$0.0100')
     expect(wrapper.text()).toContain('2026-01-05')
+    wrapper.unmount()
+  })
+
+  it('shows how many frames each clip length sends, beside the model', async () => {
+    stubUsageFetch(baseUsage({ frames_per_clip: { short: 5, long: 20 } }))
+    const wrapper = mount(UsagePage)
+    await flushPromises()
+    const row = wrapper.find('[data-testid="usage-frames-per-clip"]')
+    expect(row.text()).toContain('Frames per clip')
+    expect(row.text()).toContain('5 up to 30 s, 20 over 30 s')
+    wrapper.unmount()
+  })
+
+  it('leaves the frames row out when the server does not report it', async () => {
+    stubUsageFetch(baseUsage())
+    const wrapper = mount(UsagePage)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="usage-frames-per-clip"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -263,6 +283,16 @@ describe('UsagePage', () => {
       expect(wrapper.get('[data-testid="usage-assistant-tokens"]').text()).toContain('5.0K')
       expect(wrapper.get('[data-testid="usage-assistant-cost"]').text()).toContain('$0.0200')
       expect(wrapper.text()).toContain('claude-sonnet-x (assistant questions)')
+      wrapper.unmount()
+    })
+
+    it('names what failed analyses were billed as failed attempts', async () => {
+      const failed = { ...ASSISTANT_ROW, assistant: false, failed: true }
+      const wrapper = await mountWith({
+        by_model: [...baseUsage().by_model, failed, { ...failed, escalated: true }],
+      })
+      expect(wrapper.text()).toContain('claude-sonnet-x (failed attempts)')
+      expect(wrapper.text()).toContain('claude-sonnet-x (escalated) (failed attempts)')
       wrapper.unmount()
     })
 

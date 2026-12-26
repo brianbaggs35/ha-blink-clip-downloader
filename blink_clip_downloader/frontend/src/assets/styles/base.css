@@ -7,10 +7,9 @@
    in the component's own <style scoped> block instead of growing this file
    further; this file is the shared/global design system only. */
 
-/* Dark theme — the default as of v4.0.0 (this add-on ships dark-first).
-   :root itself now holds the dark palette; body.light is the explicit
-   opt-out below. There is no prefers-color-scheme fallback — see the theme
-   store for why (a deliberate product default, not OS-driven).
+/* :root holds the dark palette, and body.light the light one. There is no
+   prefers-color-scheme rule here: which of the two <body> gets is decided by
+   the theme store, which follows Home Assistant or the device.
 
    v5.0.0 design system: a refined "modern SaaS dashboard" palette (cool
    near-black dark surface, indigo accent) plus a tiered radius/shadow/
@@ -27,15 +26,19 @@
   --accent: #7c5cff;
   --accent2: #6d47f5;
   --accent-glow: rgba(124, 92, 255, 0.35);
+  /* Accent used as text: --accent itself is under 4.5:1 on the dark cards. */
+  --accent-text: #a18bff;
   --success: #22c55e;
   --danger: #f43f5e;
   --warn: #f5a524;
   --text: #f2f2f7;
   --text-dim: #c6c6d3;
-  --muted: #83838f;
+  --muted: #9696a4;
   --starred: #fbbf24;
   --nav-h: 60px;
   --nav-w: 264px;
+  /* The space around a tab's content. */
+  --page-gutter: 1.75rem;
   --btn-text: #ffffff;
   --badge-ok-bg: rgba(34, 197, 94, 0.14);
   --badge-err-bg: rgba(244, 63, 94, 0.14);
@@ -64,12 +67,13 @@ body.dark {
   --accent: #7c5cff;
   --accent2: #6d47f5;
   --accent-glow: rgba(124, 92, 255, 0.35);
+  --accent-text: #a18bff;
   --success: #22c55e;
   --danger: #f43f5e;
   --warn: #f5a524;
   --text: #f2f2f7;
   --text-dim: #c6c6d3;
-  --muted: #83838f;
+  --muted: #9696a4;
   --starred: #fbbf24;
   --btn-text: #ffffff;
   --badge-ok-bg: rgba(34, 197, 94, 0.14);
@@ -92,12 +96,13 @@ body.light {
   --accent: #6d47f5;
   --accent2: #5b39d1;
   --accent-glow: rgba(109, 71, 245, 0.2);
-  --success: #16a34a;
-  --danger: #e11d48;
-  --warn: #d97706;
+  --accent-text: #5b39d1;
+  --success: #14733a;
+  --danger: #be123c;
+  --warn: #a34a08;
   --text: #16161f;
   --text-dim: #3f3f4d;
-  --muted: #6b6b78;
+  --muted: #62626f;
   --starred: #d97706;
   --btn-text: #ffffff;
   --badge-ok-bg: #dcfce7;
@@ -169,7 +174,7 @@ select {
   font: inherit;
 }
 a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
 }
 code {
@@ -375,7 +380,7 @@ h3 {
 }
 .app-nav-cam.active {
   background: var(--card2);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .app-nav-cam-count {
@@ -387,7 +392,7 @@ h3 {
   flex-shrink: 0;
 }
 .app-nav-cam.active .app-nav-cam-count {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--card-hover);
 }
 .app-nav-spacer {
@@ -474,6 +479,11 @@ body.nav-collapsed {
 .app-nav-conn-dot.secondary {
   background: var(--muted);
 }
+/* Only the phone layout (see the end of this file) has these. */
+.app-nav-current,
+.app-nav-menu-toggle.p-button {
+  display: none;
+}
 
 .badge {
   display: inline-flex;
@@ -513,6 +523,51 @@ body.nav-collapsed {
 }
 .page.active {
   display: flex;
+}
+
+/* ── Page headings and introductions ──────────────────── */
+/* One look for the top of every tab. */
+.page h2 {
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  margin-bottom: 0.5rem;
+}
+.page-intro {
+  margin-bottom: 1.1rem;
+  max-width: 78ch;
+}
+.page-intro-text {
+  color: var(--muted);
+  font-size: 0.87rem;
+  line-height: 1.6;
+}
+.page-intro-toggle {
+  display: none;
+  padding: 0.5rem 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text, var(--accent));
+  font: inherit;
+  font-size: 0.87rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (max-width: 600px) {
+  :root {
+    --page-gutter: 1rem;
+  }
+  .page-intro-text.is-cut {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .page-intro-toggle {
+    display: inline-block;
+  }
 }
 
 /* ── Library layout ───────────────────────────────────── */
@@ -661,6 +716,28 @@ body.nav-collapsed {
 .lib-filters-desktop {
   padding: 1rem 1.5rem;
   flex-shrink: 0;
+}
+.lib-day-filter {
+  padding: 0.5rem 1.5rem 0;
+  flex-shrink: 0;
+}
+.lib-search-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  padding: 0.25rem 1.5rem 0;
+  flex-shrink: 0;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+.lib-day-remove {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.25rem 0.35rem;
+  line-height: 1;
 }
 .lib-search {
   min-width: 220px;
@@ -859,6 +936,25 @@ body.nav-collapsed {
   gap: 0.35rem;
   flex-wrap: wrap;
   align-items: center;
+}
+/* What a search matched, under the clip's details. */
+.clip-snippet {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.clip-snippet mark {
+  background: var(--accent-glow);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 0 0.1rem;
 }
 /* .src-pill/.tag-pill are now PrimeVue Tag components (see ClipCard.vue) —
    these just shrink Tag's own default sizing to fit the tight .clip-meta
@@ -1379,6 +1475,12 @@ body.nav-collapsed {
   color: var(--text-dim);
   box-shadow: 0 1px 0 var(--border-strong);
 }
+/* Nothing to press them with on a touch screen. */
+@media (hover: none) and (pointer: coarse) {
+  .shortcut-hints {
+    display: none;
+  }
+}
 .modal-options {
   display: flex;
   gap: 1.1rem;
@@ -1401,7 +1503,7 @@ body.nav-collapsed {
 /* ── Status page ──────────────────────────────────────── */
 #page-status {
   overflow-y: auto;
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
 }
 /* .page.active is display:flex (row) with exactly one child expected — this
@@ -1603,7 +1705,7 @@ body.nav-collapsed {
 #page-usage,
 #page-models {
   overflow-y: auto;
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   /* Extra breathing room below the last card when scrolled all the way
      down — 1.75rem all-around reads as "touching the bottom" once real
      content fills the scroll area, unlike Library's own page, which has
@@ -1729,20 +1831,14 @@ body.nav-collapsed {
 }
 .auto-content {
   max-width: 820px;
-  margin: 0 auto;
+  margin: 0;
   min-width: 0;
   width: 100%;
-}
-.auto-content h2 {
-  font-size: 1.1rem;
-  font-weight: 800;
-  margin-bottom: 0.9rem;
-  letter-spacing: -0.015em;
 }
 .auto-content h3 {
   font-size: 0.9rem;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
   margin: 1rem 0 0.4rem;
   display: flex;
   align-items: center;
@@ -1836,7 +1932,7 @@ body.nav-collapsed {
   transition: color 0.15s var(--ease);
 }
 .ai-panel-hdr:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .ai-panel-hdr .chevron {
   margin-left: auto;
@@ -1947,13 +2043,6 @@ body.nav-collapsed {
 
 /* ── Responsive ───────────────────────────────────────── */
 @media (max-width: 600px) {
-  .app-nav-tab span {
-    display: none;
-  }
-  .app-nav-section-label,
-  .app-nav-cameras {
-    display: none;
-  }
   .meta-grid {
     grid-template-columns: auto 1fr;
   }
@@ -1971,70 +2060,123 @@ body.nav-collapsed {
     left: 50%;
     max-width: calc(100vw - 2rem);
   }
-  /* Unwrapped nav overflowed narrow viewports, clipping trailing buttons via body's overflow:hidden */
+  /* The sidebar becomes a header bar: where you are, the connection, Refresh,
+     Sync and a menu button. The button opens the rest over the whole screen.
+     .app-nav-utility is dissolved so that its parts can be placed one by one. */
   .app-nav {
     flex-direction: row;
     flex-wrap: wrap;
+    align-items: center;
     width: 100%;
     height: auto;
     min-height: var(--nav-h);
     border-right: none;
     border-bottom: 1px solid var(--border);
-    align-items: center;
     padding: 0.5rem 0.7rem;
-    row-gap: 0.35rem;
+    gap: 0.4rem;
+  }
+  .app-nav.menu-open {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+    align-content: flex-start;
+    height: 100vh;
+    height: 100dvh;
+    border-bottom: none;
   }
   .app-nav-brand {
-    font-size: 0.92rem;
+    order: 1;
+    flex: 1;
+    min-width: 0;
     margin-bottom: 0;
+    padding: 0;
   }
-  .app-nav-brand-text {
-    font-size: 0.95rem;
-  }
-  .app-nav-tabs {
-    order: 3;
-    flex: 1 1 100%;
-    flex-direction: row;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  .app-nav-tabs::-webkit-scrollbar {
+  /* Home Assistant's own bar above the panel already names the add-on. */
+  .app-nav-brand-text,
+  .app-nav-spacer,
+  .app-nav-collapse.p-button {
     display: none;
   }
-  .app-nav-tab {
-    width: auto;
-    padding: 0.42rem 0.85rem;
-  }
-  .app-nav-spacer {
-    flex: 0;
+  .app-nav-current {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text);
   }
   .app-nav-utility {
-    flex-direction: row;
-    align-items: center;
-    gap: 0.4rem;
-    margin-top: 0;
-    padding-top: 0;
-    border-top: none;
+    display: contents;
   }
-  /* .app-nav-action-row keeps its desktop column layout (Refresh above
-     Sync) by default, which — sitting inline in .app-nav-utility's row
-     alongside the much shorter connection tag and icon row — stacked two
-     full-width labelled buttons into an ~62px-tall column that dwarfed
-     everything beside it and made the whole bar unnecessarily tall.
-     Matching .app-nav-tab's existing icon-only mobile treatment (label
-     hidden, title/aria-label still carry it for a11y) keeps Refresh/Sync
-     visually consistent with the icon row next to them instead of reading
-     as a mismatched two-line block. */
+  .app-nav-conn-dot {
+    order: 2;
+    flex-shrink: 0;
+  }
   .app-nav-action-row {
+    order: 3;
     flex-direction: row;
-    gap: 0.3rem;
+    gap: 0.4rem;
   }
   .app-nav-action-row .p-button {
-    width: auto;
+    width: 44px;
+    height: 44px;
   }
   .app-nav-action-row .p-button-label {
     display: none;
+  }
+  .app-nav-menu-toggle.p-button {
+    display: inline-flex;
+    order: 4;
+    width: 44px;
+    height: 44px;
+  }
+  .app-nav-tabs,
+  .app-nav-section-label,
+  .app-nav-cameras,
+  .app-nav-icon-row {
+    display: none;
+  }
+  .app-nav.menu-open .app-nav-tabs {
+    order: 5;
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.3rem;
+    margin-top: 0.5rem;
+  }
+  .app-nav-tab,
+  .app-nav-cam {
+    min-height: 44px;
+  }
+  .app-nav-tab {
+    white-space: normal;
+  }
+  .app-nav.menu-open .app-nav-section-label {
+    order: 6;
+    flex-basis: 100%;
+    display: block;
+    /* Padding, not a margin, which would add to the full width. */
+    margin-left: 0;
+    padding-left: 0.75rem;
+  }
+  .app-nav.menu-open .app-nav-cameras {
+    order: 7;
+    flex-basis: 100%;
+    display: flex;
+    max-height: none;
+    overflow: visible;
+  }
+  .app-nav.menu-open .app-nav-icon-row {
+    order: 8;
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    border-top: 1px solid var(--border);
+    padding-top: 0.6rem;
+  }
+  .app-nav-icon-row .p-button {
+    min-height: 44px;
   }
 
   /* Library: the stats row + filters row together used to eat over half

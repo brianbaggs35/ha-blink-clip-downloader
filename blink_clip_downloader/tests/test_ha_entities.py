@@ -6,6 +6,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+from blink_downloader.analysis_queue import AnalysisQueue
+from blink_downloader.analyzer import AnalysisResult
+from blink_downloader.database import ClipDatabase
 from blink_downloader.ha_entities import (
     BATTERY_LOW_EVENT,
     CLIP_ANALYZED_EVENT,
@@ -15,7 +18,9 @@ from blink_downloader.ha_entities import (
     clip_analyzed_event_data,
     cloud_storage_state,
     local_storage_state,
+    usb_storage_state,
 )
+from blink_downloader.usb_storage import UsbUsage
 
 _GB = 1024**3
 
@@ -196,6 +201,55 @@ def test_clip_analyzed_event_data_flattens_the_result() -> None:
     assert "prompt_text" not in data
 
 
+async def test_the_queued_analysis_event_carries_the_clips_path(
+    db: ClipDatabase,
+) -> None:
+    """Through a real database row: the queue hands the publisher what the
+    library returns, whose column is ``file_path``, and a hand-built dict is
+    what hid an always-empty ``path``."""
+    path = "/share/blink-clips/Porch/2024-06-15/Porch_20240615_083000.mp4"
+    await db.add_clip(
+        {
+            "id": "c1",
+            "camera": "Porch",
+            "path": path,
+            "timestamp": "2024-06-15T08:30:00+00:00",
+        }
+    )
+    await db.enqueue_for_analysis("c1", "Porch", path)
+    analyzer = MagicMock(rate_limited=False, transient_error=False)
+    analyzer.analyze_clip = AsyncMock(
+        return_value=AnalysisResult(
+            clip_id="c1",
+            camera="Porch",
+            model="llava",
+            response_text="All clear",
+            is_suspicious=False,
+            confidence=0.1,
+            summary="Normal",
+            frame_count=3,
+            analysis_duration=2.0,
+            analyzed_at="2024-06-15T09:00:00+00:00",
+        )
+    )
+    publisher, notifier = _publisher()
+    queue = AnalysisQueue(
+        analyzer=analyzer,
+        db=db,
+        dispatcher=None,
+        on_analyzed=publisher.fire_clip_analyzed,
+    )
+    queue._running = True
+
+    await queue._process_pending()
+
+    notifier.fire_event.assert_awaited_once()
+    event, data = notifier.fire_event.await_args.args
+    assert event == CLIP_ANALYZED_EVENT
+    assert data["clip_id"] == "c1"
+    assert data["path"] == path
+
+
 def test_clip_analyzed_event_data_names_the_marked_assets_involved() -> None:
     """By the names given on the Assets tab, once each, in order — and not the
     protected vehicle, whose "name" is just its description."""
@@ -288,3 +342,40 @@ async def test_publisher_fires_battery_event_with_nothing_but_a_camera_name() ->
     assert payload["battery_level"] is None
     assert payload["battery_voltage"] is None
     assert payload["battery_state"] == ""
+
+
+# ---------------------------------------------------------------------------
+# The Sync Module USB drive sensor (BCD-215)
+# ---------------------------------------------------------------------------
+
+
+def test_usb_sensor_reports_the_fullest_drive() -> None:
+    state, attributes = usb_storage_state(
+        {"Home": UsbUsage(40, False), "Garage": UsbUsage(93, True)}
+    )
+
+    assert state == "93"
+    assert attributes["percent_used"] == 93
+    assert attributes["drives"] == {"Home": 40, "Garage": 93}
+    assert attributes["full"] is True
+    assert attributes["unit_of_measurement"] == "%"
+
+
+async def test_usb_sensor_is_never_made_for_an_account_without_a_reading() -> None:
+    publisher, notifier = _publisher()
+
+    assert await publisher.publish_usb_storage({}) is False
+
+    notifier.update_sensor.assert_not_awaited()
+
+
+async def test_usb_sensor_goes_unknown_when_the_reading_goes() -> None:
+    publisher, notifier = _publisher()
+
+    assert await publisher.publish_usb_storage({"Home": UsbUsage(12, False)}) is True
+    await publisher.publish_usb_storage({})
+
+    entity_id, state, attributes = notifier.update_sensor.await_args.args
+    assert entity_id == "sensor.blink_usb_storage"
+    assert state == "unknown"
+    assert "percent_used" not in attributes

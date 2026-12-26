@@ -13,6 +13,7 @@ import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import ArmingScheduleCard from './ArmingScheduleCard.vue'
 import { cameraKey } from './cameraKey'
 import SyncModuleCard from './SyncModuleCard.vue'
+import PageIntro from '../layout/PageIntro.vue'
 
 // Armed state can change from the Blink app itself, another HA session, or
 // a schedule/automation outside this add-on entirely — a light poll while
@@ -316,10 +317,10 @@ watch(
 <template>
   <div class="syncmodule-page">
     <h2>Sync Module</h2>
-    <p class="page-intro">
+    <PageIntro>
       Arm or disarm your entire Blink system in one click, or fine-tune motion detection per camera — the same
       arm/disarm state as the Blink app itself.
-    </p>
+    </PageIntro>
 
     <div v-if="loading" style="padding: 1rem"><LoadingIndicator /></div>
     <Message v-else-if="loadError" severity="error" size="small" :closable="false">
@@ -378,15 +379,10 @@ watch(
 
 <style scoped>
 .syncmodule-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   min-width: 0;
   width: 100%;
-}
-
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
 }
 
 .system-hero {
@@ -484,9 +480,6 @@ watch(
 }
 
 @media (max-width: 600px) {
-  .syncmodule-page {
-    padding: 1rem;
-  }
   .system-hero {
     flex-direction: column;
     align-items: stretch;

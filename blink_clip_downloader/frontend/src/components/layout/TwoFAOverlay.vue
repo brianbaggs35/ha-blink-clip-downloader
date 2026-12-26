@@ -38,12 +38,12 @@ watch(
   },
 )
 
-// Once the store clears the message after a failed attempt, refocus so the
-// user can immediately retry without reaching for the mouse.
+// Once the store clears the message after a failed attempt, or a new code
+// has been sent, refocus so the user can type without reaching for the mouse.
 watch(
   () => auth.twoFASubmitting,
   (submitting, wasSubmitting) => {
-    if (!submitting && wasSubmitting && auth.twoFAMessageIsError) {
+    if (!submitting && wasSubmitting && auth.needsTwoFA) {
       code.value = ''
       void nextTick(focusCodeInput)
     }
@@ -56,7 +56,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 function submit() {
-  void auth.submitTwoFA(code.value)
+  if (!auth.twoFASubmitting) void auth.submitTwoFA(code.value)
 }
 </script>
 
@@ -109,8 +109,19 @@ function submit() {
         >
           {{ auth.twoFAMessage }}
         </div>
+        <Button
+          class="two-fa-new-code"
+          severity="secondary"
+          outlined
+          style="font-size: 0.86rem; padding: 0.45rem 0.9rem; margin-top: 0.4rem"
+          :disabled="auth.twoFASubmitting"
+          @click="auth.requestNewCode()"
+        >
+          Send a new code
+        </Button>
         <p style="color: var(--muted); font-size: 0.76rem; margin-top: 1rem; line-height: 1.45">
-          Code not arriving? Check your spam folder or restart the add-on to request a new code. Codes expire quickly.
+          Code not arriving or expired? Check your spam folder, or send a new one. If nobody answers, one more code is
+          sent after 10 minutes and another an hour later, then none until you ask.
         </p>
       </div>
     </div>

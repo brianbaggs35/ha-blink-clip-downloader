@@ -5,6 +5,7 @@ import type { AiStatus } from '../../api/types'
 import AnalysisFailuresModal from './AnalysisFailuresModal.vue'
 
 const props = defineProps<{ status: AiStatus }>()
+const emit = defineEmits<{ retried: [] }>()
 const showFailures = ref(false)
 
 const scheduleText = computed(() => {
@@ -71,6 +72,11 @@ const lastAnalysis = computed(() => {
           </button>
         </div>
       </div>
+      <p v-if="status.queue?.skipped" class="skipped-note">
+        <strong>{{ status.queue.skipped }}</strong>
+        older {{ status.queue.skipped === 1 ? 'clip was' : 'clips were' }} not analyzed automatically. Open a clip in
+        the Library and click Analyze Now to analyze it.
+      </p>
     </template>
   </Card>
 
@@ -91,10 +97,20 @@ const lastAnalysis = computed(() => {
     </template>
   </Card>
 
-  <AnalysisFailuresModal v-if="showFailures" @close="showFailures = false" />
+  <AnalysisFailuresModal v-if="showFailures" @close="showFailures = false" @retried="emit('retried')" />
 </template>
 
 <style scoped>
+.skipped-note {
+  margin: 0.6rem 0 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.skipped-note strong {
+  color: var(--text);
+}
+
 .failed-stat-btn {
   width: 100%;
   background: none;

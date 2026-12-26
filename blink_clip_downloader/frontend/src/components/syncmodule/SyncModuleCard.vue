@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import Card from 'primevue/card'
+import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import ProgressSpinner from 'primevue/progressspinner'
 import Tag from 'primevue/tag'
-import ToggleSwitch from 'primevue/toggleswitch'
+import StateSwitch from '../layout/StateSwitch.vue'
 import ClipCard from '../library/ClipCard.vue'
 import type { ClipListItem, SyncModuleCamera, SyncModuleInfo } from '../../api/types'
 import { cameraKey } from './cameraKey'
+import { onlineBadge } from './onlineBadge'
 import SyncModuleCameraCard from './SyncModuleCameraCard.vue'
 
 defineProps<{
@@ -35,7 +37,7 @@ const emit = defineEmits<{
       <div class="sm-module-header">
         <div class="sm-module-title">
           <strong>{{ module.name }}</strong>
-          <Tag :severity="module.online ? 'success' : 'secondary'" :value="module.online ? 'Online' : 'Offline'" />
+          <Tag v-bind="onlineBadge(module.online)" />
         </div>
         <div class="sm-module-arm">
           <span v-if="pending" class="sm-module-pending-label">
@@ -43,11 +45,11 @@ const emit = defineEmits<{
             Updating…
           </span>
           <Tag v-else :severity="module.armed ? 'success' : 'danger'" :value="module.armed ? 'Armed' : 'Disarmed'" />
-          <ToggleSwitch
-            :model-value="!!module.armed"
-            :disabled="pending"
+          <StateSwitch
+            :checked="!!module.armed"
+            :busy="pending"
             :aria-label="`${module.armed ? 'Disarm' : 'Arm'} ${module.name}`"
-            @update:model-value="emit('toggle-module', $event as boolean)"
+            @change="emit('toggle-module', $event)"
           />
         </div>
       </div>
@@ -55,8 +57,22 @@ const emit = defineEmits<{
       <div class="sm-module-info">
         <span v-if="module.version" class="sm-module-info-item">Firmware {{ module.version }}</span>
         <span v-if="module.serial" class="sm-module-info-item">Serial {{ module.serial }}</span>
-        <span v-if="module.local_storage" class="sm-module-info-item">Local Storage active</span>
+        <span v-if="module.local_storage" class="sm-module-info-item">
+          {{ module.local_storage_full ? 'Local Storage full' : 'Local Storage active' }}
+        </span>
+        <span v-if="typeof module.usb_storage_used === 'number'" class="sm-module-info-item sm-usb-used">
+          USB drive {{ module.usb_storage_used }}% used
+        </span>
       </div>
+
+      <Message v-if="module.local_storage_full" severity="warn" :closable="false" class="sm-usb-full">
+        This Sync Module's USB drive is full, so Blink may not save new clips to it. Free up space or format the drive
+        in the Blink app.
+      </Message>
+      <Message v-else-if="module.local_storage_nearly_full" severity="warn" :closable="false" class="sm-usb-full">
+        This Sync Module's USB drive is nearly full. Free up space or format the drive in the Blink app before Blink can
+        no longer save new clips to it.
+      </Message>
 
       <p v-if="!module.cameras.length" class="muted-note">No cameras on this sync module.</p>
       <div v-else class="sm-camera-grid">
@@ -153,6 +169,10 @@ const emit = defineEmits<{
   gap: 0.35rem 1rem;
   color: var(--muted);
   font-size: 0.82rem;
+  margin-bottom: 1rem;
+}
+
+.sm-usb-full {
   margin-bottom: 1rem;
 }
 

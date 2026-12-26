@@ -9,14 +9,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .clock_time import parse_hhmm
 from .model_catalog import DEFAULT_HUGGINGFACE_MODEL, DEFAULT_REPLICATE_MODEL
 
 _LOGGER = logging.getLogger(__name__)
+
+#: The values of the storage_full_action option.
+STOP = "stop"
+DELETE_OLDEST = "delete_oldest"
 
 #: The names Home Assistant's own certificate has in /ssl, which is also
 #: where the Let's Encrypt and DuckDNS add-ons write theirs.
 DEFAULT_CERTFILE = "fullchain.pem"
 DEFAULT_KEYFILE = "privkey.pem"
+
+#: The container port the web server listens on. Not an option: Supervisor's
+#: ingress (ingress_port's default) and config.yaml's port mapping point here.
+MEDIA_SERVER_PORT = 8099
 
 OPTIONS_FILE = Path("/data/options.json")
 _VALID_LOG_LEVELS = frozenset({"debug", "info", "warning", "error"})
@@ -75,6 +84,11 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # --- Retention & quota ---
     retention_days: int = 30
     max_storage_gb: float = 10.0
+    # Starred clips are always kept; this also keeps suspicious ones.
+    retention_keep_suspicious: bool = False
+    # "stop" pauses downloading at the limit; "delete_oldest" deletes the
+    # oldest unprotected clips to make room (see clip_protection.py).
+    storage_full_action: str = "stop"
 
     # --- Filtering ---
     camera_filter: list[str] = field(default_factory=list)
@@ -99,12 +113,19 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     webhook_url: str = ""
     create_clip_manifest: bool = True
 
+    # Home Assistant entities per camera (camera_entities.py)
+    ha_camera_entities: bool = True
+    ha_suspicious_minutes: int = 10
+    ha_entity_names: bool = False
+
     # --- Library database ---
     enable_library_db: bool = True
 
     # --- Media server ---
     enable_media_server: bool = True
-    media_server_port: int = 8099
+    # load_config always sets MEDIA_SERVER_PORT: the option of this name is
+    # deprecated and ignored (see _resolve_media_server_port).
+    media_server_port: int = MEDIA_SERVER_PORT
     # Require a Home Assistant sign-in on the direct port (ingress is never
     # asked). See media_server/access.py.
     direct_access_login: bool = True
@@ -183,18 +204,6 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # official model (owner/name) that takes an image and a prompt.
     replicate_api_key: str = ""
     replicate_model: str = DEFAULT_REPLICATE_MODEL
-    # Deprecated as of 4.0.0, removed from config.yaml's options/schema in
-    # 5.0.0 — use ai_escalation_provider="openai" and ai_escalation_model
-    # instead, which support escalating to any provider, not just a second
-    # OpenAI model. This field/dataclass attribute stays for one more major
-    # version purely for the migration below: an existing install's
-    # /data/options.json still has whatever value it was last saved with
-    # regardless of what config.yaml currently declares, and _parse_config's
-    # migration reads it directly from that raw dict — so upgrading to 5.0.0
-    # still auto-promotes it to ai_escalation_provider/ai_escalation_model
-    # rather than silently dropping it. Safe to delete this field entirely
-    # once no realistic upgrade path still has it set.
-    openai_escalation_model: str = ""
     # Two-tier escalation: when True, every clip is first analyzed with the
     # normal ai_provider/model (tier 1); only clips tier 1 flags as suspicious
     # are re-analyzed by ai_escalation_provider/model (tier 2) for a closer
@@ -306,6 +315,8 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     )
     ai_car_description: str = ""
     ai_max_frames: int = 5
+    # Frames sent for a clip over 30 seconds; 0 is twice ai_max_frames.
+    ai_max_frames_long_clips: int = 0
     ai_frame_interval: float = 2.0
     ai_suspicious_keywords: list[str] = field(
         default_factory=lambda: list(_DEFAULT_SUSPICIOUS_KEYWORDS)
@@ -320,6 +331,9 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # real detection) spam notifications. 0.5 aligns the alert gate with the
     # prompt's own stated floor for a genuine suspicious verdict.
     ai_min_confidence: float = 0.5
+    # How long AI analysis has to be unable to run before one notice says so
+    # (see analysis_watch.py). 0 sends none.
+    ai_outage_alert_minutes: int = 60
     ai_camera_prompts: list[dict] = field(default_factory=list)
     ai_camera_descriptions: list[dict] = field(default_factory=list)
     # How the frames sent to the AI are chosen out of the extracted pool.
@@ -368,9 +382,9 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     ai_enhanced_detection_enabled: bool = False
     # Which Ultralytics YOLO model the object-detection stage above runs.
     # YOLO26 (yolo26n/s/m/l/x.pt) is the current generation and the
-    # default; yolo11n/s/m/l/x.pt are deprecated (still work, warned about at
-    # start-up by the app, to be removed later -- see
-    # model_catalog.YOLO_DEPRECATED_GENERATIONS). "n" (nano) models are the fastest/lightest
+    # default; yolo11n/s/m/l/x.pt are deprecated (the YOLO26 file of the same
+    # size is loaded instead and the app warns at start-up -- see
+    # model_catalog.yolo_replacement). "n" (nano) models are the fastest/lightest
     # and the recommended starting point on CPU-only hardware; larger
     # models (s/m/l/x) are more accurate but much slower.
     ai_object_detection_model: str = "yolo26n.pt"
@@ -435,7 +449,7 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # from a bounding box, and obvious from a skeleton. Off by default.
     ai_pose_estimation_enabled: bool = False
     # YOLO26-pose, matching ai_object_detection_model's own generation;
-    # yolo11n/s/m/l/x-pose.pt are deprecated the same way. Same "n is the
+    # yolo11n/s/m/l/x-pose.pt are deprecated and replaced the same way. Same "n is the
     # CPU-friendly starting point" advice.
     ai_pose_model: str = "yolo26n-pose.pt"
     # Sound-event classification of the clip's own audio track. The only
@@ -527,6 +541,12 @@ class AppConfig:  # pylint: disable=too-many-instance-attributes
     # without the other, so this gates battery alerts independently.
     battery_alerts_enabled: bool = False
 
+    # Alerts when a camera or Sync Module goes offline, or a camera has weak
+    # Wi-Fi, and how long that has to last first. The sensor and the Status
+    # tab card work whether or not alerts are on.
+    camera_health_alerts_enabled: bool = False
+    camera_health_alert_minutes: int = 15
+
     # --- Logging ---
     log_level: str = "info"
 
@@ -605,6 +625,28 @@ def _sanitize_for_log(value: str) -> str:
     return value.replace("\r", "").replace("\n", "")
 
 
+def _hhmm_option(data: dict, key: str, default: str = "") -> str:
+    """A time-of-day option as zero-padded ``HH:MM``.
+
+    A value that is not a time is reported and read as *default*, as if the
+    option had not been set, so it never stops the add-on starting.
+    """
+    raw = str(data.get(key, default) or "").strip()
+    if not raw:
+        return default
+    parsed = parse_hhmm(raw)
+    if parsed is None:
+        _LOGGER.warning(
+            "Invalid %s=%r: expected a 24-hour time such as 07:00 or 22:30, "
+            "%s until it is corrected",
+            key,
+            _sanitize_for_log(raw),
+            f"using {default}" if default else "ignoring it",
+        )
+        return default
+    return f"{parsed:%H:%M}"
+
+
 def _parse_log_level(data: dict) -> str:
     log_level = str(data.get("log_level", "info")).lower()
     if log_level not in _VALID_LOG_LEVELS:
@@ -616,9 +658,8 @@ def _parse_log_level(data: dict) -> str:
     return log_level
 
 
-def _resolve_ai_escalation(data: dict, ai_provider: str) -> tuple[bool, str, str, str]:
-    """Resolve the escalation enabled flag, provider, and model, honoring the
-    deprecated ``openai_escalation_model`` option.
+def _resolve_ai_escalation(data: dict) -> tuple[bool, str, str]:
+    """Resolve the escalation enabled flag, provider, and model.
 
     ``ai_escalation_provider`` is a required schema field (always has a real
     provider value, defaulting to "ollama") rather than optional — an earlier
@@ -630,31 +671,13 @@ def _resolve_ai_escalation(data: dict, ai_provider: str) -> tuple[bool, str, str
     the provider/model below are only meaningful when it's True.
 
     Returns ``(ai_escalation_enabled, ai_escalation_provider,
-    ai_escalation_model, legacy_openai_escalation_model)``.
+    ai_escalation_model)``.
     """
     ai_escalation_enabled = bool(data.get("ai_escalation_enabled", False))
     ai_escalation_provider = (
         str(data.get("ai_escalation_provider", "") or "").strip().lower()
     )
     ai_escalation_model = str(data.get("ai_escalation_model", "") or "").strip()
-    legacy_openai_escalation_model = str(
-        data.get("openai_escalation_model", "") or ""
-    ).strip()
-    if (
-        not ai_escalation_enabled
-        and legacy_openai_escalation_model
-        and ai_provider == "openai"
-    ):
-        _LOGGER.warning(
-            "openai_escalation_model is deprecated as of 4.0.0 — use the "
-            "'Enable Tier-2 Escalation' toggle with ai_escalation_provider="
-            "'openai' and ai_escalation_model=%r instead. Continuing to "
-            "honor the legacy option for now.",
-            _sanitize_for_log(legacy_openai_escalation_model),
-        )
-        ai_escalation_enabled = True
-        ai_escalation_provider = "openai"
-        ai_escalation_model = legacy_openai_escalation_model
     if ai_escalation_provider and ai_escalation_provider not in _VALID_AI_PROVIDERS:
         _LOGGER.warning(
             "Unknown ai_escalation_provider %r, disabling escalation",
@@ -666,12 +689,87 @@ def _resolve_ai_escalation(data: dict, ai_provider: str) -> tuple[bool, str, str
     if not ai_escalation_enabled:
         ai_escalation_provider = ""
         ai_escalation_model = ""
-    return (
-        ai_escalation_enabled,
-        ai_escalation_provider,
-        ai_escalation_model,
-        legacy_openai_escalation_model,
-    )
+    return ai_escalation_enabled, ai_escalation_provider, ai_escalation_model
+
+
+_DEFAULT_DOWNLOAD_PATH = "/share/blink-clips"
+#: Refused as download_path itself: the root, and the add-on's own state folder.
+_REFUSED_PATHS = ("/", "/data")
+#: System folders, refused along with everything below them.
+_SYSTEM_DIRS = (
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/ssl",
+    "/sys",
+    "/usr",
+    "/var",
+)
+#: Whole Home Assistant folders: usable, but other things are kept in them.
+_SHARE_ROOTS = frozenset(
+    {
+        "/addon_configs",
+        "/addons",
+        "/backup",
+        "/config",
+        "/homeassistant",
+        "/media",
+        "/share",
+    }
+)
+
+
+def _parse_download_path(data: dict) -> Path:
+    """The download folder, refusing system paths and warning about share roots."""
+    raw = str(data.get("download_path", _DEFAULT_DOWNLOAD_PATH))
+    path = os.path.normpath(raw)
+    # normpath keeps a leading "//", which Linux treats as "/".
+    path = "/" + path.lstrip("/") if path.startswith("/") else path
+    if (
+        not path.startswith("/")
+        or path in _REFUSED_PATHS
+        or any(path == d or path.startswith(f"{d}/") for d in _SYSTEM_DIRS)
+    ):
+        _LOGGER.error(
+            "download_path %r is not a folder clips can be kept in; using %s "
+            "instead. Set it to a folder under /share or /media.",
+            _sanitize_for_log(raw),
+            _DEFAULT_DOWNLOAD_PATH,
+        )
+        return Path(_DEFAULT_DOWNLOAD_PATH)
+    if path in _SHARE_ROOTS:
+        _LOGGER.warning(
+            "download_path is the whole %s folder. Retention only deletes the "
+            "add-on's own clips, but everything in the folder counts towards "
+            "max_storage_gb; use a sub-folder such as %s/blink-clips.",
+            path,
+            path,
+        )
+    return Path(raw)
+
+
+def _parse_storage_full_action(data: dict) -> str:
+    """What happens at the storage limit; anything unrecognised is "stop".
+
+    Stopping is the only choice that deletes nothing, so a typo must land
+    there.
+    """
+    value = str(data.get("storage_full_action", "") or "").strip().lower()
+    if value and value not in (STOP, DELETE_OLDEST):
+        _LOGGER.warning(
+            "Unknown storage_full_action %r; expected %s or %s. Using %s.",
+            _sanitize_for_log(value),
+            STOP,
+            DELETE_OLDEST,
+            STOP,
+        )
+    return DELETE_OLDEST if value == DELETE_OLDEST else STOP
 
 
 def _parse_storage_kwargs(data: dict) -> dict[str, Any]:
@@ -681,15 +779,17 @@ def _parse_storage_kwargs(data: dict) -> dict[str, Any]:
         if isinstance(c, str) and c.strip()
     ]
     return {
-        "download_path": Path(str(data.get("download_path", "/share/blink-clips"))),
+        "download_path": _parse_download_path(data),
         "organize_by_camera": bool(data.get("organize_by_camera", True)),
         "organize_by_date": bool(data.get("organize_by_date", True)),
         "filename_format": str(data.get("filename_format", "{camera}_{timestamp}")),
         "max_storage_gb": float(data.get("max_storage_gb", 10.0)),
+        "retention_keep_suspicious": bool(data.get("retention_keep_suspicious", False)),
+        "storage_full_action": _parse_storage_full_action(data),
         "camera_filter": camera_filter,
         "motion_only": bool(data.get("motion_only", False)),
-        "time_window_start": str(data.get("time_window_start", "") or ""),
-        "time_window_end": str(data.get("time_window_end", "") or ""),
+        "time_window_start": _hhmm_option(data, "time_window_start"),
+        "time_window_end": _hhmm_option(data, "time_window_end"),
         "download_thumbnails": bool(data.get("download_thumbnails", True)),
         "concurrent_downloads": max(
             1, min(10, int(data.get("concurrent_downloads", 3)))
@@ -707,16 +807,40 @@ def _parse_notification_kwargs(data: dict) -> dict[str, Any]:
         ),
         "webhook_url": str(data.get("webhook_url", "") or ""),
         "create_clip_manifest": bool(data.get("create_clip_manifest", True)),
+        "ha_camera_entities": bool(data.get("ha_camera_entities", True)),
+        "ha_suspicious_minutes": max(
+            1, min(1440, int(data.get("ha_suspicious_minutes", 10) or 10))
+        ),
+        "ha_entity_names": bool(data.get("ha_entity_names", False)),
     }
+
+
+def _resolve_media_server_port(data: dict) -> int:
+    """The port the web server listens on: always :data:`MEDIA_SERVER_PORT`.
+
+    The deprecated ``media_server_port`` option moved only the add-on's own
+    listener, while Supervisor's ingress and the port mapping kept pointing
+    at 8099, so any other value took the whole web UI away. A saved value is
+    ignored with a warning; the host port is changed on the Network card.
+    """
+    saved = data.get("media_server_port")
+    if saved is not None and str(saved) != str(MEDIA_SERVER_PORT):
+        _LOGGER.warning(
+            "media_server_port is deprecated and ignored (saved value: %s): the "
+            "web UI always listens on port %d, which the sidebar panel needs. To "
+            "open it on another port, change the port for 8099/tcp under Network "
+            "on the add-on's Configuration tab, then remove media_server_port.",
+            _sanitize_for_log(str(saved)),
+            MEDIA_SERVER_PORT,
+        )
+    return MEDIA_SERVER_PORT
 
 
 def _parse_media_server_kwargs(data: dict) -> dict[str, Any]:
     return {
         "enable_library_db": bool(data.get("enable_library_db", True)),
         "enable_media_server": bool(data.get("enable_media_server", True)),
-        "media_server_port": max(
-            1024, min(65535, int(data.get("media_server_port", 8099)))
-        ),
+        "media_server_port": _resolve_media_server_port(data),
         "direct_access_login": bool(data.get("direct_access_login", True)),
         "ssl": bool(data.get("ssl", False)),
         "certfile": str(data.get("certfile") or DEFAULT_CERTFILE),
@@ -739,7 +863,7 @@ def _parse_media_server_kwargs(data: dict) -> dict[str, Any]:
 def _parse_digest_archive_kwargs(data: dict) -> dict[str, Any]:
     return {
         "digest_enabled": bool(data.get("digest_enabled", True)),
-        "digest_time": str(data.get("digest_time", "08:00")),
+        "digest_time": _hhmm_option(data, "digest_time", "08:00"),
         "archive_enabled": bool(data.get("archive_enabled", False)),
         "archive_after_days": max(1, int(data.get("archive_after_days", 21))),
         "download_local_storage": bool(data.get("download_local_storage", False)),
@@ -822,7 +946,6 @@ def _parse_ai_provider_kwargs(
     ai_escalation_enabled: bool,
     ai_escalation_provider: str,
     ai_escalation_model: str,
-    legacy_openai_escalation_model: str,
 ) -> dict[str, Any]:
     return {
         "ai_analysis_enabled": bool(data.get("ai_analysis_enabled", False)),
@@ -848,7 +971,6 @@ def _parse_ai_provider_kwargs(
         "replicate_model": _text_option(
             data, "replicate_model", DEFAULT_REPLICATE_MODEL
         ),
-        "openai_escalation_model": legacy_openai_escalation_model,
         "ai_escalation_enabled": ai_escalation_enabled,
         "ai_escalation_provider": ai_escalation_provider,
         "ai_escalation_model": ai_escalation_model,
@@ -861,6 +983,9 @@ def _parse_ai_prompt_kwargs(data: dict) -> dict[str, Any]:
         or AppConfig.ai_prompt,
         "ai_car_description": str(data.get("ai_car_description", "") or "").strip(),
         "ai_max_frames": max(1, min(100, int(data.get("ai_max_frames", 5)))),
+        "ai_max_frames_long_clips": _bounded_int(
+            data, "ai_max_frames_long_clips", default=0, low=0, high=120
+        ),
         "ai_frame_interval": max(
             0.5, min(30.0, float(data.get("ai_frame_interval", 2.0)))
         ),
@@ -870,12 +995,15 @@ def _parse_ai_prompt_kwargs(data: dict) -> dict[str, Any]:
             if isinstance(k, str) and k.strip()
         ]
         or list(_DEFAULT_SUSPICIOUS_KEYWORDS),
-        "ai_schedule_start": str(data.get("ai_schedule_start", "") or "").strip(),
-        "ai_schedule_end": str(data.get("ai_schedule_end", "") or "").strip(),
+        "ai_schedule_start": _hhmm_option(data, "ai_schedule_start"),
+        "ai_schedule_end": _hhmm_option(data, "ai_schedule_end"),
         "ai_batch_size": max(1, min(50, int(data.get("ai_batch_size", 10)))),
         "ai_check_interval": max(10, min(3600, int(data.get("ai_check_interval", 60)))),
         "ai_min_confidence": max(
             0.0, min(1.0, float(data.get("ai_min_confidence", 0.5)))
+        ),
+        "ai_outage_alert_minutes": max(
+            0, min(1440, int(data.get("ai_outage_alert_minutes", 60)))
         ),
     }
 
@@ -984,7 +1112,6 @@ def _parse_ai_kwargs(
     ai_escalation_enabled: bool,
     ai_escalation_provider: str,
     ai_escalation_model: str,
-    legacy_openai_escalation_model: str,
 ) -> dict[str, Any]:
     kwargs = _parse_ai_provider_kwargs(
         data,
@@ -992,7 +1119,6 @@ def _parse_ai_kwargs(
         ai_escalation_enabled,
         ai_escalation_provider,
         ai_escalation_model,
-        legacy_openai_escalation_model,
     )
     kwargs.update(_parse_ai_prompt_kwargs(data))
     kwargs.update(_parse_ai_camera_kwargs(data))
@@ -1020,6 +1146,12 @@ def _parse_extended_notification_kwargs(data: dict) -> dict[str, Any]:
         "alert_include_image": bool(data.get("alert_include_image", True)),
         "notify_ha_suspicious": bool(data.get("notify_ha_suspicious", False)),
         "battery_alerts_enabled": bool(data.get("battery_alerts_enabled", False)),
+        "camera_health_alerts_enabled": bool(
+            data.get("camera_health_alerts_enabled", False)
+        ),
+        "camera_health_alert_minutes": min(
+            1440, max(5, int(data.get("camera_health_alert_minutes", 15)))
+        ),
     }
 
 
@@ -1033,8 +1165,7 @@ def _parse_config(data: dict) -> AppConfig:
         ai_escalation_enabled,
         ai_escalation_provider,
         ai_escalation_model,
-        legacy_openai_escalation_model,
-    ) = _resolve_ai_escalation(data, ai_provider)
+    ) = _resolve_ai_escalation(data)
 
     kwargs: dict[str, Any] = {
         "username": username,
@@ -1056,7 +1187,6 @@ def _parse_config(data: dict) -> AppConfig:
             ai_escalation_enabled,
             ai_escalation_provider,
             ai_escalation_model,
-            legacy_openai_escalation_model,
         )
     )
     kwargs.update(_parse_extended_notification_kwargs(data))

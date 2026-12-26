@@ -6,6 +6,10 @@
 // to actually land server-side before trusting a status check — see
 // onMounted/onUnmounted below for why that ordering matters.
 let pendingStop: Promise<unknown> | null = null
+// The newest start asked for by any mount. A start that lands after the tab was
+// left and reopened must not stop the session a newer request for the same
+// camera has joined.
+let latestStart = { number: 0, camera: '' }
 </script>
 
 <script setup lang="ts">
@@ -29,6 +33,7 @@ import type { LiveViewStatus } from '../../api/types'
 import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
+import PageIntro from '../layout/PageIntro.vue'
 
 // Two independent timers while a session is active: a status poll (drives
 // the starting -> live transition, surfaces errors, and detects the server
@@ -59,6 +64,9 @@ const status = ref<LiveViewStatus>({ active: false })
 const starting = ref(false)
 const sessionFailureCount = ref(0)
 const playbackError = ref<string | null>(null)
+// Why the last session ended. Kept here because the add-on drops an ended
+// session, and its message with it, within seconds.
+const endedReason = ref<string | null>(null)
 
 // The <hlsjs-video> element: a native media element (play, pause, error,
 // the usual events) that plays the playlist through hls.js.
@@ -253,7 +261,16 @@ function startTimers() {
   heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS)
 }
 
-function applyStatus(s: LiveViewStatus) {
+function applyStatus(reported: LiveViewStatus) {
+  let s = reported
+  // An errored session is over: remember why and treat it as gone, rather than
+  // polling it until the add-on tears it down.
+  if (s.state === 'error') {
+    endedReason.value = s.error || 'Live view stopped unexpectedly.'
+    s = { active: false }
+  } else if (s.active) {
+    endedReason.value = null
+  }
   const previousSessionId = status.value.session_id
   status.value = s
 
@@ -311,11 +328,29 @@ async function loadCameras() {
   }
 }
 
+/** Make the page match what the server has running after a start that failed.
+ *
+ * The server stops the old session before starting the new one, so usually
+ * nothing is left. A request that never reached it leaves the old stream
+ * running, which has to be shown and kept alive again. */
+async function resumeAfterFailedStart(generation: number) {
+  // A status that can't be read counts as nothing running: the server ends a
+  // session nobody sends heartbeats for.
+  const s = await getLiveViewStatus().catch((): LiveViewStatus => ({ active: false }))
+  if (unmounted || generation !== selectGeneration) return
+  applyStatus(s)
+  if (!status.value.active) return
+  startTimers()
+  // Heartbeats stopped for the whole failed attempt, so don't wait for the next.
+  void sendHeartbeat()
+}
+
 async function selectCamera(camera: string | null) {
   if (!camera) return
   const generation = ++selectGeneration
   sessionFailureCount.value = 0
   playbackError.value = null
+  endedReason.value = null
   // The backend tears down whatever session was previously active as soon
   // as a *different* camera is requested, even if this new start attempt
   // goes on to fail — so a still-running poll/heartbeat timer for the old
@@ -326,6 +361,8 @@ async function selectCamera(camera: string | null) {
   unloadSource()
   selectedCamera.value = camera
   starting.value = true
+  const request = { number: latestStart.number + 1, camera: camera.toLowerCase() }
+  latestStart = request
   try {
     const s = await startLiveView(camera)
     if (unmounted || generation !== selectGeneration) {
@@ -335,17 +372,21 @@ async function selectCamera(camera: string | null) {
       // was pressed. Either way we're the only thing that knows this
       // particular session exists, so tear it down now rather than
       // leaking a live session with no heartbeats until the backend's
-      // idle timeout eventually notices.
-      void stopLiveView(s.session_id)
+      // idle timeout eventually notices. Except when a newer request (from
+      // this page or a reopened one) asked for the same camera: the server
+      // answers both with this one session, and that request now owns it.
+      const joinedByNewer = latestStart.number !== request.number && latestStart.camera === request.camera
+      if (!joinedByNewer) void stopLiveView(s.session_id)
       return
     }
     applyStatus(s)
-    startTimers()
+    if (status.value.active) startTimers()
   } catch (err) {
     if (!unmounted && generation === selectGeneration) {
       // Unselected so the same camera can be tried again (see applyStatus).
       selectedCamera.value = null
       toast.show(err instanceof Error ? err.message : 'Failed to start live view', true)
+      await resumeAfterFailedStart(generation)
     }
   } finally {
     if (generation === selectGeneration) starting.value = false
@@ -363,6 +404,7 @@ async function stop() {
   status.value = { active: false }
   // Unselected so the stopped camera can be started again (see applyStatus).
   selectedCamera.value = null
+  playbackError.value = null
   unloadSource()
   try {
     await stopLiveView(id)
@@ -393,7 +435,7 @@ onMounted(async () => {
     if (unmounted) return
     if (s.active) {
       applyStatus(s)
-      startTimers()
+      if (status.value.active) startTimers()
     }
   } catch {
     // Picker is still usable even if this initial check fails.
@@ -416,11 +458,11 @@ onUnmounted(() => {
 <template>
   <div class="liveview-page">
     <h2>Live View</h2>
-    <p class="page-intro">
+    <PageIntro>
       Watch a live stream from one of your Blink cameras, right in the browser. Only one camera streams at a time —
       picking a different camera switches the stream, and the session stops automatically after a period of inactivity
       or when you navigate away.
-    </p>
+    </PageIntro>
 
     <div v-if="loadingCameras" style="padding: 1rem"><LoadingIndicator /></div>
     <Message v-else-if="!cameras.length" severity="info" size="small" :closable="false">
@@ -438,8 +480,8 @@ onUnmounted(() => {
       <Button v-if="status.active" size="small" severity="secondary" @click="stop">■ Stop</Button>
     </div>
 
-    <Message v-if="status.state === 'error'" severity="error" size="small" :closable="false" class="status-banner">
-      {{ status.error || 'Live view stopped unexpectedly.' }}
+    <Message v-if="endedReason" severity="error" size="small" :closable="false" class="status-banner">
+      {{ endedReason }}
     </Message>
     <Message v-else-if="playbackError" severity="error" size="small" :closable="false" class="status-banner">
       {{ playbackError }}
@@ -477,7 +519,7 @@ onUnmounted(() => {
 
 <style scoped>
 .liveview-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   max-width: 900px;
   /* Flex items default to min-width:auto, refusing to shrink below their
@@ -488,11 +530,6 @@ onUnmounted(() => {
   width: 100%;
 }
 
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
-}
-
 .camera-picker {
   display: flex;
   align-items: center;
@@ -501,9 +538,12 @@ onUnmounted(() => {
   margin-bottom: 1rem;
 }
 
-.camera-toggle :deep(.p-selectbutton) {
+/* The class lands on the SelectButton's own root, so it is styled directly:
+   with many cameras, or a narrow phone, the choices wrap. */
+.camera-toggle {
   flex-wrap: wrap;
   row-gap: 0.4rem;
+  max-width: 100%;
 }
 
 .status-banner {
@@ -535,5 +575,10 @@ onUnmounted(() => {
 .muted-note {
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* The player area is black in both themes, so its note is light in both. */
+.player-placeholder.muted-note {
+  color: #a5a5b0;
 }
 </style>

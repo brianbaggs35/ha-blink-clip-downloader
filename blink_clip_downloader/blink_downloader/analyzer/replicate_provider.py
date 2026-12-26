@@ -410,8 +410,9 @@ class ReplicateAnalyzer(BaseAnalyzer):
         plan: ReplicateInputPlan,
         frames: list[bytes],
         prompt: str,
-    ) -> tuple[str, int, int]:
-        """One prediction: (answer, input tokens, output tokens)."""
+    ) -> str:
+        """One prediction's answer. Its tokens are counted as soon as it
+        succeeds, so another prediction failing does not lose them."""
         prediction = await self._create(
             session, self._model_path(), _build_input(plan, frames, prompt)
         )
@@ -432,7 +433,8 @@ class ReplicateAnalyzer(BaseAnalyzer):
                 "the AI Usage tab will show no tokens or cost for it",
                 self._model,
             )
-        return _output_text(prediction), tokens_in, tokens_out
+        self._add_token_usage(tokens_in, tokens_out)
+        return _output_text(prediction)
 
     async def _ask_each_frame(
         self,
@@ -440,12 +442,18 @@ class ReplicateAnalyzer(BaseAnalyzer):
         plan: ReplicateInputPlan,
         frames: list[bytes],
         prompt: str,
-    ) -> tuple[str, int, int]:
-        """For a model that takes one image: ask about every frame, keep the
-        most alarming answer, and total the tokens."""
+    ) -> str:
+        """For a model that takes one image: ask about every frame and keep the
+        most alarming answer.
+
+        A frame whose answer is empty, or cut off before any verdict, was
+        never judged, so the other frames cannot clear the clip: unless one of
+        them is suspicious the answer is ``""`` and the analysis fails, to be
+        retried.
+        """
         gate = asyncio.Semaphore(_FRAME_CONCURRENCY)
 
-        async def one(frame: bytes) -> tuple[str, int, int]:
+        async def one(frame: bytes) -> str:
             async with gate:
                 return await self._ask(session, plan, [frame], prompt)
 
@@ -460,37 +468,35 @@ class ReplicateAnalyzer(BaseAnalyzer):
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
         best = _MostAlarming()
-        for text, _, _ in answers:
-            suspicious, confidence, description = self._try_parse_json(text)
-            if description:
-                best.offer(suspicious, confidence, text)
-            elif text:
-                best.offer_unranked(text)
-        return (
-            best.response,
-            sum(tokens_in for _, tokens_in, _ in answers),
-            sum(tokens_out for _, _, tokens_out in answers),
-        )
+        unjudged = 0
+        for text in answers:
+            if not self._offer_answer(best, text):
+                unjudged += 1
+        response = best.response
+        if unjudged and not self.parse_response(response)[0]:
+            _LOGGER.warning(
+                "Replicate: %d of %d frames got no verdict (an empty or cut-off "
+                "answer), so the clip cannot be cleared",
+                unjudged,
+                len(frames),
+            )
+            response = ""
+        return response
 
     async def _call_model(self, frames: list[bytes], prompt: str) -> str:
         if not frames:
             return ""
-        self._last_prompt_tokens = 0
-        self._last_completion_tokens = 0
         try:
             async with aiohttp.ClientSession(timeout=_TIMEOUT) as session:
                 plan = await self._load_plan(session)
                 ask = self._ask if plan.images_are_list else self._ask_each_frame
-                text, tokens_in, tokens_out = await ask(session, plan, frames, prompt)
+                return await ask(session, plan, frames, prompt)
         except _ReplicateError as error:
             self._note_failure(error)
             return ""
         except (TimeoutError, aiohttp.ClientError) as exc:
             _LOGGER.warning("Replicate request failed: %s", exc)
             return ""
-        self._last_prompt_tokens = tokens_in
-        self._last_completion_tokens = tokens_out
-        return text
 
     @staticmethod
     def _log_failure(error: _ReplicateError) -> None:

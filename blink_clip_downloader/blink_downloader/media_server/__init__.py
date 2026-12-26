@@ -9,6 +9,7 @@ module to open is the one named after the tab you are changing:
     access           direct-port sign-in, the login page, the access token
     library          clips: list, stream, thumbnail, star, tag, export
     status           cameras, statistics, activity, battery
+    camera_health    which cameras are offline or have weak Wi-Fi
     liveview         one live session at a time, and its HLS output
     security_feed    the grid of near-live snapshot tiles
     ai               analyzer status, models, queue, results
@@ -47,9 +48,11 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from .. import archive_cache
 from ..arming_schedule import ArmingScheduler
 from ..backup import RestoreStaging
 from ..database import ClipDatabase
+from ..detection_settings import DetectionControls, DetectionSettings
 from ..face_enrollment import FaceCandidateStore
 from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH
 from ..vision import create_face_embedder
@@ -63,11 +66,13 @@ from .assistant import AssistantRoutesMixin
 from .automations import AutomationRoutesMixin
 from .backup import BackupRoutesMixin
 from .camera_configs import CameraConfigsRoutesMixin
+from .camera_health import CameraHealthRoutesMixin
 from .faces import FaceRoutesMixin
 from .feedback import FeedbackRoutesMixin
 from .finetune import FineTuneRoutesMixin
 from .library import LibraryRoutesMixin
 from .liveview import LiveViewRoutesMixin
+from .protection import ProtectionRoutesMixin
 from .security_events import SecurityEventsRoutesMixin
 from .security_feed import SecurityFeedRoutesMixin
 from .status import StatusRoutesMixin
@@ -79,9 +84,11 @@ from .usage import UsageRoutesMixin
 from .vehicles import VehicleRoutesMixin
 
 if TYPE_CHECKING:
+    from ..ai_budget import AIBudget
     from ..analysis_queue import AnalysisQueue
     from ..analyzer import BaseAnalyzer
     from ..archiver import ClipArchiver
+    from ..clip_protection import ClipProtection
     from ..gdrive_client import GDriveClient
     from ..gdrive_queue import GDriveUploadQueue
     from ..ha_config import HAConfigWriter
@@ -96,6 +103,7 @@ class MediaServer(
     AccessRoutesMixin,
     LibraryRoutesMixin,
     StatusRoutesMixin,
+    CameraHealthRoutesMixin,
     LiveViewRoutesMixin,
     SecurityFeedRoutesMixin,
     AiRoutesMixin,
@@ -112,6 +120,7 @@ class MediaServer(
     AutomationRoutesMixin,
     BackupRoutesMixin,
     AssistantRoutesMixin,
+    ProtectionRoutesMixin,
 ):
     """aiohttp web server: clip library REST API + Video.js browser UI."""
 
@@ -142,9 +151,11 @@ class MediaServer(
         port: int,
         trigger_download: Callable[[], None] | None = None,
         two_fa_callback: Callable[[str], int] | None = None,
+        new_two_fa_code_callback: Callable[[], bool] | None = None,
         auth_state_getter: Callable[[], dict] | None = None,
         analyzer: BaseAnalyzer | None = None,
         analysis_queue: AnalysisQueue | None = None,
+        ai_budget: AIBudget | None = None,
         notification_dispatcher: NotificationDispatcher | None = None,
         ha_config_writer: HAConfigWriter | None = None,
         gdrive_client: GDriveClient | None = None,
@@ -154,6 +165,7 @@ class MediaServer(
         prompt_debug_enabled: bool = False,
         face_recognition_enabled: bool = False,
         face_ignore_unclear: bool = False,
+        detection: DetectionControls | None = None,
         face_frame_width: int = ANALYSIS_FRAME_WIDTH,
         face_backend: str = "facenet",
         remote_vision: bool = False,
@@ -161,6 +173,7 @@ class MediaServer(
         list_camera_names: Callable[[], list[str]] | None = None,
         get_camera_snapshot: Callable[[str], Awaitable[bytes | None]] | None = None,
         get_battery_snapshot: Callable[[], list[dict[str, Any]]] | None = None,
+        get_camera_health: Callable[[], dict[str, Any]] | None = None,
         update_auto_analysis_cameras: Callable[[set[str]], None] | None = None,
         get_sync_module_snapshot: Callable[[], list[dict[str, Any]]] | None = None,
         arm_sync_module: Callable[..., Awaitable[bool | None]] | None = None,
@@ -171,26 +184,32 @@ class MediaServer(
         supervisor_token: str = "",
         clip_storage_dir: Path = Path("/share/blink-clips"),
         ssl_context: ssl.SSLContext | None = None,
+        health_report: Callable[[], dict[str, Any]] | None = None,
         https_port: int = HTTPS_PORT,
+        clip_protection: ClipProtection | None = None,
     ) -> None:
         self._db = db
         self._port = port
         # With a context, start() also serves over TLS on https_port; see
         # tls.py for why that is a second listener and not the first one.
         self._ssl_context = ssl_context
+        self._health_report = health_report
         self._https_listen_port = https_port
         self._https_port: int | None = None
         self._clip_storage_dir = clip_storage_dir
         self._trigger_download = trigger_download
         self._two_fa_callback = two_fa_callback
+        self._new_two_fa_code_callback = new_two_fa_code_callback
         self._auth_state_getter = auth_state_getter
         self._analyzer = analyzer
         self._analysis_queue = analysis_queue
+        self._ai_budget = ai_budget
         self._notification_dispatcher = notification_dispatcher
         self._ha_config_writer = ha_config_writer
         self._gdrive_client = gdrive_client
         self._gdrive_queue = gdrive_queue
         self._archiver = archiver
+        self._clip_protection = clip_protection
         self._live_view = live_view
         # Narrow callables from BlinkDownloader (same DI idiom as
         # trigger_download/two_fa_callback above, and as get_camera/
@@ -201,6 +220,7 @@ class MediaServer(
         self._get_camera_snapshot = get_camera_snapshot
         # The live battery/temperature readings for the Status tab's strip.
         self._get_battery_snapshot = get_battery_snapshot
+        self._get_camera_health = get_camera_health
         self._update_auto_analysis_cameras = update_auto_analysis_cameras
         # Same narrow-callable DI idiom, for the Sync Module tab.
         self._get_sync_module_snapshot = get_sync_module_snapshot
@@ -230,6 +250,10 @@ class MediaServer(
         # Likewise only reported: the Recognition results panel words its advice
         # about unclear faces differently once the option is already on.
         self._face_ignore_unclear = face_ignore_unclear
+        # The Biometrics page's detection settings (media_server/detection_settings.py).
+        self._detection = detection or DetectionControls(
+            DetectionSettings(ignore_unclear_faces=face_ignore_unclear)
+        )
         # The width recognition matches faces at, which enrollment scans
         # must use too (see vision/faces.py's FACE_RESOLUTION_WIDTHS).
         self._face_frame_width = face_frame_width
@@ -286,6 +310,9 @@ class MediaServer(
         return self._access.load_or_create()
 
     async def start(self) -> None:
+        # Copies made to play archived clips: none is needed across a restart,
+        # and one may be of a clip deleted before this release (BCD-172).
+        archive_cache.clear()
         app = self._build_app()
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
@@ -371,6 +398,7 @@ class MediaServer(
         self._register_access_routes(app)
         self._register_library_routes(app)
         self._register_status_routes(app)
+        self._register_camerahealth_routes(app)
         self._register_liveview_routes(app)
         self._register_securityfeed_routes(app)
         self._register_ai_routes(app)
@@ -384,6 +412,7 @@ class MediaServer(
         self._register_faces_routes(app)
         self._register_finetune_routes(app)
         self._register_storage_routes(app)
+        self._register_protection_routes(app)
         self._register_automations_routes(app)
         self._register_backup_routes(app)
         self._register_assistant_routes(app)

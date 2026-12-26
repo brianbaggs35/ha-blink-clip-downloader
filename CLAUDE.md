@@ -44,14 +44,36 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
 
 - `blink_downloader/` — the actual Python package.
   - `app.py` — `BlinkClipDownloaderApp`, the main run loop/entrypoint.
+    A new housekeeping step in `_poll_cycle` goes through `self._steps.run`
+    (`poll_steps.py`, BCD-168) so its failure cannot skip the downloads. Retention
+    is the one step that waits for another: it is skipped while a failing archiver
+    had first claim on the clips, and it always leaves alone the clips the last
+    archiving run could not archive (`ClipArchiver.unarchived_paths`, BCD-234).
   - `config.py` — `AppConfig` dataclass; loads `/data/options.json` (HA
     add-on options) into typed config. Also defines per-camera config schema
     (`ai_camera_prompts`, `ai_camera_descriptions`, `ai_car_cameras`).
   - `downloader.py` — Blink API polling + clip download/thumbnail generation.
+  - `sign_in.py` (BCD-149) — blinkpy's `start()` returns False for every failure, so
+    this watches the HTTP answers (an aiohttp `TraceConfig` on the Blink session,
+    scoped to one attempt by a `ContextVar`) to tell a **refusal** from "could not
+    be completed". Only a refusal (401 from the REST API, or the password form
+    answering 200/202/400/401) may delete `AUTH_FILE` or raise
+    `AuthenticationError`, which stops retrying until a restart; everything else
+    raises `BlinkUnavailable`, which `app.py` retries with a doubling wait capped
+    at 10 minutes. `SignInAuth` overrides blinkpy's private `_oauth_login_flow` so
+    a token refresh that failed for a passing reason (network, 408/425/429, 5xx)
+    is never followed by a password sign-in; `tests/test_sign_in.py` runs the real
+    blinkpy against a fake Blink server, so a blinkpy bump that renames it fails
+    there. **Every 2FA prompt that is left is another password sign-in and another code**
+    (BCD-194), so only `BlinkDownloader._handle_2fa` decides when: 10 minutes, then an
+    hour, then never until **Send a new code** (`/api/auth/2fa/new-code`) is pressed.
+    `app._connect_with_retry` adds no wait of its own and the popup stays open
+    meanwhile; anything that leaves the prompt sooner sends a code sooner.
   - `database/` — clip library (`ClipDatabase`) against a **PostgreSQL 17
     server bundled and supervised inside this same container** (not SQLite —
     that was replaced in 5.0.0; see the Dockerfile and
-    `rootfs/etc/services.d/postgresql`). New columns on an existing table
+    `rootfs/etc/s6-overlay/s6-rc.d/postgresql`, and **Running the bundled
+    PostgreSQL** below). New columns on an existing table
     need an `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in `schema.py`'s
     `_MIGRATIONS`, not just adding the column to `_SCHEMA`'s `CREATE TABLE
     IF NOT EXISTS` — that statement is a no-op for a table that already
@@ -95,6 +117,17 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     and `BaseAnalyzer.analyze_clip` analyzes under it but hands back the
     clip's own name. `_handle_camera_renamed` updates the alias map *before*
     moving any row so nothing running meanwhile files under the old name.
+  - `database/search.py` (BCD-180) — the Library search. `clip_search` holds one row
+    of text per clip (camera and tags, the **latest** analysis summary, object labels,
+    event types) with a generated `english` tsvector under a GIN index, kept in step
+    by **database triggers**, so no writer has to remember it. It is rebuilt from the
+    other tables, so it is `TRANSIENT` for backups. The start-up statement only adds
+    clips with no row, so changing what a trigger writes or what `document` is made of
+    needs the existing rows rebuilt. By date the listing takes matching ids through
+    the index; by relevance it joins the table instead, which is several times
+    quicker when most clips match. `tests/test_database_search.py` holds searches
+    over 50,000 clips under 300 ms. Result snippets are `{"text", "hit"}` pieces and
+    are only ever rendered as text.
   - `analyzer/` — AI vision analysis, a package since 6.0.6 (it was a
     single 5,200-line module). `base.py` holds `BaseAnalyzer` —
     everything that is the same whichever provider is configured: frame
@@ -130,8 +163,27 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `describe_empty_response` puts them in the `RuntimeError` for an empty provider reply:
     every provider's `_call_model` logs its real cause and returns `""`, so without this the
     stored queue error (shown in the AI tab's Failed Analyses details) only said "see the
-    log". A provider that fails by logging below WARNING would not be captured.
+    log". A provider that fails by logging below WARNING would not be captured. The same
+    collector, pointed at `blink_downloader.ffmpeg_output`, carries ffmpeg's reason into
+    `NoFramesError` (BCD-155): a clip no frame came out of **raises**, never returns a
+    result, because a stored "not suspicious" for a clip nobody looked at is an all clear.
+    The e2e specs' hand-run analyses of seeded clips with no video go through
+    `e2e_fixtures.stand_in_analysis` (frames and provider reply only, listed clip ids only).
     See **AI provider architecture** below.
+    An analysis that raises has still been billed (BCD-217): `analyze_clip` records its
+    token counters in `ai_spend` and `failed_analysis_usage` (the AI Usage tab's "failed
+    attempts"), so a provider must count a reply's tokens as soon as it has them, never
+    after the last request of a clip.
+    `verdict_text.py` (BCD-157, stdlib only) reads an answer that is not the clean
+    JSON asked for: `recover_verdict` takes the `suspicious`/`confidence` still stated
+    in broken JSON, and `asserted_keywords` drops a keyword only when every word between
+    it and the denial is on an allow-list, so unfamiliar wording still counts -- keep it
+    that way, a wrong denial is a missed alert. A JSON-looking answer with no readable
+    verdict raises (a failed clip), and `_model_confidence` reads only whole JSON.
+    Every frame-by-frame path ranks a frame's answer through
+    `BaseAnalyzer._offer_answer`: a prose one through `_offer_prose` (BCD-212), so a
+    clear frame cannot hide it, and `False` for one with no verdict, so the clear
+    frames cannot clear the clip (BCD-188, BCD-232).
   - `assistant.py` (BCD-9) — the Security Assistant's brain, behind the
     Security Assistant tab: `ContextBuilder` writes a **text activity report**
     (system status, library, cameras and sync modules, battery health,
@@ -194,8 +246,9 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `images`, GPT `image_input`, Claude one `image`), so the model's own
     published `Input` schema is read once (`model_catalog.replicate_input_plan`)
     and the clip arranged to fit it; a one-image model gets one request per
-    frame. The poll URL is built from the prediction *id* and the configured
-    base URL, never taken from the response — the request carries the token.
+    frame, and a frame with no verdict stops the others clearing the clip.
+    The poll URL is built from the prediction *id* and the configured base
+    URL, never taken from the response — the request carries the token.
     Replicate's API carries no prices (checked against its OpenAPI spec), so
     `model_catalog._REPLICATE_MODEL_PRICING` holds the per-1M-token rates read
     off each official model's page billing data (`token_input_count` /
@@ -220,16 +273,21 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     (case-insensitively) in `_REPLICATE_MODEL_PRICING` before that rule.
     It also holds the **YOLO generation bookkeeping** (6.2.3, BCD-4):
     `YOLO_CURRENT_GENERATIONS` (26) and `YOLO_DEPRECATED_GENERATIONS` (11),
-    `yolo_generation()` and `yolo_deprecation_notice()`, used by
-    `app._warn_deprecated_yolo` for a start-up warning. YOLO11 stays in the
-    two options' `list(...)` schemas **on purpose** (Supervisor rejects a saved
-    value its schema does not list, so removing it would stop the add-on
-    starting) and is never auto-swapped (a different model detects
-    differently). YOLO27 is *not* offered yet -- ultralytics 8.4.216 says its
-    models are not available and lists no `yolo27` asset -- and adding it is
-    one tuple entry plus the two schemas plus the translations;
-    `tests/test_yolo_generations.py` fails if the schemas and the tuples
-    disagree.
+    `YOLO_SIZES`, `yolo_generation()`, `yolo_replacement()` and
+    `yolo_deprecation_notice()`, used by `app._warn_deprecated_yolo` for a
+    start-up warning. YOLO11 stays in the two options' `list(...)` schemas
+    **on purpose** (Supervisor rejects a saved value its schema does not list,
+    so removing it would stop the add-on starting). Since BCD-223 a bare
+    deprecated name is **replaced when the model is loaded**
+    (`vision/yolo_weights.py`, the one loader both stages use): same size and
+    task, in the *oldest* current generation (Brian's call, 2026-12-23: keep
+    the size), with the saved option left alone and paths never touched. If the
+    replacement cannot be loaded and the old file is already cached, the old
+    one is used until restart. YOLO27 is *not* offered yet -- its models are
+    not released -- and adding it is an entry in `YOLO_CURRENT_GENERATIONS`
+    and `YOLO_SIZES` (its preview lists no "x"), the two schemas and the
+    translations; `tests/test_yolo_generations.py` fails if the schemas and
+    those disagree.
   - `prompt_segments.py` — the individual blocks a clip-analysis prompt is
     assembled from (time of day, anomaly alert, scene baseline, motion
     trajectory, recent corrections, zone motion, vision hints, output
@@ -274,10 +332,36 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     moved camera's learned vehicle signature is left alone, because it blends
     toward new sightings by itself and a reset would drop the protected-car
     path to the zone alone.
+  - `removed_options.py` (BCD-8) — converts a saved option a release removed.
+    Supervisor keeps it in the saved options but leaves it out of
+    `/data/options.json`, so it is read from `GET /addons/self/info` and written
+    back with `POST /addons/self/options`. Start-up only; never log the reply.
   - `log_text.py` — `loggable()`, which writes out the line breaks in text from outside
     (a camera name, clip id, username) before it goes into a log call, so it cannot start a
     forged line. Stdlib only, so any module can use it; wrap the *outside* arguments of a
     `_LOGGER` call in it, not the whole message.
+  - `clip_paths.py` (BCD-190) — which file a downloaded clip is saved as.
+    `filename_format` is free text, so two recordings can render to one path;
+    **an existing file is only taken to be a clip when something says it is that
+    recording** (a library row, the clip ID in the name, a name carrying camera,
+    day and second, or identical bytes), and otherwise the clip is saved as
+    `<name>_id<clip id>.mp4`. A recording is one camera at one second, so a
+    cloud clip and its Sync Module USB copy (different ids) stay one file.
+    Library-scan `import-` rows identify nothing. Both download paths in
+    `downloader.py` go through `ClipDestinations.claim`, which also keeps two
+    concurrent downloads off one path. Anything new that reads a clip's file
+    name must allow for the `_id` suffix (`CLIP_ID_SUFFIX_RE`, in `storage.py`);
+    retention's layout check tries the name with and without it.
+  - `atomic_write.py` (BCD-159, stdlib only) — `write_atomic(path, data, mode=None)`:
+    **every file the add-on rewrites whole goes through it** (temporary file beside
+    it, `fsync`, `os.replace`), because `write_text` empties the file first and a
+    full disk or a kill then loses the settings. `tests/test_atomic_write.py` walks
+    the package and fails for any other `write_text`/`write_bytes`/`open(.., "w")`
+    until it is listed there with a reason. A test simulating a failed save patches
+    `os.fsync` or `os.replace`, not `Path.write_text`. Two secret writers,
+    `gdrive_client._write_private` and `AccessControl._save`, keep their own
+    temporary-file-and-rename code on purpose: routed through the shared helper,
+    CodeQL's clear-text-storage query follows their secrets into it.
   - `ffmpeg_output.py` — reading what ffmpeg wrote: splitting its
     concatenated-JPEG stdout into frames, and condensing its stderr into
     one loggable line. A leaf module (stdlib only) because both
@@ -316,6 +400,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     panel and every method swallows transport failures rather than raising,
     since nothing in clip analysis depends on it.
   - `analysis_queue.py` — async queue that feeds clips to the analyzer.
+  - `analysis_watch.py` (BCD-195) — the one notice that analysis has stopped working
+    (`ai_outage_alert_minutes`), and the all-clear. The queue only records what each attempt
+    did; `check()` once a cycle sends. Only in-schedule, unpaused time counts, one clip
+    failing on its own never raises it (three do), and the state is kept in `/data` so the
+    all-clear still follows the restart that applies a new API key. The 60 minutes and the
+    three clips are judgement calls. Messages are fixed sentences, never exception text.
   - `face_enrollment.py` — the Biometrics tab's enrollment logic, numpy
     only: `FaceCandidateStore` (faces a scan found, held server-side by
     opaque id until enrolled or expired — the browser never sees an
@@ -403,6 +493,11 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     sounds with a near-zero routine-household rate raise an event at all;
     speech, footsteps, a dog, a car, a door and a power tool stay hints,
     because an event that fires daily is noise wearing a security label.
+    For the same reason (BCD-166) AudioSet's general "Glass" and "Smash,
+    crash" classes raise nothing alone, since a recycling bin produces both:
+    one needs another breaking sound in the same clip ("Shatter", "Breaking"
+    or the other of the two, at 15%, a judgement call). So `detect_audio_events`
+    must be given every heard label, never the capped three.
     That same test is why `GLASS_BREAK_HEARD`/`GUNSHOT_HEARD` are in
     `BYPASS_BLOCKING_EVENTS` and `ALARM_HEARD` is not (a passing
     ambulance matches it). Correspondingly, `_assess_security` runs when
@@ -487,7 +582,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     ultralytics changes what the registration relies on, it logs a warning and
     falls back to plain `bytetrack.yaml`. Re-read against ultralytics 8.4.240 (BCD-118): `byte_tracker.py` and
     `bytetrack.yaml`'s `tracker_type` are unchanged, and the new postprocess still passes `update` only
-    `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session).
+    `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session). Re-read
+    against 8.4.253 (BCD-184): `byte_tracker.py` only gained a `use_byte` flag (true for ByteTrack) and the
+    postprocess still treats our subclass as before; measured with real yolo26n on torch 2.16, the people and ids
+    this stage returns for shifted copies of ultralytics' `bus.jpg` were identical on 8.4.240 and 8.4.253. Re-read
+    against 8.4.255 (BCD-249): `byte_tracker.py`, `trackers/track.py` and `bytetrack.yaml` are unchanged, and the
+    same real-model comparison gave identical results on 8.4.253 and 8.4.255.
     `face_weights.py` (BCD-132, stdlib only until entered) exists because facenet-pytorch's four
     weight files (`pnet`/`rnet`/`onet` in the package, the VGGFace2 checkpoint downloaded from its
     GitHub release) are in torch's pre-1.6 legacy format and it calls a bare `torch.load`: torch
@@ -671,6 +771,19 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     A tile with no picture yet says *Loading snapshot…*; its text is a fixed
     light colour because it sits on that black backing (`--muted` is 4.0:1 on
     black in the light theme).
+  - `camera_entities.py` + `entity_backends.py` + `ha_core.py` (BCD-181) —
+    the connection, queue-count and per-camera entities (suspicious, last
+    verdict, last frame). `CameraEntities` decides what should exist and
+    keeps it across restarts in `/data/ha_camera_entities.json`;
+    `entity_backends.py` publishes it by MQTT discovery through Core's
+    `mqtt.publish` when Core has the MQTT integration, else as REST states
+    (which vanish on an HA restart, so they are rewritten every minute, and
+    have no image). Their ids are a user-facing contract, spelled again in
+    the frontend's `recipes/shared.ts` (`cameraSlug` must match
+    `camera_slug`). Rules pinned in `tests/test_camera_entities.py`: nothing
+    is written while Core is not `RUNNING` (a REST state could take an id
+    from an integration still loading), REST states are deleted before
+    switching to MQTT, and names are redacted unless `ha_entity_names`.
   - `arming_schedule.py` (BCD-7) — scheduled arm/disarm from the Sync Module
     tab's Schedules card (`/data/arming_schedules.json`, full-array PUT on
     `/api/sync-modules/schedules`, routes in `media_server/sync_module.py`;
@@ -691,6 +804,32 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     never be in `access_control.TOKEN_ROUTES`. The e2e backend gets a real
     `ArmingScheduler` that is never started; specs clean up with
     `page.request.put(...)`, never a navigation.
+  - `gdrive_retention.py` (BCD-13) — retention days and a size limit for the
+    add-on's Drive backups, both **off by default**. It works from a **Drive
+    listing**, never the library: local retention deletes the clips row (and the
+    Drive file id) first. Rules that must not erode, pinned in
+    `tests/test_gdrive_retention.py`: only files at `<backup folder>/<date>/<camera>/`;
+    a starred clip's backup is never deleted (nor a suspicious one's with
+    `retention_keep_suspicious` on, BCD-228), and if the protected list, the
+    database or any page of the listing cannot be read, nothing is deleted;
+    files are trashed, never deleted outright; empty folders are left, here and
+    when an archive is deleted (BCD-221): under `drive.file` a folder holding the
+    user's own files looks empty, so nothing may trash a folder. The size
+    limit's default only stops uploads. A trashed backup's queue row becomes
+    `expired` so a bulk backup does not upload it again. The two limits
+    themselves (`CleanupRules`) are in the leaf module `gdrive_rules.py`, because
+    the Drive client saves them and `gdrive_retention` imports the client (CodeQL
+    fails a cycle, even one behind `TYPE_CHECKING`).
+  - A full Sync Module USB drive (BCD-209): the homescreen then says `memory_full` (a
+    third party's observation of a real module, not Blink documentation), which blinkpy
+    reads as "local storage off" and skips. `_usb_drive_full` reads the homescreen, and
+    `_request_manifest` switches blinkpy's private flag on for that one request only.
+    Whether Blink really lists and serves a full drive's clips is untested.
+  - USB drive usage (BCD-215, `usb_storage.py`): `.../sync_modules/{id}/local_storage/status`
+    is undocumented and only seen on a Sync Module 2 (fronzbot/blinkpy#1351), so a module
+    that gives no usable figure must stay invisible: no UI text, sensor, notice or log above
+    DEBUG. It is requested on blinkpy's session, not through `blinkpy.api`, which logs an
+    ERROR for a 404 and can start a token refresh. Read only.
   - Sync Module tab arming has no dedicated module either: `BlinkDownloader`'s
     `get_sync_module_snapshot`/`set_sync_module_armed`/`set_camera_armed`
     plus `media_server/sync_module.py`. Rules that were each a real bug:
@@ -713,6 +852,22 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     mirroring the Blink app). Test it against real `BlinkSyncModule`/
     `BlinkCamera`/`BlinkOwl` objects with only `blinkpy.api.http_post`
     faked — a `MagicMock` camera cannot show any of the above.
+  - `problem_notices.py` + `poll_health.py` (BCD-158) — what happens when the
+    add-on stops doing its job. `ProblemNotices` raises a failed sign-in and
+    a pending 2FA code as persistent notifications with fixed ids **whatever
+    `notify_ha` says**, sends each once on the mobile/email/
+    Discord channels, and dismisses on recovery; anything new that stops
+    downloads belongs there, not on `notifier.notify`. A full Drive is raised
+    there too (BCD-200), by `GDriveUploadQueue` from the client's saved pause
+    reason, so it survives a restart. `PollHealth` answers
+    `/health`, which the Dockerfile's `HEALTHCHECK` asks (the add-on linter
+    rejects `config.yaml`'s `watchdog:` as obsolete; Supervisor's watchdog
+    restarts an unhealthy container): **503 only for a signed-in poll loop with
+    no progress for an hour** -- signed out, 2FA and a Blink outage must stay
+    200 or Supervisor restart-loops the add-on. A new
+    long step inside a poll cycle needs a `beat()` (downloads report through
+    `BlinkDownloader(on_progress=...)`). The body is public: state and an age
+    only. With the web UI off, `serve_health` answers 8099.
   - `ha_entities.py` — the extra Home Assistant entities the add-on
     publishes beyond `sensor.blink_downloader_status`: the two storage
     percentage sensors (`sensor.blink_local_storage`,
@@ -776,13 +931,50 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `media_server/backup.py`. **Read "Backup & Restore" below before
     changing any of it** — its rules are what keep a restore from losing or
     doubling data.
-  - `event_watcher.py`, `notifier.py`, `notification_channels.py`,
+  - `zip_journal.py` (BCD-191, stdlib only) — the only writer of the monthly
+    ZIPs. Appending overwrites a ZIP's index, so the index is journalled
+    beside it first and put back if the append never finished; a new ZIP is
+    written as `.part` and renamed. Never open a finished ZIP with mode `"a"`
+    or `"w"` anywhere else. `roll_back_unfinished` must only run under
+    `ClipArchiver._lock`. A ZIP that will not open is neither written, moved
+    nor pruned (its records are kept and it is reported); new clips go to
+    `..._2.zip`.
+  - `archive_cache.py` (BCD-172, stdlib only) — the copies of archived clips made
+    to play them (`/data/archive_cache`). Each is footage, so **whatever deletes
+    a clip's record must call `remove_copy(clip)` after it** (single and bulk
+    delete, deleting an archive, orphan pruning); the folder is also emptied at
+    start-up. Clip and picture responses are `Cache-Control: private`. A thumbnail is
+    a frame of the footage too: deleting archived clips' records also calls
+    `storage.remove_thumbnails` (BCD-231), which keeps one that another record or
+    a video still on disk uses.
+  - `event_watcher.py` + `ha_motion_sensors.py` (BCD-151) — fast poll on motion. Which
+    Home Assistant entities are Blink motion sensors comes from the entity and device
+    registries over the watcher's own WebSocket (platform `blink`, device class motion),
+    never from the entity id's shape: current Home Assistant names them
+    `binary_sensor.<camera>_motion` and owners rename them. The old
+    `blink_<camera>_motion` shape still counts, and live camera names are matched only
+    if the registry has never been readable (that cannot tell integrations apart). Keep
+    `max_msg_size` raised: a large home's registry is over aiohttp's 4 MiB default.
+  - `alert_outbox.py` + `delivery.py` (BCD-178) — suspicious-activity alerts
+    are saved one row per channel (`alert_deliveries`, `database/alerts.py`)
+    before they are sent, and retried (30 s, 2 min, then every 10 min, up to
+    2 h). Each channel has its own loop; `delivery.py` says which failures are
+    permanent (never retried) and words them from exception class and status
+    only, so no webhook URL or password is stored. A Home Assistant **400 is
+    retried**: Core answers it for a notify service that is not loaded yet.
+    A row left `sending` by a restart is sent again (at-least-once). Battery
+    alerts and test sends do not use it.
+  - `notifier.py`, `notification_channels.py`,
     `digest.py`, `battery_monitor.py`, `archiver.py`, `storage.py`,
     `library_scanner.py`, `tracker.py`, `manifest.py` — supporting modules
-    (event-driven fast-poll, HA/mobile/email/Discord notifications, daily
+    (HA/mobile/email/Discord notifications, daily
     digest, per-camera battery tracking/alerts, cold storage archiving,
     storage quota enforcement, filesystem library scan/reconcile,
     download-session tracking, clip manifest export).
+    `tracker.py` also holds each downloaded clip until it is handed over
+    (BCD-189: in the library, announced and queued); `app._finish_held_clips`
+    retries what a failed step left, so a new post-download step belongs in
+    both `_announce_and_queue` and, if safe to repeat, `_queue_held_clip`.
 - `frontend/` — the Vue 3 + PrimeVue + Pinia web UI, a separate npm project
   (its own `package.json`/`node_modules`/toolchain). See **Web UI** below,
   including `frontend/e2e/`'s Playwright interaction tests.
@@ -968,6 +1160,10 @@ removed in 5.0.0.
   references must be something the add-on really publishes — see
   `ha_entities.py` above. `App.vue`'s `?kiosk=1&tab=<id>` mode exists for
   the Dashboards builder's iframe-card route.
+- **On a phone (600px and under) the sidebar is a header bar** (BCD-254): the
+  tabs, cameras and utility buttons show only in the full-screen menu, so a
+  phone-width Playwright test opens **Menu** before clicking `[data-tab]`.
+  `AppSidebar.vue`'s media query and the one in `base.css` must stay the same.
 - **Nav wiring**: adding/removing a tab touches four places —
   `components/layout/tabs.ts`'s `TabName` type + `TABS` array (a plain
   module, not a named export of `AppSidebar.vue`: `TABS` and the
@@ -996,11 +1192,24 @@ removed in 5.0.0.
   (`data-tab="security"`, `#page-security`, `components/security/`) —
   6.0.1 renamed only the label and the page heading, deliberately leaving
   the id alone so no selector, route or persisted state had to migrate.
+- **Text colours meet 4.5:1 in both themes** (BCD-251).
+  `src/theme-contrast.spec.ts` reads the tokens out of `base.css` and checks
+  each text token against each surface. Accent-coloured *text* uses
+  `--accent-text`: `--accent` is for fills and borders and is under 4.5:1 as
+  text on the dark cards.
 - **API client**: every backend call goes through `api/<area>.ts` modules
   built on `api/client.ts`'s `apiGet`/`apiPost`/`apiPut`/`apiPatch`/`apiDelete`
   helpers (thin `fetch` wrappers, ingress-path-aware via `env.ts`). Add new
   endpoint bindings there, typed against `api/types.ts`, rather than calling
   `fetch` directly from a component.
+- **Light or dark follows the surroundings** (BCD-258, `hostTheme.ts` +
+  `stores/theme.ts`). Home Assistant tells a frame nothing about its theme, so
+  under ingress the app reads the background colour Home Assistant paints on the
+  parent page's `<html>` (its own `meta[name=color-scheme]`, then
+  `prefers-color-scheme`, as fallbacks; a cross-origin parent is unreadable).
+  Only a pick that differs from the surroundings is stored (`blink_theme`).
+  The specs pin a dark device (`playwright.config.ts`); a unit test that
+  asserts a look stores one, since jsdom's device is light.
 - **Pinia stores** (`stores/`): only used for state genuinely shared across
   tabs/components (theme, auth polling, toast queue, confirm-dialog,
   library camera selection, cross-tab refresh signal). Page-owned data
@@ -1120,7 +1329,9 @@ removed in 5.0.0.
   nothing matches by accident and one of Riley's photos is flagged by the
   photo review. The Recognition results panel's spec
   (`biometrics-recognition-results.spec.ts`) runs against the real server only
-  for its empty state -- nothing seeded may carry a recognition outcome, since
+  for its no-figures state ("nothing to show yet", or "saw no faces" on the HA
+  run, where recognition looks at a hand-analyzed clip's stand-in frame) --
+  nothing seeded may carry a recognition outcome, since
   `approved_faces_seen` rows would break `library-filters.spec.ts`'s "nothing
   seeded has a recorded face match" and any analysis row moves the AI tabs'
   counts -- and answers the one endpoint itself for the figures. The Vehicles tab's zone-drawing
@@ -1216,6 +1427,32 @@ matrix entry) rather than as a separate job. `test:e2e:coverage`
 runs in its own `frontend-e2e` job instead (own Postgres service, not
 matrixed).
 
+## Running the bundled PostgreSQL (BCD-173 — read before touching)
+
+- **Home Assistant backups are `backup: cold`** (`config.yaml`): Supervisor stops
+  the add-on, copies `/data`, and starts it again. Do not switch to a hot backup
+  with a dump in `backup_pre`: Supervisor runs no pre command for a stopped
+  add-on, so a cluster excluded from the backup would be missing from it
+  entirely, and a copy of a running cluster is not guaranteed to open.
+  `backup_exclude` lists only rebuildable caches (never `postgresql`); Supervisor
+  matches it with `PurePath.match` against the **host** path, hence the
+  `*_blink_clip_downloader/` prefix, which also keeps a same-named directory
+  inside `moondream_packages` in the backup.
+- **The services are s6-rc ones, not `/etc/services.d`**, because only s6-rc
+  honours dependencies: the app (`dependencies.d/postgresql`) is stopped before
+  the database, which then gets `SIGINT` (`down-signal`: a fast shutdown;
+  SIGTERM waits for every client). The app has `timeout-kill` 20 s and the
+  container `timeout: 60`, so a stuck app never costs the database its clean
+  shutdown. The bundles are in `s6-overlay/user-bundles.d/` (s6-overlay
+  3.2.3.2+).
+- **A first start may be interrupted anywhere.** `01-postgres-init.sh` builds the
+  cluster in `main.initializing` and renames it into place only when complete;
+  the role and database are made by `rootfs/usr/bin/blink-db-ensure`, run by the
+  app's service on **every** start against the running server, which only ever
+  creates what is missing. A failure there halts the container.
+  `tests/test_db_ensure.py` runs the real script; `tests/test_addon_services.py`
+  holds the rest.
+
 ## Backup & Restore (6.1.3 — read before touching)
 
 A backup is one ZIP: `manifest.json` (a checksum and, for records, a line
@@ -1226,7 +1463,16 @@ columns this database has *and* every row supplies, the rest take defaults.
 
 Rules that are each a real hazard, with where they are pinned:
 
-- **A restore only adds.** It never overwrites or deletes what is here, and
+- **A restore only adds, with one exception.** `BackupTable.history` names the
+  learned running totals (hourly baselines, clip lengths, scene backgrounds,
+  vehicle positions), where one clip on a new install would otherwise hide the
+  backup's whole history: there the row built from more clips wins (`_merge_learned`,
+  `TableOutcome.updated`; day and night backgrounds are weighed separately, and a
+  column the backup lacks goes back to its default). A tie keeps what is here, so
+  a second restore changes nothing. A new learned table must name its counts.
+  Baseline hours are matched on one clock: a backup row whose `hour_basis` is
+  not `local` (made before 6.3.0) is moved from UTC first (`in_local_hours`).
+  Otherwise it never overwrites or deletes what is here, and
   running it twice changes nothing — the add-on is usually already running
   and downloading when someone gets to the tab. A clip id already here is
   left alone *with everything that belongs to it* (`clip_child` tables are
@@ -1368,6 +1614,21 @@ and the known-person risk discount follow it too, and
 `_personalization_names` applies the same count (the unseen face may be
 whoever the summary describes). With detection off it counts 0 and the old
 faces-only rule stands.
+
+Since 6.3.0 (BCD-224) that count is **per stretch of the clip** by default
+(`analyzer/people_check.py`): a run of sampled frames with somebody in view,
+ended by a frame with nobody, needs its own allowed names, and a failed
+detector (or one whose frames cannot be placed) means nothing is cleared. It is
+never looser than the old whole-clip count (property-tested), which the
+`strict_stranger_check` setting restores. Somebody swapping places with a
+resident between two sampled frames is still not caught, and how many more
+family-only clips stay flagged has not been measured. The same work added the
+Biometrics tab's Detection settings window (`detection_settings.py`): the four
+settings with an add-on option follow it until changed there
+(`/data/detection_settings.json` holds only differences), and an unreadable
+file turns clearing off until someone turns it back on there. With `face_bypass_enabled` off a recognized face may
+change **no** verdict: no clear, no AI hint, no risk discount, no door
+identity. Anything new that lets identity lower a verdict must respect it.
 
 Since 6.0.0 there is a **second** condition: an event in
 `security.BYPASS_BLOCKING_EVENTS` withholds the bypass even on a clean
@@ -1583,12 +1844,12 @@ ruff format --check .
 ruff check .
 ```
 
-CI installs `ruff==0.17.7` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
+CI installs `ruff==0.17.8` (`.github/workflows/ci.yaml`, pinned since 5.2.0 —
 it used to install unpinned and would periodically drift from whatever
 version was installed locally, causing CI-only lint failures on rules like
 import sorting that changed behavior between ruff releases with no config
 change on our side). Match that version locally
-(`pip install "ruff==0.17.7"`) rather than whatever `pip install ruff` pulls
+(`pip install "ruff==0.17.8"`) rather than whatever `pip install ruff` pulls
 latest — if you do need to bump it (e.g. to pick up a new rule on purpose),
 bump both this pin and the CI workflow's in the same change, not just one.
 
@@ -1703,7 +1964,7 @@ finding**: a new or edited workflow must pin every `uses:` to a full commit SHA
 with the version after it (`@<sha>  # v1.2.3`, two spaces for yamllint), give
 a checkout `persist-credentials: false`, set `permissions:` per job, and never
 put a `${{ }}` expression inside a `run:` script (pass it through `env:`). Run
-`pip install zizmor==1.32.0 && zizmor --offline .github/workflows` before pushing
+`pip install zizmor==1.33.1 && zizmor --offline .github/workflows` before pushing
 a workflow change (CI also runs its online audits, which need a token). A
 finding that is deliberate gets `# zizmor: ignore[<rule>] <why>` on its line,
 as the pinned `npm install -g npm@...` steps do.
@@ -1789,6 +2050,10 @@ pair: the first stars a clip in the real UI, the second reads that row back
 *after* the container is recreated, which is the only assertion anywhere
 that a change **a user made** survives an update (the other two durability
 checks re-read a settings file and rows the job inserted itself).
+`restart` also checks the stop's log (app first, then a completed fast
+PostgreSQL shutdown), and `assert-backup-restores` takes a real Supervisor
+backup, changes the database and restores it — the only checks of
+`config.yaml`'s backup settings and of the services' shutdown order.
 Deliberately separate from `ci.yaml` and
 informational-only (not required/blocking), since it depends on
 Supervisor/devcontainer infrastructure this repo doesn't control — see
@@ -1814,6 +2079,7 @@ the production profile again on circumstantial evidence alone.
 `scripts/ci/ha_integration_setup.sh`'s subcommands (`prepare-addon-copy`/
 `wait-docker`/`serve-local-image`/`wait-core`/`discover`/`install`/`start`/
 `restart`/`assert-clean-log`/`assert-persisted`/`assert-version`/
+`assert-backup-restores`/
 `enable-ingress-panel`/`configure-frontend-e2e-options`/
 `seed-frontend-e2e`/`enable-frontend-e2e-fixtures`/`diagnostics`) can each
 be run independently against an already-running container for local
@@ -2020,8 +2286,36 @@ work).
   vitest) — see **Web UI** above. Neither ships the other's tooling into the
   final Docker image (Node/`node_modules` never land in it; only the built
   static output does).
+- **Retention deletes only what the add-on wrote** (BCD-150): `download_path`
+  may be a whole share. `StorageManager` deletes a file only when its clip is
+  recorded by a download (`get_recorded_clip_times`, which leaves out the library
+  scan's `import-` rows) or matches `resolve_path`'s layout with a known camera,
+  and removes only folders its own clips emptied. Never go back to a plain glob
+  by age, and keep anything new that deletes by walking the tree to the same rule.
+- **Protected clips** (BCD-153, `clip_protection.py`): `ClipProtection` is the
+  one answer to "may cleanup delete this?", for retention (`keep=`) and for
+  `storage_full_action: delete_oldest`. Starred always; suspicious with
+  `retention_keep_suspicious` (latest verdict, a person's feedback winning, see
+  `database/protection.py`); a pending Drive upload while Drive is connected or
+  needs signing in again. Making room also spares held clips. It is by **file**,
+  so one protected record keeps a video two records share. `delete_oldest` is off by default, needs the
+  clip library, and **deletes nothing when deleting everything unprotected would
+  still leave the folder at the limit**. Anything new that deletes clips on its
+  own must ask here.
 - `ai_car_cameras` empty = "applies to all cameras" is intentional, documented
   behavior, not a bug — see **AI provider architecture** above.
+- The anomaly score's baseline (`camera_baselines`) is kept in **local** hours
+  (BCD-165) and a clip is added to it at download, before anything analyzes it.
+  So `record_clip_baseline` first scores the clip against what came before and
+  keeps that on `clips.arrival_anomaly_score` (NULL below 30 events of history);
+  `compute_anomaly_score` uses it, and otherwise calls `get_anomaly_score(...,
+  counted=True)` to take the clip back out. `app._record_baselines` runs oldest
+  first, before anything is queued. `hour_basis` defaults to `'utc'` on purpose:
+  rows from before 6.3.0 (an upgrade, or an older backup) are shifted once by
+  `database/core.py`'s `relabel_utc_hours`, and every insert names `'local'`.
+  An hour is ordinary only once seen on three different local days (BCD-198,
+  `day_count`/`last_day`, `learning._HABIT_DAYS`), since one visit is several
+  clips; `day_count` is NULL on older rows and falls back to `count`.
 - Two coordinate spaces exist and must not be mixed: **normalized** (0-1, how
   user-drawn zones and learned vehicle signatures are stored, so they survive a
   resolution change) and **pixel** (what the detector returns).

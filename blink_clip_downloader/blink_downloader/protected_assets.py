@@ -31,6 +31,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
+from .atomic_write import write_atomic
 from .security import MARKABLE_ASSET_TYPES
 
 _LOGGER = logging.getLogger(__name__)
@@ -188,7 +189,7 @@ def read_assets(path: Path | None = None) -> list[dict[str, Any]]:
 def write_assets(assets: list[dict[str, Any]], path: Path | None = None) -> None:
     """Persist *assets* to *path* (default :data:`ASSETS_FILE`). Raises
     ``OSError`` if the write fails."""
-    (path or ASSETS_FILE).write_text(json.dumps({"assets": assets}, indent=2))
+    write_atomic(path or ASSETS_FILE, json.dumps({"assets": assets}, indent=2))
 
 
 def rename_camera(

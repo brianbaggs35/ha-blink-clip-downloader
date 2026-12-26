@@ -1,0 +1,27 @@
+#!/usr/bin/with-contenv bashio
+# shellcheck shell=bash
+set -e
+
+# dependencies.d/postgresql already tells s6 this service depends on the
+# postgresql service, which orders startup (and, on the way down, stops this
+# service before the database), but says nothing about readiness -- postgres
+# being started and postgres accepting connections are two different
+# moments. This loop covers the gap so the very first database query of a
+# fresh container start doesn't race a server that's still replaying
+# WAL/finishing recovery.
+# -U postgres -d postgres: without them pg_isready connects as whatever OS
+# user is running this script (root), which is never a database role here
+# and logs a `FATAL: role "root" does not exist` on every start. The
+# superuser and its database always exist, unlike the add-on's own, which
+# blink-db-ensure below is there to create.
+until pg_isready -q -h /var/run/postgresql -U postgres -d postgres; do
+  bashio::log.info "Waiting for PostgreSQL to be ready..."
+  sleep 1
+done
+
+# Creates the add-on's role and database when either is missing (a first
+# start that was interrupted). A failure stops the container through the
+# finish script rather than starting an app that cannot reach its library.
+/usr/bin/blink-db-ensure
+
+exec python3 -m blink_downloader

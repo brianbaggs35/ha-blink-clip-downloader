@@ -17,7 +17,10 @@ from typing import Any
 
 from aiohttp import web
 
+from .. import archive_cache
+from ..gdrive_rules import CleanupRules
 from ..log_text import loggable
+from ..storage import remove_thumbnails
 from .core import _MediaServerBase
 from .support import (
     _ARCHIVE_CLIPS_PAGE_SIZE,
@@ -62,6 +65,16 @@ class StorageRoutesMixin(_MediaServerBase):
         )
         app.router.add_put(
             "/api/storage/gdrive/settings", self._handle_gdrive_settings_put
+        )
+        app.router.add_get(
+            "/api/storage/gdrive/retention", self._handle_gdrive_retention_get
+        )
+        app.router.add_put(
+            "/api/storage/gdrive/retention", self._handle_gdrive_retention_put
+        )
+        app.router.add_post(
+            "/api/storage/gdrive/retention/preview",
+            self._handle_gdrive_retention_preview,
         )
         app.router.add_get("/api/storage/gdrive/status", self._handle_gdrive_status)
         app.router.add_post("/api/storage/gdrive/connect", self._handle_gdrive_connect)
@@ -120,11 +133,19 @@ class StorageRoutesMixin(_MediaServerBase):
         response at all).
         """
         q = request.rel_url.query
-        groups = await self._db.get_archive_groups(
-            camera=q.get("camera") or None,
-            since=q.get("since") or None,
-            until=q.get("until") or None,
-        )
+        filters = {key: q.get(key) or None for key in ("camera", "since", "until")}
+        groups = await self._db.get_archive_groups(**filters)
+        # A ZIP with no records has no camera or date to filter on.
+        if self._archiver is not None and not any(filters.values()):
+            groups += [
+                {
+                    "archive_path": found["archive_path"],
+                    "clip_count": 0,
+                    "total_size": found["size"],
+                    "latest_timestamp": "",
+                }
+                for found in await self._archiver.unrecorded_archives()
+            ]
         return web.json_response(groups)
 
     async def _handle_storage_archive_clips(self, request: web.Request) -> web.Response:
@@ -157,17 +178,35 @@ class StorageRoutesMixin(_MediaServerBase):
 
         Calls the exact same ClipArchiver.run() the poll loop already
         calls — run()'s own lock means this is safe even if a poll cycle's
-        automatic archive run is in progress at the same time.
+        automatic archive run is in progress at the same time. The clips it
+        archives are queued for Google Drive, as the poll loop does.
         """
         if self._archiver is None:
             raise web.HTTPServiceUnavailable(text="Archiving is not available")
         archived = await self._archiver.run()
+        await self._queue_for_drive(archived)
         return web.json_response({"archived": len(archived)})
+
+    async def _queue_for_drive(self, clips: list[dict[str, Any]]) -> None:
+        """Queue *clips* for Google Drive; a failure is logged, since the
+        archiving that produced them has already happened."""
+        if self._gdrive_queue is None:
+            return
+        for clip in clips:
+            try:
+                await self._gdrive_queue.enqueue(clip)
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Could not queue clip %s for Google Drive: %s",
+                    loggable(clip.get("id")),
+                    loggable(exc),
+                )
 
     async def _handle_delete_archive(self, request: web.Request) -> web.Response:
         """Delete an entire archive ZIP: every clip record stored in it,
-        their Google Drive backups (best-effort), the now-empty Drive
-        folders those backups lived in, and the ZIP file itself.
+        their Google Drive backups (best-effort) and the ZIP file itself.
+        The Drive folders stay: under the ``drive.file`` scope one holding the
+        user's own files looks empty.
 
         Shares _handle_delete_clip's per-item Drive-delete resilience via
         _delete_gdrive_backup (a Drive failure logs a warning and continues
@@ -180,27 +219,19 @@ class StorageRoutesMixin(_MediaServerBase):
         archive_path = request.rel_url.query.get("archive_path", "")
         if not archive_path:
             raise web.HTTPBadRequest(text="archive_path is required")
+        if request.rel_url.query.get("unrecorded") == "true":
+            return await self._delete_unrecorded_archive(archive_path)
 
         clips = await self._db.get_clips_by_archive_path(archive_path)
         if not clips:
             raise web.HTTPNotFound(text=_ARCHIVE_NOT_FOUND)
 
         gdrive_deleted = 0
-        gdrive_folders_removed = 0
         if self._gdrive_client:
             results = await asyncio.gather(
                 *(self._delete_gdrive_backup(clip) for clip in clips)
             )
             gdrive_deleted = sum(1 for result in results if result)
-            # Trashing the clips leaves their whole date/camera scaffolding
-            # standing in Drive, which looks a great deal like nothing was
-            # deleted. The queue owns where backups land, so it owns
-            # clearing up after them; it only removes folders Drive itself
-            # confirms are empty.
-            if self._gdrive_queue is not None:
-                gdrive_folders_removed = (
-                    await self._gdrive_queue.prune_empty_backup_folders(clips)
-                )
 
         # The path the library itself recorded for these clips (equal to the
         # one asked for, since that is what the lookup matched on), never the
@@ -217,13 +248,38 @@ class StorageRoutesMixin(_MediaServerBase):
                 )
 
         deleted_clips = await self._db.delete_clips_by_archive_path(archive_path)
+        for clip in clips:
+            archive_cache.remove_copy(clip)
+        # Off the loop: an archive can hold a month of clips on a network share.
+        await asyncio.to_thread(
+            remove_thumbnails, clips, await self._db.get_all_file_paths()
+        )
         return web.json_response(
             {
                 "deleted_clips": deleted_clips,
                 "gdrive_deleted": gdrive_deleted,
-                "gdrive_folders_removed": gdrive_folders_removed,
             }
         )
+
+    async def _delete_unrecorded_archive(self, archive_path: str) -> web.Response:
+        """Delete a ZIP the Storage tab listed as having no clips. If records
+        have turned up since, it is no longer one and nothing is deleted."""
+        if self._archiver is None:
+            raise web.HTTPServiceUnavailable(text="Archiving is not available")
+        try:
+            removed = await self._archiver.remove_unrecorded_archive(archive_path)
+        except OSError as exc:
+            _LOGGER.warning(
+                "Could not delete archive file %s: %s",
+                loggable(archive_path),
+                loggable(exc),
+            )
+            raise web.HTTPInternalServerError(
+                text="Could not delete the archive file"
+            ) from exc
+        if not removed:
+            raise web.HTTPNotFound(text=_ARCHIVE_NOT_FOUND)
+        return web.json_response({"deleted_clips": 0, "gdrive_deleted": 0})
 
     async def _handle_gdrive_settings_get(  # NOSONAR
         self, _request: web.Request
@@ -271,6 +327,59 @@ class StorageRoutesMixin(_MediaServerBase):
         except OSError as exc:
             _LOGGER.warning("Could not save Google Drive settings: %s", exc)
             raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
+        return web.json_response({"saved": True})
+
+    async def _cleanup_rules_from(self, request: web.Request) -> CleanupRules:
+        body = await _json_object(request)
+        try:
+            return CleanupRules.from_mapping(body)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(
+                text="Enter whole days and a size in GB, both zero or more"
+            ) from exc
+
+    async def _handle_gdrive_retention_get(self, _request: web.Request) -> web.Response:
+        """The cleanup rules, and what the backups use now.
+
+        ``usage`` is null when Drive cannot be read (not connected, no folder,
+        or a failed listing), which the tab must not show as "nothing there".
+        """
+        if self._gdrive_client is None or self._gdrive_queue is None:
+            return web.json_response(
+                {**CleanupRules().as_dict(), "usage": None, "last_cleanup": None}
+            )
+        retention = self._gdrive_queue.retention
+        backups = await retention.read_backups()
+        return web.json_response(
+            {
+                **self._gdrive_client.cleanup_rules.as_dict(),
+                "usage": backups.summary() if backups else None,
+                "last_cleanup": retention.last_cleanup,
+            }
+        )
+
+    async def _handle_gdrive_retention_preview(
+        self, request: web.Request
+    ) -> web.Response:
+        """What the rules in the request would delete now. Deletes nothing."""
+        if self._gdrive_queue is None:
+            raise web.HTTPServiceUnavailable(text=_GDRIVE_NOT_AVAILABLE)
+        rules = await self._cleanup_rules_from(request)
+        preview = await self._gdrive_queue.retention.preview(rules)
+        if preview is None:
+            return web.json_response({"available": False})
+        return web.json_response({"available": True, **preview})
+
+    async def _handle_gdrive_retention_put(self, request: web.Request) -> web.Response:
+        if self._gdrive_client is None or self._gdrive_queue is None:
+            raise web.HTTPServiceUnavailable(text=_GDRIVE_NOT_AVAILABLE)
+        rules = await self._cleanup_rules_from(request)
+        try:
+            self._gdrive_client.set_cleanup_rules(rules)
+        except OSError as exc:
+            _LOGGER.warning("Could not save the Google Drive cleanup rules: %s", exc)
+            raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
+        self._gdrive_queue.request_cleanup()
         return web.json_response({"saved": True})
 
     async def _handle_gdrive_status(  # NOSONAR
@@ -412,6 +521,7 @@ class StorageRoutesMixin(_MediaServerBase):
                     "pause_reason": "",
                     "hold_off_reason": "",
                     "hold_off_seconds": 0,
+                    "limit_reached": False,
                     "pending": 0,
                     "processing": 0,
                     "completed": 0,
@@ -586,6 +696,6 @@ class StorageRoutesMixin(_MediaServerBase):
         for clip_id in clip_ids:
             clip = await self._db.get_clip(str(clip_id))
             if clip:
-                await self._gdrive_queue.enqueue(clip, folder_id=folder_id)
+                await self._gdrive_queue.enqueue(clip, folder_id=folder_id, again=True)
                 enqueued += 1
         return web.json_response({"enqueued": enqueued})

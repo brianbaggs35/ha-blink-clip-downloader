@@ -386,7 +386,7 @@ async def test_snapshot_serves_the_saved_frame(api: _Api) -> None:
     resp = await api.client.get("/api/assets/snapshot/Porch")
     assert resp.status == 200
     assert await resp.read() == JPEG
-    assert resp.headers["Cache-Control"] == "no-cache"
+    assert resp.headers["Cache-Control"] == "private, no-cache"
 
 
 async def test_snapshot_falls_back_to_the_newest_clip(

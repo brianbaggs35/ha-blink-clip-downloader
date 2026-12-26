@@ -24,13 +24,18 @@ from blink_downloader.analyzer import (
     ClipAnalyzer,
     MoondreamCloudAnalyzer,
     MoondreamLocalAnalyzer,
+    NoFramesError,
     OllamaCloudAnalyzer,
     OpenAIAnalyzer,
     ProviderCredentials,
     create_analyzer,
 )
 from blink_downloader.analyzer.base import _CACHE_INERT_CALLS
-from blink_downloader.analyzer.moondream_provider import _MOONDREAM_CLOUD_PRICING
+from blink_downloader.analyzer.moondream_provider import (
+    _MOONDREAM_CLOUD_PRICING,
+    _MoondreamRequestFailed,
+)
+from blink_downloader.analyzer.verdict_text import NO_DESCRIPTION
 from blink_downloader.model_catalog import (
     _ANTHROPIC_FALLBACK_MODELS,
     _OPENAI_FALLBACK_MODELS,
@@ -989,16 +994,16 @@ async def test_analyze_clip_full_pipeline(analyzer: ClipAnalyzer) -> None:
 
 
 async def test_analyze_clip_no_frames(analyzer: ClipAnalyzer) -> None:
+    """Nothing was looked at, so there is no verdict to give (BCD-155)."""
     mock_proc = AsyncMock()
     mock_proc.communicate = AsyncMock(return_value=(b"", b"error"))
     mock_proc.returncode = 1
 
-    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
-        result = await analyzer.analyze_clip("/clips/bad.mp4", "clip2", "Backyard")
-
-    assert result.is_suspicious is False
-    assert result.frame_count == 0
-    assert "No frames" in result.summary
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=mock_proc),
+        pytest.raises(NoFramesError, match="No frames could be extracted"),
+    ):
+        await analyzer.analyze_clip("/clips/bad.mp4", "clip2", "Backyard")
 
 
 async def test_analyze_clip_raises_when_call_model_returns_empty(
@@ -1490,7 +1495,8 @@ async def test_moondream_cloud_call_model_success() -> None:
     mock_resp.status = 200
     mock_resp.json = AsyncMock(
         return_value={
-            "answer": '{"suspicious": false, "confidence": 0.2, "description": "No suspicious activity"}'
+            "objects": [],
+            "answer": '{"suspicious": false, "confidence": 0.2, "description": "No suspicious activity"}',
         }
     )
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
@@ -1502,7 +1508,7 @@ async def test_moondream_cloud_call_model_success() -> None:
     with patch("asyncio.sleep", new_callable=AsyncMock):
         result = await a._call_model([_FAKE_JPEG, _FAKE_JPEG, _FAKE_JPEG], "Analyze.")
     assert "No suspicious activity" in result or "suspicious" in result.lower()
-    # No "objects" key in the blanket mock response → person/animal/vehicle
+    # An empty "objects" list in the blanket mock response → person/animal/vehicle
     # detect all return [] per frame (3 detect calls each), so 3 frames × 3 = 9
     assert a._session.post.call_count == 9
     # Should have posted to the Cloud API
@@ -1511,8 +1517,7 @@ async def test_moondream_cloud_call_model_success() -> None:
 
 
 async def test_moondream_cloud_call_model_rate_limit() -> None:
-    # When /detect returns 429, _detect_objects returns [] (no person detected).
-    # The fallback "no person" response is used — the query is never called.
+    # A refused /detect is not "no person detected": no verdict at all.
     mock_resp = AsyncMock()
     mock_resp.status = 429
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
@@ -1521,9 +1526,11 @@ async def test_moondream_cloud_call_model_rate_limit() -> None:
     a = MoondreamCloudAnalyzer(api_key="key", prompt="test")
     a._session = _mock_session(post=MagicMock(return_value=mock_resp))
     with patch("asyncio.sleep", new_callable=AsyncMock):
-        result = await a._call_model([_FAKE_JPEG], "test")
-    # With detect-based flow: rate limit on detect → no person → fallback result used
-    assert "No person detected" in result or result == ""
+        result = await a._call_model([_FAKE_JPEG, _FAKE_JPEG], "test")
+    assert result == ""
+    assert a.rate_limited
+    # The other frame would be refused the same way, so it is not sent.
+    assert a._session.post.call_count == 1
 
 
 async def test_moondream_cloud_fetch_models() -> None:
@@ -1624,8 +1631,8 @@ async def test_moondream_local_call_model(monkeypatch: pytest.MonkeyPatch) -> No
 async def test_moondream_local_call_model_skips_empty_and_unparseable_responses() -> (
     None
 ):
-    """An empty inference result is skipped entirely; an unparseable one is
-    kept only as a last-resort fallback if nothing better comes along."""
+    """A frame with an empty inference result was not examined, so the
+    other frame's answer may not clear the clip."""
     mock_model = MagicMock()
     mock_model.detect.return_value = {
         "objects": [{"x_min": 0.2, "y_min": 0.1, "x_max": 0.4, "y_max": 0.9}]
@@ -1643,7 +1650,7 @@ async def test_moondream_local_call_model_skips_empty_and_unparseable_responses(
     with patch("PIL.Image.open", return_value=MagicMock()):
         result = await a._call_model([_FAKE_JPEG, _FAKE_JPEG], "Analyze this scene.")
 
-    assert result == "not valid json"
+    assert result == ""
 
 
 async def test_moondream_local_call_model_later_unparseable_frame_does_not_overwrite_earlier_result() -> (
@@ -1677,8 +1684,8 @@ async def test_moondream_local_call_model_later_unparseable_frame_does_not_overw
 async def test_moondream_local_call_model_worse_later_frame_does_not_overwrite_better_earlier_one() -> (
     None
 ):
-    """A later frame that _is_better_frame_result rejects (lower confidence,
-    same suspicious status) must not overwrite the already-winning frame."""
+    """A later frame that ranks lower (lower confidence, same suspicious
+    status) must not overwrite the already-winning frame."""
     mock_model = MagicMock()
     mock_model.detect.return_value = {
         "objects": [{"x_min": 0.2, "y_min": 0.1, "x_max": 0.4, "y_max": 0.9}]
@@ -1740,13 +1747,14 @@ def test_local_detect_filters_non_dicts() -> None:
     assert result == [{"x_min": 0.1, "y_min": 0.1, "x_max": 0.4, "y_max": 0.9}]
 
 
-def test_local_detect_exception_returns_empty() -> None:
+def test_local_detect_exception_is_not_read_as_empty() -> None:
     mock_model = MagicMock()
     mock_model.detect.side_effect = RuntimeError("inference failed")
     a = MoondreamLocalAnalyzer(prompt="p")
     a._md_model = mock_model
 
-    assert a._local_detect("encoded", "person") == []
+    with pytest.raises(RuntimeError, match="inference failed"):
+        a._local_detect("encoded", "person")
 
 
 def test_local_caption_success() -> None:
@@ -1937,9 +1945,17 @@ def test_analyze_frame_sync_nothing_detected_skips_query() -> None:
     mock_model.query.assert_not_called()
 
 
-def test_analyze_frame_sync_car_camera_multiple_vehicles_uses_vehicle_proximity_hint() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"suspicious": true, "confidence": 0.5, "description": "Another car parked beside it."}',
+        '{"suspicious": true, "confidence": 0.5, "description": "Another car parked beside it.',
+    ],
+    ids=["whole", "cut off"],
+)
+def test_analyze_frame_sync_car_camera_multiple_vehicles_uses_vehicle_proximity_hint(
+    answer: str,
+) -> None:
     """Car camera: another vehicle near the protected car uses the
     conservative vehicle-proximity hint, not the person/animal one."""
     car_boxes = [
@@ -1958,9 +1974,7 @@ def test_analyze_frame_sync_car_camera_multiple_vehicles_uses_vehicle_proximity_
     mock_model.encode_image.return_value = "encoded"
     mock_model.detect.side_effect = fake_detect
     mock_model.caption.return_value = {"caption": "Two cars in the driveway."}
-    mock_model.query.return_value = {
-        "answer": '{"suspicious": true, "confidence": 0.5, "description": "Another car parked beside it."}'
-    }
+    mock_model.query.return_value = {"answer": answer}
 
     a = MoondreamLocalAnalyzer(prompt="p", car_description="Silver Kia")
     a._md_model = mock_model
@@ -2965,7 +2979,7 @@ async def test_moondream_cloud_tokens_are_zero(monkeypatch: pytest.MonkeyPatch) 
 
     mock_resp = AsyncMock()
     mock_resp.status = 200
-    mock_resp.json = AsyncMock(return_value={"answer": "All clear"})
+    mock_resp.json = AsyncMock(return_value={"objects": [], "answer": "All clear"})
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_resp.__aexit__ = AsyncMock(return_value=False)
 
@@ -6325,6 +6339,22 @@ def test_face_bypass_does_not_apply_no_vision_hints() -> None:
     assert ClipAnalyzer._face_bypass_applies(None) is False
 
 
+def _witnessed(faces: Any, detections: list) -> Any:
+    """Hints for a clip whose sampled frames were all examined for faces too,
+    each matching everyone in *faces*."""
+    from blink_downloader.vision import VisionHints
+
+    frames = max((d.frame_index for d in detections), default=-1) + 1
+    faces.frame_names = [
+        frozenset({*faces.approved_names, *faces.other_names})
+    ] * frames
+    return VisionHints(
+        face_recognition=faces,
+        detections=detections,
+        scan_positions=list(range(frames)),
+    )
+
+
 def _people(*per_frame: int) -> list:
     """Person detections: *per_frame[i]* people standing apart in sampled
     frame *i*, each its own track, plus a car in every frame that must not
@@ -6351,9 +6381,8 @@ def test_face_bypass_does_not_apply_beside_someone_whose_face_never_showed(
     to be unrecognized, so faces alone read "only Brian here". Object
     detection saw two people at once, and only one approved face — someone
     is unaccounted for, which must keep the clip flagged."""
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=_people(1, 2, 1),
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]), _people(1, 2, 1)
     )
     with caplog.at_level(logging.INFO):
         assert ClipAnalyzer._face_bypass_applies(hints) is False
@@ -6403,14 +6432,12 @@ def test_set_aside_faces_do_not_excuse_a_stranger_who_was_counted() -> None:
 
 
 def test_face_bypass_counts_everyone_recognized_against_everyone_seen() -> None:
-    both = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Amy", "Brian"]),
-        detections=_people(2, 2),
+    both = _witnessed(
+        FaceRecognitionResult(approved_names=["Amy", "Brian"]), _people(2, 2)
     )
     assert ClipAnalyzer._face_bypass_applies(both) is True
-    three = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Amy", "Brian"]),
-        detections=_people(1, 3),
+    three = _witnessed(
+        FaceRecognitionResult(approved_names=["Amy", "Brian"]), _people(1, 3)
     )
     assert ClipAnalyzer._face_bypass_applies(three) is False
 
@@ -6419,9 +6446,8 @@ def test_face_bypass_is_not_withheld_for_one_person_tracked_as_several() -> None
     """Tracking across frames sampled seconds apart can give one person a
     new id each frame. Counting ids would call a lone resident three people
     and withhold their bypass; the per-frame peak does not."""
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=_people(1, 1, 1),
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]), _people(1, 1, 1)
     )
     assert ClipAnalyzer._face_bypass_applies(hints) is True
     assert ClipAnalyzer._personalization_names(hints) == ["Brian"]
@@ -6433,9 +6459,9 @@ def test_face_bypass_is_not_withheld_for_one_person_boxed_twice() -> None:
     whole). Measured, most of the lone residents it miscounted were this."""
     from blink_downloader.vision import DetectedObject
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=[
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]),
+        [
             DetectedObject("person", 0.79, (128, 108, 181, 223), 2, 0),
             DetectedObject("person", 0.6, (144, 109, 181, 223), 3, 0),
         ],
@@ -6448,9 +6474,9 @@ def test_face_bypass_is_not_withheld_for_a_low_confidence_shape() -> None:
     trunk, a patch of shadow) far more often than a person."""
     from blink_downloader.vision import DetectedObject
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=[
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]),
+        [
             DetectedObject("person", 0.73, (367, 264, 465, 358), 2, 0),
             DetectedObject("person", 0.49, (67, 256, 120, 360), 3, 0),
         ],
@@ -6463,9 +6489,9 @@ def test_face_bypass_is_withheld_for_someone_standing_close_but_apart() -> None:
     which is not the same person boxed twice."""
     from blink_downloader.vision import DetectedObject
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(approved_names=["Brian"]),
-        detections=[
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"]),
+        [
             DetectedObject("person", 0.8, (100, 0, 160, 200), 1, 0),
             DetectedObject("person", 0.7, (145, 0, 205, 200), 2, 0),
         ],
@@ -6485,11 +6511,9 @@ def test_face_bypass_without_object_detection_rests_on_faces_alone() -> None:
 def test_personalization_names_count_unapproved_names_as_accounted_for() -> None:
     """Naming is cosmetic, so a recognized nanny counts as someone seen and
     named — two people, two names — even though she could never bypass."""
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(
-            approved_names=["Brian"], other_names=["Nanny"]
-        ),
-        detections=_people(2),
+    hints = _witnessed(
+        FaceRecognitionResult(approved_names=["Brian"], other_names=["Nanny"]),
+        _people(2),
     )
     assert ClipAnalyzer._personalization_names(hints) == ["Brian", "Nanny"]
     assert ClipAnalyzer._face_bypass_applies(hints) is False
@@ -6827,13 +6851,13 @@ def test_the_people_count_is_the_reason_when_every_face_checks_out() -> None:
     thing left that can hold it back is object detection seeing more people
     than faces were recognized."""
     from blink_downloader.face_outcomes import FaceTally
-    from blink_downloader.vision import FaceRecognitionResult, VisionHints
+    from blink_downloader.vision import FaceRecognitionResult
 
-    hints = VisionHints(
-        face_recognition=FaceRecognitionResult(
+    hints = _witnessed(
+        FaceRecognitionResult(
             approved_names=["Brian"], tally=FaceTally(seen=3, matched=3)
         ),
-        detections=_people(1, 2, 1),
+        _people(1, 2, 1),
     )
     recognized = ClipAnalyzer._face_match_is_unambiguous(hints)
     assert recognized is False
@@ -7877,7 +7901,7 @@ async def test_generate_response_sequential_no_escalation_frame_skips_escalation
 
 
 @pytest.mark.asyncio
-async def test_analyze_sequentially_skips_empty_responses() -> None:
+async def test_analyze_sequentially_empty_response_withholds_a_clear_verdict() -> None:
     analyzer = ClipAnalyzer(
         ollama_url="http://localhost:11434",
         model="llava",
@@ -7894,8 +7918,7 @@ async def test_analyze_sequentially_skips_empty_responses() -> None:
     result, frame = await analyzer._analyze_sequentially(
         [_FAKE_JPEG, _FAKE_JPEG_2], "p"
     )
-    assert "All clear" in result
-    assert frame == _FAKE_JPEG_2
+    assert (result, frame) == ("", None)
 
 
 @pytest.mark.asyncio
@@ -8260,26 +8283,6 @@ async def test_analyze_clip_stores_anomaly_score() -> None:
     assert result.to_dict()["anomaly_score"] == pytest.approx(0.72)
 
 
-@pytest.mark.asyncio
-async def test_analyze_clip_anomaly_score_in_no_frames_result() -> None:
-    analyzer = ClipAnalyzer(
-        ollama_url="http://localhost:11434",
-        model="llava",
-        prompt="p",
-        frame_strategy="uniform",
-    )
-    mock_proc = AsyncMock()
-    mock_proc.communicate = AsyncMock(return_value=(b"", b""))
-    mock_proc.returncode = 0
-
-    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
-        result = await analyzer.analyze_clip(
-            "/clips/empty.mp4", "c1", "Cam", anomaly_score=0.8
-        )
-    assert result.anomaly_score == pytest.approx(0.8)
-    assert result.frame_count == 0
-
-
 # ---------------------------------------------------------------------------
 # Smart mode: extract_frames uses 2x in smart mode
 # ---------------------------------------------------------------------------
@@ -8481,8 +8484,8 @@ async def test_detect_objects_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_detect_objects_non_200_returns_empty() -> None:
-    """_detect_objects returns [] when the API returns a non-200 status."""
+async def test_detect_objects_non_200_raises() -> None:
+    """A non-200 status is a failed request, not an empty detection."""
     resp = AsyncMock()
     resp.status = 500
     resp.__aenter__ = AsyncMock(return_value=resp)
@@ -8490,13 +8493,13 @@ async def test_detect_objects_non_200_returns_empty() -> None:
     a = MoondreamCloudAnalyzer(api_key="key", prompt="p")
     a._session = _mock_session(post=MagicMock(return_value=resp))
 
-    result = await a._detect_objects(b"fake", "person")
-    assert result == []
+    with pytest.raises(_MoondreamRequestFailed):
+        await a._detect_objects(b"fake", "person")
 
 
 @pytest.mark.asyncio
-async def test_detect_objects_client_error_returns_empty() -> None:
-    """_detect_objects returns [] on aiohttp.ClientError."""
+async def test_detect_objects_client_error_raises() -> None:
+    """A dropped connection is a failed request, not an empty detection."""
     import aiohttp
 
     a = MoondreamCloudAnalyzer(api_key="key", prompt="p")
@@ -8505,8 +8508,8 @@ async def test_detect_objects_client_error_returns_empty() -> None:
     session.closed = False
     a._session = session
 
-    result = await a._detect_objects(b"fake", "person")
-    assert result == []
+    with pytest.raises(_MoondreamRequestFailed):
+        await a._detect_objects(b"fake", "person")
 
 
 @pytest.mark.asyncio
@@ -9158,7 +9161,46 @@ def test_force_not_suspicious_leaves_malformed_braces_untouched() -> None:
     """Braces are present (so start/end are found) but the contents aren't
     valid JSON — hits the JSONDecodeError branch rather than the "no braces"
     early return."""
-    response = "{suspicious: true, not valid json}"
+    response = "{not valid json}"
+    assert MoondreamCloudAnalyzer._force_not_suspicious(response) == response
+
+
+@pytest.mark.parametrize(
+    ("response", "description", "confidence"),
+    [
+        (
+            '{"suspicious": true, "confidence": 0.8, "description": "Two cars',
+            "Two cars",
+            0.3,
+        ),
+        (
+            '{"suspicious": true, "description": "Two cars", "confidence": 0.2',
+            "Two cars",
+            0.2,
+        ),
+        ('{"suspicious": true, "description": "a {car}', "a {car}", 0.0),
+        ("{suspicious: true, not valid json}", NO_DESCRIPTION, 0.0),
+    ],
+)
+def test_force_not_suspicious_overrides_a_cut_off_verdict(
+    response: str, description: str, confidence: float
+) -> None:
+    rewritten = MoondreamCloudAnalyzer._force_not_suspicious(response)
+
+    assert json.loads(rewritten) == {
+        "suspicious": False,
+        "confidence": confidence,
+        "description": description,
+    }
+
+
+@pytest.mark.parametrize(
+    "response",
+    ['{"suspicious": false, "confidence": 0.9', '{"description": "Two cars'],
+)
+def test_force_not_suspicious_leaves_a_cut_off_answer_with_no_alarm(
+    response: str,
+) -> None:
     assert MoondreamCloudAnalyzer._force_not_suspicious(response) == response
 
 
@@ -10814,6 +10856,118 @@ def test_target_frame_count_prefers_known_clip_duration_over_estimate() -> None:
     # Raw frame count alone would estimate 40s (over threshold), but the
     # real duration (20s) is under it and must win.
     assert a._target_frame_count(20, clip_duration=20.0) == 3
+
+
+def _long_budget_analyzer(
+    long_frames: int, strategy: str = "adaptive", max_frames: int = 3
+) -> ClipAnalyzer:
+    analyzer = ClipAnalyzer(
+        ollama_url="http://localhost:11434",
+        model="llava",
+        prompt="p",
+        frame_strategy=strategy,
+        max_frames=max_frames,
+        frame_interval=2.0,
+    )
+    analyzer.set_long_clip_frames(long_frames)
+    return analyzer
+
+
+@pytest.mark.parametrize(
+    ("long_frames", "expected"), [(0, (3, 6)), (-1, (3, 6)), (20, (3, 20))]
+)
+def test_frames_per_clip_is_twice_max_frames_until_a_long_budget_is_set(
+    long_frames: int, expected: tuple[int, int]
+) -> None:
+    assert _long_budget_analyzer(long_frames).frames_per_clip == expected
+
+
+@pytest.mark.parametrize("duration", [10.0, 30.0])
+def test_long_clip_budget_leaves_a_short_clip_alone(duration: float) -> None:
+    analyzer = _long_budget_analyzer(20)
+    plain = _long_budget_analyzer(0)
+
+    assert analyzer._target_frame_count(5, clip_duration=duration) == 3
+    assert analyzer._extraction_pool_size(duration) == plain._extraction_pool_size()
+    assert analyzer._extraction_interval(duration) == plain._extraction_interval(
+        duration
+    )
+
+
+@pytest.mark.parametrize(("long_frames", "expected"), [(2, 2), (40, 40)])
+def test_long_clip_budget_can_be_below_or_above_the_short_one(
+    long_frames: int, expected: int
+) -> None:
+    analyzer = _long_budget_analyzer(long_frames)
+    assert analyzer._target_frame_count(30, clip_duration=45.0) == expected
+
+
+@pytest.mark.parametrize(
+    ("strategy", "pool"),
+    [("smart", 80), ("adaptive", 80), ("sequential", 40), ("uniform", 40)],
+)
+def test_long_clip_budget_is_extracted_finely_enough_to_be_met(
+    strategy: str, pool: int
+) -> None:
+    """A 45 s clip yields 23 frames at the configured 2 s spacing, fewer than
+    the 40 asked for."""
+    analyzer = _long_budget_analyzer(40, strategy)
+
+    assert analyzer._extraction_pool_size(45.0) == pool
+    interval = analyzer._extraction_interval(45.0)
+    assert interval == pytest.approx(max(0.5, 45.0 / pool))
+    assert math.ceil(45.0 / interval) >= 40
+
+
+def test_long_clip_budget_is_capped_at_what_the_clip_can_supply() -> None:
+    """Asking for more frames than exist must not read as missing evidence."""
+    analyzer = _long_budget_analyzer(120)
+
+    # One frame per half second of a 35 s clip.
+    assert analyzer._target_frame_count(70, clip_duration=35.0) == 70
+    # Length unknown: what was extracted is all there is.
+    assert analyzer._target_frame_count(31) == 31
+
+
+def test_long_clip_budget_cap_follows_a_finer_configured_interval() -> None:
+    analyzer = _long_budget_analyzer(120)
+    analyzer._frame_interval = 0.25
+    assert analyzer._target_frame_count(200, clip_duration=35.0) == 120
+
+
+@pytest.mark.asyncio
+async def test_analyze_clip_long_clip_sends_the_configured_long_budget() -> None:
+    analyzer = _long_budget_analyzer(25, "uniform")
+    mock_proc = AsyncMock()
+    mock_proc.communicate = AsyncMock(return_value=(_FAKE_JPEG * 45, b""))
+    mock_proc.returncode = 0
+    good_resp = json.dumps(
+        {"suspicious": False, "confidence": 0.8, "description": "Clear"}
+    )
+    mock_resp = AsyncMock()
+    mock_resp.status = 200
+    mock_resp.json = AsyncMock(return_value={"message": {"content": good_resp}})
+    mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
+    mock_resp.__aexit__ = AsyncMock(return_value=False)
+    analyzer._session = _mock_session(post=MagicMock(return_value=mock_resp))
+
+    with patch("asyncio.create_subprocess_exec", return_value=mock_proc):
+        result = await analyzer.analyze_clip(
+            "/clips/test.mp4", "c1", "Driveway", clip_duration=45.0
+        )
+
+    assert result.frame_count == 25
+
+
+def test_create_analyzer_hands_the_long_clip_budget_to_the_analyzer() -> None:
+    analyzer = create_analyzer(
+        "ollama",
+        "p",
+        AnalyzerSettings(max_frames=4, max_frames_long_clips=9),
+        ProviderCredentials(ollama_url="http://localhost:11434"),
+    )
+    assert analyzer is not None
+    assert analyzer.frames_per_clip == (4, 9)
 
 
 @pytest.mark.asyncio

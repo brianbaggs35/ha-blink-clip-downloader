@@ -31,13 +31,29 @@ configuration:
   retention_days:
     name: Retention (days)
     description: >-
-      Delete clips older than this many days. Set to 0 to keep all clips
+      Delete the add-on's own clips recorded more than this many days ago.
+      Other files in the folder are left alone. Set to 0 to keep all clips
       forever.
   max_storage_gb:
     name: Storage Quota (GB)
     description: >-
-      Stop downloading when the download folder exceeds this size. Set to 0
-      for unlimited.
+      Stop downloading when the download folder exceeds this size. Set to
+      0 for unlimited. Monthly archives count toward it. "When Storage Is
+      Full" says what happens then.
+  retention_keep_suspicious:
+    name: Keep Suspicious Clips
+    description: >-
+      Never delete clips flagged as suspicious, either because of their
+      age or to make room. This covers their Google Drive backups too.
+      Starred clips are always kept.
+  storage_full_action:
+    name: When Storage Is Full
+    description: >-
+      What happens at the storage quota. "stop" pauses downloading and
+      deletes nothing. "delete_oldest" deletes the oldest unprotected
+      clips to make room; a clip deleted this way is gone for good.
+      Starred clips, clips waiting for their Google Drive upload and, if
+      chosen, suspicious clips are kept. Needs the clip library.
   camera_filter:
     name: Camera Whitelist
     description: >-
@@ -75,9 +91,10 @@ configuration:
     description: >-
       Send a persistent Home Assistant notification every time new clips
       arrive, plus the daily digest and system events (2FA required, auth
-      failures, storage full). This shows in the HA notification panel, not
+      failures). This shows in the HA notification panel, not
       as a phone push — for suspicious-clip alerts specifically (without the
       per-download noise), use Enable Home Assistant Alerts below instead.
+      Sign-in and 2FA problems are reported even when this is off.
   ha_notification_title:
     name: Notification Title
     description: Title used for Home Assistant persistent notifications.
@@ -91,6 +108,23 @@ configuration:
     description: >-
       Maintain a JSON manifest at /data/clip_manifest.json with metadata for
       every downloaded clip.
+  ha_camera_entities:
+    name: Per-Camera Home Assistant Entities
+    description: >-
+      Publish entities for each camera in Home Assistant: suspicious activity,
+      the last verdict and, with the MQTT integration, the last key frame.
+      Needs AI analysis.
+  ha_suspicious_minutes:
+    name: Suspicious Sensor Duration (minutes)
+    description: >-
+      How many minutes a camera's suspicious sensor stays on after a
+      suspicious clip.
+  ha_entity_names:
+    name: Names in Entities
+    description: >-
+      Keep the names of recognized household members in the clip summaries
+      these entities carry. Off, the names are replaced, because Home
+      Assistant records their history.
   min_clip_duration:
     name: Minimum Clip Duration (seconds)
     description: >-
@@ -104,11 +138,14 @@ configuration:
   enable_media_server:
     name: Enable Web Library UI
     description: >-
-      Start the built-in web server on the configured port so you can browse,
+      Start the built-in web server on port 8099 so you can browse,
       search, star, and stream saved clips from any browser.
   media_server_port:
-    name: Web UI Port
-    description: TCP port for the clip library web server (default 8099).
+    name: Web UI Port (deprecated)
+    description: >-
+      Deprecated and ignored. The web UI always listens on port 8099, which the
+      sidebar panel needs. To open it on another port, change the port for
+      8099/tcp under Network on this tab, then remove this option.
   direct_access_login:
     name: Direct Access Sign-In
     description: >-
@@ -169,7 +206,7 @@ configuration:
     name: Enable Daily Digest
     description: >-
       Send a daily Home Assistant notification summarising how many clips were
-      downloaded and how much storage is in use.
+      downloaded and how much storage is in use. Needs HA Notifications on.
   digest_time:
     name: Daily Digest Time (HH:MM)
     description: >-
@@ -178,13 +215,14 @@ configuration:
   archive_enabled:
     name: Enable ZIP Archiving
     description: >-
-      Compress clips older than the archive threshold into monthly ZIP files to
-      reclaim disk space while retaining metadata.
+      Group clips older than the archive threshold into one ZIP file per
+      month. This does not make them smaller, so it frees no space; set an
+      archive age limit on the add-on's Storage tab for that.
   archive_after_days:
     name: Archive After (days)
     description: >-
-      Clips older than this many days are compressed into a ZIP archive (only
-      when archiving is enabled).
+      Clips older than this many days are moved into a monthly ZIP file
+      (only when archiving is enabled).
   gdrive_batch_size:
     name: Google Drive Upload Batch Size
     description: >-
@@ -296,13 +334,6 @@ configuration:
       models are not supported. Use "Fetch Models" in the web UI AI tab to see
       the official vision models. Models that take one image per request are
       asked once per frame.
-  openai_escalation_model:
-    name: OpenAI Escalation Model (deprecated)
-    description: >-
-      Deprecated — use Enable Tier-2 Escalation and AI Escalation
-      Provider/Model below instead, which work for every provider, not just
-      OpenAI. Leave this blank. Existing values are still read and
-      auto-migrated to the fields below on startup.
   ai_escalation_enabled:
     name: Enable Tier-2 Escalation
     description: >-
@@ -352,8 +383,16 @@ configuration:
       that drives API cost. Not the number extracted: extraction always
       covers the whole clip, and these are chosen out of it. Raising this
       samples the clip more densely; it does not make the analysis reach
-      further into it. Clips longer than 30 seconds get twice this many.
+      further into it. This is for clips of 30 seconds or less; longer
+      ones use Max Frames per Long Clip.
       For moondream_cloud each frame uses an additional API request.
+  ai_max_frames_long_clips:
+    name: Max Frames per Long Clip
+    description: >-
+      How many frames are sent to the AI for a clip over 30 seconds
+      (0-120). 0 sends twice Max Frames per Clip. More frames cost more: at
+      20, a long clip costs about twice what it does at 10. A clip can
+      supply at most two frames per second.
   ai_frame_interval:
     name: Frame Interval (seconds)
     description: >-
@@ -398,6 +437,14 @@ configuration:
       Minimum AI confidence score (0.0–1.0) required before a suspicious-clip
       alert is dispatched. Results are always stored regardless of this setting.
       0.0 = alert on all results; 0.5 = only when the AI is reasonably certain.
+  ai_outage_alert_minutes:
+    name: AI Analysis Stopped Alert Delay (Minutes)
+    description: >-
+      Send one notice when AI analysis has not worked for this long, for
+      example after an expired API key, a provider outage or an empty balance,
+      and another when it works again. It goes to Home Assistant and to the
+      alert channels that are on. Time outside the analysis schedule does not
+      count. 0 turns it off.
   ai_camera_prompts:
     name: Per-Camera AI Prompts
     description: >-
@@ -486,13 +533,15 @@ configuration:
       Ultralytics model file the detection stage above runs. YOLO26
       (yolo26n/s/m/l/x.pt) is the current generation — end-to-end inference,
       lighter and more accurate than YOLO11 at every size — and is the
-      recommended default; YOLO11 (yolo11n/s/m/l/x.pt) is deprecated: it
-      still works, so existing configurations keep running, but it will be
-      removed in a later release and a warning is logged at start-up while
-      it is selected. YOLO27 will be added once Ultralytics releases it. "n"
-      (nano) is fastest/lightest, recommended on CPU-only hardware;
-      "s"/"m"/"l"/"x" trade speed for accuracy, with "x" (extra-large) the
-      most accurate and much slower. Downloaded automatically on first use.
+      recommended default; YOLO11 (yolo11n/s/m/l/x.pt) is deprecated: if it is
+      still selected, the YOLO26 model of the same size is used instead
+      (downloaded once; an already downloaded YOLO11 file keeps running if
+      that fails) and a warning is logged at start-up. These choices will be
+      removed in a later release. YOLO27 will be added once Ultralytics
+      releases it. "n" (nano) is fastest/lightest, recommended on CPU-only
+      hardware; "s"/"m"/"l"/"x" trade speed for accuracy, with "x"
+      (extra-large) the most accurate and much slower. Downloaded
+      automatically on first use.
   ai_depth_estimation_model:
     name: Depth Estimation Model
     description: >-
@@ -568,15 +617,14 @@ configuration:
     description: >-
       YOLO26-pose (yolo26n/s/m/l/x-pose.pt) is the current generation and
       matches the object detector's own default. YOLO11
-      (yolo11n/s/m/l/x-pose.pt) is deprecated: it still works, so existing
-      configurations keep running, but it will be removed in a later release
-      and a warning is logged at start-up while it is selected. YOLO27 will
-      be added once Ultralytics releases it. Which Ultralytics pose
-      checkpoint the stage above runs. YOLO26-pose is the current generation
-      and matches the object detector's own default; the YOLO11 pose models
-      remain selectable. "n" (nano) is fastest and lightest, and the
-      recommended starting point on CPU-only hardware; larger sizes are more
-      accurate and much slower.
+      (yolo11n/s/m/l/x-pose.pt) is deprecated: if it is still selected, the
+      YOLO26 model of the same size is used instead (downloaded once; an
+      already downloaded YOLO11 file keeps running if that fails) and a
+      warning is logged at start-up. These choices will be removed in a later
+      release. YOLO27 will be added once Ultralytics releases it. Which
+      Ultralytics pose checkpoint the stage above runs. "n" (nano) is fastest
+      and lightest, and the recommended starting point on CPU-only hardware;
+      larger sizes are more accurate and much slower.
   ai_audio_analysis_enabled:
     name: Enable Audio Analysis
     description: >-
@@ -720,3 +768,11 @@ configuration:
     name: Enable Battery Alerts
     description: >-
       Send an alert when a camera's battery is low.
+  camera_health_alerts_enabled:
+    name: Enable Camera Health Alerts
+    description: >-
+      Send an alert when a camera or Sync Module goes offline, or a camera has weak Wi-Fi.
+  camera_health_alert_minutes:
+    name: Camera Health Alert Delay (Minutes)
+    description: >-
+      How long a camera or Sync Module has to be offline, or a camera's Wi-Fi weak, before an alert is sent.

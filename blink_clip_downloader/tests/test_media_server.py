@@ -8,18 +8,19 @@ import json
 import logging
 import sys
 from collections.abc import AsyncGenerator, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from blinkpy.auth import TokenRefreshFailed
 
+from blink_downloader import archive_cache
 from blink_downloader.analyzer import AnalysisResult
 from blink_downloader.archiver import ClipArchiver
-from blink_downloader.database import ClipDatabase
+from blink_downloader.database import ClipDatabase, local_date_bounds
 from blink_downloader.face_enrollment import CANDIDATE_CAPACITY
 from blink_downloader.gdrive_client import (
     DeviceFlowInfo,
@@ -101,6 +102,7 @@ def _make_analyzer(provider: str = "ollama", **overrides) -> MagicMock:
         return_value=overrides.get("analyze_result", _make_analysis_result())
     )
     analyzer.model_pricing.return_value = overrides.get("pricing", (3.0, 15.0))
+    analyzer.frames_per_clip = overrides.get("frames_per_clip", (5, 10))
     # BaseAnalyzer's pricing hooks: no provider-specific rates, so the usage
     # page falls through to the static tables, which is what these tests mean.
     analyzer.refresh_pricing = AsyncMock(return_value=None)
@@ -502,7 +504,9 @@ async def test_the_archive_cache_is_reused_and_keeps_only_the_newest_clips(
             resp = await client.get(f"/api/clips/c{n}/stream")
             assert await resp.read() == f"clip-{n}".encode()
             # Distinct modification times, oldest first.
-            os.utime(library.ARCHIVE_CACHE_DIR / f"c{n}.mp4", (1000 + n, 1000 + n))
+            os.utime(
+                archive_cache.ARCHIVE_CACHE_DIR / f"c{n}.mp4", (1000 + n, 1000 + n)
+            )
         # Opening one again does not extract it again; it is now the newest.
         with patch.object(library, "extract_archive_member") as extract:
             resp = await client.get("/api/clips/c2/stream")
@@ -511,8 +515,27 @@ async def test_the_archive_cache_is_reused_and_keeps_only_the_newest_clips(
         # A fourth pushes the oldest out.
         await (await client.get("/api/clips/c3/stream")).read()
 
-    cached = sorted(f.name for f in library.ARCHIVE_CACHE_DIR.iterdir())
+    cached = sorted(f.name for f in archive_cache.ARCHIVE_CACHE_DIR.iterdir())
     assert cached == ["c2.mp4", "c3.mp4"]
+
+
+async def test_a_clip_deleted_while_being_taken_out_of_a_zip_leaves_no_copy(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    import zipfile
+
+    zip_path = tmp_path / "blink_archive_2024-05.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/gone.mp4", b"footage")
+    await db.add_clip(_make_clip("gone", path=str(tmp_path / "gone.mp4")))
+    await db.mark_archived("gone", str(zip_path))
+    clip = await db.get_clip("gone")
+
+    # Found when the request arrives, deleted by the time the copy is made.
+    with patch.object(db, "get_clip", AsyncMock(side_effect=[clip, None])):
+        assert (await client.get("/api/clips/gone/stream")).status == 404
+
+    assert not (archive_cache.ARCHIVE_CACHE_DIR / "gone.mp4").exists()
 
 
 def test_the_clip_just_taken_out_of_a_zip_survives_pruning_even_when_it_looks_oldest(
@@ -528,7 +551,7 @@ def test_the_clip_just_taken_out_of_a_zip_survives_pruning_even_when_it_looks_ol
         os.utime(f, (1000 + n, 1000 + n))
     just_written = tmp_path / "c0.mp4"  # oldest time, as on a coarse clock
     with (
-        patch.object(library, "ARCHIVE_CACHE_DIR", tmp_path),
+        patch.object(archive_cache, "ARCHIVE_CACHE_DIR", tmp_path),
         patch.object(library, "_ARCHIVE_CACHE_KEEP", 1),
     ):
         library.LibraryRoutesMixin._prune_archive_cache(just_written)
@@ -1065,6 +1088,41 @@ async def test_activity_zero_or_negative_days_clamped_to_one(
     assert len(await resp_negative.json()) >= 1
 
 
+async def test_clips_for_one_date_use_the_add_ons_time_zone(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    """`date=` is one local day, the unit the activity chart counts in, and
+    replaces since/until (BCD-170)."""
+    day = date(2024, 3, 10)
+    since, until = local_date_bounds(day)
+    last = datetime.fromisoformat(until)
+    for clip_id, instant in (
+        ("first", datetime.fromisoformat(since)),
+        ("last", last.replace(microsecond=0)),
+        ("before", datetime.fromisoformat(since) - timedelta(seconds=1)),
+        ("after", last + timedelta(microseconds=1)),
+    ):
+        await db.add_clip(_make_clip(clip_id, timestamp=instant.isoformat()))
+
+    resp = await client.get(
+        "/api/clips?date=2024-03-10&since=2030-01-01&sort=oldest&archived=all"
+    )
+    assert resp.status == 200
+    assert [c["id"] for c in await resp.json()] == ["first", "last"]
+
+    page = await client.get("/api/clips?date=2024-03-10&sort=oldest&limit=1&offset=1")
+    assert [c["id"] for c in await page.json()] == ["last"]
+
+
+@pytest.mark.parametrize("value", ["yesterday", "2024-13-01", "9999-12-31"])
+async def test_clips_for_an_impossible_date_are_refused(
+    client: TestClient, value: str
+) -> None:
+    resp = await client.get(f"/api/clips?date={value}")
+    assert resp.status == 400
+    assert await resp.text() == "date must be YYYY-MM-DD"
+
+
 # ---------------------------------------------------------------------------
 # /api/tags
 # ---------------------------------------------------------------------------
@@ -1376,6 +1434,25 @@ async def test_two_fa_submit_wrong_length_rejected(
         await tc.close()
 
 
+@pytest.mark.parametrize(("waiting", "status"), [(True, 200), (False, 409)])
+async def test_new_two_fa_code_request(
+    db: ClipDatabase, waiting: bool, status: int
+) -> None:
+    server = MediaServer(db=db, port=0, new_two_fa_code_callback=lambda: waiting)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        resp = await tc.post("/api/auth/2fa/new-code")
+        assert resp.status == status
+    finally:
+        await tc.close()
+
+
+async def test_new_two_fa_code_no_callback_returns_503(client: TestClient) -> None:
+    resp = await client.post("/api/auth/2fa/new-code")
+    assert resp.status == 503
+
+
 async def test_two_fa_no_callback_returns_503(client: TestClient) -> None:
     """Without a two_fa_callback the endpoint returns 503."""
     resp = await client.post("/api/auth/2fa", json={"code": "000000"})
@@ -1431,33 +1508,51 @@ async def test_stats_no_disk_when_extra_status_empty(client: TestClient) -> None
 
 
 # ---------------------------------------------------------------------------
-# Streaming — Cache-Control header present for smooth video playback
+# Streaming — footage may be cached by the browser, never by a proxy
 # ---------------------------------------------------------------------------
 
 
 async def test_stream_full_has_cache_control(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
-    """Full-file stream response carries Cache-Control so the browser can cache
-    the video and avoid re-fetching on seek (reduces choppiness)."""
+    """The browser may keep the video, to seek without re-fetching it; a shared
+    cache may not (BCD-172)."""
     fp = tmp_path / "cc.mp4"
     fp.write_bytes(b"Y" * 512)
     await db.add_clip(_make_clip("cc1", path=str(fp)))
     resp = await client.get("/api/clips/cc1/stream")
     assert resp.status == 200
-    assert "cache-control" in {h.lower() for h in resp.headers}
+    assert resp.headers["Cache-Control"] == "private, max-age=3600"
+
+    again = await client.get(
+        "/api/clips/cc1/stream", headers={"If-None-Match": resp.headers["ETag"]}
+    )
+    assert again.status == 304
+    assert again.headers["Cache-Control"] == "private, max-age=3600"
 
 
 async def test_stream_range_has_cache_control(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
-    """Partial-content (range) response also carries Cache-Control."""
+    """A partial-content (range) response is private too."""
     fp = tmp_path / "ccr.mp4"
     fp.write_bytes(b"Z" * 512)
     await db.add_clip(_make_clip("ccr1", path=str(fp)))
     resp = await client.get("/api/clips/ccr1/stream", headers={"Range": "bytes=0-99"})
     assert resp.status == 206
-    assert "cache-control" in {h.lower() for h in resp.headers}
+    assert resp.headers["Cache-Control"] == "private, max-age=3600"
+
+
+async def test_thumbnail_is_not_publicly_cacheable(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    fp = tmp_path / "th.mp4"
+    fp.write_bytes(b"v")
+    fp.with_suffix(".jpg").write_bytes(b"\xff\xd8\xff")
+    await db.add_clip(_make_clip("th1", path=str(fp)))
+    resp = await client.get("/api/clips/th1/thumb")
+    assert resp.status == 200
+    assert resp.headers["Cache-Control"] == "private, max-age=3600"
 
 
 # ---------------------------------------------------------------------------
@@ -1827,6 +1922,19 @@ def test_bucket_usage_rows_counts_escalation_tokens_but_not_its_analyses() -> No
 
     assert out[0]["analyses"] == 4
     assert out[0]["tokens_total"] == 1500
+
+
+def test_bucket_usage_rows_counts_failed_tokens_but_no_clip() -> None:
+    base = {"day": "2026-03-01", "model": "gpt-4o-mini", "tokens_completion": 0}
+    rows = [
+        {**base, "analyses": 2, "tokens_prompt": 100},
+        {**base, "analyses": 3, "tokens_prompt": 50, "failed": True},
+    ]
+
+    out = MediaServer._bucket_usage_rows(rows, _price, lambda d: d)
+
+    assert out[0]["analyses"] == 2
+    assert out[0]["tokens_prompt"] == 150
 
 
 def test_bucket_usage_rows_leaves_an_entirely_unpriced_bucket_as_none() -> None:
@@ -2836,24 +2944,26 @@ async def test_rename_camera_creates_config_and_logs_settings_write_failures(
     with (
         patch.object(server, "_CAMERA_CONFIGS_FILE", cfg_file),
         patch.object(server, "_SECURITY_FEED_SETTINGS_FILE", feed_file),
-        patch.object(Path, "write_text", side_effect=OSError("disk full")),
+        patch("os.fsync", side_effect=OSError("disk full")),
         caplog.at_level("WARNING"),
         pytest.raises(OSError, match="disk full"),
     ):
         await server.rename_camera("Front Door", "Entryway")
 
     assert "Could not save camera configs" in caplog.text
+    assert json.loads(cfg_file.read_text()) == [{"camera": "Front Door"}]
 
     cfg_file.write_text("[]")
     with (
         patch.object(server, "_CAMERA_CONFIGS_FILE", cfg_file),
         patch.object(server, "_SECURITY_FEED_SETTINGS_FILE", feed_file),
-        patch.object(Path, "write_text", side_effect=OSError("disk full")),
+        patch("os.fsync", side_effect=OSError("disk full")),
         caplog.at_level("WARNING"),
         pytest.raises(OSError, match="disk full"),
     ):
         await server.rename_camera("Front Door", "Entryway")
     assert "Could not save security feed settings" in caplog.text
+    assert json.loads(feed_file.read_text()) == {"cameras": ["Front Door"]}
 
 
 async def test_rename_camera_migrates_vehicle_zone_snapshot(
@@ -3670,7 +3780,7 @@ async def test_delete_clip_with_file_and_thumb(
     assert not thumb.exists()
 
 
-async def test_delete_clip_unlink_oserror_is_logged(
+async def test_delete_clip_keeps_the_record_when_the_file_will_not_go(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
     fp = tmp_path / "del4.mp4"
@@ -3678,8 +3788,9 @@ async def test_delete_clip_unlink_oserror_is_logged(
     await db.add_clip(_make_clip("del4", path=str(fp)))
     with patch.object(Path, "unlink", side_effect=OSError("permission denied")):
         resp = await client.delete("/api/clips/del4")
-    assert resp.status == 200
-    assert await db.get_clip("del4") is None
+    assert resp.status == 500
+    assert await resp.text() == "Could not delete the video file"
+    assert await db.get_clip("del4") is not None
 
 
 # ---------------------------------------------------------------------------
@@ -3988,6 +4099,20 @@ async def test_ai_usage_enabled_non_anthropic(db: ClipDatabase, tmp_path: Path) 
         assert data["enabled"] is True
         assert data["provider"] == "ollama"
         assert "cost_per_1m_input" not in data
+    finally:
+        await tc.close()
+
+
+async def test_ai_usage_reports_the_frames_each_clip_length_sends(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    analyzer = _make_analyzer(frames_per_clip=(4, 20))
+    server = MediaServer(db=db, port=0, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        data = await (await tc.get("/api/ai/usage")).json()
+        assert data["frames_per_clip"] == {"short": 4, "long": 20}
     finally:
         await tc.close()
 
@@ -4397,6 +4522,91 @@ async def test_ai_analyze_now_clip_not_found(db: ClipDatabase, tmp_path: Path) -
         await tc.close()
 
 
+async def _failed_analysis(db: ClipDatabase, clip_id: str, path: Path) -> None:
+    await db.add_clip(_make_clip(clip_id, path=str(path)))
+    await db.enqueue_for_analysis(clip_id, "Front Door", str(path))
+    await db.update_queue_status(clip_id, "failed", error="Ollama timeout")
+
+
+async def _ai_post(db: ClipDatabase, analyzer: MagicMock | None, url: str, **kwargs):
+    server = MediaServer(db=db, port=0, analyzer=analyzer)
+    async with TestClient(TestServer(server._build_app())) as tc:
+        resp = await tc.post(url, **kwargs)
+        return resp.status, await resp.json()
+
+
+async def test_ai_queue_retry_one_leaves_the_others(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    (tmp_path / "a.mp4").write_bytes(b"v")
+    (tmp_path / "b.mp4").write_bytes(b"v")
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+    await _failed_analysis(db, "b", tmp_path / "b.mp4")
+
+    status, data = await _ai_post(
+        db, _make_analyzer(), "/api/ai/queue/retry", json={"clip_id": "a"}
+    )
+
+    assert (status, data) == (200, {"retried": 1, "missing": 0})
+    assert [r["clip_id"] for r in await db.get_pending_analysis()] == ["a"]
+    assert [r["clip_id"] for r in await db.get_failed_analysis_queue()] == ["b"]
+
+
+async def test_ai_queue_retry_all_keeps_clips_whose_video_is_gone(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    (tmp_path / "here.mp4").write_bytes(b"v")
+    await _failed_analysis(db, "here", tmp_path / "here.mp4")
+    await _failed_analysis(db, "gone", tmp_path / "gone.mp4")
+
+    status, data = await _ai_post(db, _make_analyzer(), "/api/ai/queue/retry")
+
+    assert (status, data) == (200, {"retried": 1, "missing": 1})
+    assert [r["clip_id"] for r in await db.get_failed_analysis_queue()] == ["gone"]
+
+
+async def test_ai_queue_retry_needs_an_analyzer(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    (tmp_path / "a.mp4").write_bytes(b"v")
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+
+    status, data = await _ai_post(db, None, "/api/ai/queue/retry")
+
+    assert status == 400
+    assert data == {"error": "AI analysis not configured"}
+    assert (await db.get_queue_counts())["failed"] == 1
+
+
+@pytest.mark.parametrize("url", ["/api/ai/analyze/a", "/api/ai/test"])
+async def test_analysis_by_hand_clears_the_failed_entry(
+    db: ClipDatabase, tmp_path: Path, url: str
+) -> None:
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+    analyzer = _make_analyzer(analyze_result=_make_analysis_result("a"))
+
+    status, _ = await _ai_post(db, analyzer, url)
+
+    assert status == 200
+    assert await db.get_failed_analysis_queue() == []
+    assert (await db.get_queue_counts())["completed"] == 1
+
+
+async def test_analyze_now_that_saw_no_frames_stays_in_the_failed_list(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    await _failed_analysis(db, "a", tmp_path / "a.mp4")
+    result = _make_analysis_result("a")
+    result.frame_count = 0
+
+    status, _ = await _ai_post(
+        db, _make_analyzer(analyze_result=result), "/api/ai/analyze/a"
+    )
+
+    assert status == 200
+    assert (await db.get_queue_counts())["failed"] == 1
+
+
 async def test_ai_analyze_now_success(db: ClipDatabase, tmp_path: Path) -> None:
     await db.add_clip(_make_clip("an1", duration=47))
     analyzer = _make_analyzer(analyze_result=_make_analysis_result("an1"))
@@ -4579,10 +4789,12 @@ async def test_an_analysis_run_by_hand_gets_the_context_the_queue_gives(
     assert kwargs["clip_duration"] == 12.0
     assert kwargs["recent_corrections"] == corrections
     assert score.await_args is not None
-    assert score.await_args.args[1:] == (
-        "Front Door",
+    camera, clip = score.await_args.args[1:]
+    assert camera == "Front Door"
+    assert (clip["id"], clip["timestamp"], clip["duration"]) == (
+        clip_id,
         "2024-06-01T03:30:00+00:00",
-        12.0,
+        12,
     )
 
 
@@ -7043,10 +7255,11 @@ async def test_vehicle_zone_delete_returns_500_on_camera_configs_write_failure(
                 "blink_downloader.media_server.MediaServer._CAMERA_CONFIGS_FILE",
                 new=cfg_file,
             ),
-            patch.object(Path, "write_text", side_effect=OSError("disk full")),
+            patch("os.fsync", side_effect=OSError("disk full")),
         ):
             resp = await tc.delete("/api/vehicle/zone/Driveway")
         assert resp.status == 500
+        assert json.loads(cfg_file.read_text())[0]["car_zone"] is not None
     finally:
         await tc.close()
 
@@ -7232,7 +7445,7 @@ async def test_vehicle_zone_snapshot_get_fallback_serves_even_if_persist_fails(
             new=snapshots_dir,
         ),
         patch(
-            "blink_downloader.media_server.vehicles.Path.write_bytes",
+            "blink_downloader.media_server.vehicles.write_atomic",
             side_effect=OSError("read-only filesystem"),
         ),
     ):
@@ -8645,12 +8858,57 @@ async def test_delete_archive_removes_all_clips_and_zip_file(
     assert data == {
         "deleted_clips": 2,
         "gdrive_deleted": 0,
-        "gdrive_folders_removed": 0,
     }
     assert await db.get_clip("a1") is None
     assert await db.get_clip("a2") is None
     assert await db.get_clip("other") is not None
     assert not zip_path.exists()
+
+
+async def test_delete_archive_removes_the_played_copies(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    import zipfile
+
+    zip_path = tmp_path / "blink_archive_2024-06.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/a1.mp4", b"footage")
+    await db.add_clip(_make_clip("a1", path=str(tmp_path / "a1.mp4")))
+    await db.mark_archived("a1", str(zip_path))
+    assert await (await client.get("/api/clips/a1/stream")).read() == b"footage"
+    assert (archive_cache.ARCHIVE_CACHE_DIR / "a1.mp4").exists()
+
+    resp = await client.delete(
+        "/api/storage/archive", params={"archive_path": str(zip_path)}
+    )
+
+    assert resp.status == 200
+    assert not list(archive_cache.ARCHIVE_CACHE_DIR.iterdir())
+
+
+async def test_delete_archive_removes_the_thumbnails(
+    client: TestClient, db: ClipDatabase, tmp_path: Path
+) -> None:
+    """A thumbnail is a frame of the footage that was asked to be deleted."""
+    zip_path = tmp_path / "blink_archive_2024-06.zip"
+    zip_path.write_bytes(b"fake zip")
+    for clip_id in ("a1", "a2", "shared", "other"):
+        await db.add_clip(_make_clip_with_thumb(tmp_path, clip_id))
+        (tmp_path / f"{clip_id}.mp4").unlink()  # as the archiver leaves it
+    # A record outside the archive that uses the same video file as one in it.
+    await db.add_clip(_make_clip("twin", path=str(tmp_path / "shared.mp4")))
+    for clip_id in ("a1", "a2", "shared"):
+        await db.mark_archived(clip_id, str(zip_path))
+
+    resp = await client.delete(
+        "/api/storage/archive", params={"archive_path": str(zip_path)}
+    )
+
+    assert resp.status == 200
+    assert sorted(p.name for p in tmp_path.glob("*.jpg")) == [
+        "other.jpg",
+        "shared.jpg",
+    ]
 
 
 async def test_delete_archive_missing_zip_file_still_deletes_clips(
@@ -8671,7 +8929,6 @@ async def test_delete_archive_missing_zip_file_still_deletes_clips(
     assert data == {
         "deleted_clips": 1,
         "gdrive_deleted": 0,
-        "gdrive_folders_removed": 0,
     }
     assert await db.get_clip("a1") is None
 
@@ -8720,28 +8977,29 @@ async def test_delete_archive_trashes_gdrive_backups(
         assert data == {
             "deleted_clips": 2,
             "gdrive_deleted": 1,
-            "gdrive_folders_removed": 0,
         }
         gdrive_client.delete_file.assert_awaited_once_with("drive-file-1")
     finally:
         await tc.close()
 
 
-async def test_delete_archive_prunes_the_emptied_gdrive_folders(
+async def test_delete_archive_never_trashes_a_drive_folder(
     db: ClipDatabase, tmp_path: Path
 ) -> None:
-    """Trashing the clips leaves their whole date/camera scaffolding
-    standing in Drive, which looks a great deal like nothing was deleted."""
+    """Under the drive.file scope a folder holding only the user's own files
+    lists as empty, so trashing an "empty" folder could take them with it."""
     zip_path = tmp_path / "blink_archive_2024-06.zip"
     await db.add_clip(_make_clip("a1"))
     await db.mark_archived("a1", str(zip_path))
     await db.mark_gdrive_uploaded("a1", "drive-file-1")
-    gdrive_client = MagicMock()
+    gdrive_client = MagicMock(spec=GDriveClient)
+    gdrive_client.connected = True
     gdrive_client.delete_file = AsyncMock(return_value=True)
-    gdrive_queue = MagicMock(spec=GDriveUploadQueue)
-    gdrive_queue.prune_empty_backup_folders = AsyncMock(return_value=2)
     server = MediaServer(
-        db=db, port=0, gdrive_client=gdrive_client, gdrive_queue=gdrive_queue
+        db=db,
+        port=0,
+        gdrive_client=gdrive_client,
+        gdrive_queue=GDriveUploadQueue(gdrive_client, db),
     )
     tc = TestClient(TestServer(server._build_app()))
     await tc.start_server()
@@ -8749,38 +9007,8 @@ async def test_delete_archive_prunes_the_emptied_gdrive_folders(
         resp = await tc.delete(
             "/api/storage/archive", params={"archive_path": str(zip_path)}
         )
-        data = await resp.json()
-        assert data["gdrive_folders_removed"] == 2
-        # Handed the clips themselves — the queue is what knows where their
-        # backups went, and the DB rows are gone by the time it could look.
-        pruned = gdrive_queue.prune_empty_backup_folders.await_args.args[0]
-        assert [clip["id"] for clip in pruned] == ["a1"]
-    finally:
-        await tc.close()
-
-
-async def test_delete_archive_without_a_queue_still_deletes(
-    db: ClipDatabase, tmp_path: Path
-) -> None:
-    """Folder cleanup is the queue's job, so a server running without one
-    (web-only mode) must skip it rather than fail the whole delete."""
-    zip_path = tmp_path / "blink_archive_2024-06.zip"
-    await db.add_clip(_make_clip("a1"))
-    await db.mark_archived("a1", str(zip_path))
-    await db.mark_gdrive_uploaded("a1", "drive-file-1")
-    gdrive_client = MagicMock()
-    gdrive_client.delete_file = AsyncMock(return_value=True)
-    server = MediaServer(db=db, port=0, gdrive_client=gdrive_client)
-    tc = TestClient(TestServer(server._build_app()))
-    await tc.start_server()
-    try:
-        resp = await tc.delete(
-            "/api/storage/archive", params={"archive_path": str(zip_path)}
-        )
         assert resp.status == 200
-        data = await resp.json()
-        assert data["gdrive_deleted"] == 1
-        assert data["gdrive_folders_removed"] == 0
+        gdrive_client.delete_file.assert_awaited_once_with("drive-file-1")
     finally:
         await tc.close()
 
@@ -8808,7 +9036,6 @@ async def test_delete_archive_gdrive_trash_failure_still_deletes_locally(
         assert data == {
             "deleted_clips": 1,
             "gdrive_deleted": 0,
-            "gdrive_folders_removed": 0,
         }
         assert await db.get_clip("a1") is None
     finally:
@@ -9392,6 +9619,7 @@ async def test_gdrive_queue_status_no_queue_configured(client: TestClient) -> No
         "pause_reason": "",
         "hold_off_reason": "",
         "hold_off_seconds": 0,
+        "limit_reached": False,
         "pending": 0,
         "processing": 0,
         "completed": 0,
@@ -9640,6 +9868,54 @@ async def test_archive_run_now_returns_archived_count(db: ClipDatabase) -> None:
         archiver.run.assert_awaited_once()
     finally:
         await tc.close()
+
+
+@pytest.mark.parametrize("policy", ["archived_only", "all_clips"])
+async def test_archive_run_now_queues_the_archived_clips_for_drive(
+    db: ClipDatabase, policy: str
+) -> None:
+    archiver = MagicMock(spec=ClipArchiver)
+    archiver.run = AsyncMock(return_value=[{"id": "c1"}, {"id": "c2"}])
+    gdrive_queue = MagicMock(spec=GDriveUploadQueue)
+    gdrive_queue.enqueue = AsyncMock()
+    server = MediaServer(
+        db=db,
+        port=0,
+        archiver=archiver,
+        gdrive_client=_make_gdrive_client_mock(backup_policy=policy),
+        gdrive_queue=gdrive_queue,
+    )
+    tc = await _start_server(server)
+    try:
+        resp = await tc.post("/api/storage/archive/run-now")
+        assert resp.status == 200
+    finally:
+        await tc.close()
+
+    assert gdrive_queue.enqueue.await_args_list == [
+        call({"id": "c1"}),
+        call({"id": "c2"}),
+    ]
+
+
+async def test_archive_run_now_succeeds_when_queueing_fails(
+    db: ClipDatabase, caplog
+) -> None:
+    archiver = MagicMock(spec=ClipArchiver)
+    archiver.run = AsyncMock(return_value=[{"id": "c1"}, {"id": "c2"}])
+    gdrive_queue = MagicMock(spec=GDriveUploadQueue)
+    gdrive_queue.enqueue = AsyncMock(side_effect=[OSError("down"), True])
+    server = MediaServer(db=db, port=0, archiver=archiver, gdrive_queue=gdrive_queue)
+    tc = await _start_server(server)
+    try:
+        resp = await tc.post("/api/storage/archive/run-now")
+        assert resp.status == 200
+        assert (await resp.json())["archived"] == 2
+    finally:
+        await tc.close()
+
+    assert gdrive_queue.enqueue.await_count == 2
+    assert "Could not queue clip c1" in caplog.text
 
 
 async def test_archive_run_now_zero_when_nothing_eligible(db: ClipDatabase) -> None:
@@ -9950,8 +10226,8 @@ async def test_gdrive_upload_enqueues_existing_clips_with_folder(
         data = await resp.json()
         assert data["enqueued"] == 2  # "ghost" doesn't exist, skipped
         assert gdrive_queue.enqueue.await_count == 2
-        for call in gdrive_queue.enqueue.call_args_list:
-            assert call.kwargs["folder_id"] == "f1"
+        for queued in gdrive_queue.enqueue.call_args_list:
+            assert queued.kwargs["folder_id"] == "f1"
     finally:
         await tc.close()
 
@@ -10944,6 +11220,8 @@ async def test_security_feed_settings_put_defaults_missing_fields(
 async def test_security_feed_settings_put_write_failure_logged_and_returns_500(
     db: ClipDatabase, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    settings_file = tmp_path / "security_feed_settings.json"
+    settings_file.write_text('{"cameras": ["Front Door"]}')
     server = MediaServer(db=db, port=0)
     tc = TestClient(TestServer(server._build_app()))
     await tc.start_server()
@@ -10951,9 +11229,9 @@ async def test_security_feed_settings_put_write_failure_logged_and_returns_500(
         with (
             patch(
                 "blink_downloader.media_server.MediaServer._SECURITY_FEED_SETTINGS_FILE",
-                new=tmp_path / "security_feed_settings.json",
+                new=settings_file,
             ),
-            patch.object(Path, "write_text", side_effect=OSError("disk full")),
+            patch("os.fsync", side_effect=OSError("disk full")),
             caplog.at_level("WARNING"),
         ):
             resp = await tc.put("/api/security-feed/settings", json={"cameras": []})
@@ -10962,6 +11240,7 @@ async def test_security_feed_settings_put_write_failure_logged_and_returns_500(
         # discarded rather than saved.
         assert resp.status == 500
         assert "Could not save Security Feed settings" in caplog.text
+        assert json.loads(settings_file.read_text()) == {"cameras": ["Front Door"]}
     finally:
         await tc.close()
 
@@ -11782,3 +12061,207 @@ async def test_ai_usage_survives_an_analyzer_that_cannot_load_its_prices(
     # The static tables still price what they always priced.
     assert data["by_model"][0]["cost"] == pytest.approx(0.15 + 0.60)
     assert "Could not load" in caplog.text
+
+
+@pytest.mark.parametrize(("status", "code"), [("ok", 200), ("stalled", 503)])
+async def test_health_answers_with_the_poll_loop_report(
+    db: ClipDatabase, tmp_path: Path, status: str, code: int
+) -> None:
+    report = {"status": status, "sign_in": "connected", "last_poll_age_seconds": 4}
+    server = MediaServer(
+        db=db, port=0, clip_storage_dir=tmp_path, health_report=lambda: report
+    )
+    async with TestClient(TestServer(server._build_app())) as http:
+        resp = await http.get("/health")
+        assert resp.status == code
+        assert await resp.json() == report
+
+
+async def test_delivery_status_reports_real_alerts(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    now = "2026-12-22T12:00:00+00:00"
+    row = await db.add_alert_delivery("c1", "discord", "{}", None, now)
+    assert row is not None
+    await db.finish_alert_delivery(row, "failed", 1, now, "Timed out")
+
+    resp = await client.get("/api/notifications/status")
+
+    assert resp.status == 200
+    assert await resp.json() == {
+        "channels": {
+            "discord": {
+                "pending": 0,
+                "last_delivered_at": "",
+                "last_error": "Timed out",
+                "last_error_at": now,
+            }
+        }
+    }
+
+
+async def test_the_clip_list_searches_descriptions_and_sorts_by_relevance(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    for day, (clip_id, summary) in enumerate(
+        [
+            ("best", "A package, another package and a third package."),
+            ("newest", "Someone walks past a package."),
+            ("other", "A cat sits on the fence."),
+        ],
+        start=1,
+    ):
+        await db.add_clip(
+            {
+                "id": clip_id,
+                "camera": "Front Door",
+                "path": f"/media/{clip_id}.mp4",
+                "timestamp": f"2026-12-{day:02d}T08:00:00+00:00",
+            }
+        )
+        await db.add_analysis_result(
+            {
+                "clip_id": clip_id,
+                "camera": "Front Door",
+                "model": "m",
+                "summary": summary,
+            }
+        )
+
+    by_date = await (await client.get("/api/clips?search=package")).json()
+    assert [c["id"] for c in by_date] == ["newest", "best"]
+    best_first = await (
+        await client.get("/api/clips?search=package&sort=relevance")
+    ).json()
+    assert [c["id"] for c in best_first] == ["best", "newest"]
+    assert {"text": "package", "hit": True} in best_first[0]["search_snippet"]
+
+
+# ------------------------------------------------------------------
+# Archives left without clips (BCD-199)
+# ------------------------------------------------------------------
+
+
+async def _archive_server(
+    db: ClipDatabase, tmp_path: Path, *clip_ids: str
+) -> tuple[TestClient, Path]:
+    """A server with a real archiver, and June's ZIP holding *clip_ids*."""
+    import zipfile
+
+    archive_dir = tmp_path / "archives"
+    archive_dir.mkdir()
+    zip_path = archive_dir / "blink_archive_2024-06.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for clip_id in clip_ids or ("old",):
+            zf.writestr(f"Front Door/{clip_id}.mp4", b"video")
+    for clip_id in clip_ids:
+        await db.add_clip(_make_clip(clip_id, path=str(tmp_path / f"{clip_id}.mp4")))
+        await db.mark_archived(clip_id, str(zip_path))
+    archiver = ClipArchiver(db, archive_dir, archive_after_days=30, enabled=False)
+    server = MediaServer(db=db, port=0, archiver=archiver)
+    return await _start_server(server), zip_path
+
+
+async def test_deleting_the_last_clip_of_an_archive_removes_the_zip(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path, "one", "two")
+    try:
+        first = await tc.delete("/api/clips/one")
+        assert first.status == 200
+        assert zip_path.exists()
+        second = await tc.delete("/api/clips/two")
+        assert second.status == 200
+        assert not zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_bulk_deleting_every_clip_of_an_archive_removes_the_zip(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path, "one", "two")
+    try:
+        resp = await tc.post("/api/clips/bulk-delete", json={"ids": ["one", "two"]})
+        assert resp.status == 200
+        assert not zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_a_left_over_archive_is_listed_and_can_be_deleted(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path)
+    try:
+        listed = await (await tc.get("/api/storage/archives")).json()
+        assert listed == [
+            {
+                "archive_path": str(zip_path),
+                "clip_count": 0,
+                "total_size": zip_path.stat().st_size,
+                "latest_timestamp": "",
+            }
+        ]
+        # It has no camera or date, so no filter can match it.
+        for query in ("camera=Front+Door", "since=2024-01-01", "until=2030-01-01"):
+            resp = await tc.get(f"/api/storage/archives?{query}")
+            assert await resp.json() == []
+
+        # Deleting by path alone still means "an archive with clips".
+        params = {"archive_path": str(zip_path)}
+        by_path = await tc.delete("/api/storage/archive", params=params)
+        assert by_path.status == 404
+        assert zip_path.exists()
+
+        resp = await tc.delete(
+            "/api/storage/archive", params={**params, "unrecorded": "true"}
+        )
+        assert resp.status == 200
+        assert await resp.json() == {"deleted_clips": 0, "gdrive_deleted": 0}
+        assert not zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_an_archive_that_gained_clips_is_not_deleted_as_left_over(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """A restore can add the records between the listing and the click."""
+    tc, zip_path = await _archive_server(db, tmp_path, "one")
+    try:
+        resp = await tc.delete(
+            "/api/storage/archive",
+            params={"archive_path": str(zip_path), "unrecorded": "true"},
+        )
+        assert resp.status == 404
+        assert zip_path.exists()
+        assert await db.get_clip("one") is not None
+    finally:
+        await tc.close()
+
+
+async def test_deleting_a_left_over_archive_reports_a_failed_unlink(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    tc, zip_path = await _archive_server(db, tmp_path)
+    try:
+        with patch.object(Path, "unlink", side_effect=PermissionError("read only")):
+            resp = await tc.delete(
+                "/api/storage/archive",
+                params={"archive_path": str(zip_path), "unrecorded": "true"},
+            )
+        assert resp.status == 500
+        assert zip_path.exists()
+    finally:
+        await tc.close()
+
+
+async def test_deleting_a_left_over_archive_without_an_archiver_is_refused(
+    client: TestClient,
+) -> None:
+    resp = await client.delete(
+        "/api/storage/archive",
+        params={"archive_path": "/archives/x.zip", "unrecorded": "true"},
+    )
+    assert resp.status == 503

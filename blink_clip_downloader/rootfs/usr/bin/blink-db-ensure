@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Creates the add-on's database role and database if either is missing.
+#
+# Run on every start, against the running server, by the blink-downloader
+# service. A first start that is interrupted between initdb and creating
+# these would otherwise never be repaired. Nothing that already exists is
+# touched, so it cannot affect a library that is there.
+#
+# The PG* and BLINK_DB_* overrides are for tests/test_db_ensure.py.
+# ==============================================================================
+set -euo pipefail
+
+export PGHOST="${PGHOST:-/var/run/postgresql}"
+export PGUSER="${PGUSER:-postgres}"
+role="${BLINK_DB_ROLE:-blink}"
+database="${BLINK_DB_NAME:-blink_clips}"
+
+# SQL arrives on stdin: psql substitutes its :"name" variables there, and
+# not in a -c argument.
+sql() {
+  psql -XtAq -v ON_ERROR_STOP=1 -v role="${role}" -v database="${database}" -d postgres
+}
+
+# Assigned rather than tested in place, so that psql failing stops the script
+# instead of reading as "missing".
+found="$(sql <<<"SELECT 1 FROM pg_roles WHERE rolname = :'role';")"
+if [ -z "${found}" ]; then
+  echo "Database role ${role} is missing, creating it."
+  sql <<<'CREATE ROLE :"role" LOGIN;'
+fi
+
+found="$(sql <<<"SELECT 1 FROM pg_database WHERE datname = :'database';")"
+if [ -z "${found}" ]; then
+  echo "Database ${database} is missing, creating it."
+  sql <<<'CREATE DATABASE :"database" OWNER :"role";'
+fi

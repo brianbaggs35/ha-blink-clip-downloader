@@ -28,6 +28,11 @@ if (!window.matchMedia) {
 // every test that mounts one without this polyfill.
 if (!window.ResizeObserver) {
   window.ResizeObserver = class ResizeObserver {
+    // Takes the callback the real one does, and never calls it.
+    readonly callback: ResizeObserverCallback
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+    }
     observe() {
       // Intentional no-op — this polyfill only needs to exist, not react.
     }

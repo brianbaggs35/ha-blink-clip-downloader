@@ -90,7 +90,7 @@ test('the Failed queue count opens a modal listing why each clip failed to analy
 
   const dialog = page.getByRole('dialog', { name: 'Failed Analyses' })
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('Test Scratch')
+  await expect(dialog.locator('.failure-camera').first()).toHaveText('Test Scratch')
   await expect(dialog).toContainText('Simulated failure for e2e testing')
 
   await dialog.getByRole('button', { name: 'Close' }).click()
@@ -120,7 +120,7 @@ test('a failed analysis lists one line and opens the full error in its own dialo
   const list = await openFailedAnalyses(page)
 
   // The list carries only the first line of the stored error...
-  const row = list.locator('button.failure-message')
+  const row = list.locator('button.failure-message', { hasText: 'Simulated failure' })
   await expect(row).toContainText('Simulated failure for e2e testing')
   await expect(row).not.toContainText('HTTP 404')
 
@@ -141,13 +141,60 @@ test('a failed analysis lists one line and opens the full error in its own dialo
 test('the failure details dialog copies the whole error to the clipboard', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const list = await openFailedAnalyses(page)
-  await list.locator('button.failure-message').click()
+  await list.locator('button.failure-message', { hasText: 'Simulated failure' }).click()
   const detail = page.getByRole('dialog', { name: 'Analysis failed — Test Scratch' })
 
   await detail.getByRole('button', { name: /Copy error/ }).click()
 
   await expect(page.getByText('Error copied')).toBeVisible()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(FULL_FAILURE)
+})
+
+// The two retry tests run after the ones above, which read the seeded
+// failures: retrying takes a row off the list for good. The server has no
+// AnalysisQueue, so a requeued clip just waits as pending.
+test('retrying one failed analysis takes it off the list', async ({ page }) => {
+  const list = await openFailedAnalyses(page)
+  const rows = list.locator('.failure-row')
+  await expect(rows).toHaveCount(2)
+  const retryable = rows.filter({ hasText: 'Provider was offline' })
+
+  await retryable.getByRole('button', { name: /^Retry the analysis/ }).click()
+
+  await expect(page.getByText('Queued 1 clip for analysis')).toBeVisible()
+  await expect(retryable).toHaveCount(0)
+  await expect(rows).toHaveCount(1)
+})
+
+test('Retry All keeps a clip whose video is gone, and says why', async ({ page }) => {
+  const list = await openFailedAnalyses(page)
+
+  await list.getByRole('button', { name: 'Retry All' }).click()
+
+  await expect(page.getByText('could not be retried: the video is no longer on disk')).toBeVisible()
+  await expect(list.locator('.failure-row').filter({ hasText: 'Simulated failure' })).toHaveCount(1)
+})
+
+// The outcomes the seeded rows cannot produce, answered in place of the server
+// so nothing on it changes.
+test('a retry reports a mixed result, an empty one and a failure', async ({ page }) => {
+  const answers = [
+    { status: 200, json: { retried: 1, missing: 1 } },
+    { status: 200, json: { retried: 0, missing: 0 } },
+    { status: 400, json: { error: 'AI analysis not configured' } },
+  ]
+  await page.route('**/api/ai/queue/retry', (route) => route.fulfill(answers.shift()!))
+  const list = await openFailedAnalyses(page)
+  const retryAll = list.getByRole('button', { name: 'Retry All' })
+
+  for (const message of [
+    'Queued 1 clip for analysis. 1 clip could not be retried',
+    'Nothing to retry',
+    'AI analysis not configured',
+  ]) {
+    await retryAll.click()
+    await expect(page.getByText(message)).toBeVisible()
+  }
 })
 
 test('AI Analysis Configuration dialog toggles automatic analysis per camera and persists it', async ({ page }) => {
@@ -195,17 +242,19 @@ test('AI Usage tab shows the configured provider with zero usage recorded', asyn
 test('Test Analysis runs a real analysis against the most recent clip', async ({ page }) => {
   // Exercises AiConnectionCard's own runTest()/testResult rendering, a
   // different frontend entry point into the same real analyze_clip code
-  // path ClipAiPanel's "Analyze Now" already covers from the clip modal —
-  // the most recent seeded clip has no real file on disk, so frame
-  // extraction genuinely (not mocked) comes back empty, landing on the
-  // "AI is working!" success branch with a real, deterministic result.
+  // path ClipAiPanel's "Analyze Now" already covers from the clip modal.
+  // The most recent seeded clip has no real file on disk, so the backend
+  // stands in for its frame and the provider's reply (see e2e_fixtures.py's
+  // stand_in_analysis); everything else is real.
   await page.goto('/')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
   await page.getByRole('button', { name: 'Test Analysis' }).click()
-  await expect(page.getByText('✓ AI is working!')).toBeVisible()
-  await expect(page.getByText('No frames could be extracted')).toBeVisible()
+  // The first real analysis of an HA run can take longer than the default 5 s.
+  // Giving up early retries it, and the usage test below then counts two.
+  await expect(page.getByText('✓ AI is working!')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText('E2E stand-in analysis: nothing suspicious.')).toBeVisible()
 })
 
 // Continues from the Test Analysis test above (declaration order is
@@ -500,4 +549,18 @@ test('the AI tab survives a backend that returns nothing for its queue', async (
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('AI Connection')).toBeVisible()
   await expect(page.getByText('Queue Status')).toBeVisible()
+})
+
+test('the AI tab says how many clips were left unanalyzed', async ({ page }) => {
+  // The standalone server runs no analysis queue, so the count is added to its answer.
+  await page.route('**/api/ai/status', async (route) => {
+    const response = await route.fetch()
+    const status = (await response.json()) as Record<string, unknown>
+    await route.fulfill({ response, json: { ...status, queue: { skipped: 7 } } })
+  })
+  await page.goto('/')
+  await page.locator('.app-nav-tab[data-tab="ai"]').click()
+  await expect(page.getByText('7 older clips were not analyzed automatically.')).toBeVisible()
+  // A status poll may still be in flight when the test ends.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

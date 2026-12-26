@@ -39,6 +39,23 @@ describe('useAuthStore', () => {
     expect(auth.bannerVisible).toBe(false)
   })
 
+  it.each(['connected', 'error'])(
+    'check(): a new prompt after the last code led to %s starts with a usable form',
+    async (after) => {
+      const auth = useAuthStore()
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: 'needs_2fa' }))
+      await auth.check()
+      auth.twoFAPhase = 'submitted'
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: after }))
+      await auth.check()
+
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: 'needs_2fa' }))
+      await auth.check()
+
+      expect(auth.twoFASubmitting).toBe(false)
+    },
+  )
+
   it('check(): a rejected submission is surfaced and re-enables the form', async () => {
     const auth = useAuthStore()
     vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ state: 'needs_2fa' }))
@@ -228,5 +245,50 @@ describe('useAuthStore', () => {
     await vi.advanceTimersByTimeAsync(9000)
     expect(fetch).toHaveBeenCalledTimes(4)
     vi.useRealTimers()
+  })
+  it('check(): a new prompt while the overlay is open frees the form', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ state: 'needs_2fa', two_fa_prompt: 1 }))
+    const auth = useAuthStore()
+    await auth.check()
+    expect(auth.twoFAMessage).toBe('')
+
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ requested: true }))
+    await auth.requestNewCode()
+    expect(fetch).toHaveBeenLastCalledWith('/api/auth/2fa/new-code', { method: 'POST' })
+    expect(auth.twoFASubmitting).toBe(true)
+
+    // Still the old prompt: keep waiting.
+    await auth.check()
+    expect(auth.twoFAPhase).toBe('requesting')
+
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ state: 'needs_2fa', two_fa_prompt: 2 }))
+    await auth.check()
+    expect(auth.twoFAPhase).toBe('idle')
+    expect(auth.twoFAMessage).toBe('Blink has sent a new code.')
+    expect(auth.twoFAMessageIsError).toBe(false)
+  })
+
+  it('requestNewCode(): shows why the server refused', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse("Blink isn't waiting for a code right now.", false))
+    const auth = useAuthStore()
+    await auth.requestNewCode()
+    expect(auth.twoFAMessage).toBe("Blink isn't waiting for a code right now.")
+    expect(auth.twoFAMessageIsError).toBe(true)
+    expect(auth.twoFASubmitting).toBe(false)
+  })
+
+  it('requestNewCode(): a refusal with no readable body still says something', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: false, text: () => Promise.reject(new Error('gone')) } as Response)
+    const auth = useAuthStore()
+    await auth.requestNewCode()
+    expect(auth.twoFAMessage).toBe('Error')
+  })
+
+  it('requestNewCode(): a network error frees the form', async () => {
+    vi.mocked(fetch).mockRejectedValue(new Error('offline'))
+    const auth = useAuthStore()
+    await auth.requestNewCode()
+    expect(auth.twoFAMessage).toBe('Network error — could not ask for a new code.')
+    expect(auth.twoFASubmitting).toBe(false)
   })
 })

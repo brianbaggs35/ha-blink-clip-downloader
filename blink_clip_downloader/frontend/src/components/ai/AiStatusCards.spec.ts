@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import AiStatusCards from './AiStatusCards.vue'
+import AnalysisFailuresModal from './AnalysisFailuresModal.vue'
 import type { AiStatus } from '../../api/types'
 
 function jsonResponse(body: unknown) {
@@ -30,6 +32,9 @@ function baseStatus(overrides: Partial<AiStatus> = {}): AiStatus {
 }
 
 describe('AiStatusCards', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
   afterEach(() => {
     vi.unstubAllGlobals()
     // AnalysisFailuresModal's Dialog teleports its content to document.body
@@ -203,5 +208,58 @@ describe('AiStatusCards', () => {
     await wrapper.findComponent({ name: 'Dialog' }).vm.$emit('update:visible', false)
     await flushPromises()
     expect(body.text()).not.toContain('Failed Analyses')
+  })
+
+  it('passes a retry in the failures modal up to the page, so the counts reload', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse([]))),
+    )
+    const wrapper = mount(AiStatusCards, {
+      props: {
+        status: baseStatus({
+          queue: {
+            pending: 0,
+            processing: 0,
+            completed: 0,
+            failed: 1,
+            in_schedule: true,
+            min_confidence: 0.5,
+            schedule_start: null,
+            schedule_end: null,
+          },
+        }),
+      },
+    })
+    await wrapper.find('.failed-stat-btn').trigger('click')
+    wrapper.findComponent(AnalysisFailuresModal).vm.$emit('retried')
+    expect(wrapper.emitted('retried')).toHaveLength(1)
+  })
+
+  it.each([
+    [0, null],
+    [1, '1 older clip was not analyzed automatically.'],
+    [7, '7 older clips were not analyzed automatically.'],
+  ])('says how many clips the backlog limit left unanalyzed (%i)', (skipped, text) => {
+    const wrapper = mount(AiStatusCards, {
+      props: {
+        status: baseStatus({
+          queue: {
+            pending: 0,
+            processing: 0,
+            completed: 0,
+            failed: 0,
+            skipped,
+            in_schedule: true,
+            min_confidence: 0.5,
+            schedule_start: null,
+            schedule_end: null,
+          },
+        }),
+      },
+    })
+
+    const note = wrapper.find('.skipped-note')
+    expect(note.exists() ? note.text().replace(/\s+/g, ' ').split(' Open ')[0] : null).toBe(text)
   })
 })

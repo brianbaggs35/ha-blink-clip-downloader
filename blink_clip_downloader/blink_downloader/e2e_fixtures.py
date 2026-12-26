@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 
+from .camera_health import CAMERA, SYNC_MODULE, DeviceReading
 from .live_view import LiveViewManager
 from .vision import DetectedFace, FaceEmbedder
 
 if TYPE_CHECKING:
+    from .analyzer import BaseAnalyzer
     from .media_server import MediaServer
 
 CAMERAS = ("Front Door", "Backyard", "Garage")
@@ -29,6 +33,38 @@ E2E_FACES = (
     ([0.5, -0.5, 0.5, -0.5], 0.5, (90, 150, 214)),
     ([-0.5, 0.5, -0.5, 0.5], 0.1, (130, 130, 130)),
 )
+
+
+#: Seeded clips the specs analyze by hand. None of them has a video on disk, so
+#: :func:`stand_in_analysis` answers for them.
+ANALYZABLE_CLIPS = frozenset(f"e2e-clip-{i:03d}" for i in (0, 1, 8, 9, 10, 11))
+STAND_IN_SUMMARY = "E2E stand-in analysis: nothing suspicious."
+
+
+def stand_in_analysis(analyzer: BaseAnalyzer) -> None:
+    """Stand in for ffmpeg and the provider on the seeded clips that have no
+    video: one solid frame and a fixed reply, with the rest of the analysis
+    real. Every other clip is analyzed, and can fail, as it would anyway.
+    """
+    frame = _solid_jpeg((40, 60, 80), size=(64, 36))
+    reply = json.dumps(
+        {"suspicious": False, "confidence": 0.2, "description": STAND_IN_SUMMARY}
+    )
+    real_extract = analyzer.extract_frames
+    real_call = analyzer._call_model
+
+    async def extract_frames(clip_path: str, clip_duration: float = 0.0) -> list[bytes]:
+        if Path(clip_path).stem in ANALYZABLE_CLIPS:
+            return [frame]
+        return await real_extract(clip_path, clip_duration)
+
+    async def call_model(frames: list[bytes], prompt: str) -> str:
+        if frames == [frame]:
+            return reply
+        return await real_call(frames, prompt)
+
+    analyzer.extract_frames = extract_frames  # type: ignore[method-assign]
+    analyzer._call_model = call_model  # type: ignore[method-assign]
 
 
 def _solid_jpeg(
@@ -73,6 +109,7 @@ class _FakeBlinkAuth:
         self.message = ""
         self._result_seq = 0
         self._result_ok: bool | None = None
+        self._prompt = 0
 
     def status(self) -> dict[str, object]:
         return {
@@ -80,7 +117,14 @@ class _FakeBlinkAuth:
             "message": self.message,
             "two_fa_result_seq": self._result_seq,
             "two_fa_result_ok": self._result_ok,
+            "two_fa_prompt": self._prompt,
         }
+
+    def request_new_code(self) -> bool:
+        if self.state != "needs_2fa":
+            return False
+        self._prompt += 1
+        return True
 
     def submit_two_fa(self, code: str) -> int:
         self._result_seq += 1
@@ -214,6 +258,26 @@ class E2EFixtures:
                 ),
             }
             for camera, temperature_f in E2E_TEMPERATURES_F.items()
+        ]
+
+    @staticmethod
+    def health_snapshot() -> list[DeviceReading]:
+        """One healthy, one weak and one offline camera under one module."""
+        network = str(_FakeSyncModule.NETWORK_ID)
+        return [
+            DeviceReading(SYNC_MODULE, network, "Home", network, True),
+            *(
+                DeviceReading(
+                    CAMERA,
+                    _camera_id(camera),
+                    camera,
+                    network,
+                    camera != SECURITY_FEED_NO_SNAPSHOT_CAMERA,
+                    -80.0 if camera == "Backyard" else -60.0,
+                    via_module=True,
+                )
+                for camera in CAMERAS
+            ),
         ]
 
     def _get_live_view_camera(self, name: str) -> Any:

@@ -1,16 +1,21 @@
-import { apiDelete, apiGet, apiPost, apiPut } from './client'
+import { apiDelete, apiGet, apiPost, apiPostForBlob, apiPut } from './client'
 import { INGRESS_ROOT } from '../env'
 import type { ActivityRow, CameraStat, ClipDetail, ClipListItem, LibraryStats } from './types'
+
+export type SortOrder = 'newest' | 'oldest' | 'camera' | 'size' | 'duration' | 'relevance'
 
 export interface ClipFilters {
   camera?: string
   since?: string
   until?: string
+  /** One day, `YYYY-MM-DD`, in the add-on's time zone; replaces `since`/`until`. */
+  date?: string
   starred?: boolean
   source?: string
   tag?: string
   search?: string
-  sort?: 'newest' | 'oldest' | 'camera' | 'size' | 'duration'
+  /** `relevance` puts the best match of `search` first. */
+  sort?: SortOrder
   limit?: number
   offset?: number
   notified?: boolean
@@ -23,7 +28,7 @@ export interface ClipFilters {
 
 // Sent only when actually set (falsy/empty means "no filter"), verbatim
 // string value, same key name as the filter itself.
-const STRING_FILTER_FIELDS = ['camera', 'since', 'until', 'source', 'tag', 'search', 'sort'] as const
+const STRING_FILTER_FIELDS = ['camera', 'since', 'until', 'date', 'source', 'tag', 'search', 'sort'] as const
 
 // Sent only when true (there's no "explicitly false" state for these,
 // unlike `starred` below) as the literal string '1'.
@@ -93,16 +98,59 @@ export function getTags(): Promise<string[]> {
   return apiGet('/api/tags')
 }
 
-export async function exportZip(ids: string[]): Promise<Blob> {
-  const res = await fetch(`${INGRESS_ROOT}/api/clips/export-zip`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids }),
-  })
-  if (!res.ok) {
-    throw new Error(`Export failed: ${res.status}`)
+/** Why a selected clip is not in an export (clip_export.py's reasons). */
+export type ExportLeftOutReason = 'not_found' | 'no_file' | 'unreadable'
+
+export interface ZipExport {
+  blob: Blob
+  /** How many clips the ZIP holds. */
+  included: number
+  /** How many it left out, for each reason. */
+  leftOut: Partial<Record<ExportLeftOutReason, number>>
+}
+
+export async function exportZip(ids: string[]): Promise<ZipExport> {
+  const { blob, headers } = await apiPostForBlob('/api/clips/export-zip', { ids })
+  return {
+    blob,
+    included: Number(headers.get('X-Export-Clips') ?? ids.length),
+    leftOut: JSON.parse(headers.get('X-Export-Left-Out') ?? '{}') as ZipExport['leftOut'],
   }
-  return res.blob()
+}
+
+/** Why a clip was not deleted; `request` means no answer came back for it. */
+export type DeleteFailureReason = 'file' | 'error' | 'request'
+
+export interface BulkDeleteResult {
+  deleted: string[]
+  /** Already gone from the library. */
+  missing: string[]
+  failed: { id: string; reason: DeleteFailureReason }[]
+  /** Deleted here, but the Google Drive copy could not be removed. */
+  drive_failed: number
+}
+
+// Small enough that one request finishes well inside any proxy's timeout even
+// when every clip also has a Google Drive copy to remove.
+const DELETE_BATCH = 50
+
+/** Delete several clips, a batch at a time. Never rejects: a batch that gets no
+ * answer comes back as failed, so the result accounts for every id. */
+export async function deleteClips(ids: string[]): Promise<BulkDeleteResult> {
+  const total: BulkDeleteResult = { deleted: [], missing: [], failed: [], drive_failed: 0 }
+  for (let start = 0; start < ids.length; start += DELETE_BATCH) {
+    const batch = ids.slice(start, start + DELETE_BATCH)
+    try {
+      const result = await apiPost<BulkDeleteResult>('/api/clips/bulk-delete', { ids: batch })
+      total.deleted.push(...result.deleted)
+      total.missing.push(...result.missing)
+      total.failed.push(...result.failed)
+      total.drive_failed += result.drive_failed
+    } catch {
+      total.failed.push(...batch.map((id) => ({ id, reason: 'request' as const })))
+    }
+  }
+  return total
 }
 
 export function downloadNow(): Promise<{ triggered: boolean }> {

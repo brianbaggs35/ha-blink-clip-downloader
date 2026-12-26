@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..atomic_write import write_atomic
 from ..security import (
     SUBJECT_LABELS,
     VEHICLE_LABELS,
@@ -31,6 +32,7 @@ from ..security import (
 )
 from ..security.geometry import pixel_gap_to_feet
 from . import imaging, runtime
+from .yolo_weights import load_yolo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -175,7 +177,7 @@ def _register_tracker() -> str:
         directory = Path(runtime._YOLO_MODEL_CACHE_DIR)
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / _TRACKER_CONFIG_NAME
-        path.write_text(config, encoding="utf-8")
+        write_atomic(path, config)
         return str(path)
     except Exception as exc:  # noqa: BLE001
         _LOGGER.warning(
@@ -268,22 +270,10 @@ class ObjectDetector:
         with runtime._native_import_lock:
             from ultralytics import YOLO  # type: ignore[import-not-found]
 
-            # A bare filename (the default "yolo26n.pt", or any custom
-            # ai_object_detection_model naming a standard pretrained
-            # checkpoint) downloads into YOLO()'s cwd if given as-is;
-            # resolving it against a persistent absolute directory first
-            # makes that download (and every reload after a container
-            # recreation) reuse the same file instead of silently
-            # re-fetching it. A caller-supplied path that already has a
-            # directory component is left untouched.
-            model_path = self._model_name
-            if os.path.basename(model_path) == model_path:
-                os.makedirs(runtime._YOLO_MODEL_CACHE_DIR, exist_ok=True)
-                model_path = os.path.join(runtime._YOLO_MODEL_CACHE_DIR, model_path)
-            _LOGGER.info("Loading YOLO object-detection model '%s'", self._model_name)
-            self._model = YOLO(model_path)
+            self._model = load_yolo(
+                YOLO, self._model_name, label="object-detection", logger=_LOGGER
+            )
             self._tracker_config = _register_tracker()
-            _LOGGER.info("YOLO model '%s' ready", self._model_name)
 
     async def ensure_ready(self) -> bool:
         """Ensure the model is loaded. Returns True when ready.

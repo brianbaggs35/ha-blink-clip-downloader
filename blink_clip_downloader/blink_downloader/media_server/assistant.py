@@ -32,6 +32,7 @@ from ..assistant import (
     clamp_days,
     one_line,
 )
+from ..atomic_write import write_atomic
 from .core import _MediaServerBase
 from .support import _INVALID_JSON_BODY, _INVALID_REQUEST_BODY, _SETTINGS_WRITE_FAILED
 
@@ -181,7 +182,7 @@ class AssistantRoutesMixin(_MediaServerBase):
                 )
         settings = {"model": model, "days": days}
         try:
-            self._ASSISTANT_SETTINGS_FILE.write_text(json.dumps(settings, indent=2))
+            write_atomic(self._ASSISTANT_SETTINGS_FILE, json.dumps(settings, indent=2))
         except OSError as exc:
             _LOGGER.warning("Could not save assistant settings: %s", exc)
             raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc

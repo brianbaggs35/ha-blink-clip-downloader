@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Select from 'primevue/select'
+import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
 import {
   fetchAiModels,
   fetchEscalationModels,
@@ -10,6 +11,7 @@ import {
   startMoondreamInstall,
   analyzeClipNow,
 } from '../../api/ai'
+import { describeApiError } from '../../api/client'
 import { listClips } from '../../api/clips'
 import { PROVIDER_LABELS, providerLabel } from '../../api/constants'
 import { capitalize, failedStages, retryWording } from '../../api/stageHealth'
@@ -229,9 +231,11 @@ onUnmounted(() => {
 
 // ── Test analysis ──────────────────────────────────────────
 const testing = ref(false)
+const confirmOverBudget = useBudgetConfirm()
 const testResult = ref<{ ok: boolean; message: string; detail?: AnalysisResultDict & { camera?: string } } | null>(null)
 
 async function runTest() {
+  if (!(await confirmOverBudget())) return
   testing.value = true
   testResult.value = null
   try {
@@ -247,8 +251,12 @@ async function runTest() {
     const r = await analyzeClipNow(clip.id)
     testResult.value = { ok: true, message: '', detail: { ...r, camera: r.camera || clip.camera } }
     toast.show('Test complete — AI is working')
-  } catch {
-    testResult.value = { ok: false, message: 'Test failed — check AI provider settings and connection' }
+  } catch (error) {
+    const reason = describeApiError(error, '')
+    testResult.value = {
+      ok: false,
+      message: reason ? `Test failed: ${reason}` : 'Test failed — check AI provider settings and connection',
+    }
     toast.show('AI test failed', true)
   } finally {
     testing.value = false

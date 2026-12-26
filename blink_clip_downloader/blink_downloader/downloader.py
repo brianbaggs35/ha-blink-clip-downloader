@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import os
 import time
 import uuid
@@ -17,7 +18,6 @@ from typing import Any
 import aiofiles
 import aiohttp
 from blinkpy.auth import (
-    Auth,
     BlinkTwoFARequiredError,
     LoginError,
     TokenRefreshFailed,
@@ -27,18 +27,39 @@ from blinkpy.blinkpy import Blink
 from blinkpy.camera import BlinkCamera
 from blinkpy.sync_module import BlinkLotus, BlinkOwl
 
-from . import clip_list
+from . import clip_list, sign_in
+from .atomic_write import write_atomic
+from .camera_health import CAMERA, SYNC_MODULE, DeviceReading
+from .clip_paths import ClipDestinations, Recording
+from .clock_time import parse_hhmm
 from .config import AppConfig
 from .database import ClipDatabase
 from .log_text import loggable
+from .sign_in import BlinkUnavailable, BlinkUnavailableAfterCode, SignInAuth
 from .snapshots import SnapshotKeeper
 from .storage import StorageManager
-from .tracker import GIVE_UP_AFTER, ClipTracker, as_utc
+from .tracker import (
+    FAILURE_RECORD_TTL,
+    GIVE_UP_AFTER,
+    ClipTracker,
+    as_utc,
+)
+from .usb_storage import (
+    USB_FULL_STATUS,
+    UsbStorageReader,
+    UsbUsage,
+    UsbWarning,
+    homescreen_drive_status,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 AUTH_FILE = Path("/data/auth_credentials.json")
 TWO_FA_FILE = Path("/data/two_fa_code.txt")
+# Every unanswered 2FA prompt ends in another password sign-in, and so another
+# code. The first waits two_fa_timeout, the second this long, and the third
+# until somebody answers it or asks for a new code (BCD-194).
+_SECOND_TWO_FA_PROMPT_SECONDS = 3600.0
 HARDWARE_ID_FILE = Path("/data/blink_hardware_id.txt")
 CAMERA_IDENTITIES_FILE = Path("/data/camera_identities.json")
 
@@ -125,6 +146,11 @@ async def probe_clip_duration(video_path: Path) -> int:
     known duration) on any failure — a probe going wrong must never block
     a download or reconciling the rest of the library.
     """
+    return int(await _probe_seconds(video_path))
+
+
+async def _probe_seconds(video_path: Path) -> float:
+    """:func:`probe_clip_duration` before it is cut to whole seconds."""
     try:
         proc = await asyncio.create_subprocess_exec(
             "ffprobe",
@@ -140,7 +166,7 @@ async def probe_clip_duration(video_path: Path) -> int:
         )
     except OSError as exc:
         _LOGGER.warning("Could not run ffprobe on %s: %s", video_path, exc)
-        return 0
+        return 0.0
 
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PROBE_TIMEOUT)
@@ -148,13 +174,28 @@ async def probe_clip_duration(video_path: Path) -> int:
         _LOGGER.warning("ffprobe timed out probing duration for %s", video_path)
         proc.kill()
         await proc.wait()
-        return 0
+        return 0.0
 
     try:
-        return max(0, int(float(stdout.decode().strip())))
+        seconds = float(stdout.decode().strip())
     except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds):
         _LOGGER.warning("ffprobe gave no usable duration for %s", video_path)
-        return 0
+        return 0.0
+    return max(0.0, seconds)
+
+
+def _local_item_time(item: Any) -> datetime:
+    """When a Sync Module manifest item was recorded."""
+    # blinkpy stores created_at as a datetime.datetime object.
+    created = item.created_at
+    if isinstance(created, datetime):
+        return created
+    try:
+        return datetime.fromisoformat(created)
+    except (TypeError, ValueError):
+        return datetime.now(UTC)
 
 
 class TwoFARequired(Exception):
@@ -190,6 +231,78 @@ def _camera_temperature_f(camera: Any) -> float | None:
     return None
 
 
+def _reported_online(status: Any) -> bool | None:
+    """Blink's status word as online or not; ``None`` when it does not say.
+
+    Read from the raw word because ``camera.online`` is False for a camera
+    Blink reports no status for.
+    """
+    if not isinstance(status, str):
+        return None
+    return {"online": True, "done": True, "offline": False}.get(status.strip().lower())
+
+
+def _connects_through_module(camera: Any) -> bool:
+    """False for a Mini or doorbell, which joins the Wi-Fi by itself."""
+    return camera.camera_type == ""
+
+
+def _unreliably_offline(camera: Any) -> bool:
+    """Whether Blink's "offline" for *camera* says nothing about it.
+
+    Blink's older home screen lists some newer models as offline, with no
+    firmware version, while they work (reported for the Mini Pan-Tilt 2K+).
+    """
+    return (
+        _reported_online(camera.status) is False
+        and not _connects_through_module(camera)
+        and not camera.version
+    )
+
+
+def _camera_online(camera: Any) -> bool | None:
+    """Whether Blink says *camera* is online; ``None`` when it cannot be told."""
+    return None if _unreliably_offline(camera) else _reported_online(camera.status)
+
+
+def _sync_module_state(
+    sync: Any, cameras: list[dict[str, Any]]
+) -> tuple[bool | None, str]:
+    """A module's online flag and status word, for the Sync Module tab.
+
+    A sync-less Mini or doorbell stands in as its own module, and blinkpy
+    gives that stand-in the device's "enabled" switch for a status, which its
+    ``online`` cannot read (it answered Offline for an enabled device and
+    logged an error). The device itself is what Blink reports on.
+    """
+    if not isinstance(sync, BlinkOwl | BlinkLotus):
+        return sync.online, sync.status
+    states = {camera["online"] for camera in cameras}
+    if True in states:
+        return True, "online"
+    if False in states:
+        return False, "offline"
+    return None, "unknown"
+
+
+def _camera_reading(name: str, camera: Any, network_id: str) -> DeviceReading:
+    """What blinkpy holds about one camera, for the health watch."""
+    wifi = None if _unreliably_offline(camera) else camera.wifi_strength
+    return DeviceReading(
+        CAMERA,
+        str(camera.camera_id or name),
+        name,
+        network_id,
+        _camera_online(camera),
+        (
+            float(wifi)
+            if isinstance(wifi, int | float) and not isinstance(wifi, bool)
+            else None
+        ),
+        _connects_through_module(camera),
+    )
+
+
 def _fahrenheit_to_celsius(temperature_f: float | None) -> float | None:
     """°F to °C to one decimal place, ``None`` staying ``None``."""
     if temperature_f is None:
@@ -208,13 +321,24 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         db: ClipDatabase | None = None,
         on_camera_renamed: Callable[[str, str], Awaitable[None]] | None = None,
         on_camera_replaced: Callable[[str], Awaitable[None]] | None = None,
+        on_two_fa_required: Callable[[], Awaitable[None]] | None = None,
+        on_progress: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._storage = storage
         self._tracker = tracker
         self._db = db
+        # Keeps two clips whose file names render alike apart.
+        self._destinations = ClipDestinations()
+        #: Whether the storage limit stops a download. The app replaces it
+        #: with ClipProtection.is_full, which may delete old clips first.
+        self.storage_full: Callable[[], Awaitable[bool]] = self._over_quota
         self._on_camera_renamed = on_camera_renamed
         self._on_camera_replaced = on_camera_replaced
+        self._on_two_fa_required = on_two_fa_required
+        # Called after each clip of a long batch, so /health can tell a slow
+        # poll cycle from a stuck one.
+        self._on_progress = on_progress
         self._known_camera_identities = self._load_camera_identities()
         self._blink: Blink | None = None
         self._session: aiohttp.ClientSession | None = None
@@ -228,6 +352,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # What Blink last accepted for each sync module / camera, until
         # blinkpy's own reading catches up -- see _armed_state().
         self._armed_overrides: dict[tuple[str, str | None], tuple[bool, float]] = {}
+        # Sync modules already warned about a full USB drive, by name.
+        self._full_usb_drives: set[str] = set()
+        self._usb = UsbStorageReader()
         self._last_refresh_started = 0.0
         self._pending_camera_renames: set[tuple[str, str]] = set()
         self._pending_camera_replacements: set[str] = set()
@@ -246,6 +373,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self.two_fa_seq: int = 0
         self.two_fa_result_seq: int = 0
         self.two_fa_result_ok: bool | None = None
+        # Counts the prompts, so the web UI can tell a new one from the last.
+        self.two_fa_prompt: int = 0
+        # Codes in a row that nobody answered -- see _two_fa_prompt_seconds().
+        self._two_fa_unanswered = 0
+        self._two_fa_waiting = False
+        self._new_code_wanted = False
+        self._two_fa_wait_cancelled = False
         # Set once min_clip_duration has been seen to drop a clip whose
         # duration the API never reported, so that warning is logged per
         # add-on run rather than per poll cycle.
@@ -254,6 +388,12 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # before and are being retried, for the Status tab
         # (download_retry_status).
         self._retrying_count = 0
+        # max_clips_per_poll is shared by the cloud list and then local
+        # storage, whose retrying clips are counted on each of its passes.
+        self._cloud_batch_size = 0
+        self._local_slots = config.max_clips_per_poll
+        self._local_left = 0
+        self._local_retrying = 0
         # When Blink last listed a clip we would take (or, before one is
         # seen, when this run started), and when the quiet-list warning was
         # last logged. See _note_clip_list.
@@ -263,6 +403,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # Whole hours Blink has listed nothing for, once that passes
         # _QUIET_WARNING_AFTER, else None (download_retry_status).
         self._quiet_hours: int | None = None
+        # Whether Blink answered the latest request for its clip list; None
+        # before the first one. Behind the "connected" entity.
+        self.clip_list_ok: bool | None = None
 
     # ------------------------------------------------------------------
     # Public: web-UI 2FA submission
@@ -281,39 +424,45 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             self._two_fa_event.set()
         return self.two_fa_seq
 
+    def request_new_two_fa_code(self) -> bool:
+        """Sign in again so that Blink sends another code.
+
+        Returns False when no prompt is waiting for one, which also stops a
+        second request from sending a second code.
+        """
+        if not self._two_fa_waiting or self._two_fa_event is None:
+            return False
+        self._two_fa_waiting = False
+        self._new_code_wanted = True
+        self.auth_message = "Asking Blink for a new code…"
+        self._two_fa_event.set()
+        return True
+
+    def cancel_two_fa_wait(self) -> None:
+        """Leave any 2FA prompt, so that the add-on can shut down."""
+        self._two_fa_wait_cancelled = True
+        if self._two_fa_event is not None:
+            self._two_fa_event.set()
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
 
     async def connect(self) -> None:
-        """Authenticate with Blink, reusing cached tokens when possible."""
-        self.auth_state = "authenticating"
-        self.auth_message = "Connecting to Blink…"
+        """Authenticate with Blink, reusing cached tokens when possible.
+
+        Raises AuthenticationError only when Blink turned the sign-in down,
+        and BlinkUnavailable (keeping the cached tokens) when it could not be
+        completed for a reason that may pass.
+        """
+        # Signing in only to send another code leaves the prompt on screen.
+        resending, self._new_code_wanted = self._new_code_wanted, False
+        if not resending:
+            self.auth_state = "authenticating"
+            self.auth_message = "Connecting to Blink…"
         session = self._get_session()
 
-        login_data: dict[str, Any] = {
-            "username": self._config.username,
-            "password": self._config.password,
-        }
-        # Try with cached auth first
-        use_cached = False
-        if AUTH_FILE.exists():
-            try:
-                cached = json.loads(AUTH_FILE.read_text(encoding="utf-8"))
-                login_data.update(cached)
-                # blinkpy's persisted login_attributes include the
-                # username/password that were active when the token was
-                # cached. Always prefer the values currently configured for
-                # the add-on so a credential change (e.g. after Blink forces
-                # a password reset) takes effect immediately instead of being
-                # silently overwritten by the stale cached values.
-                login_data["username"] = self._config.username
-                login_data["password"] = self._config.password
-                use_cached = True
-                _LOGGER.debug("Loaded cached Blink auth credentials")
-            except (KeyError, TypeError, ValueError):
-                # json.JSONDecodeError is a ValueError subclass, already covered.
-                _LOGGER.warning("Cached auth file is corrupt; will re-authenticate")
+        login_data, use_cached = self._login_data()
 
         # blinkpy's OAuth v2 flow identifies this installation to Blink with a
         # per-device "hardware_id" and generates a random one whenever an
@@ -328,34 +477,37 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             login_data.get("hardware_id")
         )
 
-        auth = Auth(login_data=login_data, no_prompt=True, session=session)
+        cached_refresh_token = login_data.get("refresh_token")
+        auth = SignInAuth(login_data=login_data, no_prompt=True, session=session)
         self._blink = Blink(session=session)
         self._blink.auth = auth
 
-        try:
-            started = await self._blink.start()
-        except BlinkTwoFARequiredError:
-            await self._handle_2fa()
-            started = True
-        except UnauthorizedError:
-            # blinkpy >= 0.25's OAuth v2 flow doesn't raise this for bad
-            # credentials (start() returns False instead) but handle it the
-            # same way in case an older/newer blinkpy raises it directly.
-            started = False
-        except Exception:
-            self.auth_state = "error"
-            self.auth_message = "Authentication failed. Check your Blink credentials."
-            _LOGGER.exception("Authentication error")
-            # Delete cached auth to force fresh login on next retry
-            AUTH_FILE.unlink(missing_ok=True)
-            raise
+        with sign_in.watch() as attempt:
+            try:
+                started = await self._blink.start()
+            except BlinkTwoFARequiredError:
+                await self._handle_2fa()
+                started = True
+            except UnauthorizedError:
+                # A 401 from Blink: the session or credentials were refused.
+                started = False
+                attempt.refused = True
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                raise self._unavailable(type(exc).__name__) from exc
+            except Exception:
+                self._unavailable(attempt.describe())
+                raise
 
         # blinkpy >= 0.25's start() returns False (without raising) when the
-        # OAuth login/refresh flow fails, leaving account_id unset. Treat
-        # that the same as an invalid-credentials error: retry once with
-        # fresh credentials if a cache was used, otherwise report a clear,
+        # sign-in or the account setup after it fails, for whatever reason,
+        # leaving account_id unset. Only a refusal counts against the cached
+        # tokens or the configured credentials: retry once with fresh
+        # credentials if a cache was used, otherwise report a clear,
         # actionable authentication error.
         if not started or not self._blink.account_id:
+            if not attempt.refused:
+                self._keep_renewed_token(cached_refresh_token)
+                raise self._unavailable(attempt.describe())
             if use_cached:
                 _LOGGER.warning(
                     "Cached auth tokens invalid or expired. "
@@ -387,11 +539,63 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
 
         self.auth_state = "connected"
         self.auth_message = ""
+        self._two_fa_unanswered = 0
         self._persist_auth()
         # The next poll performs the topology reconciliation immediately,
         # including persisted identity/rename checks, before battery monitoring.
         self._last_topology_refresh = 0.0
         _LOGGER.info("Connected to Blink (account_id=%s)", self._blink.account_id)
+
+    def _unavailable(self, reason: str) -> BlinkUnavailable:
+        """Report that Blink could not be reached, and return the error for it."""
+        self.auth_state = "error"
+        self.auth_message = (
+            "Can't reach Blink right now. The add-on keeps trying by itself; "
+            "no restart is needed."
+        )
+        return BlinkUnavailable(reason)
+
+    def _keep_renewed_token(self, previous_refresh_token: str | None) -> bool:
+        """Save a token Blink issued during a sign-in that then failed.
+
+        Blink replaces the refresh token each time it is used, so dropping the
+        new one here could leave only a dead one on disk. Returns True when
+        Blink had issued one.
+        """
+        issued = self._refresh_token()
+        if not issued or issued == previous_refresh_token:
+            return False
+        self._persist_auth()
+        return True
+
+    def _refresh_token(self) -> str | None:
+        """The refresh token blinkpy holds now, if any."""
+        token = getattr(getattr(self._blink, "auth", None), "refresh_token", None)
+        return token if isinstance(token, str) else None
+
+    def _login_data(self) -> tuple[dict[str, Any], bool]:
+        """Return what to sign in with, and whether cached tokens are in it."""
+        credentials = {
+            "username": self._config.username,
+            "password": self._config.password,
+        }
+        if not AUTH_FILE.exists():
+            return dict(credentials), False
+        login_data: dict[str, Any] = dict(credentials)
+        try:
+            login_data.update(json.loads(AUTH_FILE.read_text(encoding="utf-8")))
+        except (KeyError, TypeError, ValueError):
+            # json.JSONDecodeError is a ValueError subclass, already covered.
+            _LOGGER.warning("Cached auth file is corrupt; will re-authenticate")
+            return dict(credentials), False
+        # blinkpy's persisted login_attributes include the username/password
+        # that were active when the token was cached. Always prefer the values
+        # currently configured for the add-on so a credential change (e.g.
+        # after Blink forces a password reset) takes effect immediately instead
+        # of being silently overwritten by the stale cached values.
+        login_data.update(credentials)
+        _LOGGER.debug("Loaded cached Blink auth credentials")
+        return login_data, True
 
     async def disconnect(self) -> None:
         """Close the local HTTP session on shutdown, without revoking the
@@ -507,6 +711,54 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 }
             )
         return snapshot
+
+    def get_health_snapshot(self) -> list[DeviceReading]:
+        """What Blink last reported about each Sync Module and camera.
+
+        A read of state refresh_camera_state() already fetched. A Mini or
+        doorbell with no Sync Module is listed only as a camera: blinkpy gives
+        its stand-in module no real status. Returns [] before the first
+        successful connect().
+        """
+        if self._blink is None:
+            return []
+        statuses = self._homescreen_module_statuses()
+        readings: list[DeviceReading] = []
+        for name, sync in self._sync_modules().items():
+            network_id = str(sync.network_id)
+            if not isinstance(sync, BlinkOwl | BlinkLotus):
+                readings.append(
+                    DeviceReading(
+                        SYNC_MODULE,
+                        network_id,
+                        name,
+                        network_id,
+                        _reported_online(statuses.get(network_id) or sync.status),
+                    )
+                )
+            readings.extend(
+                _camera_reading(name, camera, network_id)
+                for name, camera in sync.cameras.items()
+            )
+        return readings
+
+    def _homescreen_module_statuses(self) -> dict[str, Any]:
+        """Each Sync Module's status by network id, from the home screen.
+
+        blinkpy sets a module's own ``status`` only when it is first set up,
+        but fetches the home screen on every refresh.
+        """
+        homescreen = getattr(self._blink, "homescreen", None)
+        if not isinstance(homescreen, Mapping):
+            return {}
+        modules = homescreen.get("sync_modules")
+        if not isinstance(modules, list):
+            return {}
+        return {
+            str(module.get("network_id")): module.get("status")
+            for module in modules
+            if isinstance(module, Mapping)
+        }
 
     def _sync_modules(self) -> Mapping[str, Any]:
         """The sync modules to read right now.
@@ -648,9 +900,10 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         sync_module.refresh() for every entry in self._blink.sync, which
         updates network_info/arm and every camera's motion_enabled/battery)
         — no extra Blink API calls here. Every blinkpy property read below
-        (``online``, ``arm``) already catches its own KeyError/TypeError and
-        returns a safe False/None internally, so no extra try/except is
-        needed at this layer. Returns [] before the first successful
+        (a module's ``online``, ``arm``) already catches its own
+        KeyError/TypeError and returns a safe False/None internally, so no
+        extra try/except is needed at this layer. ``online`` is None when
+        Blink does not say. Returns [] before the first successful
         connect().
         """
         if self._blink is None:
@@ -668,7 +921,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                         "armed": self._armed_state(
                             self._camera_key(sync, camera), camera.arm
                         ),
-                        "online": camera.online,
+                        "online": _camera_online(camera),
                         "battery_state": (
                             str(camera.battery_state).strip().lower()
                             if camera.battery_state
@@ -679,17 +932,25 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                         "type": camera.product_type,
                     }
                 )
+            online, status = _sync_module_state(sync, cameras)
+            usage = self._usb.usage(sync)
+            usb_full = self._usb_drive_full(sync) or bool(usage and usage.full)
             snapshot.append(
                 {
                     "name": name,
                     "network_id": sync.network_id,
                     "serial": sync.serial,
                     "version": sync.version,
-                    "status": sync.status,
-                    "online": sync.online,
+                    "status": status,
+                    "online": online,
                     "armed": self._armed_state(self._module_key(sync), sync.arm),
                     "region_id": sync.region_id,
-                    "local_storage": sync.local_storage,
+                    "local_storage": sync.local_storage or usb_full,
+                    "local_storage_full": usb_full,
+                    "local_storage_nearly_full": usb_full
+                    or bool(usage and usage.nearly_full),
+                    # None when this module does not report it (BCD-215).
+                    "usb_storage_used": usage.percent if usage else None,
                     "cameras": cameras,
                 }
             )
@@ -1004,7 +1265,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         if self._pending_camera_renames or self._pending_camera_replacements:
             return
         try:
-            CAMERA_IDENTITIES_FILE.write_text(json.dumps(identities, indent=2))
+            write_atomic(CAMERA_IDENTITIES_FILE, json.dumps(identities, indent=2))
             self._known_camera_identities = identities
         except OSError as exc:
             _LOGGER.warning("Could not save Blink camera identities: %s", exc)
@@ -1256,6 +1517,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         due = [c for c in owed if self._tracker.retry_due(str(c.get("id", "")))]
         due.sort(key=lambda c: self._tracker.is_retrying(str(c.get("id", ""))))
         batch = due[: self._config.max_clips_per_poll]
+        self._cloud_batch_size = len(batch)
         if len(due) > len(batch):
             _LOGGER.info(
                 "Backlog remains after this poll (max_clips_per_poll=%d); "
@@ -1374,7 +1636,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         """
         _LOGGER.info("Downloading %d new clip(s)", len(batch))
         semaphore = asyncio.Semaphore(self._config.concurrent_downloads)
-        tasks = [self._download_clip(clip, semaphore) for clip in batch]
+        tasks = [self._download_counted(clip, semaphore) for clip in batch]
         raw_results = await asyncio.gather(*tasks, return_exceptions=True)
 
         results: list[dict[str, Any]] = []
@@ -1411,6 +1673,19 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 )
         return results
 
+    async def _download_counted(
+        self, clip: dict, semaphore: asyncio.Semaphore
+    ) -> dict[str, Any] | None:
+        """:meth:`_download_clip`, reporting that the batch moved."""
+        try:
+            return await self._download_clip(clip, semaphore)
+        finally:
+            self._note_progress()
+
+    def _note_progress(self) -> None:
+        if self._on_progress is not None:
+            self._on_progress()
+
     @staticmethod
     def _next_list_cursor(
         since: datetime,
@@ -1445,7 +1720,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         only in the log.
         """
         return {
-            "retrying": self._retrying_count,
+            # Local storage's share is from its latest pass.
+            "retrying": self._retrying_count + self._local_retrying,
             "given_up": self._tracker.given_up_count,
             # None until Blink has listed no clip for 12 hours (BCD-61).
             "quiet_hours": self._quiet_hours,
@@ -1474,18 +1750,112 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             return []
 
         results: list[dict[str, Any]] = []
+        # max_clips_per_poll covers both sources, and the cloud went first.
+        self._local_slots = max(
+            0, self._config.max_clips_per_poll - self._cloud_batch_size
+        )
+        self._cloud_batch_size = 0
+        self._local_left = 0
+        self._local_retrying = 0
 
         for sync_name, sync in self._blink.sync.items():
             manifest = await self._refresh_local_storage_manifest(sync_name, sync)
             if not manifest:
                 continue
 
-            quota_hit = await self._download_local_storage_manifest(manifest, results)
+            try:
+                quota_hit = await self._download_local_storage_manifest(
+                    manifest, results
+                )
+            except AUTH_FATAL_EXCEPTIONS:
+                raise
+            except Exception:
+                # A full disk or a pulled USB drive here must not hold up
+                # the clips this poll already has.
+                _LOGGER.exception(
+                    "Downloading local-storage clips from %r failed", sync_name
+                )
+                continue
             if quota_hit:
                 return results
 
+        if self._local_left:
+            _LOGGER.info(
+                "Backlog remains after this poll (max_clips_per_poll=%d); "
+                "%d local-storage clip(s) left for the next poll",
+                self._config.max_clips_per_poll,
+                self._local_left,
+            )
         self._tracker.save()
         return results
+
+    def _usb_drive_full(self, sync: Any) -> bool:
+        """Whether Blink's latest homescreen says *sync*'s USB drive is full.
+
+        Read from the homescreen, not from ``sync.local_storage``, which is
+        only "active or not" and is set when the module is.
+        """
+        return homescreen_drive_status(self._blink, sync) == USB_FULL_STATUS
+
+    async def check_usb_drives(self) -> None:
+        """Read how full each sync module's USB drive is, where Blink says."""
+        if self._blink is not None:
+            await self._usb.refresh(self._blink, self._sync_modules())
+
+    def usb_drive_usage(self) -> dict[str, UsbUsage]:
+        """The drives with a current reading, by sync module name."""
+        readings = {
+            name: self._usb.usage(sync) for name, sync in self._sync_modules().items()
+        }
+        return {name: usage for name, usage in readings.items() if usage is not None}
+
+    def usb_drive_warnings(self) -> list[UsbWarning]:
+        return self._usb.unannounced(self._sync_modules())
+
+    def usb_drive_warning_sent(self, warning: UsbWarning) -> None:
+        self._usb.announced(warning)
+
+    def usb_drive_ended_warnings(self) -> set[Any]:
+        return self._usb.ended()
+
+    def usb_drive_warning_dismissed(self, sync_id: Any) -> None:
+        self._usb.dismissed(sync_id)
+
+    def _note_usb_drive(self, sync_name: str, sync: Any) -> bool:
+        """Log once when a module's USB drive fills up, and when it stops."""
+        full = self._usb_drive_full(sync)
+        if full and sync_name not in self._full_usb_drives:
+            self._full_usb_drives.add(sync_name)
+            _LOGGER.warning(
+                "The USB drive in sync module %r is full, so Blink may not save "
+                "new clips to it. Clips already on it are still downloaded if "
+                "Blink allows it. Free up space or format the drive in the Blink "
+                "app",
+                sync_name,
+            )
+        elif not full and sync_name in self._full_usb_drives:
+            self._full_usb_drives.discard(sync_name)
+            _LOGGER.info(
+                "The USB drive in sync module %r is no longer reported full", sync_name
+            )
+        return full
+
+    @staticmethod
+    async def _request_manifest(sync: Any, full: bool) -> None:
+        """Ask *sync* for its local-storage manifest, also when its drive is full.
+
+        blinkpy asks nothing unless the drive is "active", so for a full one
+        its flag is set for this request only and then put back.
+        """
+        if not full:
+            await sync.update_local_storage_manifest()
+            return
+        previous = sync._local_storage["status"]
+        sync._local_storage["status"] = True
+        try:
+            await sync.update_local_storage_manifest()
+        finally:
+            sync._local_storage["status"] = previous
 
     async def _refresh_local_storage_manifest(
         self, sync_name: str, sync: Any
@@ -1496,14 +1866,15 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         failed, or the manifest came back empty — the caller should skip it.
         """
         # BlinkOwl / BlinkLotus (standalone mini cameras) don't have USB.
-        if not getattr(sync, "local_storage", False):
+        full = self._note_usb_drive(sync_name, sync)
+        if not full and not getattr(sync, "local_storage", False):
             _LOGGER.debug(
                 "Sync module %r: local storage not active — skipping", sync_name
             )
             return None
 
         try:
-            await sync.update_local_storage_manifest()
+            await self._request_manifest(sync, full)
         except Exception as exc:
             _LOGGER.warning(
                 "Could not refresh local-storage manifest for %r: %s", sync_name, exc
@@ -1519,7 +1890,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # blinkpy has already said why (stale manifest); ask once more.
             await asyncio.sleep(_MANIFEST_RETRY_DELAY_SECONDS)
             try:
-                await sync.update_local_storage_manifest()
+                await self._request_manifest(sync, full)
             except Exception as exc:
                 if isinstance(exc, AUTH_FATAL_EXCEPTIONS):
                     raise
@@ -1551,50 +1922,125 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     async def _download_local_storage_manifest(
         self, manifest: set, results: list[dict[str, Any]]
     ) -> bool:
-        """Download each not-yet-tracked clip in *manifest*, appending to *results*.
+        """Download the wanted clips in *manifest*, appending to *results*.
+
+        The same filters as the cloud clip list decide what is wanted, as far
+        as a manifest can say, and no more than this poll has room for is
+        tried. A clip that failed waits out its backoff and then goes after
+        the ones never tried, newest first.
 
         Returns True if the storage quota was hit and downloading should stop.
         """
-        for item in manifest:
-            # Prefix "local_" keeps these IDs disjoint from cloud IDs.
-            clip_id = f"local_{item.id}"
+        wanted = self._wanted_local_items(manifest)
+        try:
+            return await self._try_local_items(wanted, results)
+        finally:
+            self._local_retrying += sum(
+                1 for clip_id, _ in wanted if self._tracker.is_retrying(clip_id)
+            )
 
-            if self._tracker.is_downloaded(clip_id):
+    async def _try_local_items(
+        self, wanted: list[tuple[str, Any]], results: list[dict[str, Any]]
+    ) -> bool:
+        """Try each due item in *wanted*; True if the quota stopped it."""
+        for clip_id, item in wanted:
+            if not self._is_owed(clip_id) or not self._tracker.retry_due(clip_id):
                 continue
 
-            if await asyncio.to_thread(self._storage.is_over_quota):
+            if self._local_slots <= 0:
+                self._local_left += 1
+                continue
+
+            if await self.storage_full():
                 _LOGGER.warning(
                     "Storage quota reached — stopping local-storage download"
                 )
                 self._tracker.save()
                 return True
 
-            result = await self._download_local_storage_item(clip_id, item)
+            result = await self._try_local_item(clip_id, item)
+            self._note_progress()
             if result is not None:
                 results.append(result)
 
         return False
 
+    async def _try_local_item(self, clip_id: str, item: Any) -> dict[str, Any] | None:
+        """Download one item, counting a failure against its backoff."""
+        try:
+            return await self._download_local_storage_item(clip_id, item)
+        except AUTH_FATAL_EXCEPTIONS:
+            raise
+        except Exception:
+            _LOGGER.exception("Error saving local-storage clip %s", item.id)
+            # Downloaded already: nothing to fetch again.
+            if not self._tracker.is_downloaded(clip_id):
+                self._note_local_failure(clip_id)
+            # So that a fault every clip hits (a disk that cannot be
+            # written) tries no more than a poll's worth of them.
+            self._local_slots -= 1
+            return None
+
+    def _wanted_local_items(self, manifest: set) -> list[tuple[str, Any]]:
+        """The manifest items the filters allow, in the order to try them."""
+        # Prefix "local_" keeps these IDs disjoint from cloud IDs.
+        items = {f"local_{item.id}": item for item in manifest}
+        listed = []
+        for clip_id, item in items.items():
+            created = item.created_at
+            if isinstance(created, datetime):
+                created = created.isoformat()
+            listed.append(
+                {
+                    "id": clip_id,
+                    "device_name": item.name or "Unknown",
+                    "created_at": created,
+                }
+            )
+        wanted = [
+            (c["id"], items[c["id"]])
+            for c in self._apply_filters(listed, from_manifest=True)
+        ]
+        wanted.sort(key=lambda w: _local_item_time(w[1]).timestamp(), reverse=True)
+        wanted.sort(key=lambda w: self._tracker.is_retrying(w[0]))
+        return wanted
+
+    def _note_local_failure(self, clip_id: str) -> None:
+        """Count a failed local-storage download, which sets when it is retried."""
+        record = self._tracker.record_failed_attempt(clip_id)
+        if record.given_up:
+            # The clip stays on the drive, so it is wanted again once the
+            # tracker forgets the failures (FAILURE_RECORD_TTL).
+            _LOGGER.warning(
+                "Giving up on local-storage clip %s for now: it has kept "
+                "failing to download for over %d hours. It is tried again %d "
+                "days after its first failure",
+                loggable(clip_id),
+                int(GIVE_UP_AFTER.total_seconds() // 3600),
+                FAILURE_RECORD_TTL.days,
+            )
+        else:
+            _LOGGER.info(
+                "Local-storage clip %s failed to download (attempt %d); "
+                "trying again after %s",
+                loggable(clip_id),
+                record.attempts,
+                record.next_try.isoformat(timespec="seconds"),
+            )
+
     async def _download_local_storage_item(
         self, clip_id: str, item: Any
     ) -> dict[str, Any] | None:
         camera_name: str = item.name or "Unknown"
+        ts = _local_item_time(item)
 
-        # blinkpy stores created_at as a datetime.datetime object.
-        ts = item.created_at
-        if isinstance(ts, str):
-            try:
-                ts = datetime.fromisoformat(ts)
-            except (ValueError, AttributeError):
-                ts = datetime.now(UTC)
-
-        # See the identical .astimezone() call (and its comment) in
-        # _download_clip above — local-storage clips need the same local-day
-        # folder/filename treatment, not raw UTC.
-        dest = self._storage.resolve_path(camera_name, ts.astimezone(), clip_id)
+        destination = await self._destinations.claim(
+            self._storage, self._db, Recording(clip_id, camera_name, ts)
+        )
+        dest = destination.path
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        if dest.exists():
+        if destination.present:
             size = dest.stat().st_size
             self._tracker.mark_downloaded(clip_id, size)
             return None
@@ -1607,6 +2053,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # zero-byte) file at dest, and the dest.exists() check above would
         # treat it as a completed download forever.
         tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
+        # Only an actual download counts towards max_clips_per_poll, so this
+        # comes after the already-on-disk case above.
+        self._local_slots -= 1
         try:
             _LOGGER.info(
                 "Preparing local-storage clip %s from %r (~%.1f KB)",
@@ -1620,18 +2069,22 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 str(tmp_dest),
                 max_retries=self._config.retry_attempts,
             )
-        except Exception:
+        except Exception as exc:
+            tmp_dest.unlink(missing_ok=True)
+            self._destinations.release(destination)
+            if isinstance(exc, AUTH_FATAL_EXCEPTIONS):
+                raise
             _LOGGER.exception("Error downloading local-storage clip %s", item.id)
-            if tmp_dest.exists():
-                tmp_dest.unlink(missing_ok=True)
+            self._note_local_failure(clip_id)
             return None
 
         if not success:
             _LOGGER.warning(
                 "Local-storage clip %s download failed (retries exhausted)", item.id
             )
-            if tmp_dest.exists():
-                tmp_dest.unlink(missing_ok=True)
+            tmp_dest.unlink(missing_ok=True)
+            self._destinations.release(destination)
+            self._note_local_failure(clip_id)
             return None
 
         if not tmp_dest.exists():
@@ -1640,11 +2093,34 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 "was written",
                 item.id,
             )
+            self._destinations.release(destination)
+            self._note_local_failure(clip_id)
             return None
+
+        # A manifest has no durations, so the minimum is applied to the file.
+        seconds = None
+        if self._config.min_clip_duration > 0:
+            seconds = await _probe_seconds(tmp_dest)
+            # Rounded as the cloud list's durations are (see clip_list).
+            if not self._long_enough(round(seconds)):
+                tmp_dest.unlink(missing_ok=True)
+                self._destinations.release(destination)
+                self._tracker.never_fetch(clip_id)
+                _LOGGER.info(
+                    "Local-storage clip %s from %r is %.1f s, shorter than "
+                    "min_clip_duration=%ds; not keeping it",
+                    item.id,
+                    camera_name,
+                    seconds,
+                    self._config.min_clip_duration,
+                )
+                return None
         os.replace(tmp_dest, dest)
 
         size = dest.stat().st_size
         self._tracker.mark_downloaded(clip_id, size)
+        if await self._destinations.drop_if_copy(destination) != dest:
+            return None
         _LOGGER.info(
             "Downloaded local-storage clip %s from %r → %s (%d KB)",
             item.id,
@@ -1660,15 +2136,42 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             "timestamp": ts.isoformat(),
             "size_bytes": size,
             "network_id": 0,
-            # Local-storage items never carry a duration in their own API
-            # metadata (unlike the cloud clip-list path above) — probe the
-            # file we just downloaded instead, same fallback used there.
-            "duration": await probe_clip_duration(dest),
+            "duration": 0,
             "source": "local_storage",
         }
-        if self._db:
-            await self._db.add_clip(result)
+        # As for cloud clips: held before anything that can be interrupted.
+        self._tracker.hold_for_handover(result)
+        # Local-storage items never carry a duration in their own API
+        # metadata (unlike the cloud clip-list path above) — probe the
+        # file we just downloaded instead, same fallback used there.
+        result["duration"] = (
+            await probe_clip_duration(dest) if seconds is None else int(seconds)
+        )
+        await self._record_download(result)
         return result
+
+    async def _record_download(self, result: dict[str, Any]) -> None:
+        """Hold a just-downloaded clip for hand-over and add its library row.
+
+        The tracker already counts it as downloaded, so nothing would ask for
+        it again. It is written to the tracker's hand-over list first, so
+        that a failure here or later, or a restart, leaves it to be finished
+        on a later poll (see app.py's _finish_held_clips).
+        """
+        self._tracker.hold_for_handover(result)
+        try:
+            self._tracker.save()
+        except OSError as exc:
+            _LOGGER.warning("Could not save the download tracker: %s", exc)
+        if self._db:
+            try:
+                await self._db.add_clip(result)
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Could not add clip %s to the library yet: %s",
+                    loggable(result["id"]),
+                    exc,
+                )
 
     # ------------------------------------------------------------------
     # Internal: clip list
@@ -1696,6 +2199,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             "Blink listed %d clip(s); %d left after filters", len(listed), len(kept)
         )
         self._note_clip_list(len(listed), len(kept), complete)
+        self.clip_list_ok = complete
         return kept, complete
 
     @staticmethod
@@ -1711,8 +2215,15 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             unique.append(clip)
         return unique
 
-    def _apply_filters(self, clips: list[dict]) -> list[dict]:
-        """Apply camera whitelist, motion-only, time-window, and deleted filters."""
+    def _apply_filters(
+        self, clips: list[dict], *, from_manifest: bool = False
+    ) -> list[dict]:
+        """Apply camera whitelist, motion-only, time-window, and deleted filters.
+
+        A Sync Module manifest (*from_manifest*) says neither what triggered a
+        clip nor how long it is, so motion_only cannot apply to it and the
+        minimum duration is checked on the downloaded file instead.
+        """
         # Always skip clips marked as deleted by Blink.
         clips = [c for c in clips if not c.get("deleted", False)]
 
@@ -1720,13 +2231,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             allowed = {c.lower() for c in self._config.camera_filter}
             clips = [c for c in clips if c.get("device_name", "").lower() in allowed]
 
-        if self._config.motion_only:
+        if self._config.motion_only and not from_manifest:
             clips = [c for c in clips if c.get("source", "") == "pir"]
 
         if self._config.time_window_start or self._config.time_window_end:
             clips = [c for c in clips if self._in_time_window(c)]
 
-        if self._config.min_clip_duration > 0:
+        if self._config.min_clip_duration > 0 and not from_manifest:
             clips = [c for c in clips if self._meets_min_duration(c)]
 
         return clips
@@ -1760,7 +2271,11 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                     clip.get("id"),
                 )
             return True
-        return duration >= self._config.min_clip_duration
+        return self._long_enough(duration)
+
+    def _long_enough(self, duration: int) -> bool:
+        """Whether *duration* clears the minimum; 0 means unknown, so it does."""
+        return duration <= 0 or duration >= self._config.min_clip_duration
 
     def _in_time_window(self, clip: dict) -> bool:
         """Return True if the clip's creation time falls in the configured window.
@@ -1775,12 +2290,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # time_window_start/end are documented as local HH:MM; the Blink
             # API returns created_at in UTC, so convert before comparing or
             # the window silently anchors to UTC instead of local wall-clock.
-            clip_time = ts.astimezone().strftime("%H:%M")
-        except (ValueError, AttributeError):
+            clip_time = ts.astimezone().time().replace(second=0, microsecond=0)
+        except (ValueError, AttributeError, TypeError):
             return True  # Keep clip if we can't parse the time.
 
-        start = self._config.time_window_start
-        end = self._config.time_window_end
+        # Compared as times, never as text: "7:00" sorts after "22:00".
+        start = parse_hhmm(self._config.time_window_start)
+        end = parse_hhmm(self._config.time_window_end)
 
         if start and end:
             if start <= end:
@@ -1815,43 +2331,38 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 _LOGGER.warning("Clip %s has no media URL, skipping", clip_id)
                 return None
 
-            if await asyncio.to_thread(self._storage.is_over_quota):
+            if await self.storage_full():
                 _LOGGER.warning("Storage quota reached, skipping clip %s", clip_id)
                 raise _QuotaReachedError(clip_id)
 
-            # The on-disk date folder/filename must reflect the *local*
-            # calendar day, not raw UTC (Blink's created_at is always UTC,
-            # confirmed by _in_time_window's identical conversion below) —
-            # same reasoning as gdrive_queue.py's _local_date_str. Using the
-            # UTC day here instead used to file a clip that happened at, say,
-            # 9:30pm local under the *next* day's folder for any timezone
-            # behind UTC — mismatching the Google Drive backup folder (which
-            # already converts to local), so the same clip could show up in
-            # two different "day" folders depending on which one you looked
-            # at. Only the path changes; the DB/result "timestamp" below
+            # The path is filed under the *local* day and time (see
+            # ClipDestinations.claim), but the DB/result "timestamp" below
             # stays the original UTC instant, unconverted.
-            dest = self._storage.resolve_path(
-                camera_name, timestamp.astimezone(), clip_id
+            destination = await self._destinations.claim(
+                self._storage,
+                self._db,
+                Recording(
+                    clip_id,
+                    camera_name,
+                    timestamp,
+                    int(clip.get("network_id") or 0),
+                ),
             )
+            dest = destination.path
             dest.parent.mkdir(parents=True, exist_ok=True)
 
             # Already on disk but not in tracker (e.g. tracker was reset).
-            if dest.exists():
-                size = dest.stat().st_size
-                self._tracker.mark_downloaded(clip_id, size)
-                return {
-                    "id": clip_id,
-                    "camera": camera_name,
-                    "path": str(dest),
-                    "timestamp": timestamp.isoformat(),
-                    "size_bytes": size,
-                    "skipped": True,
-                }
+            if destination.present:
+                return self._already_on_disk(clip_id, camera_name, dest, timestamp)
 
             full_url = self._resolve_url(url)
             size = await self._stream_to_file(full_url, dest)
             if size is None:
+                self._destinations.release(destination)
                 return None
+            kept = await self._destinations.drop_if_copy(destination)
+            if kept != dest:
+                return self._already_on_disk(clip_id, camera_name, kept, timestamp)
 
             self._tracker.mark_downloaded(clip_id, size)
             _LOGGER.info(
@@ -1862,23 +2373,11 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 size // 1024,
             )
 
-            if self._config.download_thumbnails:
-                await self._generate_thumbnail(dest, dest.with_suffix(".jpg"))
-
             # Normalise nullable Blink API fields before storing — the API
             # returns null (→ Python None) for duration/network_id on some
             # clip types (live-view, certain cameras).  Coerce to safe types
             # so downstream consumers (database, notifier, sensor) never see
             # NoneType where they expect int/str.
-            duration = int(clip.get("duration") or 0)
-            if duration <= 0:
-                # Some accounts/clip types never populate the API's own
-                # duration field at all (confirmed against a real account:
-                # every clip came back 0 despite downloading and playing
-                # fine) — fall back to probing the file we just downloaded,
-                # same technique library_scanner.py already relies on for
-                # reconciled clips that have no API response to draw from.
-                duration = await probe_clip_duration(dest)
             result = {
                 "id": clip_id,
                 "camera": camera_name,
@@ -1886,12 +2385,44 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 "timestamp": timestamp.isoformat(),
                 "size_bytes": size,
                 "network_id": int(clip.get("network_id") or 0),
-                "duration": duration,
+                "duration": int(clip.get("duration") or 0),
                 "source": str(clip.get("source") or ""),
             }
-            if self._db:
-                await self._db.add_clip(result)
+            # Held with no await since mark_downloaded, so that a restart or
+            # a failure in the steps below still leaves it to be finished.
+            self._tracker.hold_for_handover(result)
+
+            if self._config.download_thumbnails:
+                await self._generate_thumbnail(dest, dest.with_suffix(".jpg"))
+
+            if result["duration"] <= 0:
+                # Some accounts/clip types never populate the API's own
+                # duration field at all (confirmed against a real account:
+                # every clip came back 0 despite downloading and playing
+                # fine) — fall back to probing the file we just downloaded,
+                # same technique library_scanner.py already relies on for
+                # reconciled clips that have no API response to draw from.
+                result["duration"] = await probe_clip_duration(dest)
+            await self._record_download(result)
             return result
+
+    async def _over_quota(self) -> bool:
+        return await asyncio.to_thread(self._storage.is_over_quota)
+
+    def _already_on_disk(
+        self, clip_id: str, camera_name: str, path: Path, timestamp: datetime
+    ) -> dict[str, Any]:
+        """Record a clip whose video is on disk already, and say it was skipped."""
+        size = path.stat().st_size
+        self._tracker.mark_downloaded(clip_id, size)
+        return {
+            "id": clip_id,
+            "camera": camera_name,
+            "path": str(path),
+            "timestamp": timestamp.isoformat(),
+            "size_bytes": size,
+            "skipped": True,
+        }
 
     def _resolve_url(self, url: str) -> str:
         """Prepend the Blink base URL to relative paths."""
@@ -2045,6 +2576,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             return False
         return True
 
+    #: Gives the paths of library clips whose files are not the add-on's (app.py).
+    leave_alone: Callable[[], Awaitable[set[str]]] | None = None
+
     async def backfill_thumbnails(self, limit: int) -> int:
         """Generate missing ``.jpg`` thumbnails for already-downloaded clips.
 
@@ -2053,6 +2587,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         :func:`library_scanner.import_existing_clips` after a reinstall.
         Processes at most *limit* clips per call so a large backlog is
         filled in gradually across poll cycles rather than all at once.
+        Nothing is written beside the paths :attr:`leave_alone` gives.
 
         Returns the number of thumbnails generated.
         """
@@ -2063,8 +2598,12 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # and on a library that is already fully thumbnailed (the steady
         # state) not one of them reaches an await — so the scan itself has
         # to happen off the loop, not just the ffmpeg runs it feeds.
-        paths = sorted(await self._db.get_all_file_paths())
-        pending = await asyncio.to_thread(self._thumbnails_missing, paths, limit)
+        paths = await self._db.get_all_file_paths()
+        if self.leave_alone is not None:
+            paths -= await self.leave_alone()
+        pending = await asyncio.to_thread(
+            self._thumbnails_missing, sorted(paths), limit
+        )
 
         generated = 0
         for video_path in pending:
@@ -2095,8 +2634,25 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     # Internal: auth helpers
     # ------------------------------------------------------------------
 
+    def _two_fa_prompt_seconds(self) -> float | None:
+        """How long to keep this prompt open before sending another code.
+
+        None means until it is answered: two codes have gone unanswered, and
+        more would only flood the owner and risk Blink locking the account.
+        """
+        waits = (
+            self._config.two_fa_timeout,
+            max(self._config.two_fa_timeout, _SECOND_TWO_FA_PROMPT_SECONDS),
+        )
+        unanswered = self._two_fa_unanswered
+        return waits[unanswered] if unanswered < len(waits) else None
+
     async def _handle_2fa(self) -> None:
-        """Wait for a 2FA code from the web UI or the fallback file."""
+        """Wait for a 2FA code from the web UI or the fallback file.
+
+        Raises TwoFARequired when it is time to sign in again for another
+        code: one was asked for, or the prompt went unanswered long enough.
+        """
         self.auth_state = "needs_2fa"
         self.auth_message = (
             "Enter the 6-digit verification code sent to your registered device."
@@ -2105,76 +2661,132 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             "Blink requires 2FA. Enter the code in the web UI or write it to: %s",
             TWO_FA_FILE,
         )
+        wait_seconds = self._two_fa_prompt_seconds()
+        if wait_seconds is None:
+            _LOGGER.warning(
+                "No more 2FA codes will be sent until you ask for one in the web UI "
+                "or restart the add-on."
+            )
 
         # Fresh event for this authentication attempt.
         self._two_fa_event = asyncio.Event()
         self._two_fa_code = None
+        self._new_code_wanted = False
         self.two_fa_result_seq = self.two_fa_seq
         self.two_fa_result_ok = None
+        self.two_fa_prompt += 1
+        self._two_fa_waiting = True
+        try:
+            if self._on_two_fa_required is not None:
+                await self._on_two_fa_required()
+            await self._wait_for_two_fa_code(self._two_fa_event, wait_seconds)
+        finally:
+            self._two_fa_waiting = False
 
+    async def _wait_for_two_fa_code(
+        self, event: asyncio.Event, wait_seconds: float | None
+    ) -> None:
+        """Try each code entered at this prompt until Blink accepts one."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._config.two_fa_timeout
-        while loop.time() < deadline:
-            code: str | None = None
+        deadline = math.inf if wait_seconds is None else loop.time() + wait_seconds
+        while loop.time() < deadline and not self._two_fa_wait_cancelled:
+            if self._new_code_wanted:
+                self._two_fa_unanswered = 0
+                raise TwoFARequired("A new 2FA code was asked for.")
+
             seq = self.two_fa_seq
-
-            # --- Check web-UI submission first (code already set before event) ---
-            if self._two_fa_event.is_set():
-                code = self._two_fa_code or ""
-                self._two_fa_event.clear()
-                self._two_fa_code = None
-
-            # --- File fallback (CLI / backwards compat) ---
-            elif TWO_FA_FILE.exists():
-                code = TWO_FA_FILE.read_text(encoding="utf-8").strip()
-                TWO_FA_FILE.unlink(missing_ok=True)
-
+            code = self._take_two_fa_code(event)
             if code and self._blink:
-                if await self._submit_2fa_code(code):
-                    self.two_fa_result_seq = seq
-                    self.two_fa_result_ok = True
-                    self.auth_message = ""
+                # Somebody is there, so the waits start over.
+                self._two_fa_unanswered = 0
+                if await self._try_2fa_code(code, seq):
+                    self._new_code_wanted = False
                     return
-
-                # Wrong/expired code — record the failure for the web UI and
-                # keep waiting so the user can retry before the timeout.
-                self.two_fa_result_seq = seq
-                self.two_fa_result_ok = False
-                self.auth_message = "Incorrect verification code. Please try again."
-                _LOGGER.warning(
-                    "Blink rejected the submitted 2FA code; awaiting retry."
-                )
                 continue
 
             # --- Wait for the event or poll timeout ---
             remaining = deadline - loop.time()
             try:
                 await asyncio.wait_for(
-                    self._two_fa_event.wait(),
-                    timeout=min(2.0, max(0.01, remaining)),
+                    event.wait(), timeout=min(2.0, max(0.01, remaining))
                 )
             except TimeoutError:
                 # No answer in this slice; the loop checks the deadline and waits again.
                 pass
 
-        self.auth_state = "error"
-        self.auth_message = (
-            f"Verification code not provided within {self._config.two_fa_timeout:.0f}s."
-        )
-        raise TwoFARequired(
-            f"2FA code was not provided within {self._config.two_fa_timeout:.0f}s. "
-            f"Write the code to {TWO_FA_FILE} and restart the add-on."
-        )
+        if self._two_fa_wait_cancelled:
+            raise TwoFARequired("Stopped waiting for a 2FA code.")
+        self._two_fa_unanswered += 1
+        self._new_code_wanted = True
+        raise TwoFARequired("No 2FA code was entered.")
+
+    def _take_two_fa_code(self, event: asyncio.Event) -> str | None:
+        """The code entered since the last look, if any."""
+        # The web UI's first: it is stored before the event is set.
+        if event.is_set():
+            code = self._two_fa_code or ""
+            event.clear()
+            self._two_fa_code = None
+            return code
+        # File fallback (CLI / backwards compat).
+        if TWO_FA_FILE.exists():
+            code = TWO_FA_FILE.read_text(encoding="utf-8").strip()
+            TWO_FA_FILE.unlink(missing_ok=True)
+            return code
+        return None
+
+    async def _try_2fa_code(self, code: str, seq: int) -> bool:
+        """Submit one code and record for the web UI what came of it.
+
+        True means signed in. False means keep waiting, so the user can enter
+        a code again. Raises BlinkUnavailableAfterCode when Blink accepted the
+        code but the rest of the sign-in then failed: the code is used up, and
+        the saved token is what the next attempt needs.
+        """
+        previous_token = self._refresh_token()
+        with sign_in.watch() as attempt:
+            signed_in = await self._submit_2fa_code(code)
+
+        self.two_fa_result_seq = seq
+        if signed_in:
+            self.two_fa_result_ok = True
+            self.auth_message = ""
+            return True
+
+        # blinkpy answers False for a wrong code and for a setup that failed
+        # after a right one. Only the second leaves a new token behind.
+        if self._keep_renewed_token(previous_token):
+            self.two_fa_result_ok = True
+            self.auth_state = "error"
+            self.auth_message = (
+                "Your code was accepted, but Blink can't be reached right now. "
+                "The add-on keeps trying by itself; no restart is needed."
+            )
+            raise BlinkUnavailableAfterCode(attempt.describe())
+
+        self.two_fa_result_ok = False
+        if attempt.problem:
+            self.auth_message = (
+                "Blink could not be reached, so sign-in was not completed. "
+                "Please enter the code again."
+            )
+            _LOGGER.warning(
+                "Could not complete 2FA (%s); awaiting retry.", attempt.problem
+            )
+        else:
+            self.auth_message = "Incorrect verification code. Please try again."
+            _LOGGER.warning("Blink rejected the submitted 2FA code; awaiting retry.")
+        return False
 
     async def _submit_2fa_code(self, code: str) -> bool:
         """Submit *code* to blinkpy.
 
         blinkpy >= 0.25 completes the OAuth v2 2FA flow (and full account
-        setup) inside ``send_2fa_code()`` and returns ``True``/``False`` to
-        indicate whether the code was accepted — a wrong or expired code
-        returns ``False`` without raising. Calling ``start()`` again
-        afterwards is unnecessary and would re-run the whole login flow, so
-        we rely on this return value directly.
+        setup) inside ``send_2fa_code()`` and returns ``True``/``False`` --
+        a wrong or expired code returns ``False`` without raising, and so does
+        a setup that fails after a right one (see ``_try_2fa_code``). Calling
+        ``start()`` again afterwards is unnecessary and would re-run the whole
+        login flow, so we rely on this return value directly.
         """
         assert self._blink is not None
         try:
@@ -2182,7 +2794,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         except BlinkTwoFARequiredError:
             return False
         except Exception as exc:  # noqa: BLE001 pylint: disable=broad-exception-caught
-            _LOGGER.warning("2FA verification failed: %s", exc)
+            _LOGGER.warning("2FA sign-in failed: %s", exc)
             return False
 
     def _persist_auth(self) -> None:
@@ -2190,12 +2802,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         if self._blink and self._blink.auth:
             try:
                 attrs = self._blink.auth.login_attributes
-                # Write to a temp file and rename over the target so a crash
-                # mid-write can't leave a truncated/corrupt AUTH_FILE behind —
-                # os.replace() is atomic on the same filesystem.
-                tmp_path = AUTH_FILE.with_suffix(AUTH_FILE.suffix + ".tmp")
-                tmp_path.write_text(json.dumps(attrs, indent=2))
-                os.replace(tmp_path, AUTH_FILE)
+                # It holds the password and tokens: readable by the add-on only.
+                write_atomic(AUTH_FILE, json.dumps(attrs, indent=2), mode=0o600)
             except Exception as exc:  # noqa: BLE001 pylint: disable=broad-exception-caught
                 _LOGGER.warning("Could not persist auth credentials: %s", exc)
 
@@ -2218,7 +2826,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
 
         if hardware_id != existing:
             try:
-                HARDWARE_ID_FILE.write_text(hardware_id, encoding="utf-8")
+                write_atomic(HARDWARE_ID_FILE, hardware_id)
             except OSError as exc:
                 _LOGGER.warning("Could not persist Blink hardware ID: %s", exc)
 
@@ -2238,7 +2846,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # browser/app client and lets the whole OAuth flow share cookies
             # as intended.
             self._session = aiohttp.ClientSession(
-                cookie_jar=aiohttp.CookieJar(unsafe=True)
+                cookie_jar=aiohttp.CookieJar(unsafe=True),
+                trace_configs=[sign_in.trace_config()],
             )
         return self._session
 

@@ -1,16 +1,29 @@
-"""ZIP archiver — compresses old clips into dated archives to reclaim space."""
+"""ZIP archiver — groups old clips into monthly ZIPs and removes expired ones."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import time
+import re
 import zipfile
 from collections import defaultdict
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import archive_cache
 from .database import ClipDatabase
+from .log_text import loggable
+from .tracker import as_utc
+from .zip_journal import (
+    JOURNAL_SUFFIX,
+    PART_SUFFIX,
+    append_member,
+    is_readable,
+    journal_path,
+    roll_back_unfinished,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,6 +33,11 @@ _LOGGER = logging.getLogger(__name__)
 # whole duration of one click — the automatic per-poll-cycle run benefits
 # too, it just rarely has enough backlog to notice.
 _YIELD_EVERY_N_CLIPS = 20
+
+# The ZIPs _writable_zip names, with the month their clips were recorded in.
+_ARCHIVE_NAME_RE = re.compile(r"blink_archive_(\d{4}-\d{2})(?:_\d+)?\.zip")
+# Those, and the one for clips with no recorded time.
+_OWN_ZIP_RE = re.compile(r"blink_archive_(?:\d{4}-\d{2}|unknown)(?:_\d+)?\.zip")
 
 
 def find_archive_member(
@@ -68,10 +86,21 @@ def extract_archive_member(archive_path: Path | str, member: str, dest: Path) ->
 
 
 class ClipArchiver:
-    """Groups clips by calendar month and compresses them into ZIP archives.
+    """Groups clips by calendar month into ZIP archives, stored uncompressed.
 
     Archived clips are removed from the download folder; their metadata stays in
     the database with ``archived=1`` and the path to the ZIP.
+
+    A ZIP that no longer opens is left where it is, with the records of its
+    clips, so it can be repaired; *on_damaged* is told about it and new clips
+    for that month go into a numbered ZIP beside it.
+
+    A ZIP goes when the last record of a clip in it is deleted. One found with
+    no records at all may still hold videos, so it is neither added to nor
+    deleted until the user asks.
+
+    *leave_alone* gives the paths of library clips whose files are not the
+    add-on's, which stay where they are.
     """
 
     def __init__(
@@ -80,8 +109,19 @@ class ClipArchiver:
         archive_dir: Path,
         archive_after_days: int,
         enabled: bool,
+        on_damaged: Callable[[Path], Awaitable[bool]] | None = None,
+        leave_alone: Callable[[], Awaitable[set[str]]] | None = None,
     ) -> None:
         self._db = db
+        # Held while a month's clips are written and recorded, and while a
+        # ZIP is judged to have no records, so one gaining a clip is never
+        # taken for empty. Not _lock, which a run keeps for every month.
+        self._zip_lock = asyncio.Lock()
+        self._leave_alone = leave_alone
+        self._on_damaged = on_damaged
+        # Damaged ZIPs already logged, and those on_damaged has passed on.
+        self._logged_damaged: set[Path] = set()
+        self._reported_damaged: set[Path] = set()
         self._archive_dir = archive_dir
         self._archive_after = archive_after_days
         self._enabled = enabled
@@ -91,6 +131,16 @@ class ClipArchiver:
         # await points (get_clips_to_archive/mark_archived/delete_clip),
         # risking duplicate ZIP entries from processing the same clip twice.
         self._lock = asyncio.Lock()
+        self._unarchived: frozenset[str] = frozenset()
+
+    @property
+    def unarchived_paths(self) -> frozenset[str]:
+        """The files of the clips the last run had to archive and did not.
+
+        Retention must leave these alone, or a clip that cannot be added to
+        its ZIP would be deleted without ever having been archived.
+        """
+        return self._unarchived
 
     async def run(self) -> list[dict[str, Any]]:
         """Archive clips older than *archive_after_days*. Returns the archived clips."""
@@ -98,8 +148,19 @@ class ClipArchiver:
             return []
 
         async with self._lock:
+            await asyncio.to_thread(self._finish_interrupted_writes)
             clips = await self._db.get_clips_to_archive(self._archive_after)
+            if clips and self._leave_alone is not None:
+                # A file that has gone still goes on to have its record removed.
+                kept = await self._leave_alone()
+                clips = [
+                    clip
+                    for clip in clips
+                    if str(clip.get("file_path")) not in kept
+                    or not Path(str(clip.get("file_path"))).exists()
+                ]
             if not clips:
+                self._unarchived = frozenset()
                 return []
 
             _LOGGER.info(
@@ -116,8 +177,16 @@ class ClipArchiver:
                 by_month[month].append(clip)
 
             archived: list[dict[str, Any]] = []
-            for month, month_clips in by_month.items():
-                archived.extend(await self._archive_month(month, month_clips))
+            try:
+                for month, month_clips in by_month.items():
+                    archived.extend(await self._archive_month(month, month_clips))
+            finally:
+                done = {str(clip["id"]) for clip in archived}
+                self._unarchived = frozenset(
+                    str(clip.get("file_path"))
+                    for clip in clips
+                    if str(clip["id"]) not in done
+                )
 
             _LOGGER.info("Archive run complete: %d file(s) archived", len(archived))
             return archived
@@ -132,65 +201,277 @@ class ClipArchiver:
           ``_archive_month`` reached it used to get marked
           ``archived=True`` with an ``archive_path`` pointing at a ZIP
           that was never actually created (see the comment in
-          ``_archive_month`` above).
+          ``_archive_month`` below).
         - Appending to a corrupted ZIP used to silently "succeed" while
           discarding every entry already inside it (see
-          ``_quarantine_if_corrupted``) — the ZIP file stays present at
+          ``zip_journal.append_member``) -- the ZIP file stays present at
           its normal path, so a plain existence check misses this, but
           the specific member a row claims to be at is simply gone.
 
         Both are invisible until something later tries to read that exact
         clip and fails, most visibly as "Archive ... is missing" Google
         Drive upload failures. Run once at startup (see app.py) regardless
-        of whether archiving is currently enabled — this cleans up
-        existing bad rows rather than preventing new ones, which the other
-        two fixes already do. The clip's data is confirmed unrecoverable
-        at this point (no source file, and no matching ZIP member), so the
-        row is deleted rather than left around as a phantom entry the
-        Storage tab and Drive backup would keep failing on. Returns the
-        number of rows removed.
+        of whether archiving is currently enabled, which is also when a ZIP
+        that a power cut left half-written is put right.
+
+        A row is removed only when its ZIP is gone, or opens and does not
+        hold the clip. A ZIP that will not open may still be repaired, so
+        its rows are kept and it is reported instead. Returns the number of
+        rows removed.
         """
-        records = await self._db.get_archived_clip_records()
-        removed = 0
-        member_cache: dict[str, set[str]] = {}
-        for record in records:
-            # Off the loop: this opens and reads the central directory of
-            # every distinct monthly ZIP, and it runs during startup —
-            # exactly when HA ingress is waiting for the web server.
-            if await asyncio.to_thread(
-                self._archive_member_exists, record, member_cache
-            ):
-                continue
-            try:
-                if await self._db.delete_clip(str(record["id"])):
-                    removed += 1
-            except Exception as exc:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Could not remove orphaned archived clip %s: %s",
-                    record.get("id"),
-                    exc,
-                )
+        async with self._lock:
+            await asyncio.to_thread(self._finish_interrupted_writes)
+            records = await self._db.get_archived_clip_records()
+            removed = 0
+            member_cache: dict[str, set[str] | None] = {}
+            for record in records:
+                # Off the loop: this opens and reads the central directory of
+                # every distinct monthly ZIP, and it runs during startup --
+                # exactly when HA ingress is waiting for the web server.
+                if await asyncio.to_thread(
+                    self._archive_member_exists, record, member_cache
+                ):
+                    continue
+                try:
+                    if await self._db.delete_clip(str(record["id"])):
+                        removed += 1
+                        archive_cache.remove_copy(record)
+                except Exception as exc:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Could not remove orphaned archived clip %s: %s",
+                        record.get("id"),
+                        exc,
+                    )
         if removed:
             _LOGGER.warning(
                 "Removed %d archived clip record(s) whose ZIP archive no "
                 "longer contains their data — it was unrecoverable",
                 removed,
             )
+        for archive_path, members in member_cache.items():
+            if members is None:
+                await self._report_damaged(Path(archive_path))
         return removed
+
+    async def remove_if_emptied(self, archive_path: str) -> None:
+        """Delete a monthly ZIP once no record points into it.
+
+        Call it after deleting an archived clip's record. A failure leaves the
+        ZIP to be listed by ``unrecorded_archives``.
+        """
+        zip_path = Path(archive_path)
+        try:
+            async with self._zip_lock:
+                if not self._is_own_zip(zip_path):
+                    return
+                if zip_path.name in await self._recorded_names():
+                    return
+                await asyncio.to_thread(zip_path.unlink)
+        except FileNotFoundError:
+            return
+        except Exception as exc:  # noqa: BLE001 -- the clip is already deleted
+            _LOGGER.warning(
+                "Could not remove the emptied archive %s: %s",
+                loggable(zip_path),
+                loggable(exc),
+            )
+            return
+        _LOGGER.info("Deleted %s: its last clip was deleted", loggable(zip_path.name))
+
+    async def unrecorded_archives(self) -> list[dict[str, Any]]:
+        """``{archive_path, size}`` of each monthly ZIP no clip record points at."""
+        async with self._zip_lock:
+            return await self._left_over_zips()
+
+    async def remove_unrecorded_archive(self, archive_path: str) -> bool:
+        """Delete one of ``unrecorded_archives``; False if *archive_path* is
+        not one of them. Raises ``OSError`` if it cannot be deleted."""
+        async with self._zip_lock:
+            for found in await self._left_over_zips():
+                if found["archive_path"] == archive_path:
+                    # The listed path, not the caller's text.
+                    Path(found["archive_path"]).unlink(missing_ok=True)
+                    return True
+        return False
+
+    def _is_own_zip(self, zip_path: Path) -> bool:
+        """Whether *zip_path* is in the archive folder under a name given here."""
+        return (
+            zip_path.parent == self._archive_dir
+            and _OWN_ZIP_RE.fullmatch(zip_path.name) is not None
+        )
+
+    async def _recorded_names(self) -> set[str]:
+        """The file names of the ZIPs that clip records point at. Names, not
+        paths, so a folder spelled another way cannot make a ZIP look unused."""
+        groups = await self._db.get_archive_groups()
+        return {Path(str(group["archive_path"])).name for group in groups}
+
+    async def _left_over_zips(self) -> list[dict[str, Any]]:
+        # With the library off there are no records to judge a ZIP by.
+        if not self._db.is_open:
+            return []
+        recorded = await self._recorded_names()
+        return await asyncio.to_thread(self._zips_not_named, recorded)
+
+    def _zips_not_named(self, recorded: set[str]) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        for zip_path in sorted(self._archive_dir.glob("*.zip"), reverse=True):
+            if not self._is_own_zip(zip_path) or zip_path.name in recorded:
+                continue
+            try:
+                size = zip_path.stat().st_size
+            except OSError:
+                continue
+            found.append({"archive_path": str(zip_path), "size": size})
+        return found
+
+    async def remove_expired_archives(
+        self,
+        max_age_days: int,
+        archived_clips: Callable[[], Awaitable[list[dict[str, Any]]]],
+    ) -> int:
+        """Delete each monthly ZIP whose whole month is older than
+        *max_age_days*, with the records of its clips. 0 keeps every archive.
+
+        *archived_clips* gives every archived clip with ``keep`` set on those
+        that must stay (see ``ClipProtection.archived_clips``); one of them
+        keeps its whole ZIP. A ZIP is only deleted if it is in the archive
+        folder under a name this class gives, and the library has clips in it.
+        Returns the number of clip records removed.
+        """
+        if max_age_days <= 0:
+            return 0
+        removed = 0
+        async with self._lock:
+            # A journal left beside a deleted ZIP must not outlive it.
+            await asyncio.to_thread(self._finish_interrupted_writes)
+            expired, _held = await self._past_age_limit(max_age_days, archived_clips)
+            for archive_path, clips in expired:
+                removed += await self._delete_archive(archive_path, clips)
+        return removed
+
+    async def preview_expired_archives(
+        self,
+        max_age_days: int,
+        archived_clips: Callable[[], Awaitable[list[dict[str, Any]]]],
+    ) -> dict[str, int]:
+        """What ``remove_expired_archives`` would delete now, changing nothing.
+
+        ``kept_archives`` counts the months past the limit that stay because
+        one of their clips must.
+        """
+        expired: list[tuple[str, list[dict[str, Any]]]] = []
+        held = 0
+        if max_age_days > 0:
+            expired, held = await self._past_age_limit(max_age_days, archived_clips)
+        size = await asyncio.to_thread(_total_size, [path for path, _ in expired])
+        return {
+            "archives": len(expired),
+            "clips": sum(len(clips) for _, clips in expired),
+            "bytes": size,
+            "kept_archives": held,
+        }
+
+    async def _past_age_limit(
+        self,
+        max_age_days: int,
+        archived_clips: Callable[[], Awaitable[list[dict[str, Any]]]],
+    ) -> tuple[list[tuple[str, list[dict[str, Any]]]], int]:
+        """The ZIPs the age limit deletes, with their clips, and how many more
+        are old enough but hold a clip that must stay."""
+        cutoff = datetime.now(UTC) - timedelta(days=max_age_days)
+        by_archive: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for clip in await archived_clips():
+            by_archive[str(clip.get("archive_path") or "")].append(clip)
+        expired = []
+        held = 0
+        for archive_path, clips in by_archive.items():
+            if not self._is_old(Path(archive_path), clips, cutoff):
+                continue
+            if any(clip["keep"] for clip in clips):
+                held += 1
+            else:
+                expired.append((archive_path, clips))
+        return expired, held
+
+    def _is_old(
+        self, zip_path: Path, clips: list[dict[str, Any]], cutoff: datetime
+    ) -> bool:
+        """Whether *zip_path*, which holds *clips*, is past the age limit."""
+        named = _ARCHIVE_NAME_RE.fullmatch(zip_path.name)
+        # The month in the name has to be over too: the ZIP may hold clips
+        # the library has no record of.
+        if (
+            zip_path.parent != self._archive_dir
+            or named is None
+            or named[1] >= cutoff.strftime("%Y-%m")
+        ):
+            return False
+        return all(_recorded_before(clip, cutoff) for clip in clips)
+
+    async def _delete_archive(
+        self, archive_path: str, clips: list[dict[str, Any]]
+    ) -> int:
+        """Delete one expired ZIP, the thumbnails and playback copies of its
+        clips, then their records. Returns the number of records removed.
+
+        The file goes first: stopped part way, a record without its ZIP is
+        cleared by the next pass, while a ZIP without records would stay.
+        """
+        try:
+            Path(archive_path).unlink(missing_ok=True)
+        except OSError as exc:
+            _LOGGER.warning("Could not delete %s: %s", archive_path, exc)
+            return 0
+        for clip in clips:
+            self._delete_thumbnail(Path(str(clip.get("file_path") or "")))
+            archive_cache.remove_copy(clip)
+        try:
+            removed = await self._db.delete_clips_by_archive_path(archive_path)
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning(
+                "Deleted %s but could not remove its clip records; will retry: %s",
+                archive_path,
+                exc,
+            )
+            return 0
+        _LOGGER.info(
+            "Deleted %s and its %d clip(s): older than the archive age limit",
+            Path(archive_path).name,
+            removed,
+        )
+        return removed
+
+    def _delete_thumbnail(self, video: Path) -> None:
+        """Delete the thumbnail left behind by an archived clip's video."""
+        # Only inside the download folder, and only once the video has gone:
+        # until then the thumbnail belongs to it.
+        if (
+            ".." in video.parts
+            or not video.is_relative_to(self._archive_dir.parent)
+            or video.exists()
+        ):
+            return
+        try:
+            video.with_suffix(".jpg").unlink(missing_ok=True)
+        except OSError as exc:
+            _LOGGER.warning("Could not delete the thumbnail of %s: %s", video, exc)
 
     @staticmethod
     def _archive_member_exists(
-        record: dict[str, Any], member_cache: dict[str, set[str]]
+        record: dict[str, Any], member_cache: dict[str, set[str] | None]
     ) -> bool:
-        """Whether *record*'s specific clip is actually still inside its ZIP.
+        """Whether *record*'s clip has to be kept: its ZIP holds it, or cannot
+        be opened to tell.
 
         Checking that the ZIP file merely exists isn't enough — appending
         to a corrupted ZIP can silently discard every entry already inside
-        it while leaving a valid-looking ZIP at the same path (see
-        ``_quarantine_if_corrupted``), so this opens the archive and
-        checks for the exact member name instead. Each unique archive is
-        only opened once per pruning pass (*member_cache*), since a large
-        library can have many rows pointing at the same monthly ZIP.
+        it while leaving a valid-looking ZIP at the same path, so this
+        opens the archive and checks for the exact member name instead.
+        Each unique archive is only opened once per pruning pass
+        (*member_cache*, where ``None`` means it would not open), since a
+        large library can have many rows pointing at the same monthly ZIP.
         """
         archive_path = str(record.get("archive_path") or "")
         if not archive_path or not Path(archive_path).exists():
@@ -199,12 +480,15 @@ class ClipArchiver:
             try:
                 with zipfile.ZipFile(archive_path) as zf:
                     member_cache[archive_path] = set(zf.namelist())
-            except (zipfile.BadZipFile, OSError):
-                member_cache[archive_path] = set()
+            except Exception:  # noqa: BLE001 -- a damaged file fails in many ways
+                member_cache[archive_path] = None
+        members = member_cache[archive_path]
+        if members is None:
+            return True
         camera = str(record.get("camera") or "unknown")
         filename = Path(str(record.get("file_path") or "")).name
         arcname = f"{camera}/{filename}"
-        if arcname in member_cache[archive_path]:
+        if arcname in members:
             return True
         # A camera rename updates the database display name but cannot rewrite
         # an existing monthly ZIP. The source path retains the old camera
@@ -212,17 +496,11 @@ class ClipArchiver:
         file_path = Path(str(record.get("file_path") or ""))
         return (
             any(
-                parent.name != camera
-                and f"{parent.name}/{filename}" in member_cache[archive_path]
+                parent.name != camera and f"{parent.name}/{filename}" in members
                 for parent in file_path.parents
                 if parent.name
             )
-            or sum(
-                1
-                for member in member_cache[archive_path]
-                if Path(member).name == filename
-            )
-            >= 1
+            or sum(1 for member in members if Path(member).name == filename) >= 1
             # Keep ambiguous matches; pruning must never delete valid data.
         )
 
@@ -230,11 +508,68 @@ class ClipArchiver:
     # Internal
     # ------------------------------------------------------------------
 
+    def _finish_interrupted_writes(self) -> None:
+        """Undo whatever a stopped run left half-written. Runs in a worker
+        thread, and only under ``_lock``."""
+        if not self._archive_dir.is_dir():
+            return
+        for journal in self._archive_dir.glob(f"*.zip{JOURNAL_SUFFIX}"):
+            zip_path = journal.with_name(journal.name.removesuffix(JOURNAL_SUFFIX))
+            try:
+                roll_back_unfinished(zip_path)
+            except OSError as exc:
+                _LOGGER.warning(
+                    "Could not undo an unfinished write to %s: %s", zip_path, exc
+                )
+        for part in self._archive_dir.glob(f"*.zip{PART_SUFFIX}"):
+            try:
+                part.unlink()
+            except OSError as exc:
+                _LOGGER.warning("Could not remove %s: %s", part, exc)
+
+    async def _writable_zip(self, month: str) -> Path:
+        """The month's ZIP, or the next numbered one beside it while it is
+        damaged, still waiting to be rolled back, or without any records."""
+        recorded = await self._recorded_names()
+        number = 1
+        while True:
+            suffix = f"_{number}" if number > 1 else ""
+            zip_path = self._archive_dir / f"blink_archive_{month}{suffix}.zip"
+            if not journal_path(zip_path).exists():
+                if not zip_path.exists():
+                    return zip_path
+                if not await asyncio.to_thread(is_readable, zip_path):
+                    await self._report_damaged(zip_path)
+                elif zip_path.name in recorded:
+                    return zip_path
+            number += 1
+
+    async def _report_damaged(self, zip_path: Path) -> None:
+        """Log a ZIP that will not open, and pass it to ``on_damaged`` until
+        that succeeds once."""
+        if zip_path not in self._logged_damaged:
+            self._logged_damaged.add(zip_path)
+            _LOGGER.warning(
+                "%s is damaged and cannot be opened. The file and the records "
+                "of its clips are kept; new clips go into another ZIP",
+                zip_path,
+            )
+        if self._on_damaged is None or zip_path in self._reported_damaged:
+            return
+        try:
+            if await self._on_damaged(zip_path):
+                self._reported_damaged.add(zip_path)
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning("Could not report damaged archive %s: %s", zip_path, exc)
+
     async def _archive_month(
         self, month: str, clips: list[dict]
     ) -> list[dict[str, Any]]:
-        zip_path = self._archive_dir / f"blink_archive_{month}.zip"
-        self._quarantine_if_corrupted(zip_path, month)
+        async with self._zip_lock:
+            return await self._write_month(month, clips)
+
+    async def _write_month(self, month: str, clips: list[dict]) -> list[dict[str, Any]]:
+        zip_path = await self._writable_zip(month)
         archived: list[dict[str, Any]] = []
 
         for i, clip in enumerate(clips):
@@ -245,7 +580,7 @@ class ClipArchiver:
 
             src = Path(str(clip.get("file_path", "")))
             if not src.exists():
-                # File already gone before we ever got to compress it —
+                # File already gone before we ever got to archive it —
                 # there's nothing left to write into the ZIP. Marking this
                 # clip archived with zip_path here (the old behavior) was a
                 # data-integrity bug: zip_path is only ever actually created
@@ -274,29 +609,18 @@ class ClipArchiver:
 
             arcname = f"{clip.get('camera', 'unknown')}/{src.name}"
             try:
-                # Open/close the archive once per clip instead of keeping one
-                # ZipFile open across the whole month's batch: the central
-                # directory is only written on close(), so a crash mid-batch
-                # with a single long-lived handle would leave the ZIP unreadable
-                # and its already-unlinked source clips unrecoverable. Closing
-                # after every file finalizes the central directory each time,
-                # so a crash can lose at most the one clip in flight.
+                # One clip per write, each finished and on disk before its
+                # source is deleted; a stop part way through is rolled back
+                # (see zip_journal), so it can cost no earlier clip.
                 #
-                # Corruption itself is handled proactively, above, by
-                # _quarantine_if_corrupted rather than by catching
-                # BadZipFile here: appending to a corrupted file does *not*
-                # reliably raise it (see that method's docstring) — it can
-                # silently discard every previously-archived entry instead
-                # and report success, which no exception handler here could
-                # ever catch.
-                # In a thread: deflating a multi-megabyte video is real,
-                # uninterruptible CPU+IO work, and doing it inline held the
+                # In a thread: copying and syncing a multi-megabyte video is
+                # real, uninterruptible IO work, and doing it inline held the
                 # loop for the whole of it — the per-clip yield below only
                 # ever got a turn *between* files, which is precisely the
                 # blocking _YIELD_EVERY_N_CLIPS exists to avoid. The
                 # archiver's own lock means no other task can be writing
                 # this ZIP concurrently.
-                await asyncio.to_thread(self._write_member, zip_path, src, arcname)
+                await asyncio.to_thread(append_member, zip_path, src, arcname)
             except (zipfile.BadZipFile, OSError) as exc:
                 _LOGGER.warning("Could not archive %s: %s", src, exc)
                 continue
@@ -335,58 +659,23 @@ class ClipArchiver:
 
         return archived
 
-    @staticmethod
-    def _write_member(zip_path: Path, src: Path, arcname: str) -> None:
-        """Append one file to *zip_path*. Runs in a worker thread."""
-        with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as zf:
-            zf.write(src, arcname)
 
-    @staticmethod
-    def _quarantine_if_corrupted(zip_path: Path, month: str) -> None:
-        """If *zip_path* already exists but isn't a readable ZIP, move it
-        aside so the next write starts a fresh archive instead of silently
-        losing every clip already inside it.
-
-        This is deliberately proactive, not a response to catching
-        ``zipfile.BadZipFile`` around the per-clip write below: Python's
-        ``zipfile.ZipFile(path, "a")`` does **not** reliably raise that (or
-        any) exception when *path* exists but is truncated/corrupted
-        (e.g. left mid-write by an ungraceful container stop, despite the
-        per-clip open/close elsewhere in this class minimizing that
-        window) — verified directly against CPython's zipfile module.
-        Instead it silently treats the unreadable file as having zero
-        existing entries and happily "succeeds", so the very next
-        successful-looking archive run overwrites the central directory
-        and permanently discards every clip archived before the
-        corruption — with no exception, no warning, nothing — since their
-        source files were already deleted from disk once
-        ``mark_archived`` recorded them. Only ``zipfile.is_zipfile()``
-        actually opens and validates the file's structure, so it's the
-        only reliable way to catch this before it causes silent data
-        loss rather than after.
-        """
-        if not zip_path.exists() or zipfile.is_zipfile(zip_path):
-            return
-        quarantine_path = zip_path.with_name(
-            f"{zip_path.name}.corrupted-{int(time.time())}"
-        )
+def _total_size(paths: list[str]) -> int:
+    """The bytes the files at *paths* take; one that has gone takes none."""
+    total = 0
+    for path in paths:
         try:
-            zip_path.rename(quarantine_path)
-        except OSError as exc:
-            _LOGGER.warning(
-                "%s is corrupted (unreadable as a ZIP) but could not be "
-                "quarantined: %s — archiving for %s will keep failing "
-                "until this is resolved manually",
-                zip_path,
-                exc,
-                month,
-            )
-            return
-        _LOGGER.warning(
-            "%s was corrupted and unreadable as a ZIP — quarantined to %s "
-            "(any clips already inside it are unrecoverable) and starting "
-            "a fresh archive for %s",
-            zip_path,
-            quarantine_path.name,
-            month,
-        )
+            total += Path(path).stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _recorded_before(clip: dict[str, Any], cutoff: datetime) -> bool:
+    """Whether *clip* was recorded before *cutoff*; False if its time cannot
+    be read, since its age is then unknown."""
+    try:
+        taken = datetime.fromisoformat(str(clip.get("timestamp") or ""))
+    except ValueError:
+        return False
+    return as_utc(taken) < cutoff

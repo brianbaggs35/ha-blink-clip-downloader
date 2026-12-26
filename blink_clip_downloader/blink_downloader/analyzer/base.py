@@ -57,12 +57,25 @@ from ..security import (
     summarize_assessment,
     visits_learned,
 )
-from ..security.tracks import duplicate_person_boxes
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatNotSupportedError, ChatReply
-from .failure_notes import collect_failure_notes, describe_empty_response
+from .failure_notes import (
+    FFMPEG_LOGGER,
+    NoFramesError,
+    collect_failure_notes,
+    describe_empty_response,
+    describe_no_frames,
+)
+from .people_check import unaccounted_people
+from .verdict_text import (
+    NO_DESCRIPTION,
+    asserted_keywords,
+    looks_like_json,
+    recover_verdict,
+)
 
 if TYPE_CHECKING:
     from ..database import ClipDatabase
+    from ..detection_settings import DetectionSettings
     from ..vision import (
         DetectedObject,
         FaceRecognitionResult,
@@ -121,7 +134,8 @@ _MIN_FRAME_INTERVAL: float = 0.5
 _RISK_OVERRIDE_CONFIDENCE: float = 0.7
 
 # max_frames/frame_interval are honored exactly for clips at or under this
-# length. Longer clips (Blink's ceiling is 60s) get their frame budget
+# length. Longer clips (Blink's ceiling is 60s) have their own budget
+# (ai_max_frames_long_clips), or when that is 0 get the short-clip one
 # doubled — the configured budget alone tends to under-sample a 45-60s clip
 # (missing the start, the end, or the middle), and a 60s clip covers twice
 # the timeline of a 30s one, so it needs roughly twice the frames to keep the
@@ -199,13 +213,6 @@ def _audio_labels_json(vision_hints: VisionHints | None) -> str:
     )
 
 
-#: A person box counts toward "people seen at once" only this confident...
-_PERSON_COUNT_MIN_CONFIDENCE = 0.5
-#: (Which of those is the same person boxed twice is decided by
-#: ``security.tracks.duplicate_person_boxes``, shared with the clip modal's
-#: people count and the multiple-people event.)
-
-
 #: Events meaning object tracking measured a subject at an asset itself —
 #: within reach, touching, or striking it — rather than merely in the frame
 #: or the zone. Which asset is the event's own ``asset_type``: see
@@ -235,49 +242,12 @@ def _subject_at_vehicle(security: SecurityOutcome | None) -> bool:
     )
 
 
-def _people_in_one_frame(vision_hints: VisionHints) -> int:
-    """Most people object detection confidently saw together in any one
-    sampled frame; 0 when detection did not run.
-
-    Gates the face bypass, so a lone resident miscounted as two loses a
-    bypass they should have had, and the rules here are what keep that
-    rare. Measured with the real detector on 100 real one-person scenes
-    through H.264: counting every kept box saw a second "person" in 10 by
-    day and 7 at night — mostly the same person boxed twice, the rest
-    low-confidence shapes (an elephant's trunk). Counting only confident,
-    un-nested boxes left 2 by day (one a man printed on a bus advert) and
-    none at night, while still catching the second person in 66 of 100
-    real two-person scenes by day and 50 at night. The per-frame peak, not
-    track ids: tracking across frames sampled seconds apart can split one
-    person into two ids.
-    """
-    confident = [
-        d
-        for d in vision_hints.detections or ()
-        if d.label == "person" and d.confidence >= _PERSON_COUNT_MIN_CONFIDENCE
-    ]
-    duplicates = duplicate_person_boxes(
-        [(d.frame_index, d.box, d.confidence) for d in confident]
-    )
-    per_frame: dict[int, int] = {}
-    for index, d in enumerate(confident):
-        if index not in duplicates:
-            per_frame[d.frame_index] = per_frame.get(d.frame_index, 0) + 1
-    return max(per_frame.values(), default=0)
-
-
-def _unaccounted_people(vision_hints: VisionHints, faces: FaceRecognitionResult) -> int:
-    """People seen together beyond the approved members recognized.
-
-    Faces alone cannot see a stranger who never shows one — back to the
-    camera, hood up, too far away — so an approved face beside them read as
-    "only approved people here". When object detection saw more people in
-    one frame than there are approved members recognized anywhere in the
-    clip, the difference is someone unaccounted for. 0 when detection did
-    not run: recognition then vouches only for the faces it saw, as it
-    always has.
-    """
-    return max(0, _people_in_one_frame(vision_hints) - len(faces.approved_names))
+def _unaccounted_people(
+    vision_hints: VisionHints, faces: FaceRecognitionResult, *, strict: bool = True
+) -> int | None:
+    """People seen beyond the approved members recognized, or ``None`` when
+    that could not be checked (see :mod:`.people_check`)."""
+    return unaccounted_people(vision_hints, faces, faces.approved_names, strict=strict)
 
 
 @dataclass
@@ -426,6 +396,9 @@ class AnalysisResult:
     # but by what they did. Stored so a flag that went missing can always be
     # traced to the rule that lowered it.
     routine_visit_applied: bool = False
+    # The provider that answered tier 1, for the spending ledger. Not part of
+    # to_dict(): the analysis row does not store it.
+    provider: str = ""
     # Sounds the optional audio stage recognized, as a JSON array of
     # {label, score} (see vision/audio.py). A JSON string rather than a
     # list because this one *is* part of the analysis row -- unlike
@@ -543,6 +516,9 @@ class BaseAnalyzer(abc.ABC):
         self._base_prompt = prompt
         self._car_description = car_description
         self._max_frames = max_frames
+        # Frames sent for a clip over _LONG_CLIP_THRESHOLD_SECONDS; 0 is twice
+        # max_frames. Set by create_analyzer() — see set_long_clip_frames().
+        self._long_clip_frames = 0
         self._frame_interval = frame_interval
         # The spacing the *current* clip's frames were actually extracted
         # at, which is finer than the configured one on a clip too short to
@@ -596,8 +572,9 @@ class BaseAnalyzer(abc.ABC):
         # detector looks for door visits at all and whether one may clear a
         # flag, so with it off no such event exists to be weighed.
         self._routine_door_use = settings.routine_door_use
-        # Token counts set by _call_model() implementations that support them.
-        # Reset to 0 at the start of each analyze_clip() call.
+        # Token counts added to by _call_model() implementations that support
+        # them (see _add_token_usage). Reset to 0 at the start of each
+        # analyze_clip() call, so they total every call made for that clip.
         self._last_prompt_tokens: int = 0
         self._last_completion_tokens: int = 0
         # Set True by a provider's error handler when the most recent
@@ -613,6 +590,9 @@ class BaseAnalyzer(abc.ABC):
         # Defaults True (retry-favoring); reset at the start of each
         # analyze_clip() call.
         self._last_transient_error: bool = True
+        #: Set by the ``sequential`` strategy when a frame got no answer, so
+        #: the clip cannot be cleared.
+        self._sequential_frame_unanswered = False
         # Set only by _maybe_escalate() when a tier-1 verdict escalates to a
         # tier-2 analyzer. Left at their defaults (empty/0) when no escalation
         # analyzer is attached, and reset at the start of each analyze_clip()
@@ -627,6 +607,8 @@ class BaseAnalyzer(abc.ABC):
         # than this analyzer (e.g. this one is openai, escalation is
         # moondream_cloud). None disables escalation entirely.
         self._escalation_analyzer: BaseAnalyzer | None = None
+        # Set per call by analyze_clip(); False holds tier 2 back.
+        self._allow_escalation: bool = True
         # Off by default — see set_prompt_debug().
         self._store_prompt_debug: bool = False
         # Optional ClipDatabase for the visual scene-baseline ("smart brain")
@@ -639,6 +621,13 @@ class BaseAnalyzer(abc.ABC):
         # recognition). Unset (None) disables all of them — set via
         # attach_vision_pipeline() once the app has built one from config.
         self._vision_pipeline: VisionPipeline | None = None
+        # What a recognized face may do, set from the Biometrics page's
+        # detection settings (see apply_detection_settings). The check of who
+        # else was in view is the strict one unless that page turns it off.
+        self._face_bypass_enabled = True
+        self._strict_stranger_check = True
+        self._min_face_sightings = 1
+        self._name_people = True
         # analyze_clip() stashes per-call state (_current_camera,
         # _last_prompt_tokens/_last_completion_tokens) on self across many
         # awaited I/O calls, so two calls interleaving on the same analyzer
@@ -883,7 +872,9 @@ class BaseAnalyzer(abc.ABC):
         )
 
     @classmethod
-    def _face_match_is_unambiguous(cls, vision_hints: VisionHints | None) -> bool:
+    def _face_match_is_unambiguous(
+        cls, vision_hints: VisionHints | None, *, strict: bool = True
+    ) -> bool:
         """True when everyone seen in this clip is an approved member: every
         face (:meth:`_faces_all_approved`) and every person object detection
         found (:func:`_unaccounted_people`). Only ever stricter than faces
@@ -891,8 +882,9 @@ class BaseAnalyzer(abc.ABC):
         if vision_hints is None or vision_hints.face_recognition is None:
             return False
         faces = vision_hints.face_recognition
-        return cls._faces_all_approved(faces) and not _unaccounted_people(
-            vision_hints, faces
+        return (
+            cls._faces_all_approved(faces)
+            and _unaccounted_people(vision_hints, faces, strict=strict) == 0
         )
 
     @classmethod
@@ -900,6 +892,9 @@ class BaseAnalyzer(abc.ABC):
         cls,
         vision_hints: VisionHints | None,
         events: list[SecurityEvent] | None = None,
+        *,
+        strict: bool = True,
+        min_sightings: int = 1,
     ) -> bool:
         """True if the clip should have its suspicious flag auto-cleared
         because every face detected across the clip belongs to an approved,
@@ -907,7 +902,9 @@ class BaseAnalyzer(abc.ABC):
         household member's identity cannot explain.
 
         The identity condition is :meth:`_face_match_is_unambiguous`: every
-        face approved, and nobody seen whose face was not. The second
+        face approved, and nobody seen whose face was not. With
+        *min_sightings* above one, an approved face must also have been
+        matched in that many sampled frames. The second
         condition is narrow: an event in
         :data:`~blink_downloader.security.BYPASS_BLOCKING_EVENTS` blocks the
         bypass outright, because some things a familiar face simply cannot
@@ -924,13 +921,31 @@ class BaseAnalyzer(abc.ABC):
         faces = vision_hints.face_recognition
         if not cls._faces_all_approved(faces):
             return False
-        unaccounted = _unaccounted_people(vision_hints, faces)
+        unaccounted = _unaccounted_people(vision_hints, faces, strict=strict)
+        if unaccounted is None:
+            _LOGGER.info(
+                "Face-recognition bypass withheld despite an approved match: "
+                "object detection could not check who else was in view"
+            )
+            return False
         if unaccounted:
             _LOGGER.info(
                 "Face-recognition bypass withheld despite an approved match: "
                 "%d more %s seen at once than approved faces recognized",
                 unaccounted,
                 "person" if unaccounted == 1 else "people",
+            )
+            return False
+        sightings = sum(
+            bool(names.intersection(faces.approved_names))
+            for names in faces.frame_names or ()
+        )
+        if min_sightings > 1 and sightings < min_sightings:
+            _LOGGER.info(
+                "Face-recognition bypass withheld despite an approved match: "
+                "it was seen in %d frame(s), fewer than the %d asked for",
+                sightings,
+                min_sightings,
             )
             return False
         blocking = [e for e in (events or []) if e.event_type in BYPASS_BLOCKING_EVENTS]
@@ -944,7 +959,7 @@ class BaseAnalyzer(abc.ABC):
 
     @staticmethod
     def _face_stats(
-        vision_hints: VisionHints | None, recognized: bool
+        vision_hints: VisionHints | None, recognized: bool, *, strict: bool = True
     ) -> tuple[int, int, int, str]:
         """What face recognition counted in this clip and why it did or did not
         count as recognized: ``(seen, matched, unclear, outcome)``, or zeros
@@ -956,15 +971,19 @@ class BaseAnalyzer(abc.ABC):
         if vision_hints is None or faces is None or faces.tally is None:
             return 0, 0, 0, ""
         tally = faces.tally
+        unaccounted = _unaccounted_people(vision_hints, faces, strict=strict)
         outcome = classify_face_outcome(
             faces,
             recognized=recognized,
-            extra_people=bool(_unaccounted_people(vision_hints, faces)),
+            extra_people=bool(unaccounted),
+            people_unchecked=unaccounted is None,
         )
         return tally.seen, tally.matched, tally.unclear, outcome
 
     @staticmethod
-    def _personalization_names(vision_hints: VisionHints | None) -> list[str]:
+    def _personalization_names(
+        vision_hints: VisionHints | None, *, strict: bool = True
+    ) -> list[str]:
         """Names to use when personalizing the AI's summary text — a purely
         cosmetic rewrite, safe regardless of ``is_suspicious`` (see
         ``_personalize_summary``'s docstring), and deliberately **not** the
@@ -984,8 +1003,8 @@ class BaseAnalyzer(abc.ABC):
         (``unrecognized_present``) also appears — an unidentified stranger
         sharing the frame means it's not safe to attribute the AI's summary
         to the person(s) who *were* identified. Likewise when object
-        detection saw more people at once than there are names: the one
-        whose face never showed may be the one the summary describes.
+        detection saw more people than there are names (or could not check):
+        the one whose face never showed may be the one the summary describes.
         """
         if vision_hints is None or vision_hints.face_recognition is None:
             return []
@@ -993,7 +1012,7 @@ class BaseAnalyzer(abc.ABC):
         if fr.unrecognized_present:
             return []
         names = sorted({*fr.approved_names, *fr.other_names})
-        if _people_in_one_frame(vision_hints) > len(names):
+        if unaccounted_people(vision_hints, fr, names, strict=strict) != 0:
             return []
         return names
 
@@ -1040,6 +1059,21 @@ class BaseAnalyzer(abc.ABC):
         """The attached tier-2 analyzer, if any — see set_escalation_analyzer()."""
         return self._escalation_analyzer
 
+    def set_long_clip_frames(self, count: int) -> None:
+        """Set how many frames a clip over 30 seconds sends (``ai_max_frames_long_clips``).
+
+        0, the default, sends twice ``max_frames``.
+        """
+        self._long_clip_frames = max(0, count)
+
+    @property
+    def frames_per_clip(self) -> tuple[int, int]:
+        """Frames sent for a clip of 30 seconds or less, and for a longer one."""
+        long_clip = self._long_clip_frames or (
+            self._max_frames * _LONG_CLIP_FRAME_MULTIPLIER
+        )
+        return self._max_frames, long_clip
+
     def set_prompt_debug(self, enabled: bool) -> None:
         """Enable/disable storing this analyzer's exact prompt text per clip.
 
@@ -1054,12 +1088,12 @@ class BaseAnalyzer(abc.ABC):
 
     @property
     def last_prompt_tokens(self) -> int:
-        """Prompt tokens used by this analyzer's most recent _call_model() call."""
+        """Prompt tokens used since the counters were last zeroed (one clip)."""
         return self._last_prompt_tokens
 
     @property
     def last_completion_tokens(self) -> int:
-        """Completion tokens used by this analyzer's most recent _call_model() call."""
+        """Completion tokens used since the counters were last zeroed (one clip)."""
         return self._last_completion_tokens
 
     @property
@@ -1097,8 +1131,11 @@ class BaseAnalyzer(abc.ABC):
 
         Thin passthrough to :meth:`_call_model` — exists so cross-analyzer
         escalation composition (see :meth:`_maybe_escalate`) doesn't need to
-        reach into another instance's "private" ``_call_model``.
+        reach into another instance's "private" ``_call_model``. A tier 2 never
+        runs ``analyze_clip`` itself, so its token counters are zeroed here to
+        keep one clip's tokens out of the next.
         """
+        self._reset_token_usage()
         return await self._call_model(frames, prompt)
 
     def attach_database(self, db: ClipDatabase) -> None:
@@ -1129,6 +1166,23 @@ class BaseAnalyzer(abc.ABC):
         pipeline does not by itself enable anything.
         """
         self._vision_pipeline = pipeline
+
+    def apply_detection_settings(self, settings: DetectionSettings) -> None:
+        """Use the Biometrics page's detection settings from now on.
+
+        ``alert_min_confidence`` is not the analyzer's: the analysis queue
+        decides what is alerted.
+        """
+        self._face_bypass_enabled = settings.face_bypass_enabled
+        self._strict_stranger_check = settings.strict_stranger_check
+        self._min_face_sightings = settings.min_face_sightings
+        self._name_people = settings.name_people_in_summaries
+        self._routine_door_use = settings.routine_door_use
+        self._risk_alert_threshold = settings.risk_alert_threshold
+        if self._vision_pipeline is not None:
+            self._vision_pipeline.set_ignore_unclear_faces(
+                settings.ignore_unclear_faces
+            )
 
     def vision_stage_health(self) -> list[StageHealth]:
         """Which optional vision stages' models loaded, and why not if they did not.
@@ -1235,6 +1289,7 @@ class BaseAnalyzer(abc.ABC):
         clip_duration: float = 0.0,
         recent_corrections: list[dict[str, Any]] | None = None,
         learn_scene: bool = True,
+        allow_escalation: bool = True,
     ) -> AnalysisResult:
         """Full pipeline: extract frames → select best → call AI → parse response.
 
@@ -1243,6 +1298,9 @@ class BaseAnalyzer(abc.ABC):
         background, and folding the same picture in again would count one
         clip as several (five analyses of one odd clip look like five clips
         showing a changed view).
+
+        ``allow_escalation`` is False when the monthly budget has been spent
+        and only the second, paid model has to be held back.
 
         ``clip_duration`` is the clip's real length in seconds (from Blink API
         metadata), when the caller has it available — passing it lets
@@ -1254,6 +1312,10 @@ class BaseAnalyzer(abc.ABC):
         — folded into the prompt as bounded few-shot guidance, see
         :meth:`_build_prompt`.
 
+        Raises :class:`NoFramesError` when not one frame can be read from the
+        clip, and ``RuntimeError`` when the provider gives no answer: neither
+        is a verdict.
+
         Serialized via ``_analyze_lock`` — see the comment in ``__init__`` for
         why concurrent calls on the same instance are unsafe.
         """
@@ -1263,18 +1325,49 @@ class BaseAnalyzer(abc.ABC):
         # by the current name and only the stored result carries the clip's own.
         current = self._db.current_camera_name(camera) if self._db else camera
         async with self._get_analyze_lock():
-            result = await self._analyze_clip_locked(
-                clip_path=clip_path,
-                clip_id=clip_id,
-                camera=current,
-                anomaly_score=anomaly_score,
-                clip_timestamp=clip_timestamp,
-                clip_duration=clip_duration,
-                recent_corrections=recent_corrections,
-                learn_scene=learn_scene,
-            )
+            self._allow_escalation = allow_escalation
+            try:
+                result = await self._analyze_clip_locked(
+                    clip_path=clip_path,
+                    clip_id=clip_id,
+                    camera=current,
+                    anomaly_score=anomaly_score,
+                    clip_timestamp=clip_timestamp,
+                    clip_duration=clip_duration,
+                    recent_corrections=recent_corrections,
+                    learn_scene=learn_scene,
+                )
+            except BaseException:
+                # Inside the lock: the next clip zeroes these counters.
+                await self._record_failed_usage()
+                raise
         result.camera = camera
         return result
+
+    async def _record_failed_usage(self) -> None:
+        """Record the tokens a failed analysis was billed for: with no result
+        to save, nothing else would."""
+        if self._db is None:
+            return
+        try:
+            await self._db.add_failed_analysis_usage(
+                self.provider_name,
+                self.model_name(),
+                self._last_prompt_tokens,
+                self._last_completion_tokens,
+            )
+            await self._db.add_failed_analysis_usage(
+                self._last_escalation_provider,
+                self._last_escalation_model,
+                self._last_escalation_prompt_tokens,
+                self._last_escalation_completion_tokens,
+                escalated=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # The analysis failure is what the caller has to hear about.
+            _LOGGER.warning(
+                "Could not record what a failed analysis cost: %s", loggable(exc)
+            )
 
     async def _analyze_clip_locked(
         self,
@@ -1292,22 +1385,13 @@ class BaseAnalyzer(abc.ABC):
         self._reset_analysis_state(camera)
         start = time.monotonic()
         self._current_frame_interval = self._extraction_interval(clip_duration)
-        frames = await self.extract_frames(clip_path, clip_duration)
+        with collect_failure_notes(FFMPEG_LOGGER) as ffmpeg_notes:
+            frames = await self.extract_frames(clip_path, clip_duration)
 
         if not frames:
-            return AnalysisResult(
-                clip_id=clip_id,
-                camera=camera,
-                model=self.model_name(),
-                response_text="",
-                is_suspicious=False,
-                confidence=0.0,
-                summary="No frames could be extracted",
-                frame_count=0,
-                analysis_duration=time.monotonic() - start,
-                analyzed_at=datetime.now(UTC).isoformat(),
-                anomaly_score=anomaly_score,
-            )
+            # Raised rather than returned as a result: a stored "not
+            # suspicious" for a clip nobody looked at reads as an all clear.
+            raise NoFramesError(describe_no_frames(clip_path, ffmpeg_notes))
 
         (
             scene_thumbnail,
@@ -1422,10 +1506,19 @@ class BaseAnalyzer(abc.ABC):
         # recognized-but-not-bypass-approved person (e.g. a nanny) still
         # gets named in the summary even though they can never clear a
         # suspicious flag.
-        bypass_condition_met = self._face_bypass_applies(
-            vision_hints, security.events if security else None
+        bypass_condition_met = self._face_bypass_enabled and self._face_bypass_applies(
+            vision_hints,
+            security.events if security else None,
+            strict=self._strict_stranger_check,
+            min_sightings=self._min_face_sightings,
         )
-        personalization_names = self._personalization_names(vision_hints)
+        personalization_names = (
+            self._personalization_names(
+                vision_hints, strict=self._strict_stranger_check
+            )
+            if self._name_people
+            else []
+        )
         # Computed before the bypass below so the two can't contradict each
         # other: a clip the deterministic layer rates high enough to force an
         # alert must not also be reported as having had its flag cleared.
@@ -1462,14 +1555,17 @@ class BaseAnalyzer(abc.ABC):
             clip_id, camera, frames, vision_hints, security, is_suspicious
         )
 
-        recognized = self._face_match_is_unambiguous(vision_hints)
+        recognized = self._face_match_is_unambiguous(
+            vision_hints, strict=self._strict_stranger_check
+        )
         faces_seen, faces_matched, faces_unclear, face_outcome = self._face_stats(
-            vision_hints, recognized
+            vision_hints, recognized, strict=self._strict_stranger_check
         )
 
         return AnalysisResult(
             clip_id=clip_id,
             camera=camera,
+            provider=self.provider_name,
             model=self.model_name(),
             response_text=response,
             is_suspicious=is_suspicious,
@@ -1668,9 +1764,8 @@ class BaseAnalyzer(abc.ABC):
                 camera,
             )
             return False
-        confirmed = (
+        confirmed = self._identity_confirmed(
             face_evidence(getattr(vision_hints, "face_recognition", None))
-            is FaceEvidence.CONFIRMS
         )
         if not flag_can_be_cleared(
             confidence, identity_confirmed=confirmed, learned=learned
@@ -1813,20 +1908,34 @@ class BaseAnalyzer(abc.ABC):
             return f"absent({asset.location})"
         return f"{'confident' if asset.confident else 'tentative'}({asset.location})"
 
-    def _reset_analysis_state(self, camera: str) -> None:
+    def _reset_token_usage(self) -> None:
+        """Zero what the calls made for one clip add up to."""
         self._last_prompt_tokens = 0
         self._last_completion_tokens = 0
+        self._last_cache_read_tokens = 0
+        self._last_cache_write_tokens = 0
+
+    def _add_token_usage(self, prompt_tokens: int, completion_tokens: int) -> None:
+        """Count one model call's tokens towards the current clip.
+
+        Every provider records through this: a clip can take several calls (the
+        ``sequential`` strategy makes one per frame), so assigning the counters
+        would keep only the last call's.
+        """
+        self._last_prompt_tokens += prompt_tokens
+        self._last_completion_tokens += completion_tokens
+
+    def _reset_analysis_state(self, camera: str) -> None:
+        # Zeroed here so the stored totals, and the summary line's cache
+        # figures, report this clip rather than the previous one.
+        self._reset_token_usage()
         self._last_rate_limited = False
         self._last_transient_error = True
+        self._sequential_frame_unanswered = False
         self._last_escalation_model = ""
         self._last_escalation_provider = ""
         self._last_escalation_prompt_tokens = 0
         self._last_escalation_completion_tokens = 0
-        # Zeroed alongside the token counters so the summary line reports
-        # this clip's cache activity rather than the previous clip's after a
-        # call that never reached the provider.
-        self._last_cache_read_tokens = 0
-        self._last_cache_write_tokens = 0
         # Store camera name so provider subclasses can access it in _call_model.
         # Safe because analyze_clip() holds _analyze_lock for its whole body.
         self._current_camera: str = camera
@@ -1867,8 +1976,8 @@ class BaseAnalyzer(abc.ABC):
         motion scores but concentrates the budget on the clip's one busiest
         stretch instead of spreading it, falling back to "smart" when there
         is no single such stretch — see :meth:`_select_frames_around_event`.
-        Clips longer than _LONG_CLIP_THRESHOLD_SECONDS get their frame
-        budget doubled — see _target_frame_count().
+        Clips longer than _LONG_CLIP_THRESHOLD_SECONDS have their own frame
+        budget — see _target_frame_count().
 
         When a car zone is configured for *camera* and protected-vehicle
         rules actually apply to it (the same gating
@@ -1965,6 +2074,10 @@ class BaseAnalyzer(abc.ABC):
         )
         if vision_hints.enhanced_frames is not None:
             frames = vision_hints.enhanced_frames
+        if not self._face_bypass_enabled:
+            # A recognized face changes nothing then, the model's verdict
+            # included.
+            vision_hints.recognized_resident_hint = None
         return frames, vision_hints
 
     async def _load_vehicle_signature(self, camera: str) -> Any:
@@ -2092,8 +2205,11 @@ class BaseAnalyzer(abc.ABC):
                 unavailable_sources=vision_hints.unavailable_sources,
                 not_applicable_sources=vision_hints.not_applicable_sources,
                 is_night=self._is_night(clip_timestamp),
-                approved_person_recognized=self._face_match_is_unambiguous(
-                    vision_hints
+                approved_person_recognized=(
+                    self._face_bypass_enabled
+                    and self._face_match_is_unambiguous(
+                        vision_hints, strict=self._strict_stranger_check
+                    )
                 ),
                 audio_labels=(
                     vision_hints.audio_tags.heard if vision_hints.audio_tags else None
@@ -2137,7 +2253,7 @@ class BaseAnalyzer(abc.ABC):
         if faces is FaceEvidence.CONTRADICTS:
             reason = "a face in the clip does not match an approved household member"
         elif not door_use_allowed(
-            anomaly_score, identity_confirmed=faces is FaceEvidence.CONFIRMS
+            anomaly_score, identity_confirmed=self._identity_confirmed(faces)
         ):
             reason = (
                 f"this camera's history makes the clip unusual (anomaly "
@@ -2151,6 +2267,11 @@ class BaseAnalyzer(abc.ABC):
                 "Routine door use stands down for camera=%r: %s", camera, reason
             )
         return False
+
+    def _identity_confirmed(self, faces: FaceEvidence) -> bool:
+        """Whether a recognized face may speak for a clip: a matched household
+        member, and the detection settings letting a face do so."""
+        return self._face_bypass_enabled and faces is FaceEvidence.CONFIRMS
 
     @staticmethod
     def _is_night(clip_timestamp: str) -> bool:
@@ -2246,6 +2367,13 @@ class BaseAnalyzer(abc.ABC):
                 response = await self._maybe_escalate(
                     [escalation_frame], prompt, response
                 )
+                # Tier 2 is shown that one frame only, so it cannot clear a
+                # frame that got no answer either.
+                if (
+                    self._sequential_frame_unanswered
+                    and not self.parse_response(response)[0]
+                ):
+                    return ""
             return response
         return await self._call_model_with_escalation(frames, prompt)
 
@@ -2325,6 +2453,15 @@ class BaseAnalyzer(abc.ABC):
         response = await self._call_model(frames, prompt)
         return await self._maybe_escalate(frames, prompt, response)
 
+    def _note_escalation_usage(self, tier2: BaseAnalyzer, answered: bool) -> None:
+        """Record what tier 2 used. An answer that cannot be used has still
+        been paid for, so only a call with no answer and no tokens is left out."""
+        if answered or tier2.last_prompt_tokens or tier2.last_completion_tokens:
+            self._last_escalation_provider = tier2.provider_name
+            self._last_escalation_model = tier2.model_name()
+            self._last_escalation_prompt_tokens = tier2.last_prompt_tokens
+            self._last_escalation_completion_tokens = tier2.last_completion_tokens
+
     async def _maybe_escalate(
         self, frames: list[bytes], prompt: str, response: str
     ) -> str:
@@ -2343,7 +2480,8 @@ class BaseAnalyzer(abc.ABC):
           a tier-2 suspicious catch overrides a tier-1 "clear" just as much
           as a tier-1 suspicious catch survives a tier-2 "clear" — this
           mode exists specifically so one tier's disagreement can never
-          silently erase the other's catch.
+          silently erase the other's catch. A tier-2 catch counts however
+          it was written, in plain text or in JSON cut off after its verdict.
         - **Every other camera** keeps the original, cost-optimized
           behavior: tier 2 is only consulted to confirm/refute a tier-1
           suspicious call, and its well-formed response is authoritative. A
@@ -2354,16 +2492,21 @@ class BaseAnalyzer(abc.ABC):
         ``_call_model()`` call across all frames, or from
         ``_analyze_sequentially()``'s single winning frame/response, so
         tier-2 cost is bounded to at most one extra call regardless of frame
-        strategy. No-op when no escalation analyzer is attached. A
-        malformed/empty tier-2 response (e.g. a reasoning model's invisible
-        thinking tokens ate its completion budget before the JSON closed)
-        falls back to tier-1's own verdict rather than risk silently
-        overriding it with nothing.
+        strategy. No-op when no escalation analyzer is attached. Only a
+        tier-2 response that states a verdict (see :meth:`_states_verdict`)
+        can lower one: anything else (e.g. ``{}``, an error reported as JSON,
+        or a reasoning model's invisible thinking tokens eating its
+        completion budget before the JSON closed) falls back to tier-1's own
+        verdict rather than risk silently overriding it with nothing. Either
+        tier's answer is read as :meth:`parse_response` reads it.
         """
         if not response or self._escalation_analyzer is None:
             return response
+        if not self._allow_escalation:
+            _LOGGER.debug("Monthly AI budget spent: not asking the second model")
+            return response
 
-        suspicious, _, _ = self._try_parse_json(response)
+        suspicious = self._reports_suspicious(response)
         camera = getattr(self, "_current_camera", "")
         high_recall = self._asset_protection_applies(camera)
         if not suspicious and not high_recall:
@@ -2389,40 +2532,39 @@ class BaseAnalyzer(abc.ABC):
         # propagate it explicitly so tier-2 sees the same camera tier-1 did.
         tier2._current_camera = camera
         escalated = await tier2.run_tier_call(frames, prompt)
-        if not escalated or not self._is_well_formed_json_object(escalated):
+        # On an asset-protection camera either tier's alarm wins, so tier 2's
+        # counts even when it is not the whole JSON object asked for.
+        if high_recall and not suspicious and self._reports_suspicious(escalated):
+            self._note_escalation_usage(tier2, True)
+            return escalated
+        answered = self._states_verdict(escalated)
+        self._note_escalation_usage(tier2, answered)
+        if not answered:
             if escalated:
                 _LOGGER.warning(
                     "Escalation model %s/%s returned a malformed/truncated "
-                    "response; keeping tier-1's verdict",
+                    "response or one with no verdict; keeping tier-1's verdict",
                     tier2.provider_name,
                     tier2.model_name(),
                 )
             return response
 
-        self._last_escalation_provider = tier2.provider_name
-        self._last_escalation_model = tier2.model_name()
-        self._last_escalation_prompt_tokens = tier2.last_prompt_tokens
-        self._last_escalation_completion_tokens = tier2.last_completion_tokens
+        # Asset-protection camera: tier 1's catch must not be erased by tier 2
+        # disagreeing, which would be exactly the missed contact/proximity
+        # event this mode exists to catch (tier 2's own catch was taken
+        # above). Keeping tier 1's response when both agree also keeps its
+        # already-recorded frame/description pairing.
+        return response if high_recall else escalated
 
-        if high_recall:
-            # Asset-protection camera: "if either tier says suspicious,
-            # that verdict wins" applies symmetrically, not just to the
-            # "tier 1 said clear" direction it was originally written for.
-            # A tier-1 suspicious catch on a protected-vehicle camera must
-            # not be silently erased just because tier 2 happened to
-            # disagree — that would be exactly the missed contact/
-            # proximity event this whole high-recall mode exists to catch,
-            # the same failure mode already guarded against below when the
-            # tiers disagree the other way around. Agreement (both
-            # suspicious or both clear) keeps tier 1's own response rather
-            # than swap in an equivalent one and lose its already-recorded
-            # frame/description pairing.
-            tier2_suspicious, _, _ = self._try_parse_json(escalated)
-            if suspicious == tier2_suspicious:
-                return response
-            return escalated if tier2_suspicious else response
+    def _reports_suspicious(self, response: str) -> bool:
+        """Whether :meth:`parse_response` reads *response* as suspicious.
 
-        return escalated
+        An answer with no verdict it can read at all reports nothing.
+        """
+        try:
+            return self.parse_response(response)[0]
+        except RuntimeError:
+            return False
 
     # ------------------------------------------------------------------
     # Frame extraction (shared by all providers)
@@ -2434,8 +2576,8 @@ class BaseAnalyzer(abc.ABC):
         """Extract JPEG frames from an MP4 using ffmpeg.
 
         The extraction count is the larger of the strategy's own oversampling
-        target (2× max_frames for the motion-ranking strategies, else
-        max_frames) and however many frames are needed to cover the whole
+        target (2× the clip's frame budget for the motion-ranking strategies,
+        else the budget) and however many frames are needed to cover the whole
         clip at ``frame_interval`` spacing.  That second term is what keeps a
         60-second Blink clip from only being sampled in its first few seconds
         — ffmpeg naturally emits fewer frames than requested for shorter
@@ -2453,7 +2595,7 @@ class BaseAnalyzer(abc.ABC):
         :data:`_MAX_EXTRACTED_FRAMES` so a pathologically long file cannot
         turn one clip's analysis into a thousand PIL decodes.
         """
-        base_count = self._extraction_pool_size()
+        base_count = self._extraction_pool_size(clip_duration)
         interval = self._extraction_interval(clip_duration)
         coverage_seconds = max(_MAX_CLIP_COVERAGE_SECONDS, clip_duration)
         coverage_count = math.ceil(coverage_seconds / interval)
@@ -2471,17 +2613,19 @@ class BaseAnalyzer(abc.ABC):
             label=clip_path,
         )
 
-    def _extraction_pool_size(self) -> int:
+    def _extraction_pool_size(self, clip_duration: float = 0.0) -> int:
         """How many candidate frames the configured strategy wants to rank.
 
         The motion-ranking strategies oversample so there is something to
-        choose between; the others only ever need the budget itself.
+        choose between; the others only ever need the budget itself. The
+        budget is ``max_frames``, or ``ai_max_frames_long_clips`` on a clip
+        known to be long, so that a long-clip budget larger than the frames
+        ``frame_interval`` gives is still met.
         """
-        return (
-            self._max_frames * 2
-            if self._frame_strategy in ("smart", "adaptive")
-            else self._max_frames
-        )
+        budget = self._max_frames
+        if self._long_clip_frames and clip_duration > _LONG_CLIP_THRESHOLD_SECONDS:
+            budget = self._long_clip_frames
+        return budget * 2 if self._frame_strategy in ("smart", "adaptive") else budget
 
     def _extraction_interval(self, clip_duration: float) -> float:
         """Seconds between extracted frames, tightened for a short clip.
@@ -2512,7 +2656,7 @@ class BaseAnalyzer(abc.ABC):
         which keeps every caller that has no metadata to offer exactly
         where it was.
         """
-        pool = self._extraction_pool_size()
+        pool = self._extraction_pool_size(clip_duration)
         if (
             clip_duration <= 0
             or math.ceil(clip_duration / self._frame_interval) >= pool
@@ -2527,11 +2671,15 @@ class BaseAnalyzer(abc.ABC):
         """How many frames to actually send the AI, given the raw extracted pool.
 
         ``max_frames``/``frame_interval`` are honored exactly for clips at or
-        under :data:`_LONG_CLIP_THRESHOLD_SECONDS`. Longer clips get their
-        frame budget doubled (:data:`_LONG_CLIP_FRAME_MULTIPLIER`) — the
-        configured budget alone tends to under-sample a 45-60s clip, and
-        doubling keeps sampling density roughly constant across the whole
-        event instead of thinning out as clips approach Blink's 60s ceiling.
+        under :data:`_LONG_CLIP_THRESHOLD_SECONDS`. Longer clips send
+        ``ai_max_frames_long_clips``, or when that is 0 twice ``max_frames``
+        (:data:`_LONG_CLIP_FRAME_MULTIPLIER`) — the short-clip budget alone
+        tends to under-sample a 45-60s clip, and doubling keeps sampling
+        density roughly constant up to Blink's 60s ceiling.
+
+        A long-clip setting is capped at what the clip can supply (one frame
+        per half second, or the frames extracted when its length is unknown),
+        so a large value does not read as missing evidence.
 
         ``clip_duration`` — the clip's real length in seconds, when known
         (e.g. from Blink API metadata already stored in the database) — is
@@ -2549,7 +2697,13 @@ class BaseAnalyzer(abc.ABC):
         )
         if estimated_duration <= _LONG_CLIP_THRESHOLD_SECONDS:
             return self._max_frames
-        return self._max_frames * _LONG_CLIP_FRAME_MULTIPLIER
+        if not self._long_clip_frames:
+            return self._max_frames * _LONG_CLIP_FRAME_MULTIPLIER
+        available = raw_frame_count
+        if clip_duration > 0:
+            spacing = min(_MIN_FRAME_INTERVAL, self._frame_interval)
+            available = math.ceil(clip_duration / spacing)
+        return min(self._long_clip_frames, available)
 
     @staticmethod
     def _select_best_frames(
@@ -2820,18 +2974,59 @@ class BaseAnalyzer(abc.ABC):
         effective for providers that perform better on single images than on
         batches (e.g. Ollama with small models, or when per-frame clarity
         matters more than temporal context).
+
+        A frame that got no answer (a failed call, or one cut off before any
+        verdict) was never looked at, so the other frames cannot clear the
+        clip: unless one of them is suspicious this returns ``("", None)`` and
+        the analysis fails, to be retried.
         """
         best = _MostAlarming()
+        self._sequential_frame_unanswered = False
         for frame in frames:
             response = await self._call_model([frame], prompt)
-            if not response:
-                continue
-            suspicious, confidence, description = self._try_parse_json(response)
-            if description:
-                best.offer(suspicious, confidence, response, frame)
-            else:
-                best.offer_unranked(response, frame)
+            if not self._offer_answer(best, response, frame):
+                self._sequential_frame_unanswered = True
+        clear = not self.parse_response(best.response)[0]
+        if clear and self._sequential_frame_unanswered:
+            return "", None
         return best.response, best.frame
+
+    def _offer_answer(
+        self, best: _MostAlarming, response: str, frame: bytes | None = None
+    ) -> bool:
+        """Rank one frame's answer in *best*.
+
+        False when the frame got no verdict (no answer, or one cut off before
+        it), so the caller must not let the other frames clear the clip.
+        """
+        suspicious, confidence, description = self._read_verdict(response)
+        if description:
+            best.offer(suspicious, confidence, response, frame)
+        elif not response:
+            return False
+        elif problem := self._unjudgeable(response):
+            _LOGGER.warning(
+                "%s: the model's answer for a frame %s", self.provider_name, problem
+            )
+            return False
+        else:
+            self._offer_prose(best, response, frame)
+        return True
+
+    def _offer_prose(
+        self, best: _MostAlarming, response: str, frame: bytes | None = None
+    ) -> None:
+        """Rank in *best* one frame's answer that no verdict could be read from.
+
+        It is read as :meth:`parse_response` would read it on its own, so one
+        that asserts a suspicious keyword cannot be hidden by a clear verdict
+        on another frame. Anything else is kept only if nothing better is.
+        """
+        suspicious, confidence, _ = self.parse_response(response)
+        if suspicious:
+            best.offer(True, confidence, response, frame)
+            return
+        best.offer_unranked(response, frame)
 
     def base_prompt_for_camera(self, camera: str) -> str:
         """Return the camera-scoped analysis prompt with no per-clip context.
@@ -2961,8 +3156,8 @@ class BaseAnalyzer(abc.ABC):
         invisible short of reading a billing dashboard, so it gets said
         once, after enough calls that a single cold start can't trigger it.
         """
-        self._last_cache_read_tokens = max(0, read_tokens)
-        self._last_cache_write_tokens = max(0, write_tokens)
+        self._last_cache_read_tokens += max(0, read_tokens)
+        self._last_cache_write_tokens += max(0, write_tokens)
         if read_tokens or write_tokens:
             self._cache_inert_calls = 0
             return
@@ -3264,12 +3459,16 @@ class BaseAnalyzer(abc.ABC):
     def parse_response(self, response: str) -> tuple[bool, float, str]:
         """Parse AI response into (is_suspicious, confidence, summary).
 
-        Tries JSON parsing first, falls back to keyword matching.
+        Takes the verdict the answer states, as JSON or recovered from broken
+        JSON, and only otherwise judges it by the suspicious keywords it
+        asserts. Raises ``RuntimeError`` for an answer that was meant to be
+        JSON and gives nothing to judge (see :meth:`_unjudgeable`): that is a
+        failed analysis, not a clear one.
         """
         if not response:
             return False, 0.0, ""
 
-        is_suspicious, confidence, summary = self._try_parse_json(response)
+        is_suspicious, confidence, summary = self._read_verdict(response)
         if summary:
             # Small models (e.g. Moondream) often return confidence=0.0 even
             # when marking something suspicious because they don't calibrate
@@ -3281,15 +3480,66 @@ class BaseAnalyzer(abc.ABC):
                 confidence = min(1.0, len(matched) * 0.3) if matched else 0.5
             return is_suspicious, confidence, self._clean_summary(summary)
 
+        if problem := self._unjudgeable(response):
+            raise RuntimeError(f"{self.provider_name}: the model's answer {problem}")
+
         # Fallback: keyword matching
-        lower = response.lower()
-        matched = [k for k in self._suspicious_keywords if k in lower]
+        words = self._words_to_judge(response)
+        matched = asserted_keywords(words, self._suspicious_keywords)
         is_suspicious = len(matched) > 0
         confidence = min(1.0, len(matched) * 0.3) if matched else 0.1
 
-        summary = self._clean_summary(response)
+        summary = self._clean_summary(words)
 
         return is_suspicious, confidence, summary
+
+    def _unjudgeable(self, response: str) -> str:
+        """Why *response*, from which no verdict was read, cannot be judged by
+        its words either; ``""`` when it can.
+
+        That is an answer meant as JSON which is cut off or malformed, or one
+        with no verdict whose words (see :meth:`_words_to_judge`) assert no
+        suspicious keyword, such as ``{}``, an error object or a description
+        alone.
+        """
+        if not looks_like_json(response):
+            return ""
+        if self._json_object(response) is None:
+            return "was cut off or malformed and gave no verdict"
+        words = self._words_to_judge(response)
+        if asserted_keywords(words, self._suspicious_keywords):
+            return ""
+        return "was JSON that gives no verdict"
+
+    @classmethod
+    def _words_to_judge(cls, response: str) -> str:
+        """What the suspicious keywords are looked for in when *response* states
+        no verdict: a JSON answer's description, else the whole answer.
+
+        Nothing for an answer with a ``suspicious`` field and no description,
+        whose field name would otherwise count as the keyword.
+        """
+        obj = cls._json_object(response) or {}
+        if description := str(obj.get("description") or ""):
+            return description
+        return "" if "suspicious" in obj else response
+
+    @classmethod
+    def _read_verdict(cls, response: str) -> tuple[bool, float, str]:
+        """:meth:`_try_parse_json`, falling back to the verdict still readable
+        in an answer that is not valid JSON. The summary is empty when the
+        answer states no verdict.
+        """
+        verdict = cls._try_parse_json(response)
+        if verdict[2]:
+            return verdict
+        recovered = recover_verdict(response)
+        if recovered is None:
+            return verdict
+        suspicious, confidence, description = recovered
+        if not description:
+            description = NO_DESCRIPTION if looks_like_json(response) else response
+        return suspicious, confidence, description
 
     @classmethod
     def _model_confidence(cls, response: str) -> float | None:
@@ -3348,25 +3598,23 @@ class BaseAnalyzer(abc.ABC):
 
     @staticmethod
     def _try_parse_json(response: str) -> tuple[bool, float, str]:
-        """Attempt to extract a JSON object from the response."""
-        start = response.find("{")
-        end = response.rfind("}")
-        if start == -1 or end == -1 or end <= start:
+        """The verdict in the JSON object in *response*, as
+        ``(suspicious, confidence, description)``. The description is empty when
+        there is no whole object that states a verdict.
+        """
+        obj = BaseAnalyzer._json_object(response)
+        if obj is None or not BaseAnalyzer._states_verdict(response):
             return False, 0.0, ""
 
-        try:
-            obj = json.loads(response[start : end + 1])
-        except json.JSONDecodeError:
-            return False, 0.0, ""
-
-        raw_suspicious = obj.get("suspicious", False)
+        raw_suspicious = obj["suspicious"]
         if isinstance(raw_suspicious, str):
             # A looser vision model (Ollama-local, Moondream) can emit
             # "suspicious": "false" as a JSON *string* rather than a
             # boolean. bool("false") is True in Python, which would flip a
             # model's clearly-intended "not suspicious" into a false
-            # positive. Only the string "true" (case-insensitive) counts.
-            suspicious = raw_suspicious.strip().lower() == "true"
+            # positive. Only "true" and "yes" (any case) count, the words
+            # recover_verdict() counts in an answer cut off.
+            suspicious = raw_suspicious.strip().lower() in ("true", "yes")
         else:
             suspicious = bool(raw_suspicious)
         try:
@@ -3378,7 +3626,8 @@ class BaseAnalyzer(abc.ABC):
         confidence = (
             0.0 if math.isnan(raw_confidence) else max(0.0, min(1.0, raw_confidence))
         )
-        description = str(obj.get("description", "") or "")
+        # A verdict with nothing to show is still the model's verdict.
+        description = str(obj.get("description", "") or "") or NO_DESCRIPTION
         return suspicious, confidence, description
 
     @staticmethod
@@ -3391,12 +3640,30 @@ class BaseAnalyzer(abc.ABC):
         collapses both cases to ``(False, 0.0, "")``, which is indistinguishable
         from a real negative verdict without this check.
         """
+        return BaseAnalyzer._json_object(response) is not None
+
+    @classmethod
+    def _states_verdict(cls, response: str) -> bool:
+        """Return True if *response* is a whole JSON object that says whether
+        the clip is suspicious.
+
+        ``{}`` or ``{"error": "..."}`` is well formed and says neither, though
+        :meth:`_try_parse_json` reads it as not suspicious. So is a value that
+        says neither yes nor no, such as ``"suspicious": "maybe"`` or ``null``.
+        """
+        value = (cls._json_object(response) or {}).get("suspicious")
+        if isinstance(value, str):
+            return value.strip().lower() in ("true", "yes", "false", "no")
+        return isinstance(value, (bool, int, float))
+
+    @staticmethod
+    def _json_object(response: str) -> dict[str, Any] | None:
+        """The complete JSON object in *response*, or ``None``."""
         start = response.find("{")
         end = response.rfind("}")
         if start == -1 or end == -1 or end <= start:
-            return False
+            return None
         try:
-            json.loads(response[start : end + 1])
+            return json.loads(response[start : end + 1])
         except json.JSONDecodeError:
-            return False
-        return True
+            return None

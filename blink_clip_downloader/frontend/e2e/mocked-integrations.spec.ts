@@ -568,7 +568,7 @@ test('shows the escalation model as online, and a failed Test Analysis attempt',
   await expect(page.getByText('🟢 online')).toBeVisible()
 
   await page.getByRole('button', { name: 'Test Analysis' }).click()
-  await expect(page.getByText('Test failed — check AI provider settings and connection')).toBeVisible()
+  await expect(page.getByText('Test failed: mocked analysis failure')).toBeVisible()
 })
 
 test('shows "(escalated)" next to a mocked escalated model row in the AI Usage breakdown', async ({ page }) => {
@@ -810,7 +810,7 @@ test('deleting an archive says how many Google Drive backups went with it @stand
     route.request().method() === 'DELETE'
       ? route.fulfill({
           contentType: 'application/json',
-          body: JSON.stringify({ deleted_clips: 2, gdrive_deleted: 2, gdrive_folders_removed: 1 }),
+          body: JSON.stringify({ deleted_clips: 2, gdrive_deleted: 2 }),
         })
       : route.continue(),
   )

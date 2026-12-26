@@ -11,6 +11,8 @@ export interface AuthStatus {
   message?: string
   two_fa_result_seq?: number
   two_fa_result_ok?: boolean
+  // Counts the prompts for a code, so a new one can be told from the last.
+  two_fa_prompt?: number
 }
 
 // ---------------------------------------------------------------------
@@ -36,9 +38,16 @@ export interface ClipListItem {
   gdrive_uploaded_at: string
   notified: boolean
   face_recognized: boolean
+  /** Why a search found this clip: text in order, `hit` marking a matched word. */
+  search_snippet?: SnippetPart[]
 }
 
-export type ClipDetail = Omit<ClipListItem, 'notified' | 'face_recognized'>
+export interface SnippetPart {
+  text: string
+  hit: boolean
+}
+
+export type ClipDetail = Omit<ClipListItem, 'notified' | 'face_recognized' | 'search_snippet'>
 
 export interface CameraStat {
   camera: string
@@ -119,6 +128,8 @@ export interface QueueStatus {
   processing: number
   completed: number
   failed: number
+  /** Older clips the backlog limit left out of automatic analysis. */
+  skipped?: number
 }
 
 export interface AnalysisStats {
@@ -142,6 +153,13 @@ export interface AnalysisFailure {
   error_message: string
   completed_at: string
   retry_count: number
+}
+
+// POST /api/ai/queue/retry: how many failed analyses went back into the queue,
+// and how many could not because their video is no longer on disk.
+export interface AnalysisRetryResult {
+  retried: number
+  missing: number
 }
 
 export interface AiStatus {
@@ -351,6 +369,34 @@ export interface SuspiciousClipsResponse {
 // AI usage / cost tracking
 // ---------------------------------------------------------------------
 
+export type AiBudgetAtLimit = 'warn' | 'pause'
+
+export interface AiBudgetSettings {
+  /** US dollars a month; 0 is no budget. */
+  monthly_usd: number
+  at_limit: AiBudgetAtLimit
+}
+
+/** `GET /api/ai/budget`. Only `enabled` is present when AI is off. */
+export interface AiBudget extends AiBudgetSettings {
+  enabled: boolean
+  month: string
+  month_name: string
+  /** The local date the next month starts, `YYYY-MM-DD`. */
+  resets_on: string
+  spent_usd: number
+  level: 'off' | 'ok' | 'warning' | 'limit'
+  /** Automatic analysis is paused. */
+  paused: boolean
+  /** Only the second (escalation) model is paused. */
+  escalation_paused: boolean
+  waiting: number
+  /** Whether any configured model is billed. */
+  paid: boolean
+  can_budget: boolean
+  unpriced_models: string[]
+}
+
 export interface TokenUsageModelRow {
   model: string
   provider?: string
@@ -360,6 +406,8 @@ export interface TokenUsageModelRow {
   escalated: boolean
   /** A Security Assistant row: `analyses` counts questions, not clips. */
   assistant?: boolean
+  /** Billed for analyses that failed: `analyses` counts attempts, not clips. */
+  failed?: boolean
   cost: number | null
 }
 
@@ -397,6 +445,8 @@ export interface AiUsage {
   model?: string
   cost_per_1m_input?: number
   cost_per_1m_output?: number
+  /** Frames sent for a clip of 30 seconds or less, and for a longer one. */
+  frames_per_clip?: { short: number; long: number }
   total_analyses: number
   total_tokens_prompt: number
   total_tokens_completion: number
@@ -861,10 +911,33 @@ export interface GDriveQueueStatus {
    *  limit), empty when nothing is holding it back. */
   hold_off_reason: string
   hold_off_seconds: number
+  /** The backups' size limit is holding new uploads back. */
+  limit_reached?: boolean
   pending: number
   processing: number
   completed: number
   failed: number
+}
+
+export type GDriveLimitAction = 'stop' | 'delete_oldest'
+
+/** Zero means no limit. */
+export interface GDriveCleanupRules {
+  retention_days: number
+  max_size_gb: number
+  limit_action: GDriveLimitAction
+}
+
+export interface GDriveRetention extends GDriveCleanupRules {
+  /** Null when the backup folder could not be read, which is not "empty". */
+  usage: { files: number; bytes: number; protected_files: number; protected_bytes: number } | null
+  last_cleanup: { at: string; files: number; bytes: number } | null
+}
+
+export interface GDriveCleanupPreview {
+  available: boolean
+  delete_files?: number
+  delete_bytes?: number
 }
 
 export interface GDriveFailedUpload {
@@ -923,7 +996,8 @@ export interface SyncModuleCamera {
   /** Per-camera arm state (blinkpy's motion_enabled) — whether this camera
    * records on motion while the system is armed. */
   armed: boolean
-  online: boolean
+  /** null when Blink does not say. */
+  online: boolean | null
   /** Normalized lowercase ("ok"/"low"), or null for a wired camera with no
    * battery at all (still shown — it can still be armed/disarmed). */
   battery_state: string | null
@@ -941,11 +1015,19 @@ export interface SyncModuleInfo {
   /** Sync module firmware version, e.g. "2.13.30". */
   version: string | null
   status: string
-  online: boolean
+  /** null when Blink does not say (a Mini or doorbell with no Sync Module
+   * takes this from the device itself). */
+  online: boolean | null
   /** Whole-system arm state for this sync module. */
   armed: boolean | null
   region_id: string | null
   local_storage: boolean
+  /** Blink says the module's USB drive is full. */
+  local_storage_full?: boolean
+  /** The drive is full, or nearly so. */
+  local_storage_nearly_full?: boolean
+  /** Percent of the USB drive in use; null when the module does not report it. */
+  usb_storage_used?: number | null
   cameras: SyncModuleCamera[]
 }
 
@@ -1016,6 +1098,18 @@ export interface ArchiveGroup {
   latest_timestamp: string
 }
 
+/** What the archive age limit deletes at the next check for new clips. */
+export interface ArchiveExpiry {
+  archives: number
+  clips: number
+  bytes: number
+  /** Months past the limit that stay, because one of their clips must. */
+  kept_archives: number
+}
+
+export type ArchiveAgeLimit =
+  { available: false } | { available: true; retention_days: number; keep_suspicious: boolean; due: ArchiveExpiry }
+
 export interface ArchiveClipsResponse {
   items: ClipListItem[]
   total: number
@@ -1049,6 +1143,28 @@ export interface BatteryHistoryEntry {
 export interface BatteryStatus extends BatteryHistoryEntry {
   temperature_c: number | null
   temperature_f: number | null
+}
+
+// ---------------------------------------------------------------------------
+// Camera health (camera_health.py)
+// ---------------------------------------------------------------------------
+
+export type CameraHealthStatus = 'healthy' | 'offline' | 'weak_wifi' | 'module_offline' | 'unknown'
+
+export interface CameraHealthDevice {
+  kind: 'camera' | 'sync_module'
+  name: string
+  status: CameraHealthStatus
+  /** When a problem was first seen (ISO time), or null. */
+  since: string | null
+  /** The signal as Blink reported it, such as "-61 dBm", or null. */
+  wifi: string | null
+}
+
+export interface CameraHealth {
+  alerts_enabled: boolean
+  wait_minutes: number
+  devices: CameraHealthDevice[]
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,13 +1225,16 @@ export interface BackupUpload {
 }
 
 /** What the merge did with one table: `added` is what was (or, in the
- * summary, would be) written, `skipped` what was already here. */
+ * summary, would be) written, `skipped` what was already here and is left alone,
+ * `updated` what was already here with less learned history than the backup's and
+ * is replaced by it. */
 export interface RestoreTableRow {
   name: string
   label: string
   rows: number
   added: number
   skipped: number
+  updated: number
 }
 
 export interface RestoreClipBreakdown {
@@ -1231,4 +1350,14 @@ export interface AssistantChat extends AssistantChatSummary {
 export interface AssistantAnswer {
   title: string
   messages: AssistantMessage[]
+}
+
+export type NotificationChannel = 'email' | 'discord' | 'mobile' | 'ha'
+
+// How real suspicious-activity alerts have fared on one channel.
+export interface ChannelDelivery {
+  pending: number
+  last_delivered_at: string
+  last_error: string
+  last_error_at: string
 }
