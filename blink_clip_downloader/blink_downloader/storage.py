@@ -238,19 +238,15 @@ class StorageManager:
         cutoff = datetime.now(UTC) - timedelta(days=self._retention_days)
         recorded = recorded or {}
         known = {_safe_name(camera) for camera in cameras}
-        deleted_clips: list[Path] = []
-        deleted: list[Path] = []
-
         files = [Path(path) for path in self._index.sizes()]
-        for suffix in (_CLIP_SUFFIX, _THUMB_SUFFIX):
-            for f in files:
-                if f.suffix != suffix:
-                    continue
-                if not self._delete_if_expired(f, cutoff, recorded, known, keep):
-                    continue
-                deleted.append(f)
-                if suffix == _CLIP_SUFFIX:
-                    deleted_clips.append(f)
+        # Clips first, then thumbnails.
+        deleted = [
+            f
+            for suffix in (_CLIP_SUFFIX, _THUMB_SUFFIX)
+            for f in files
+            if f.suffix == suffix
+            and self._delete_if_expired(f, cutoff, recorded, known, keep)
+        ]
 
         # Folders these deletes emptied, and those of expired clips that are
         # already gone (the archiver removes a clip and leaves its folder).
@@ -264,7 +260,7 @@ class StorageManager:
 
         if deleted:
             _LOGGER.info("Retention policy removed %d file(s)", len(deleted))
-        return deleted_clips
+        return [f for f in deleted if f.suffix == _CLIP_SUFFIX]
 
     def _delete_if_expired(
         self,
