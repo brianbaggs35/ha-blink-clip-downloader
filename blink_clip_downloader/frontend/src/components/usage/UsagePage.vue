@@ -9,6 +9,11 @@ import type { AiUsage, AiUsagePeriods, PeriodUsageWire } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
 import { useToastStore } from '../../stores/toast'
 import BudgetCard from './BudgetCard.vue'
+import UsageCharts from './UsageCharts.vue'
+import { dailySeries } from './usageSeries'
+import ChartView from '../charts/ChartView.vue'
+import { SPARK_OPTIONS } from '../charts/options'
+import { SERIES_COLORS } from '../charts/palette'
 import EmptyState from '../layout/EmptyState.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import ProviderNote from './ProviderNote.vue'
@@ -146,6 +151,21 @@ function formatPeriod(key: string): string {
 }
 const modelsUsedCount = computed(() => new Set(byModel.value.map((m) => m.model).filter(Boolean)).size)
 
+/** A tile's small trend line over the days the charts cover, or nothing when
+ *  there was nothing on them. */
+function spark(field: 'analyses' | 'tokens_total' | 'cost') {
+  // Only the tiles read this, and they are drawn once there is usage to show.
+  const data = dailySeries(usage.value as AiUsage, field)
+  if (!data.some((value) => value > 0)) return null
+  return {
+    labels: data.map((_, i) => i),
+    datasets: [
+      { data, borderColor: SERIES_COLORS[0], backgroundColor: `${SERIES_COLORS[0]}2e`, fill: true, borderWidth: 2 },
+    ],
+  }
+}
+const sparks = computed(() => ({ analyses: spark('analyses'), tokens: spark('tokens_total'), cost: spark('cost') }))
+
 // A 10s poll runs alongside Clear Stats' own reload, so an in-flight poll
 // started before the clear can resolve after it and paint the pre-clear
 // numbers straight back over the cleared ones. Same monotonic token
@@ -247,14 +267,38 @@ async function clearUsage() {
           <div class="usage-stat">
             <div class="num">{{ fmtNum(usage.total_analyses) }}</div>
             <div class="lbl">Clips Analyzed</div>
+            <div v-if="sparks.analyses" class="usage-spark">
+              <ChartView
+                type="line"
+                :data="sparks.analyses"
+                :options="SPARK_OPTIONS"
+                description="Trend of analyses over the last 14 days"
+              />
+            </div>
           </div>
           <div v-if="showTokens" class="usage-stat">
             <div class="num">{{ fmtNum(usage.total_tokens) }}</div>
             <div class="lbl">Total Tokens</div>
+            <div v-if="sparks.tokens" class="usage-spark">
+              <ChartView
+                type="line"
+                :data="sparks.tokens"
+                :options="SPARK_OPTIONS"
+                description="Trend of tokens over the last 14 days"
+              />
+            </div>
           </div>
           <div v-if="showCost" class="usage-stat">
             <div class="num">{{ fmtCost(usage.total_estimated_cost) }}</div>
             <div class="lbl">Estimated Cost</div>
+            <div v-if="sparks.cost" class="usage-spark">
+              <ChartView
+                type="line"
+                :data="sparks.cost"
+                :options="SPARK_OPTIONS"
+                description="Trend of cost over the last 14 days"
+              />
+            </div>
           </div>
           <div v-if="showTokens" class="usage-stat">
             <div class="num">{{ fmtNum(usage.total_tokens_completion) }}</div>
@@ -293,6 +337,8 @@ async function clearUsage() {
             <div class="lbl">Models Used</div>
           </div>
         </div>
+
+        <UsageCharts :usage="usage" :show-tokens="showTokens" :show-cost="showCost" />
 
         <Card style="margin-bottom: 1.2rem">
           <template #title><h3 style="margin: 0; font: inherit; color: inherit">Current Provider</h3></template>
@@ -411,3 +457,10 @@ async function clearUsage() {
     </template>
   </div>
 </template>
+
+<style scoped>
+.usage-spark {
+  height: 34px;
+  margin-top: 0.5rem;
+}
+</style>

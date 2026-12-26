@@ -1,4 +1,6 @@
 import { config } from '@vue/test-utils'
+import { vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 import PrimeVue from 'primevue/config'
 import { primeVueOptions } from './theme'
 
@@ -89,3 +91,18 @@ for (const name of ['audioTracks', 'videoTracks', 'textTracks'] as const) {
 Element.prototype.setPointerCapture = () => {}
 Element.prototype.releasePointerCapture = () => {}
 Element.prototype.hasPointerCapture = () => false
+
+// jsdom has no canvas, so chart.js cannot draw. A spec reads what a chart was
+// given from the stub's props instead.
+vi.mock('primevue/chart', () => ({
+  default: defineComponent({
+    name: 'ChartStub',
+    props: {
+      type: { type: String, default: '' },
+      data: { type: Object, default: null },
+      options: { type: Object, default: null },
+      canvasProps: { type: Object, default: null },
+    },
+    setup: (props) => () => h('canvas', props.canvasProps as Record<string, unknown>),
+  }),
+}))

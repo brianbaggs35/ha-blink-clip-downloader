@@ -22,6 +22,7 @@
     "@primeuix/themes": "^3.1.1",
     "@videojs/hlsjs-video": "^10.10.0",
     "@videojs/html": "^10.10.0",
+    "chart.js": "^4.6.4",
     "hls.js": "1.7.4",
     "pinia": "^4.1.1",
     "primeicons": "^8.1.0",

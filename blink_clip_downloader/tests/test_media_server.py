@@ -1810,6 +1810,36 @@ async def test_ai_usage_daily_totals_for_today(
     assert row["cost"] == pytest.approx(0.15 + 0.60)
 
 
+async def test_ai_usage_gives_the_charts_every_day_and_each_camera(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    await db.add_clip(_make_clip("u1"))
+    await db.add_analysis_result(
+        {
+            "clip_id": "u1",
+            "camera": "Front Door",
+            "model": "gpt-4o-mini",
+            "response_text": "",
+            "is_suspicious": False,
+            "confidence": 0.1,
+            "summary": "ok",
+            "frame_count": 1,
+            "analysis_duration": 1.0,
+            "analyzed_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    data = await (await client.get("/api/ai/usage")).json()
+
+    today = datetime.now(UTC).astimezone().date()
+    assert data["chart_days"] == [
+        (today - timedelta(days=n)).isoformat() for n in range(13, -1, -1)
+    ]
+    assert data["daily_cameras"] == [
+        {"day": today.isoformat(), "camera": "Front Door", "analyses": 1}
+    ]
+
+
 async def test_ai_usage_daily_sums_multiple_models_same_day(
     client: TestClient, db: ClipDatabase
 ) -> None:

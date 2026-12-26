@@ -49,6 +49,7 @@ CLIP_HISTORY_TABLES = (
     "gdrive_upload_queue",
     "face_recognition_feedback",
     "security_events",
+    "removed_analysis_usage",
 )
 
 

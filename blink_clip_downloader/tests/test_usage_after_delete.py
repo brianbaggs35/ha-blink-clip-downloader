@@ -62,6 +62,18 @@ async def _usage(db: ClipDatabase) -> tuple[dict[str, Any], list[dict[str, Any]]
     return totals, daily
 
 
+async def test_deleting_clips_leaves_the_camera_chart_alone(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    await _analyzed_clips(db, tmp_path)
+    before = await db.get_daily_camera_analyses()
+    assert [(row["camera"], row["analyses"]) for row in before] == [("Front Door", 3)]
+
+    await db.delete_clip("c1")
+
+    assert await db.get_daily_camera_analyses() == before
+
+
 @pytest.mark.parametrize("delete_by", ["id", "file path", "archive"])
 async def test_deleting_clips_leaves_the_usage_figures_alone(
     db: ClipDatabase, tmp_path: Path, delete_by: str
