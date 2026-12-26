@@ -964,6 +964,16 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     retried**: Core answers it for a notify service that is not loaded yet.
     A row left `sending` by a restart is sent again (at-least-once). Battery
     alerts and test sends do not use it.
+  - `folder_index.py` (BCD-175, stdlib only) — the download folder's size is a
+    running total, not a walk: `StorageManager` walks at start, hourly, after a
+    library scan, and before the storage limit acts on a count over five minutes
+    old. **Anything that writes or deletes a file under `download_path` must call
+    `StorageManager.note_changed(path)`** (modules that hold no storage manager
+    take a callback: `ClipArchiver(on_change=...)`,
+    `MediaServer(on_files_changed=...)`); a missed call is only corrected at the
+    next walk. Retention and the thumbnail backfill read the index, so neither
+    walks per poll. `tests/test_storage_total.py` checks the total against a
+    real walk after each kind of write.
   - `notifier.py`, `notification_channels.py`,
     `digest.py`, `battery_monitor.py`, `archiver.py`, `storage.py`,
     `library_scanner.py`, `tracker.py`, `manifest.py` — supporting modules

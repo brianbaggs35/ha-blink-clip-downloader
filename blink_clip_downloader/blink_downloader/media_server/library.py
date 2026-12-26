@@ -217,6 +217,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
                 thumb.unlink(missing_ok=True)
             except OSError as exc:
                 _LOGGER.warning("Could not delete file %s: %s", thumb, exc)
+            self._files_changed(file_path, thumb)
 
         # A Drive failure must not block the record's delete: it is reported.
         gdrive_deleted = await self._delete_gdrive_backup(clip)

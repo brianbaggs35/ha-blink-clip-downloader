@@ -91,7 +91,7 @@ from .protected_assets import read_assets
 from .rich_alerts import RichAlertBuilder
 from .sign_in import BlinkUnavailable, BlinkUnavailableAfterCode
 from .sqlite_migration import migrate_legacy_sqlite
-from .storage import StorageManager, bytes_under
+from .storage import StorageManager
 from .tracker import ClipTracker
 from .vision import (
     FACE_RESOLUTION_WIDTHS,
@@ -261,6 +261,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             enabled=config.archive_enabled,
             on_damaged=self._announce_damaged_archive,
             leave_alone=self._not_own_files,
+            on_change=self._storage.note_changed,
         )
         self._downloader.leave_alone = self._not_own_files
         # One library scan at a time: see _reimport_library_in_turn.
@@ -391,6 +392,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             gdrive_client=self._gdrive_client,
             gdrive_queue=self._gdrive_queue,
             archiver=self._archiver,
+            on_files_changed=self._storage.note_changed,
             moondream_api_key=config.moondream_api_key,
             prompt_debug_enabled=config.ai_prompt_debug_enabled,
             face_recognition_enabled=config.ai_face_recognition_enabled,
@@ -1895,7 +1897,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     async def _storage_full_message(self) -> str:
         """Say what fills the folder, clips or archives, and how to make room."""
         used = await asyncio.to_thread(self._storage.used_bytes)
-        archives = await asyncio.to_thread(bytes_under, self._archive_dir)
+        archives = await asyncio.to_thread(self._storage.bytes_in, self._archive_dir)
         message = (
             "The download folder has reached its storage limit of "
             f"{_format_size(self._storage.quota_bytes)}. New clips are not "
@@ -2319,10 +2321,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     async def _write_stats(self) -> None:
         """Write the stats file, off the event loop.
 
-        ``disk_stats()`` walks and stats every file under download_path, so
-        on a library of any size this is not something to run inline twice
-        per poll cycle while the web UI and Live View are trying to serve
-        requests over the same loop.
+        ``disk_stats()`` walks every file under download_path when its running
+        total is due for a recount, which is not something to run inline while
+        the web UI and Live View are served from the same loop.
         """
         await asyncio.to_thread(self._write_stats_sync)
 
@@ -2331,7 +2332,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             "last_poll": datetime.now(UTC).isoformat(),
             "session_downloads": self._session_downloads,
             **self._tracker.stats,
-            "disk": self._storage.disk_stats(),
+            # The poll's own reading, taken just before this step.
+            "disk": self._media_server.extra_status.get("disk")
+            or self._storage.disk_stats(),
         }
         try:
             write_atomic(STATS_FILE, json.dumps(payload, indent=2))
@@ -2360,6 +2363,9 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         # known, and correctly skips them instead of creating a lossy
         # duplicate. See sqlite_migration.py for why this exists at all.
         await migrate_legacy_sqlite(self._db)
+        # Whatever put files here without the add-on (a restore, a copy) is
+        # what this scan looks for, so the storage total is counted again too.
+        self._storage.forget_total()
         imported = await import_existing_clips(
             self._db, self._config.download_path, await self._own_file_check()
         )
