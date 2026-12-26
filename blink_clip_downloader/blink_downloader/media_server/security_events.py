@@ -10,10 +10,14 @@ from __future__ import annotations
 from aiohttp import web
 
 from ..database import SUSPICIOUS_PERIODS
+from ..incidents import describe, load_settings
 from .core import _MediaServerBase
 from .support import (
     _paging,
 )
+
+# The most clips the incident view groups at once.
+_INCIDENT_CLIP_LIMIT = 2000
 
 
 class SecurityEventsRoutesMixin(_MediaServerBase):
@@ -23,6 +27,7 @@ class SecurityEventsRoutesMixin(_MediaServerBase):
         """Register this area's routes on *app*."""
         app.router.add_get("/api/security/timeline", self._handle_security_timeline)
         app.router.add_get("/api/security/stats", self._handle_security_stats)
+        app.router.add_get("/api/security/incidents", self._handle_security_incidents)
         app.router.add_get(
             "/api/security/events/{clip_id}", self._handle_security_events
         )
@@ -47,6 +52,30 @@ class SecurityEventsRoutesMixin(_MediaServerBase):
                 min_severity=q.get("severity") or None,
                 period=period,
             )
+        )
+
+    async def _handle_security_incidents(self, request: web.Request) -> web.Response:
+        """Suspicious clips recorded close together, as incidents."""
+        q = request.rel_url.query
+        limit, offset = _paging(q, default_limit=20, max_limit=100, min_limit=1)
+        period = q.get("period")
+        if period not in SUSPICIOUS_PERIODS:
+            period = None
+        rows = await self._db.get_incident_clips(period, _INCIDENT_CLIP_LIMIT + 1)
+        settings, _failed = load_settings()
+        incidents = describe(
+            rows[:_INCIDENT_CLIP_LIMIT],
+            settings,
+            camera=q.get("camera") or None,
+            min_severity=q.get("severity") or None,
+        )
+        return web.json_response(
+            {
+                "incidents": incidents[offset : offset + limit],
+                "total": len(incidents),
+                # Only the newest clips are grouped, so older ones are missing.
+                "truncated": len(rows) > _INCIDENT_CLIP_LIMIT,
+            }
         )
 
     async def _handle_security_stats(self, request: web.Request) -> web.Response:

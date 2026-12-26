@@ -483,6 +483,15 @@ phone alert. Every rule starts off, mutes end by themselves, critical alerts sti
 through unless you say otherwise, and a held clip is still analyzed and listed. See
 [Quiet hours, home/away and mutes](blink_clip_downloader/DOCS.md#quiet-hours-homeaway-and-mutes).
 
+## One alert per incident
+
+Several cameras and several clips of one visit make one alert. The first flagged clip
+alerts at once, later ones update that notification without a sound, and it sounds again
+only if the security analysis rates something more severe. **Security Events** lists each
+incident with its clips across the cameras and plays them in order. The **Settings** tab
+changes how close together clips must be, or turns this off. See
+[One alert per incident](blink_clip_downloader/DOCS.md#one-alert-per-incident).
+
 ## Scheduled arming
 
 The **Sync Module** tab can arm or disarm your whole system, or just one sync module, on a

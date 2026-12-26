@@ -26,6 +26,9 @@ const props = defineProps<{
    *  matters. Used once per clip, on the first metadata load, so the viewer
    *  can still scrub freely afterwards. */
   startAt?: number | null
+  /** Turns "Auto-play next clip" on for as long as it is true, to play an
+   *  incident's clips one after another. */
+  playThrough?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -318,6 +321,14 @@ async function removeTag(tag: string) {
   currentTags.value = currentTags.value.filter((t) => t !== tag)
   await saveTags(previous)
 }
+
+watch(
+  () => props.playThrough,
+  (on) => {
+    autoplayNext.value = on
+  },
+  { immediate: true },
+)
 
 watch(loopClip, (val) => {
   if (player) player.loop = val

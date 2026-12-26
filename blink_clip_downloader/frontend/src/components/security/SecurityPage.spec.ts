@@ -6,6 +6,7 @@ import Select from 'primevue/select'
 import SelectButton from 'primevue/selectbutton'
 import SecurityPage from './SecurityPage.vue'
 import SecurityEventDetail from './SecurityEventDetail.vue'
+import IncidentList from './IncidentList.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import { useClipViewerStore } from '../../stores/clipViewer'
 import { useRefreshStore } from '../../stores/refresh'
@@ -92,9 +93,9 @@ function routedFetch(routes: Routes) {
   })
 }
 
-async function mountPage(routes: Routes = {}) {
+async function mountPage(routes: Routes = {}, global: { stubs?: Record<string, boolean> } = {}) {
   vi.stubGlobal('fetch', routedFetch(routes))
-  const wrapper = mount(SecurityPage)
+  const wrapper = mount(SecurityPage, { global })
   await flushPromises()
   return wrapper
 }
@@ -212,9 +213,28 @@ describe('SecurityPage', () => {
 
   it('filters by period', async () => {
     const wrapper = await mountPage({ rows: [row()] })
-    await wrapper.findComponent(SelectButton).setValue('week')
+    const period = wrapper.findAllComponents(SelectButton).find((b) => b.text().includes('Month'))!
+    await period.setValue('week')
     await flushPromises()
     expect(timelineCalls.at(-1)).toContain('period=week')
+  })
+
+  it('switches to incidents, which take the same filters', async () => {
+    const wrapper = await mountPage({ rows: [row()] }, { stubs: { IncidentList: true } })
+    expect(wrapper.findComponent(IncidentList).exists()).toBe(false)
+
+    const view = wrapper.findAllComponents(SelectButton).find((b) => b.text().includes('Incidents'))!
+    await view.setValue('incidents')
+    await wrapper.findAllComponents(Select)[0].setValue('Back Yard')
+    await flushPromises()
+
+    expect(wrapper.findComponent(IncidentList).props()).toEqual({ camera: 'Back Yard', severity: null, period: null })
+    expect(wrapper.find('[data-testid="security-timeline"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('does not say the same person or vehicle')
+    expect(wrapper.text()).not.toContain('Showing 1 of')
+
+    await view.setValue('events')
+    expect(wrapper.find('[data-testid="security-timeline"]').exists()).toBe(true)
   })
 
   it('appends the next page without dropping what is already shown', async () => {

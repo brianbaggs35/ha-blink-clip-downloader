@@ -108,14 +108,43 @@ class AlertOutbox:
     # Sending
     # ------------------------------------------------------------------
 
-    async def submit(self, channels: list[str], message: AlertMessage) -> None:
-        """Save *message* for each of *channels* and try them all at once."""
-        await asyncio.gather(*(self._submit_one(c, message) for c in channels))
+    async def submit(
+        self,
+        channels: list[str],
+        message: AlertMessage,
+        *,
+        replaces: dict[str, list[str]] | None = None,
+    ) -> None:
+        """Save *message* for each of *channels* and try them all at once.
 
-    async def _submit_one(self, channel: str, message: AlertMessage) -> None:
+        *replaces* names, per channel, clips whose alerts still waiting there
+        are superseded by this one.
+        """
+        await asyncio.gather(
+            *(
+                self._submit_one(c, message, (replaces or {}).get(c, []))
+                for c in channels
+            )
+        )
+
+    async def delivery_state(self, channel: str, clip_ids: list[str]) -> str:
+        """What became of the alerts about *clip_ids* on *channel*:
+        ``pending`` while one is still to be sent, ``delivered`` when one
+        arrived, else ``none``."""
+        try:
+            return await self._db.get_alert_delivery_state(channel, clip_ids)
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning("Could not read what was delivered: %s", exc)
+            return "none"
+
+    async def _submit_one(
+        self, channel: str, message: AlertMessage, replaced: list[str]
+    ) -> None:
         now = self._clock()
         row_id = None
         try:
+            if replaced:
+                await self._db.drop_waiting_alerts(channel, replaced)
             payload, image = message.to_stored()
             row_id = await self._db.add_alert_delivery(
                 message.extras.clip_id, channel, payload, image, now.isoformat()

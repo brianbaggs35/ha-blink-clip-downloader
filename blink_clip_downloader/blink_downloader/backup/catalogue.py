@@ -78,6 +78,7 @@ DATA_FILES: tuple[DataFile, ...] = (
     DataFile("security_feed_settings.json", "Security Feed layout", _SETTINGS),
     DataFile("arming_schedules.json", "Arm and disarm schedules", _SETTINGS),
     DataFile("alert_rules.json", "Alert rules (quiet hours, home/away)", _SETTINGS),
+    DataFile("incident_settings.json", "One alert per incident", _SETTINGS),
     DataFile("finetune_state.json", "Moondream fine-tune selection", _SETTINGS),
     DataFile("clip_manifest.json", "Clip manifest (download log)", "event_log"),
     DataFile(
@@ -119,6 +120,7 @@ LEFT_OUT: dict[str, str] = {
     "last_digest.json": "Only remembers when the last daily digest went out.",
     "arming_schedule_state.json": "Only remembers what each schedule last did, so a restart does not repeat it.",
     "alert_rules_state.json": "Mutes that are running and the last alerts the rules held back; both are short-lived.",
+    "alert_incidents_state.json": "The incidents still open to later clips; they are forgotten after a few hours.",
     "trigger_download": "A one-poll signal, not state.",
     "camera_health.json": "Which cameras are offline or weak now; worked out again from Blink.",
     "ha_camera_entities.json": "What the Home Assistant camera entities show now; rebuilt as clips are analyzed.",

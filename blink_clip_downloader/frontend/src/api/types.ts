@@ -1423,3 +1423,48 @@ export interface AlertRulesView {
   /** Whether phone alerts carry the mute button. */
   mute_button: boolean
 }
+
+/** One suspicious clip of an incident. */
+export interface IncidentClip {
+  clip_id: string
+  camera: string
+  timestamp: string
+  duration: number
+  summary: string | null
+  severity: string
+  risk_score: number
+}
+
+/** Suspicious clips recorded close together, oldest first. */
+export interface Incident {
+  id: string
+  started_at: string
+  ended_at: string
+  cameras: string[]
+  /** The most severe clip's, or '' when no clip was assessed. */
+  severity: string
+  risk_score: number
+  clips: IncidentClip[]
+}
+
+export interface IncidentsResponse {
+  incidents: Incident[]
+  total: number
+  /** Only the newest clips were grouped. */
+  truncated: boolean
+}
+
+export interface IncidentSettings {
+  /** One alert per incident; off keeps one alert per clip. */
+  enabled: boolean
+  gap_minutes: number
+  max_minutes: number
+}
+
+export interface IncidentSettingsView {
+  settings: IncidentSettings
+  /** A saved file could not be read, so the defaults are in use. */
+  load_failed: boolean
+  /** Whether any alert channel is turned on. */
+  alerts_configured: boolean
+}

@@ -6,6 +6,7 @@ import asyncio
 import html
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.mime.text import MIMEText
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from .alert_outbox import AlertOutbox
     from .alert_rules import AlertRules
     from .analyzer import AnalysisResult
+    from .incidents import AlertIncidents, Plan
     from .rich_alerts import RichAlertBuilder
 
 _LOGGER = logging.getLogger(__name__)
@@ -127,6 +129,8 @@ class NotificationDispatcher:
         # Quiet hours, home/away and mutes (see alert_rules.py). None sends
         # every alert.
         self._rules: AlertRules | None = None
+        # One alert per incident (see incidents.py). None alerts per clip.
+        self._incidents: AlertIncidents | None = None
         self._session: aiohttp.ClientSession | None = None
 
     def attach_rich_alerts(self, builder: RichAlertBuilder) -> None:
@@ -136,6 +140,11 @@ class NotificationDispatcher:
     def attach_rules(self, rules: AlertRules) -> None:
         """Hold back the suspicious-activity alerts *rules* say to."""
         self._rules = rules
+
+    def attach_incidents(self, incidents: AlertIncidents) -> None:
+        """Group related clips' alerts. Needs an outbox, which knows whether
+        an incident's first alert arrived."""
+        self._incidents = incidents
 
     def attach_outbox(self, outbox: AlertOutbox) -> None:
         """Save each alert until it is delivered, retrying through *outbox*."""
@@ -228,11 +237,61 @@ class NotificationDispatcher:
             risk_override=result.risk_override_applied,
             extras=extras,
         )
-        if self._outbox is not None:
-            await self._outbox.submit(channels, message)
-        else:
+        if self._outbox is None:
             # All at once, so a channel that is slow to fail delays no other.
             await asyncio.gather(*(self._send_once(c, message) for c in channels))
+            return
+        plan = None
+        if self._incidents is not None and channels:
+            plan = await self._incidents.plan(message, str(clip.get("timestamp") or ""))
+        if plan is None:
+            await self._outbox.submit(channels, message)
+        else:
+            await self._send_incident(self._outbox, channels, plan)
+
+    async def _send_incident(
+        self, outbox: AlertOutbox, channels: list[str], plan: Plan
+    ) -> None:
+        """Send one clip's alert as part of its incident.
+
+        A channel alerts with a sound for a new incident, a more severe clip,
+        and whenever it has not had such an alert yet. Otherwise the phone and
+        Home Assistant notifications are updated quietly, and email and
+        Discord, which cannot be updated, get nothing more.
+        """
+        loud: list[str] = []
+        quiet: list[str] = []
+        for channel in channels:
+            state = "none"
+            if not plan.rise:
+                state = await outbox.delivery_state(channel, list(plan.sounded))
+            if state == "none":
+                loud.append(channel)
+            elif state == "delivered" and self._can_update(channel):
+                quiet.append(channel)
+        message = plan.message
+        if loud:
+            assert self._incidents is not None
+            self._incidents.note_sounded(plan.incident_id, message.extras.clip_id)
+            # A newer notification replaces one still waiting to be sent.
+            replaced = [c for c in loud if self._can_update(c)]
+            await outbox.submit(
+                loud, message, replaces={c: list(plan.sounded) for c in replaced}
+            )
+        silent = replace(message, extras=replace(message.extras, quiet=True))
+        # One attempt: the incident's alert has already arrived.
+        outcomes = await asyncio.gather(*(self.deliver(c, silent) for c in quiet))
+        for channel, outcome in zip(quiet, outcomes, strict=True):
+            if not outcome.ok:
+                _LOGGER.warning(
+                    "Could not update the incident's %s notification: %s",
+                    channel,
+                    outcome.error,
+                )
+
+    def _can_update(self, channel: str) -> bool:
+        """Whether *channel* can replace a notification it already showed."""
+        return channel == "ha" or (channel == "mobile" and self._phone_is_companion_app)
 
     async def _held_back(
         self, result: AnalysisResult, clip: dict[str, Any], camera: str
@@ -289,7 +348,9 @@ class NotificationDispatcher:
                 message.risk_override,
                 extras=message.extras,
             )
-        return await self._deliver_ha_notification(message.title, message.body)
+        return await self._deliver_ha_notification(
+            message.title, message.body, message.extras.incident_id
+        )
 
     def _unsendable(self, channel: str) -> Delivery | None:
         """Why *channel* cannot be tried at all, or None when it can."""
@@ -444,7 +505,8 @@ class NotificationDispatcher:
         data = self._companion_app_data(extras)
         if data:
             outcome = await self._post_mobile(title, message, data)
-            if outcome.ok or outcome.status is None:
+            # A quiet update is not resent as plain text, which would sound.
+            if outcome.ok or outcome.status is None or data.get("alert_once"):
                 return outcome
             _LOGGER.warning(
                 "Mobile notify rejected the alert's picture/actions "
@@ -479,10 +541,17 @@ class NotificationDispatcher:
         ]
         if actions:
             data["actions"] = actions
-        if data and extras.clip_id:
+        if extras.incident_id:
+            # Later alerts of an incident replace its notification.
+            data["tag"] = f"blink-incident-{extras.incident_id}"
+        elif data and extras.clip_id:
             # A second alert about the same clip (Analyze now) replaces the
             # first on the phone rather than stacking beside it.
             data["tag"] = f"blink-clip-{extras.clip_id}"
+        if extras.quiet:
+            # alert_once is Android's, push is iOS's.
+            data["alert_once"] = True
+            data["push"] = {"sound": "none", "interruption-level": "passive"}
         return data
 
     async def send_test_mobile(self) -> tuple[bool, str]:
@@ -834,12 +903,17 @@ class NotificationDispatcher:
             "Failed to send test notification — check the add-on logs for details.",
         )
 
-    async def _deliver_ha_notification(self, title: str, message: str) -> Delivery:
+    async def _deliver_ha_notification(
+        self, title: str, message: str, incident_id: str = ""
+    ) -> Delivery:
+        payload = {"title": title, "message": message}
+        if incident_id:
+            payload["notification_id"] = f"blink_incident_{incident_id}"
         try:
             session = self._get_session()
             async with session.post(
                 f"{_HA_API}/services/persistent_notification/create",
-                json={"title": title, "message": message},
+                json=payload,
                 headers={"Authorization": f"Bearer {self._token}"},
                 timeout=_TIMEOUT,
             ) as resp:

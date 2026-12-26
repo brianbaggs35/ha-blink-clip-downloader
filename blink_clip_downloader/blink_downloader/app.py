@@ -62,6 +62,7 @@ from .ha_config import HAConfigWriter
 from .ha_core import HACoreClient
 from .ha_entities import HAEntityPublisher
 from .ha_links import HALinkResolver
+from .incidents import AlertIncidents
 from .library_scanner import (
     IMPORTED_CLIP_ID_PREFIX,
     import_existing_clips,
@@ -343,6 +344,10 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             announce=self._notifier.announce,
         )
         self._alert_dispatcher.attach_outbox(self._alert_outbox)
+        # Clips recorded close together share one alert (Settings tab).
+        self._alert_dispatcher.attach_incidents(
+            AlertIncidents(dismissed=self._db.any_marked_not_a_threat)
+        )
         # Sign-in and 2FA problems are reported whatever notify_ha says.
         self._problems = ProblemNotices(
             announce=self._notifier.announce,

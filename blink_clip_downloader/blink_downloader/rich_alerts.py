@@ -83,6 +83,11 @@ class AlertExtras:
     not_a_threat_action: str | None = None
     # ...and behind its "Mute 1 hour" button.
     mute_action: str | None = None
+    # The incident this alert belongs to (incidents.py): its notification is
+    # replaced by later ones of the same incident.
+    incident_id: str = ""
+    # Replace that notification without a sound.
+    quiet: bool = False
 
 
 class RichAlertBuilder:
