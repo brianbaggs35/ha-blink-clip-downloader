@@ -397,6 +397,15 @@ class BackupRoutesMixin(_MediaServerBase):
         upload.archive = archive
         return summary
 
+    async def _drop_restored_unread_verdicts(self) -> None:
+        """A backup from before 6.3.0 can bring back "not suspicious" verdicts
+        for clips nobody could look at. The records are already restored, so a
+        failure here is only logged; it is tried again at the next start."""
+        try:
+            await self._db.drop_unread_verdicts()
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning("Could not tidy the restored verdicts: %s", exc)
+
     @_reports_upload_errors
     async def _handle_upload_restore(self, request: web.Request) -> web.Response:
         """Restore the inspected file. Refused for one nobody has looked over."""
@@ -418,4 +427,5 @@ class BackupRoutesMixin(_MediaServerBase):
             except Exception as exc:
                 raise _failure(exc, "The restore", unchanged=True) from exc
             self._restore_staging.discard()
+            await self._drop_restored_unread_verdicts()
         return web.json_response(result.to_json())

@@ -2904,7 +2904,12 @@ of thousands of clips.
   video, or a failing ffmpeg) is never marked as clear: its analysis fails with the
   reason, the queue retries it, and **Analyze Now** and **Test Analysis** show the same
   reason. Versions before 6.3.0 saved such a clip as clear, with the summary "No frames
-  could be extracted"; analyze it again to replace that.
+  could be extracted". The first start after upgrading removes those verdicts, so the
+  clips no longer count as analyzed or clear (an earlier real verdict on a clip shows
+  again). A clip left with no verdict is listed under **Failed Analyses**, where
+  **Retry** and **Retry All** analyze it. Nothing is analyzed or alerted on until you
+  press one. Archived clips and clips whose video is missing are not listed, and a clip
+  you gave feedback on keeps its verdict. Restoring an older backup does the same.
 - **Models tab** — reference info on each AI provider's capabilities.
 - **Security Assistant tab** — a chat that answers questions about your cameras, clips,
   events, battery health, arming and face-recognition counts, with several named

@@ -80,6 +80,8 @@ async def migrate_legacy_sqlite(
         imported = await db.import_legacy_sqlite_data(clips, analysis_results, reset_at)
         if not imported:
             return 0
+        # The old library can hold verdicts for clips nobody could look at.
+        await db.drop_unread_verdicts()
 
         _LOGGER.info(
             "Imported/backfilled %d clip(s) and %d analysis result(s) from "

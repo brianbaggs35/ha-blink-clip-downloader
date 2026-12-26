@@ -167,6 +167,8 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     collector, pointed at `blink_downloader.ffmpeg_output`, carries ffmpeg's reason into
     `NoFramesError` (BCD-155): a clip no frame came out of **raises**, never returns a
     result, because a stored "not suspicious" for a clip nobody looked at is an all clear.
+    The ones saved before 6.3.0 are removed by `ClipDatabase.drop_unread_verdicts`
+    (BCD-214: at start-up, after a restore and after the SQLite import).
     The e2e specs' hand-run analyses of seeded clips with no video go through
     `e2e_fixtures.stand_in_analysis` (frames and provider reply only, listed clip ids only).
     See **AI provider architecture** below.
