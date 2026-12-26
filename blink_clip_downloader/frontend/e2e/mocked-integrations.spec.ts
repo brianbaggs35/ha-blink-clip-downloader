@@ -602,7 +602,8 @@ test('shows "(escalated)" next to a mocked escalated model row in the AI Usage b
   await page.goto('/')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
-  await expect(page.getByText('(escalated)')).toBeVisible()
+  // The models ring's legend names it too, so look in the table.
+  await expect(page.locator('.usage-table').getByText('(escalated)')).toBeVisible()
 })
 
 test('covers AI analysis configuration load-error, retry, and empty states', async ({ page }) => {
