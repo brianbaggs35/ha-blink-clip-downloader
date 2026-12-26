@@ -1,9 +1,12 @@
 import { defineStore } from 'pinia'
+import { createVisiblePoll, type VisiblePoll } from '../composables/useVisiblePolling'
 import { INGRESS_ROOT } from '../env'
 import type { AuthStatus, TwoFAState } from '../api/types'
 import { useToastStore } from './toast'
 
 const POLL_INTERVAL_MS = 3000
+
+let poll: VisiblePoll | undefined
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -29,7 +32,6 @@ export const useAuthStore = defineStore('auth', {
     // while credentials remain bad would keep popping it back open.
     dismissedMessage: null as string | null,
     pendingSeq: 0,
-    pollHandle: undefined as ReturnType<typeof setInterval> | undefined,
   }),
   getters: {
     needsTwoFA: (state) => state.state === 'needs_2fa',
@@ -38,10 +40,12 @@ export const useAuthStore = defineStore('auth', {
   actions: {
     startPolling() {
       void this.check()
-      this.pollHandle = setInterval(() => void this.check(), POLL_INTERVAL_MS)
+      poll?.dispose()
+      poll = createVisiblePoll(() => this.check(), POLL_INTERVAL_MS)
+      poll.start()
     },
     stopPolling() {
-      clearInterval(this.pollHandle)
+      poll?.dispose()
     },
     // Handles the post-fetch state sync for the `needs_2fa` branch of
     // check() — split out purely to keep check() under the cognitive

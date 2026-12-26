@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import MultiSelect from 'primevue/multiselect'
 import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import SelectButton from 'primevue/selectbutton'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { getSecurityFeedCameras, getSecurityFeedSettings, saveSecurityFeedSettings } from '../../api/securityFeed'
 import type { SecurityFeedSettings } from '../../api/types'
 import { useRefreshStore } from '../../stores/refresh'
@@ -45,7 +46,6 @@ let loadedDraftSignature = ''
 // asks for whatever camera.image_from_cache already holds (see
 // BlinkDownloader.get_camera_snapshot's docstring).
 const refreshTick = ref(Date.now())
-let refreshTimer: ReturnType<typeof setInterval> | undefined
 let loadSeq = 0
 // Only the first load replaces the page with the loading indicator. Reloads
 // after that (a camera was renamed, the sidebar's Refresh button) run
@@ -58,21 +58,16 @@ const displayedCameras = computed(() => {
   return selected.length ? selected : allCameras.value
 })
 
-function stopRefreshTimer() {
-  clearInterval(refreshTimer)
-  refreshTimer = undefined
-}
-
-function startRefreshTimer() {
-  stopRefreshTimer()
-  refreshTimer = setInterval(() => {
+const refreshPoll = useVisiblePolling(
+  () => {
     refreshTick.value = Date.now()
-  }, settings.value.refresh_seconds * 1000)
-}
+  },
+  () => settings.value.refresh_seconds * 1000,
+)
 
 watch(
   () => settings.value.refresh_seconds,
-  () => startRefreshTimer(),
+  () => refreshPoll.start(),
 )
 
 async function load() {
@@ -117,9 +112,8 @@ async function saveSettings() {
 
 onMounted(async () => {
   await load()
-  startRefreshTimer()
+  refreshPoll.start()
 })
-onUnmounted(stopRefreshTimer)
 watch(
   () => refresh.tick,
   () => {

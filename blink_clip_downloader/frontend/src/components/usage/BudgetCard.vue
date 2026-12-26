@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import InputNumber from 'primevue/inputnumber'
@@ -7,6 +7,7 @@ import Message from 'primevue/message'
 import ProgressBar from 'primevue/progressbar'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { getAiBudget, saveAiBudget } from '../../api/budget'
 import { describeApiError } from '../../api/client'
 import { fmtUsd } from '../../api/constants'
@@ -69,12 +70,11 @@ async function save() {
   }
 }
 
-let pollTimer: ReturnType<typeof setInterval>
+const poll = useVisiblePolling(load, 10_000)
 onMounted(() => {
   void load()
-  pollTimer = setInterval(load, 10_000)
+  poll.start()
 })
-onUnmounted(() => clearInterval(pollTimer))
 </script>
 
 <template>

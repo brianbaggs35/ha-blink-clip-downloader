@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { getAiStatus } from '../../api/ai'
 import type { AiStatus } from '../../api/types'
 import { useRefreshStore } from '../../stores/refresh'
@@ -33,15 +34,14 @@ async function load() {
   }
 }
 
-let pollTimer: ReturnType<typeof setInterval>
+const poll = useVisiblePolling(load, 10_000)
 onMounted(() => {
   void load()
   // Mirrors the pre-Vue UI's 10s auto-refresh while the AI tab is active —
   // here that's simply "while this component is mounted" (see App.vue,
   // which mounts this tab with v-if).
-  pollTimer = setInterval(load, 10_000)
+  poll.start()
 })
-onUnmounted(() => clearInterval(pollTimer))
 
 // AdaptiveLearningCard/SuspiciousFeed each expose reload() for exactly this:
 // feedback submitted from a clip's AI panel (reachable from this tab's

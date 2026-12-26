@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // Shown in the sidebar, on whatever tab is open, while alerts are muted.
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import Button from 'primevue/button'
 import AppIcon from '../icons/AppIcon.vue'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { useAlertMutesStore } from '../../stores/alertMutes'
 
 defineProps<{ compact?: boolean }>()
@@ -15,12 +16,11 @@ const description = computed(() => {
   return `Alerts muted for ${cameras.join(', ')}`
 })
 
-let pollTimer: ReturnType<typeof setInterval>
+const poll = useVisiblePolling(() => store.load(), 30_000)
 onMounted(() => {
   void store.load()
-  pollTimer = setInterval(() => void store.load(), 30_000)
+  poll.start()
 })
-onUnmounted(() => clearInterval(pollTimer))
 </script>
 
 <template>

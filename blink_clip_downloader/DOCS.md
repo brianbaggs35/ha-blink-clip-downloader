@@ -34,6 +34,17 @@ After starting, the clip library is accessible two ways:
 On a phone, the introduction at the top of a tab is cut to three lines. Press
 **Show more** to read the rest of it.
 
+The page first downloads only what it shows: each other tab is fetched the first
+time you open it, and the video player just after your clips appear. Your
+browser then keeps these files until an update replaces them. While the page is
+out of sight (another browser tab, a minimised window, the Home Assistant app in
+the background) it stops asking the add-on for new figures and catches up as
+soon as you return. Two things carry on: a Live View you have left running, and the check for new clips when you
+have turned on browser notifications.
+
+If a tab says it **could not be loaded**, the add-on was probably updated while
+the page was open. Press **Reload the page**.
+
 ### Changing the direct port
 
 If something else on your Home Assistant host already uses port 8099, or you

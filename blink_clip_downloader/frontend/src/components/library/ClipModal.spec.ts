@@ -819,6 +819,25 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  it('keyboard: Escape stays with a dialog that an earlier listener already closed', async () => {
+    // The player is mounted on the first clip opened, after the app's own
+    // shortcuts, so their listener runs first and has closed the dialog by
+    // the time the player's hears the same key.
+    const confirm = useConfirmStore()
+    const shell = () => confirm.settle(false)
+    document.addEventListener('keydown', shell)
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    void confirm.ask('Delete?', 'Delete clip?')
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(confirm.open).toBe(false)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    document.removeEventListener('keydown', shell)
+    wrapper.unmount()
+  })
+
   it('keyboard: ignores keydowns while an input is focused', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()

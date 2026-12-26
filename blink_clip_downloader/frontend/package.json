@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build && node scripts/gzip-static-assets.mjs",
+    "check:first-load": "node scripts/check-first-load.mjs",
     "preview": "vite preview",
     "type-check": "vue-tsc -b",
     "lint": "eslint .",

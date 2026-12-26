@@ -361,6 +361,15 @@ clip in turn. If any frame gets no verdict, the other frames cannot clear the
 clip and the analysis is retried. A frame answered in plain text that uses one
 of your suspicious keywords flags the clip, even if the other frames are clear.
 
+## A quick web page
+
+Each tab is downloaded the first time you open it, and the video player follows
+once your clips are showing, so the page appears after downloading about a third
+of what it used to (233 kB compressed instead of 738 kB). Your browser keeps the
+files until an update, and a page you are not looking at stops polling the
+add-on. See [Web UI
+Access](blink_clip_downloader/DOCS.md#web-ui-access).
+
 ## Protecting your car
 
 With AI analysis on, the **Vehicles** tab is where you tell the add-on which

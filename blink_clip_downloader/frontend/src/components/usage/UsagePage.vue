@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import SelectButton from 'primevue/selectbutton'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { clearAiUsage, getAiUsage, getAiUsagePeriods } from '../../api/ai'
 import { fmtCost, fmtNum, providerLabel } from '../../api/constants'
 import type { AiUsage, AiUsagePeriods, PeriodUsageWire } from '../../api/types'
@@ -199,12 +200,11 @@ async function refresh() {
   if (granularity.value !== 'day') await loadPeriods()
 }
 
-let pollTimer: ReturnType<typeof setInterval>
+const poll = useVisiblePolling(refresh, 10_000)
 onMounted(() => {
   void load()
-  pollTimer = setInterval(refresh, 10_000)
+  poll.start()
 })
-onUnmounted(() => clearInterval(pollTimer))
 
 async function clearUsage() {
   if (

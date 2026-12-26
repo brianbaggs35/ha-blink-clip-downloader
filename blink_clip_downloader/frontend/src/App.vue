@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { onMounted, onUnmounted, reactive, ref, watch, watchEffect } from 'vue'
 import AppSidebar from './components/layout/AppSidebar.vue'
 import { TAB_NAMES, type TabName } from './components/layout/tabs'
 import ToastHost from './components/layout/ToastHost.vue'
@@ -7,23 +7,25 @@ import ConfirmDialog from './components/layout/ConfirmDialog.vue'
 import HelpOverlay from './components/layout/HelpOverlay.vue'
 import TwoFAOverlay from './components/layout/TwoFAOverlay.vue'
 import AuthErrorBanner from './components/layout/AuthErrorBanner.vue'
-import AutomationsPage from './components/automations/AutomationsPage.vue'
-import StatusPage from './components/status/StatusPage.vue'
 import LibraryPage from './components/library/LibraryPage.vue'
-import LiveViewPage from './components/liveview/LiveViewPage.vue'
-import SecurityFeedPage from './components/securityfeed/SecurityFeedPage.vue'
-import SecurityPage from './components/security/SecurityPage.vue'
-import AssistantPage from './components/assistant/AssistantPage.vue'
-import SyncModulePage from './components/syncmodule/SyncModulePage.vue'
-import AiPage from './components/ai/AiPage.vue'
-import UsagePage from './components/usage/UsagePage.vue'
-import ModelsPage from './components/models/ModelsPage.vue'
-import VehiclesPage from './components/vehicles/VehiclesPage.vue'
-import AssetsPage from './components/assets/AssetsPage.vue'
-import BiometricsPage from './components/biometrics/BiometricsPage.vue'
-import StoragePage from './components/storage/StoragePage.vue'
-import BackupPage from './components/backup/BackupPage.vue'
-import SettingsPage from './components/settings/SettingsPage.vue'
+import {
+  AiPage,
+  AssetsPage,
+  AssistantPage,
+  AutomationsPage,
+  BackupPage,
+  BiometricsPage,
+  LiveViewPage,
+  ModelsPage,
+  SecurityFeedPage,
+  SecurityPage,
+  SettingsPage,
+  StatusPage,
+  StoragePage,
+  SyncModulePage,
+  UsagePage,
+  VehiclesPage,
+} from './components/layout/pages'
 import PromptOverlay from './components/layout/PromptOverlay.vue'
 import { useThemeStore } from './stores/theme'
 import { useAuthStore } from './stores/auth'
@@ -34,6 +36,9 @@ import { useClipDeepLink } from './composables/useClipDeepLink'
 
 const activeTab = ref<TabName>(initialTab())
 const helpOpen = ref(false)
+// Tabs opened so far. Automations and Models stay mounted once opened, so
+// what was chosen there survives a visit to another tab.
+const opened = reactive(new Set<TabName>())
 
 /** `?tab=<name>&kiosk=1` — how a Home Assistant dashboard embeds one tab of
  * this UI in an iframe card (see the Automations tab's Dashboards builder).
@@ -46,6 +51,7 @@ function initialTab(): TabName {
 }
 
 const kiosk = new URLSearchParams(window.location.search).get('kiosk') === '1'
+watch(activeTab, (tab) => opened.add(tab), { immediate: true })
 
 const theme = useThemeStore()
 const auth = useAuthStore()
@@ -112,7 +118,7 @@ onUnmounted(() => {
     <SecurityFeedPage v-if="activeTab === 'securityfeed'" />
   </div>
   <div id="page-automations" class="page" :class="{ active: activeTab === 'automations' }">
-    <AutomationsPage />
+    <AutomationsPage v-if="opened.has('automations')" />
   </div>
   <div id="page-syncmodule" class="page" :class="{ active: activeTab === 'syncmodule' }">
     <SyncModulePage v-if="activeTab === 'syncmodule'" />
@@ -127,7 +133,7 @@ onUnmounted(() => {
     <UsagePage v-if="activeTab === 'usage'" />
   </div>
   <div id="page-models" class="page" :class="{ active: activeTab === 'models' }">
-    <ModelsPage />
+    <ModelsPage v-if="opened.has('models')" />
   </div>
   <div id="page-security" class="page" :class="{ active: activeTab === 'security' }">
     <SecurityPage v-if="activeTab === 'security'" />

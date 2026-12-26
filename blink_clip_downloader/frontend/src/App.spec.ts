@@ -9,6 +9,13 @@ function mountApp() {
   return mount(App, { global: { plugins: [createPinia(), ToastService] } })
 }
 
+/** A tab's code is fetched when it is first opened, then it asks for its data. */
+async function settle() {
+  await flushPromises()
+  await vi.dynamicImportSettled()
+  await flushPromises()
+}
+
 describe('App', () => {
   beforeEach(() => {
     // The endpoint-aware mock below, not one object for every URL: the
@@ -37,6 +44,7 @@ describe('App', () => {
     expect(wrapper.find('#page-automations').classes()).not.toContain('active')
 
     await wrapper.find('[data-tab="automations"]').trigger('click')
+    await settle()
     expect(wrapper.find('#page-automations').classes()).toContain('active')
     expect(wrapper.find('#page-library').classes()).not.toContain('active')
     expect(wrapper.text()).toContain('Home Assistant')
@@ -96,7 +104,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="liveview"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-liveview').classes()).toContain('active')
     expect(wrapper.text()).toContain('No cameras found')
     wrapper.unmount()
@@ -106,9 +114,28 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="status"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-status').classes()).toContain('active')
     expect(wrapper.find('#status-grid').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('builds Automations and Models when first opened, and keeps them after', async () => {
+    mockArrayAwareFetch()
+    const wrapper = mountApp()
+    await settle()
+    expect(wrapper.find('#page-automations').element.children).toHaveLength(0)
+    expect(wrapper.find('#page-models').element.children).toHaveLength(0)
+
+    await wrapper.find('[data-tab="models"]').trigger('click')
+    await settle()
+    await wrapper.find('[data-tab="automations"]').trigger('click')
+    await settle()
+
+    expect(wrapper.find('#page-models').text()).toContain('AI Providers')
+    await wrapper.find('[data-tab="library"]').trigger('click')
+    await settle()
+    expect(wrapper.find('#page-automations').text()).toContain('Home Assistant')
     wrapper.unmount()
   })
 
@@ -141,7 +168,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="ai"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-ai').classes()).toContain('active')
     wrapper.unmount()
   })
@@ -150,7 +177,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="usage"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-usage').classes()).toContain('active')
     wrapper.unmount()
   })
@@ -158,6 +185,7 @@ describe('App', () => {
   it('switches to the Models tab', async () => {
     const wrapper = mountApp()
     await wrapper.find('[data-tab="models"]').trigger('click')
+    await settle()
     expect(wrapper.find('#page-models').classes()).toContain('active')
     expect(wrapper.text()).toContain('AI Providers')
     wrapper.unmount()
@@ -167,7 +195,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="security"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-security').classes()).toContain('active')
     expect(wrapper.text()).toContain('Security Events')
     wrapper.unmount()
@@ -177,7 +205,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="vehicles"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-vehicles').classes()).toContain('active')
     expect(wrapper.text()).toContain('Protected Vehicle Description')
     wrapper.unmount()
@@ -187,7 +215,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="assets"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-assets').classes()).toContain('active')
     expect(wrapper.find('#page-assets').text()).toContain('Mark the things you most want protected')
     wrapper.unmount()
@@ -197,7 +225,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="biometrics"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-biometrics').classes()).toContain('active')
     expect(wrapper.text()).toContain('stays local')
     wrapper.unmount()
@@ -207,7 +235,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="securityfeed"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-securityfeed').classes()).toContain('active')
     expect(wrapper.text()).toContain('Security Feed')
     wrapper.unmount()
@@ -217,9 +245,18 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="syncmodule"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-syncmodule').classes()).toContain('active')
     expect(wrapper.text()).toContain('Sync Module')
+    wrapper.unmount()
+  })
+
+  it('switches to the Security Assistant tab and mounts AssistantPage', async () => {
+    const wrapper = mountApp()
+    await wrapper.find('[data-tab="assistant"]').trigger('click')
+    await settle()
+    expect(wrapper.find('#page-assistant').classes()).toContain('active')
+    expect(wrapper.find('#page-assistant').text()).toContain('Security Assistant')
     wrapper.unmount()
   })
 
@@ -227,7 +264,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
     await wrapper.find('[data-tab="storage"]').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-storage').classes()).toContain('active')
     expect(wrapper.text()).toContain('Storage')
     wrapper.unmount()
@@ -241,7 +278,7 @@ describe('App', () => {
     const tab = wrapper.find('[data-tab="backup"]')
     expect(tab.text()).toContain('Backup & Restore')
     await tab.trigger('click')
-    await flushPromises()
+    await settle()
 
     expect(wrapper.find('#page-backup').classes()).toContain('active')
     expect(wrapper.find('#page-storage').classes()).not.toContain('active')
@@ -257,7 +294,7 @@ describe('App', () => {
     const tab = wrapper.find('[data-tab="settings"]')
     expect(tab.text()).toContain('Settings')
     await tab.trigger('click')
-    await flushPromises()
+    await settle()
 
     expect(wrapper.find('#page-settings').classes()).toContain('active')
     expect(wrapper.find('#page-settings h2').text()).toBe('Settings')
@@ -277,7 +314,7 @@ describe('App', () => {
   it('closes the help overlay via its own close button', async () => {
     mockArrayAwareFetch()
     const wrapper = mountApp()
-    await flushPromises()
+    await settle()
     await wrapper.find('[title="Keyboard shortcuts (?)"]').trigger('click')
     const helpOverlay = wrapper.findAll('.modal-bg').find((el) => el.text().includes('Keyboard Shortcuts'))!
     await helpOverlay.find('.modal-close').trigger('click')
@@ -300,7 +337,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     stubSearch('?tab=securityfeed')
     const wrapper = mountApp()
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-securityfeed').classes()).toContain('active')
     wrapper.unmount()
   })
@@ -309,7 +346,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     stubSearch('?tab=../../etc/passwd')
     const wrapper = mountApp()
-    await flushPromises()
+    await settle()
     expect(wrapper.find('#page-library').classes()).toContain('active')
     wrapper.unmount()
   })
@@ -318,7 +355,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     stubSearch('?tab=securityfeed&kiosk=1')
     const wrapper = mountApp()
-    await flushPromises()
+    await settle()
     expect(wrapper.find('.app-nav').exists()).toBe(false)
     expect(document.body.classList.contains('kiosk')).toBe(true)
     wrapper.unmount()
@@ -328,7 +365,7 @@ describe('App', () => {
     mockArrayAwareFetch()
     stubSearch('')
     const wrapper = mountApp()
-    await flushPromises()
+    await settle()
     expect(wrapper.find('.app-nav').exists()).toBe(true)
     expect(document.body.classList.contains('kiosk')).toBe(false)
     wrapper.unmount()

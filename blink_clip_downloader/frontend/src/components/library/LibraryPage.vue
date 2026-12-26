@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { readLocal, writeLocal } from '../../localStorage'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
@@ -42,8 +43,8 @@ import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
 import { saveBlob } from '../backup/saveBlob'
 import EvidenceExportDialog from './EvidenceExportDialog.vue'
 import BulkBar from './BulkBar.vue'
+import { LazyClipModal } from './lazyClipModal'
 import ClipCard from './ClipCard.vue'
-import ClipModal from './ClipModal.vue'
 import LibraryFilterFields from './LibraryFilterFields.vue'
 
 const PAGE_SIZE = 48
@@ -113,6 +114,13 @@ const showEvidenceDialog = ref(false)
 const BULK_ANALYZE_MAX = 25
 
 const activeClipId = ref<string | null>(null)
+// The player is built once the Library has shown, or at once for a clip asked
+// for sooner, and then left on. So its code is not part of the first load, but
+// is there (with its own Escape handling) before anyone clicks a clip.
+const modalNeeded = ref(false)
+watch(activeClipId, (id) => {
+  if (id) modalNeeded.value = true
+})
 const aiEnabled = ref(false)
 const promptDebugEnabled = ref(false)
 
@@ -357,15 +365,12 @@ async function loadCameras() {
   }
 }
 
+function notificationsOn(): boolean {
+  return readLocal('blink_notif') === '1' && 'Notification' in window && Notification.permission === 'granted'
+}
+
 function checkNewClipsNotification(total: number) {
-  const notifEnabled = readLocal('blink_notif') === '1'
-  if (
-    lastTotalCount.value > 0 &&
-    total > lastTotalCount.value &&
-    notifEnabled &&
-    'Notification' in window &&
-    Notification.permission === 'granted'
-  ) {
+  if (lastTotalCount.value > 0 && total > lastTotalCount.value && notificationsOn()) {
     const n = total - lastTotalCount.value
     new Notification(`🎥 ${n} new Blink clip${n > 1 ? 's' : ''}`, {
       body: 'New clips are available in your library.',
@@ -714,21 +719,26 @@ function onStarred(id: string, starred: boolean) {
   if (clip) clip.starred = starred
 }
 
-let pollTimer: ReturnType<typeof setInterval>
+// Auto-refresh every 60s when the modal is closed, mirroring the pre-Vue
+// UI's interval — only stats/cameras, never the grid, so browsing isn't
+// interrupted mid-scroll. A hidden page still checks the stats when browser
+// notifications are on, since that is when "new clips" is worth saying.
+const poll = useVisiblePolling(
+  () => {
+    if (activeClipId.value) return
+    void loadStats()
+    if (!document.hidden) void loadCameras()
+  },
+  60_000,
+  { whileHidden: notificationsOn },
+)
 onMounted(() => {
-  void loadAll().then(widenEmptyDefaultRange)
-  // Auto-refresh every 60s when the modal is closed, mirroring the pre-Vue
-  // UI's interval — only stats/cameras, never the grid, so browsing isn't
-  // interrupted mid-scroll.
-  pollTimer = setInterval(() => {
-    if (!activeClipId.value) {
-      void loadStats()
-      void loadCameras()
-    }
-  }, 60_000)
+  void loadAll()
+    .then(widenEmptyDefaultRange)
+    .finally(() => (modalNeeded.value = true))
+  poll.start()
 })
 onUnmounted(() => {
-  clearInterval(pollTimer)
   clearTimeout(debounceTimer)
 })
 </script>
@@ -969,7 +979,8 @@ onUnmounted(() => {
        in base.css) — the modal must stay visible when opened from elsewhere,
        e.g. the AI tab's suspicious-activity feed via clipViewer.requestOpen(). -->
   <Teleport to="body">
-    <ClipModal
+    <LazyClipModal
+      v-if="modalNeeded"
       :clip-id="activeClipId"
       :start-at="startAt"
       :ai-enabled="aiEnabled"

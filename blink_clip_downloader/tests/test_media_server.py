@@ -213,6 +213,32 @@ async def test_assets_are_statically_served(client: TestClient) -> None:
     assert resp.status == 200
 
 
+async def test_built_assets_may_be_kept_for_a_year(client: TestClient) -> None:
+    """Their names carry a hash of their contents, so a new build asks for new
+    names instead of trusting an old copy."""
+    first = await client.get("/assets/index.js")
+    assert first.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    again = await client.get(
+        "/assets/index.js",
+        headers={"If-Modified-Since": first.headers["Last-Modified"]},
+    )
+    assert again.status == 304
+    assert again.headers["Cache-Control"] == first.headers["Cache-Control"]
+
+
+async def test_a_missing_asset_is_not_cached(client: TestClient) -> None:
+    """A page left open across an update asks for names that are gone. Caching
+    that answer would keep it broken after the file exists again."""
+    resp = await client.get("/assets/gone-0a1b2c3d.js")
+    assert resp.status == 404
+    assert "Cache-Control" not in resp.headers
+
+
+async def test_index_is_checked_again_each_time(client: TestClient) -> None:
+    resp = await client.get("/")
+    assert resp.headers["Cache-Control"] == "no-cache"
+
+
 async def test_app_builds_without_a_frontend_build_present(
     db: ClipDatabase, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
