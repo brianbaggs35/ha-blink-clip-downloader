@@ -187,6 +187,7 @@ class MediaServer(
         health_report: Callable[[], dict[str, Any]] | None = None,
         https_port: int = HTTPS_PORT,
         clip_protection: ClipProtection | None = None,
+        on_files_changed: Callable[..., None] | None = None,
     ) -> None:
         self._db = db
         self._port = port
@@ -210,6 +211,7 @@ class MediaServer(
         self._gdrive_queue = gdrive_queue
         self._archiver = archiver
         self._clip_protection = clip_protection
+        self._on_files_changed = on_files_changed
         self._live_view = live_view
         # Narrow callables from BlinkDownloader (same DI idiom as
         # trigger_download/two_fa_callback above, and as get_camera/

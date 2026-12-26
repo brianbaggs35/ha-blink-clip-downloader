@@ -63,7 +63,9 @@ quotas, Home Assistant notifications, per-camera battery monitoring with low-bat
 alerts (and each camera's temperature on the Status tab), and much more. When the storage
 quota fills up, downloading pauses and Home Assistant gets one notice saying what fills the
 folder. You can instead have the oldest unprotected clips deleted to make room
-(`storage_full_action`, off by default).
+(`storage_full_action`, off by default). The folder is counted now
+and then and kept as a running total between, so a large library does not slow each check for new
+clips.
 
 Cleanup never deletes a starred clip, a clip still waiting for its Google Drive upload or,
 if you choose, a suspicious one (its Drive backup included), and the Storage tab shows what is

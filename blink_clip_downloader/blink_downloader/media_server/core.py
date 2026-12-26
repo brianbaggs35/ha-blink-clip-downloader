@@ -61,6 +61,8 @@ class _MediaServerBase:
     _gdrive_queue: GDriveUploadQueue | None
     _archiver: ClipArchiver | None
     _clip_protection: ClipProtection | None
+    #: Told of files the web UI deletes, to keep the storage total right.
+    _on_files_changed: Callable[..., None] | None
     _live_view: LiveViewManager | None
     _moondream_api_key: str
     _prompt_debug_enabled: bool
@@ -106,3 +108,7 @@ class _MediaServerBase:
     _moondream_install_task: asyncio.Task | None
     _gdrive_connect_task: asyncio.Task | None
     extra_status: dict
+
+    def _files_changed(self, *paths: Path) -> None:
+        if self._on_files_changed is not None:
+            self._on_files_changed(*paths)

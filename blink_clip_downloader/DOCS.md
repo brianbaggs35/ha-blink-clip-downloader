@@ -454,6 +454,18 @@ monthly archives and how much is protected. Downloads resume as soon as the
 folder is under the limit, and the notification is dismissed once it is under
 95% of it.
 
+#### How the folder's size is kept
+
+The add-on counts the folder once, when it needs the figure after starting, and
+then keeps a running total: every clip and thumbnail it downloads, deletes or
+archives is added or taken off as it happens. It walks the whole folder again
+once an hour, and after the start-up library scan, so that checking a large
+library does not slow each poll down on an SD card or a network share.
+
+A file you copy in or delete **by hand** is therefore noticed within an hour.
+At the storage limit it is quicker: before downloading stays paused, or a clip
+is deleted to make room, a count older than five minutes is taken again.
+
 #### Protected clips
 
 Neither `retention_days` nor `delete_oldest` deletes a protected clip:

@@ -453,33 +453,18 @@ def test_used_bytes_dir_not_exist(tmp_path):
 
 
 def test_used_bytes_ignores_stat_error(tmp_path):
-    """A file that raises OSError on the size stat() is silently skipped (lines 94-95)."""
+    """A file that raises OSError on the size stat() is silently skipped."""
     s = make_storage(tmp_path)
     s.ensure_directory()
     (tmp_path / "clips" / "a.mp4").write_bytes(b"x" * 100)
+    original_stat = os.stat
 
-    original_is_file = Path.is_file
-    original_stat = Path.stat
-
-    # is_file() and the explicit `.stat().st_size` call are patched
-    # independently (rather than gating a shared stat() patch by call
-    # count) so the test doesn't depend on whether is_file() happens to
-    # route through Path.stat() internally — it stopped doing so in Python
-    # 3.14, which routes it through os.path.isfile() instead.
-    def fake_is_file(self: Path, **kwargs):  # type: ignore[override]
-        if self.name == "a.mp4":
-            return True
-        return original_is_file(self, **kwargs)
-
-    def flaky_stat(self: Path, **kwargs):  # type: ignore[override]
-        if self.name == "a.mp4":
+    def flaky_stat(path, *args, **kwargs):
+        if str(path).endswith("a.mp4"):
             raise OSError("permission denied")
-        return original_stat(self, **kwargs)
+        return original_stat(path, *args, **kwargs)
 
-    with (
-        patch.object(Path, "is_file", fake_is_file),
-        patch.object(Path, "stat", flaky_stat),
-    ):
+    with patch.object(os, "stat", flaky_stat):
         total = s.used_bytes()
     assert total == 0  # the only file errored, so nothing summed
 
@@ -722,3 +707,133 @@ def test_remove_thumbnails_logs_a_failure_and_carries_on(tmp_path, caplog):
     assert first.exists()
     assert not second.exists()
     assert caplog.messages == [f"Could not delete {first}: in use"]
+
+
+# ---------------------------------------------------------------------------
+# The running total (BCD-175)
+# ---------------------------------------------------------------------------
+
+
+def _age_index(storage: StorageManager, seconds: float) -> None:
+    """Pretend the folder was last walked *seconds* ago."""
+    storage._index._walked_at = time.monotonic() - seconds
+
+
+def test_a_total_that_says_full_is_counted_again_before_it_is_believed(tmp_path):
+    s = make_storage(tmp_path, max_storage_gb=1000 / 1024**3)
+    s.ensure_directory()
+    by_hand = tmp_path / "clips" / "a.mp4"
+    by_hand.write_bytes(b"x" * 2000)
+    assert s.is_over_quota()
+
+    by_hand.unlink()
+    # Counted a moment ago: not walked again yet.
+    assert s.is_over_quota()
+    _age_index(s, 301)
+    assert not s.is_over_quota()
+
+
+def test_a_total_under_the_limit_is_not_counted_again(tmp_path):
+    s = make_storage(tmp_path, max_storage_gb=1000 / 1024**3)
+    s.ensure_directory()
+    assert not s.is_over_quota()
+
+    (tmp_path / "clips" / "a.mp4").write_bytes(b"x" * 2000)
+    _age_index(s, 301)
+
+    assert not s.is_over_quota()  # until the hourly walk
+    _age_index(s, 3601)
+    assert s.is_over_quota()
+
+
+def test_retention_passes_over_a_clip_removed_by_hand(tmp_path, caplog):
+    s = make_storage(tmp_path, retention_days=7)
+    s.ensure_directory()
+    clip = _clip(s)
+    size = clip.stat().st_size
+    assert s.used_bytes() == size
+    clip.unlink()
+
+    with caplog.at_level(logging.WARNING):
+        deleted = s.apply_retention_policy_paths()
+
+    assert deleted == []
+    assert caplog.text == ""
+    assert s.used_bytes() == 0
+
+
+def test_making_room_does_not_count_a_clip_removed_by_hand(tmp_path):
+    s = make_storage(tmp_path, max_storage_gb=1500 / 1024**3)
+    s.ensure_directory()
+    base = tmp_path / "clips"
+    gone, old, new = base / "gone.mp4", base / "old.mp4", base / "new.mp4"
+    for path in (gone, old, new):
+        path.write_bytes(b"x" * 1000)
+    assert s.used_bytes() == 3000
+    gone.unlink()
+
+    deleted = s.delete_oldest_until_under_quota(
+        {
+            str(gone): "2024-01-01T00:00:00+00:00",
+            str(old): "2024-02-01T00:00:00+00:00",
+            str(new): "2024-03-01T00:00:00+00:00",
+        }
+    )
+
+    assert deleted == [old]
+    assert new.exists()
+    assert s.used_bytes() == 1000
+
+
+def test_making_room_passes_over_a_clip_whose_time_cannot_be_read(tmp_path):
+    s = make_storage(tmp_path, max_storage_gb=500 / 1024**3)
+    s.ensure_directory()
+    clip = tmp_path / "clips" / "a.mp4"
+    clip.write_bytes(b"x" * 1000)
+    assert s.used_bytes() == 1000
+    clip.unlink()
+
+    assert s.delete_oldest_until_under_quota({str(clip): "not a time"}) == []
+
+
+def test_missing_thumbnails_only_looks_at_clips_that_seem_to_lack_one(tmp_path):
+    s = make_storage(tmp_path)
+    s.ensure_directory()
+    base = tmp_path / "clips"
+    done, todo, late = base / "done.mp4", base / "todo.mp4", base / "late.mp4"
+    for path in (done, todo, late):
+        path.write_bytes(b"video")
+    done.with_suffix(".jpg").write_bytes(b"thumb")
+    s.used_bytes()
+    # Written by someone else since the walk.
+    late.with_suffix(".jpg").write_bytes(b"thumb")
+    paths = [str(done), str(todo), str(late), str(base / "gone.mp4")]
+
+    with patch.object(Path, "exists", autospec=True, side_effect=Path.exists) as seen:
+        missing = s.missing_thumbnails(paths, 10)
+
+    assert missing == [todo]
+    looked_at = {call.args[0].stem for call in seen.call_args_list}
+    assert looked_at == {"todo", "late"}
+
+
+def test_missing_thumbnails_looks_inside_a_linked_folder(tmp_path):
+    s = make_storage(tmp_path)
+    s.ensure_directory()
+    elsewhere = tmp_path / "other-drive"
+    elsewhere.mkdir()
+    (tmp_path / "clips" / "Front").symlink_to(elsewhere, target_is_directory=True)
+    clip = tmp_path / "clips" / "Front" / "a.mp4"
+    clip.write_bytes(b"video")
+
+    assert s.missing_thumbnails([str(clip)], 10) == [clip]
+
+
+def test_missing_thumbnails_stops_at_the_limit(tmp_path):
+    s = make_storage(tmp_path)
+    s.ensure_directory()
+    clips = [tmp_path / "clips" / f"{n}.mp4" for n in range(3)]
+    for clip in clips:
+        clip.write_bytes(b"video")
+
+    assert s.missing_thumbnails([str(c) for c in clips], 2) == clips[:2]
