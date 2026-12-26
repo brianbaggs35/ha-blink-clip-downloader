@@ -1246,7 +1246,9 @@ removed in 5.0.0.
   player too (`components/library/lazyClipModal.ts`); `npm run
   check:first-load` (CI) fails above 300 kB gzipped, so don't import a tab or
   the player statically. A test that opens one awaits
-  `vi.dynamicImportSettled()`. Anything that polls uses `useVisiblePolling` /
+  `vi.dynamicImportSettled()`; in Playwright, `coverage-fixtures.ts` makes
+  `waitForSelector('.app-nav-tab.active[data-tab="..."]')` also wait for the
+  tab's code, so open a tab that way before adding a route. Anything that polls uses `useVisiblePolling` /
   `createVisiblePoll` (`composables/useVisiblePolling.ts`), never `setInterval`,
   so a hidden page asks for nothing; the two exceptions are Live View's
   keep-alive and the Library's new-clip check while browser notifications are

@@ -56,6 +56,18 @@ export const test = base.extend({
       })
     }
 
+    // Each tab's code is fetched when the tab is first opened, so a tab is not
+    // ready just because it is the active one. Waiting for that also waits for
+    // the tab itself: otherwise a route a spec adds next can catch the tab's
+    // own first requests, and a Refresh can arrive before anything listens.
+    const waitForSelector = page.waitForSelector.bind(page)
+    page.waitForSelector = (async (selector: string, options?: Parameters<typeof waitForSelector>[1]) => {
+      const found = await waitForSelector(selector, options ?? {})
+      const tab = /^\.app-nav-tab\.active\[data-tab="(\w+)"\]$/.exec(selector)?.[1]
+      if (tab) await page.locator(`#page-${tab} > :not(.loading-indicator)`).first().waitFor({ state: 'attached' })
+      return found
+    }) as typeof page.waitForSelector
+
     await use(page)
     if (process.env.VITE_COVERAGE !== 'true') return
     // window.__coverage__ only exists when the served build was actually
