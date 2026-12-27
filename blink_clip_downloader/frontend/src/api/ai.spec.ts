@@ -18,7 +18,6 @@ import {
   retryFailedAnalyses,
   getFeedbackForClip,
   getFeedbackStats,
-  getFinetune,
   getMoondreamInstallStatus,
   getSuspiciousClips,
   getUntrainedFeedbackCount,
@@ -285,7 +284,7 @@ describe('ai api', () => {
     expect(fetch).toHaveBeenCalledWith('/api/ai/models/escalation', {})
   })
 
-  it('finetune list/create/get/delete/checkpoints/activate/train/save', async () => {
+  it('finetune list/create/delete/checkpoints/activate/train/save', async () => {
     await listFinetunes()
     expect(fetch).toHaveBeenCalledWith('/api/ai/finetune', {})
     await createFinetune('my-tune', 8)
@@ -294,8 +293,6 @@ describe('ai api', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'my-tune', rank: 8 }),
     })
-    await getFinetune('ft1')
-    expect(fetch).toHaveBeenCalledWith('/api/ai/finetune/ft1', {})
     await deleteFinetune('ft1')
     expect(fetch).toHaveBeenCalledWith('/api/ai/finetune/ft1', { method: 'DELETE' })
     await listCheckpoints('ft1')

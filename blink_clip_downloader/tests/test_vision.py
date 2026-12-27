@@ -827,7 +827,7 @@ def test_car_zone_reference_keeps_the_polygon_beside_its_bounding_box(
     ref = _car_zone_reference(zone, b"frame")
     assert ref is not None
     assert ref.box == (1.0, 0.0, 9.0, 9.0)
-    assert ref.zone.is_polygon is True
+    assert len(ref.zone.points) == 4
     # Inside the bounds, outside the traced shape.
     assert ref.covers((8.2, 0.1, 8.9, 0.6)) is False
     assert ref.covers((3.0, 3.0, 5.0, 5.0)) is True

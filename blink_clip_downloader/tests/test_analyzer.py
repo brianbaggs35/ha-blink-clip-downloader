@@ -10189,44 +10189,6 @@ async def test_list_finetunes_passes_cursor() -> None:
 
 
 # ------------------------------------------------------------------
-# MoondreamFineTuneManager — get_finetune
-# ------------------------------------------------------------------
-
-
-async def test_get_finetune_success() -> None:
-    body = {"id": "ft-1", "name": "cam-ft", "rank": 16}
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(get=MagicMock(return_value=_make_ft_resp(200, body)))
-    result = await m.get_finetune("ft-1")
-    assert result == body
-
-
-async def test_get_finetune_not_found() -> None:
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(get=MagicMock(return_value=_make_ft_resp(404)))
-    result = await m.get_finetune("nonexistent")
-    assert result is None
-
-
-async def test_get_finetune_server_error() -> None:
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(get=MagicMock(return_value=_make_ft_resp(500)))
-    result = await m.get_finetune("ft-1")
-    assert result is None
-
-
-async def test_get_finetune_network_error() -> None:
-    import aiohttp
-
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(
-        get=MagicMock(side_effect=aiohttp.ClientConnectionError("refused"))
-    )
-    result = await m.get_finetune("ft-1")
-    assert result is None
-
-
-# ------------------------------------------------------------------
 # MoondreamFineTuneManager — delete_finetune
 # ------------------------------------------------------------------
 
@@ -10601,67 +10563,6 @@ async def test_list_checkpoints_network_error() -> None:
         get=MagicMock(side_effect=aiohttp.ClientConnectionError("refused"))
     )
     assert await m.list_checkpoints("ft-1") == []
-
-
-async def test_delete_checkpoint_success() -> None:
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(delete=MagicMock(return_value=_make_ft_resp(200)))
-    assert await m.delete_checkpoint("ft-1", 50) is True
-
-
-async def test_delete_checkpoint_not_found() -> None:
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(delete=MagicMock(return_value=_make_ft_resp(404)))
-    assert await m.delete_checkpoint("ft-1", 99) is False
-
-
-async def test_delete_checkpoint_network_error() -> None:
-    import aiohttp
-
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(
-        delete=MagicMock(side_effect=aiohttp.ClientConnectionError("refused"))
-    )
-    assert await m.delete_checkpoint("ft-1", 50) is False
-
-
-# ------------------------------------------------------------------
-# MoondreamFineTuneManager — log_metrics
-# ------------------------------------------------------------------
-
-
-async def test_log_metrics_success() -> None:
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(
-        post=MagicMock(return_value=_make_ft_resp(200, {"ok": True}))
-    )
-    assert await m.log_metrics("ft-1", step=25, metrics={"accuracy": 0.87}) is True
-
-
-async def test_log_metrics_failure() -> None:
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(post=MagicMock(return_value=_make_ft_resp(400)))
-    assert await m.log_metrics("ft-1", step=1, metrics={}) is False
-
-
-async def test_log_metrics_network_error() -> None:
-    import aiohttp
-
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(
-        post=MagicMock(side_effect=aiohttp.ClientConnectionError("refused"))
-    )
-    assert await m.log_metrics("ft-1", step=1, metrics={"val_acc": 0.9}) is False
-
-
-async def test_log_metrics_sends_correct_payload() -> None:
-    m = MoondreamFineTuneManager(api_key="key")
-    m._session = _mock_session(post=MagicMock(return_value=_make_ft_resp(200)))
-    await m.log_metrics("ft-abc", step=42, metrics={"loss": 0.05, "acc": 0.95})
-    call_kwargs = m._session.post.call_args
-    payload = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json", {})
-    assert payload["step"] == 42
-    assert payload["metrics"] == {"loss": 0.05, "acc": 0.95}
 
 
 # ------------------------------------------------------------------
@@ -12841,12 +12742,9 @@ async def test_a_hostile_finetune_id_makes_no_request(finetune_id: str) -> None:
     session = _mock_session()
     m = MoondreamFineTuneManager(api_key="key")
     m._session = session
-    assert await m.get_finetune(finetune_id) is None
     assert await m.delete_finetune(finetune_id) is False
     assert await m.save_checkpoint(finetune_id) is False
     assert await m.list_checkpoints(finetune_id) == []
-    assert await m.delete_checkpoint(finetune_id, 5) is False
-    assert await m.log_metrics(finetune_id, 5, {"loss": 0.1}) is False
     for verb in ("get", "post", "delete"):
         assert not getattr(session, verb).called
 
@@ -12858,11 +12756,11 @@ async def test_a_plain_finetune_id_is_put_in_the_request_path() -> None:
     )
     m = MoondreamFineTuneManager(api_key="key")
     m._session = session
-    assert await m.delete_checkpoint("ft_Ab-9", 50) is True
-    assert await m.log_metrics("ft_Ab-9", 50, {"loss": 0.1}) is True
+    assert await m.delete_finetune("ft_Ab-9") is True
+    assert await m.save_checkpoint("ft_Ab-9") is True
     assert session.delete.call_args.args[0] == (
-        "https://api.moondream.ai/v1/tuning/finetunes/ft_Ab-9/checkpoints/50"
+        "https://api.moondream.ai/v1/tuning/finetunes/ft_Ab-9"
     )
     assert session.post.call_args.args[0] == (
-        "https://api.moondream.ai/v1/tuning/finetunes/ft_Ab-9/metrics"
+        "https://api.moondream.ai/v1/tuning/finetunes/ft_Ab-9/checkpoints/save"
     )

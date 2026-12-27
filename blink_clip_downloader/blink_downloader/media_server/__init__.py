@@ -258,9 +258,6 @@ class MediaServer(
         # when enrolled people are not being recognized because the option
         # is off. Recognition itself runs in the analyzer's VisionPipeline.
         self._face_recognition_enabled = face_recognition_enabled
-        # Likewise only reported: the Recognition results panel words its advice
-        # about unclear faces differently once the option is already on.
-        self._face_ignore_unclear = face_ignore_unclear
         # The Biometrics page's detection settings (media_server/detection_settings.py).
         self._detection = detection or DetectionControls(
             DetectionSettings(ignore_unclear_faces=face_ignore_unclear)
@@ -268,7 +265,7 @@ class MediaServer(
         # The width recognition matches faces at, which enrollment scans
         # must use too (see vision/faces.py's FACE_RESOLUTION_WIDTHS).
         self._face_frame_width = face_frame_width
-        # Only reported, like the three above: whether object detection runs
+        # Only reported, like the option above: whether object detection runs
         # on Hugging Face's servers, which the Biometrics tab has to say
         # next to its promise that face data stays on this device (the
         # sampled frames it detects in can contain the very faces it

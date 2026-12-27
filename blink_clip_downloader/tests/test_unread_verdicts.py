@@ -126,7 +126,8 @@ async def test_an_earlier_real_verdict_takes_its_place_again(
     assert latest is not None
     assert latest["summary"] == "Someone at the door"
     assert (await db.get_analysis_stats())["total_analyzed"] == 1
-    assert await db.get_suspicious_clip_ids() == {"c1"}
+    [clip] = await db.get_cleanup_clips()
+    assert clip["suspicious"] is True
     row = await _queue_row(db, "c1")
     assert row is not None
     assert row["status"] == "completed"

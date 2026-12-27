@@ -69,10 +69,3 @@ class ClipProtectionMixin(_DatabaseBase):
             return []
         rows = await self._pool.fetch(_CLEANUP_CLIPS, archived)
         return [_row_to_dict(r) for r in rows]
-
-    async def get_suspicious_clip_ids(self) -> set[str]:
-        """The ids of every clip that counts as suspicious, archived included."""
-        if self._pool is None:
-            return set()
-        rows = await self._pool.fetch(SUSPICIOUS_CLIP_IDS)
-        return {r["clip_id"] for r in rows}
