@@ -6786,6 +6786,7 @@ async def test_analyze_clip_approved_faces_seen_even_when_not_suspicious() -> No
     # Personalized even though nothing was suspicious and the bypass never
     # ran — text personalization is decoupled from the suspicious-flag gate.
     assert result.summary == "Brian is standing at the front door."
+    assert result.summary_names == "Brian"
     assert result.face_bypass_applied is False
     assert result.face_bypass_names == ""
     assert result.approved_faces_seen is True

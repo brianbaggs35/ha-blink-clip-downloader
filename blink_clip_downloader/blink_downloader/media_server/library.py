@@ -398,7 +398,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
             note=note.strip(),
         )
         clips = [await self._evidence_clip(cid) for cid in clip_ids]
-        names = await self._db.get_face_enrollment_names()
+        names = await self._db.get_names_to_redact()
 
         async def build(path: Path) -> clip_export.ExportResult:
             return await evidence_export.write_evidence_zip(path, clips, options, names)

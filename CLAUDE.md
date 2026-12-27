@@ -198,7 +198,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     recognition as counts only, and `chat()` is text-only by signature);
     **every enrolled name is redacted** to "a household member" — in the
     report (`_personalize_summary` writes names into stored summaries), in the
-    question and in the history (`redact_names`, whole words, any case);
+    question and in the history (`redact_names`, whole words, any case). The
+    names come from `ClipDatabase.get_names_to_redact`, never from the
+    enrollments alone: `analysis_results.summary_names` keeps whom a summary
+    names after they are removed from the Biometrics tab (BCD-276);
     stored text is collapsed to one bounded line and the system prompt says
     the report is data, not instructions; a provider that cannot chat says so.
     The model is chosen in `/data/assistant_settings.json` from the provider's

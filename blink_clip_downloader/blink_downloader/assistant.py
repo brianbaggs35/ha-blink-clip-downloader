@@ -548,7 +548,7 @@ async def ask(
     live: dict[str, Any],
 ) -> AssistantAnswer:
     """Answer *question* from the report for the last *days* days."""
-    names = await db.get_face_enrollment_names()
+    names = await db.get_names_to_redact()
     # The person's own words get the same treatment as the report: the
     # Biometrics tab promises no enrolled name reaches a provider, and a
     # question is one more way for it to get there.
