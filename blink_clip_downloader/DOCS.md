@@ -3072,10 +3072,10 @@ you tick them:
   model, with the model's name, and can be wrong. Think about whether the reader
   should be given it at all.
 - **Include names of recognized household members.** When off, enrolled names in
-  the text the add-on wrote are replaced with "a household member". Your notes and
-  camera names are printed as they are. Someone you have since removed from the
-  Biometrics tab may still be named in an older AI description, so read them
-  before you send the package.
+  the text the add-on wrote are replaced with "a household member", also those of
+  people you have since removed from the Biometrics tab. Your notes and camera names
+  are printed as they are. Someone removed before you updated to 6.3.0 may still be
+  named in an older AI description, so read those before you send the package.
 
 Only the clips you selected are in the package. Enrolled face photos are never
 included, and nothing about other cameras or other clips is. The videos and stills
@@ -3557,7 +3557,8 @@ promise by construction rather than by trusting the model:
   question, for any provider.
 - **No face photo, face crop or face embedding is read at all.** Face recognition
   reaches the report only as the counts in the table above.
-- **Enrolled names are removed.** Every name on the Biometrics tab is replaced with
+- **Enrolled names are removed.** Every name on the Biometrics tab, and every name an
+  older clip summary holds for someone since removed from it, is replaced with
   "a household member" in the report, in your question and in the conversation so
   far, so a clip summary such as "Riley walks up to the door" reaches the model as
   "a household member walks up to the door". The names are matched as whole words,

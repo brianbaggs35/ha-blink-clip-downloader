@@ -133,7 +133,7 @@ class World:
     async def confidence_threshold(self, camera: str, base: float) -> float:
         return max(self.threshold, base)
 
-    async def enrolled_names(self) -> list[str]:
+    async def names_to_redact(self) -> list[str]:
         self._check("names")
         return list(self.names)
 
@@ -153,7 +153,7 @@ class World:
             current_name=lambda name: self.aliases.get(name, name),
             queue_counts=self.queue_counts,
             confidence_threshold=self.confidence_threshold,
-            enrolled_names=self.enrolled_names,
+            names_to_redact=self.names_to_redact,
             feedback=self.get_feedback,
             key_frame=self.key_frame,
         )

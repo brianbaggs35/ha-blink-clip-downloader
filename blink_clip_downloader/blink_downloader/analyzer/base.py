@@ -350,6 +350,10 @@ class AnalysisResult:
     # BaseAnalyzer._personalize_summary's docstring) — it is written to this
     # add-on's own database and displayed only in this add-on's own web UI.
     face_bypass_names: str = ""
+    # Comma-separated name(s) _personalize_summary wrote into *summary*, kept
+    # so that they can still be taken out of it once those people have been
+    # removed from the Biometrics tab. As local as the field above.
+    summary_names: str = ""
     # True whenever face recognition unambiguously matched only approved
     # household member(s) in this clip's sampled frames (the same
     # all-or-nothing condition _face_bypass_applies checks), computed
@@ -442,6 +446,7 @@ class AnalysisResult:
             "prompt_text": self.prompt_text,
             "face_bypass_applied": self.face_bypass_applied,
             "face_bypass_names": self.face_bypass_names,
+            "summary_names": self.summary_names,
             "approved_faces_seen": self.approved_faces_seen,
             "risk_score": self.risk_score,
             "severity": self.severity,
@@ -1591,6 +1596,7 @@ class BaseAnalyzer(abc.ABC):
             prompt_text=prompt if self._store_prompt_debug else "",
             face_bypass_applied=face_bypass_applied,
             face_bypass_names=face_bypass_names,
+            summary_names=", ".join(personalization_names),
             approved_faces_seen=recognized,
             detected_objects=(vision_hints.detections or []) if vision_hints else [],
             detection_interval=vision_hints.scan_interval if vision_hints else 0.0,

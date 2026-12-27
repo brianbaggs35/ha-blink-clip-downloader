@@ -1139,7 +1139,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             confidence_threshold=lambda camera, base: (
                 self._db.get_effective_confidence_threshold(camera, base)
             ),
-            enrolled_names=self._enrolled_names,
+            names_to_redact=self._db.get_names_to_redact,
             feedback=lambda clip_id: self._db.get_feedback_for_clip(clip_id),
         )
         options = EntityOptions(
@@ -1150,9 +1150,6 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             min_confidence=self._detection_settings.alert_min_confidence,
         )
         return CameraEntities(HACoreClient(config.supervisor_token), sources, options)
-
-    async def _enrolled_names(self) -> list[str]:
-        return [str(e["name"]) for e in await self._db.list_face_enrollments()]
 
     async def _on_clip_analyzed(
         self, result: Any, clip: dict[str, Any] | None = None

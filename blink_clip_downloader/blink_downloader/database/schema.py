@@ -99,7 +99,11 @@ CREATE TABLE IF NOT EXISTS analysis_results (
     -- Set when ai_routine_door_use_enabled cleared the model's suspicious flag
     -- because the clip was one person's brief trip through a marked door
     -- (see security/routine.py). False on every row written before it existed.
-    routine_visit_applied        BOOLEAN DEFAULT FALSE
+    routine_visit_applied        BOOLEAN DEFAULT FALSE,
+    -- The names written into summary, so that they can be taken out of it
+    -- after those people are no longer enrolled. NULL means not worked out
+    -- yet (see _MIGRATIONS).
+    summary_names                TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_analysis_clip   ON analysis_results (clip_id);
 CREATE INDEX IF NOT EXISTS idx_analysis_suspicious ON analysis_results (is_suspicious);
@@ -565,6 +569,14 @@ ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS faces_matched INTEGER DEFA
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS faces_unclear INTEGER DEFAULT 0;
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS face_outcome TEXT DEFAULT '';
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS routine_visit_applied BOOLEAN DEFAULT FALSE;
+-- 6.3.0: which names each stored summary holds. For a row from before the
+-- column (or restored from an older backup) that is whoever is enrolled now
+-- and appears in it; anything matched by accident only hides a name too many.
+ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS summary_names TEXT;
+UPDATE analysis_results AS a SET summary_names = COALESCE((
+    SELECT string_agg(DISTINCT e.name, ', ') FROM face_enrollments e
+    WHERE e.name <> '' AND strpos(lower(a.summary), lower(e.name)) > 0
+), '') WHERE a.summary_names IS NULL;
 -- 6.1.3: a clip restored from a backup without its video is kept, not pruned.
 ALTER TABLE clips ADD COLUMN IF NOT EXISTS media_missing BOOLEAN NOT NULL DEFAULT FALSE;
 -- 6.3.0: the anomaly score a clip had against what came before it, NULL when

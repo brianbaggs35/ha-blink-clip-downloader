@@ -116,7 +116,7 @@ class EntitySources:
     current_name: Callable[[str], str]
     queue_counts: Callable[[], Awaitable[dict[str, int]]]
     confidence_threshold: Callable[[str, float], Awaitable[float]]
-    enrolled_names: Callable[[], Awaitable[list[str]]]
+    names_to_redact: Callable[[], Awaitable[list[str]]]
     feedback: Callable[[str], Awaitable[dict[str, Any] | None]]
     #: The same picture an alert about the clip would carry.
     key_frame: Callable[[str, Any], Awaitable[bytes | None]] = alert_key_frame
@@ -281,7 +281,7 @@ class CameraEntities:
         line = " ".join(text.split())
         if not self._options.include_names:
             try:
-                line = redact_names(line, await self._sources.enrolled_names())
+                line = redact_names(line, await self._sources.names_to_redact())
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning("Leaving the summary out of the entity: %s", exc)
                 return ""

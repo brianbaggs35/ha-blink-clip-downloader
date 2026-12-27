@@ -43,7 +43,7 @@ async def test_what_the_entities_read_comes_from_the_running_parts(
     app._db.get_queue_counts = AsyncMock(return_value={"pending": 1})
     app._db.get_effective_confidence_threshold = AsyncMock(return_value=0.7)
     app._db.get_feedback_for_clip = AsyncMock(return_value=None)
-    app._db.list_face_enrollments = AsyncMock(return_value=[{"name": "Riley"}])
+    app._db.get_names_to_redact = AsyncMock(return_value=["Riley"])
     sources = app._build_camera_entities(app._config)._sources
 
     assert sources.list_cameras() == ["Front Door"]
@@ -51,7 +51,7 @@ async def test_what_the_entities_read_comes_from_the_running_parts(
     assert sources.current_name("Porch") == "Porch"
     assert await sources.queue_counts() == {"pending": 1}
     assert await sources.confidence_threshold("Front Door", 0.5) == 0.7
-    assert await sources.enrolled_names() == ["Riley"]
+    assert await sources.names_to_redact() == ["Riley"]
     assert await sources.feedback("7") is None
     app._db.get_feedback_for_clip.assert_awaited_once_with("7")
 

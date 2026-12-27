@@ -340,19 +340,14 @@ async def write_evidence_zip(
     zip_path: Path,
     clips: Sequence[EvidenceClip],
     options: EvidenceOptions,
-    enrolled_names: Sequence[str],
+    names: Sequence[str],
 ) -> clip_export.ExportResult:
     """Write the package for *clips* into *zip_path*, oldest clip first.
 
-    Nothing but the result is useful when it includes no clip at all.
+    Every one of *names* is replaced in stored text unless names were asked
+    for. Nothing but the result is useful when it includes no clip at all.
     """
-    redact: list[str] = []
-    if not options.include_names:
-        redact = [*enrolled_names]
-        # Someone recognized once and since removed from the Biometrics tab
-        # is still named in that clip's stored text.
-        for clip in clips:
-            redact += _recognized(clip.analysis)
+    redact = [] if options.include_names else [*names]
     ordered = sorted(
         clips,
         key=lambda c: (
