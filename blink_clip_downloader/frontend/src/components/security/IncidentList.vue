@@ -16,6 +16,8 @@ import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import { severityColor, severityLabel, severityTag } from './severity'
 
 const PAGE_SIZE = 20
+/** The most incidents the server sends at once. */
+const MAX_PAGE = 100
 /** The clips an incident shows before it is asked for the rest. */
 const SHOWN = 5
 
@@ -26,6 +28,7 @@ const refresh = useRefreshStore()
 const toast = useToastStore()
 
 const loading = ref(true)
+const reloading = ref(false)
 const loadingMore = ref(false)
 const failed = ref(false)
 const incidents = ref<Incident[]>([])
@@ -37,9 +40,9 @@ const thumbFailed = ref<Record<string, boolean>>({})
 const hasMore = computed(() => incidents.value.length < total.value)
 const filtered = computed(() => props.camera !== null || props.severity !== null || props.period !== null)
 
-function query(offset: number) {
+function query(offset: number, limit = PAGE_SIZE) {
   return {
-    limit: PAGE_SIZE,
+    limit,
     offset,
     camera: props.camera ?? undefined,
     severity: props.severity ?? undefined,
@@ -50,12 +53,13 @@ function query(offset: number) {
 // Only the newest request may apply its result.
 let requestSeq = 0
 
-async function load() {
+async function load(limit = PAGE_SIZE) {
   const seq = ++requestSeq
   if (!incidents.value.length) loading.value = true
+  reloading.value = true
   failed.value = false
   try {
-    const result = await getIncidents(query(0))
+    const result = await getIncidents(query(0, limit))
     if (seq !== requestSeq) return
     incidents.value = result.incidents
     total.value = result.total
@@ -65,6 +69,7 @@ async function load() {
   } finally {
     if (seq === requestSeq) {
       loading.value = false
+      reloading.value = false
       loadingMore.value = false
     }
   }
@@ -87,9 +92,17 @@ async function loadMore() {
   }
 }
 
-watch(() => [props.camera, props.severity, props.period], load)
-watch(() => refresh.tick, load)
-onMounted(load)
+/** Load again as many as are shown, so that what "Load more" added stays. */
+function reload() {
+  return load(Math.min(Math.max(incidents.value.length, PAGE_SIZE), MAX_PAGE))
+}
+
+watch(
+  () => [props.camera, props.severity, props.period],
+  () => load(),
+)
+watch(() => refresh.tick, reload)
+onMounted(() => load())
 
 function open(incident: Incident, clipId: string, playThrough: boolean) {
   clipViewer.requestOpen(
@@ -130,7 +143,7 @@ function count(number: number, noun: string): string {
     <LoadingIndicator v-if="loading" label="Loading incidents…" />
     <Message v-else-if="failed" severity="error" :closable="false">
       Failed to load the incidents.
-      <Button label="Try again" size="small" text @click="load" />
+      <Button label="Try again" size="small" text @click="load()" />
     </Message>
     <div v-else-if="!incidents.length" class="incidents-empty">
       <h3>{{ filtered ? 'No incidents match these filters' : 'No incidents yet' }}</h3>
@@ -199,7 +212,14 @@ function count(number: number, noun: string): string {
         Only the newest flagged clips are grouped. Pick a shorter period to see everything in it.
       </p>
       <div v-if="hasMore" class="incidents-more">
-        <Button label="Load more" severity="secondary" outlined :loading="loadingMore" @click="loadMore" />
+        <Button
+          label="Load more"
+          severity="secondary"
+          outlined
+          :disabled="reloading"
+          :loading="loadingMore"
+          @click="loadMore"
+        />
       </div>
     </template>
   </div>
