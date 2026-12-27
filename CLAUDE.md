@@ -988,10 +988,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
   - `incidents.py` (BCD-179) — one alert per incident: suspicious clips recorded
     close together (3 minutes of the incident, 30 minutes at most, both on the
     Settings tab) share a notification; later ones update it quietly and only a
-    more severe one sounds again. It changes what is **sent**, never a verdict,
-    groups by time only (say nothing about it being the same person), and any
-    failure sends the alert on its own. The Security Events incident view is
-    computed from the clips on request, so there is no table to back up or rename.
+    more severe one sounds again. A clip with no rating (`risk_score` 0) is still
+    sent on channels that cannot update a message (BCD-281). It changes what is
+    **sent**, never a verdict, groups by time only (say nothing about it being the
+    same person), and any failure sends the alert on its own. The Security Events
+    incident view is computed from the clips on request, so there is no table to
+    back up or rename.
   - `alert_outbox.py` + `delivery.py` (BCD-178) — suspicious-activity alerts
     are saved one row per channel (`alert_deliveries`, `database/alerts.py`)
     before they are sent, and retried (30 s, 2 min, then every 10 min, up to

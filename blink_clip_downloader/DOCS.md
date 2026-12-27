@@ -2844,8 +2844,10 @@ recorded close together, on any camera, are grouped into one **incident**:
   most severe clip and adds a line such as `Incident: 3 clips from Front, Back
   and Side, 21:03 to 21:06.`
 - A clip [rated](#structured-security-analysis) more severe than anything in the
-  incident so far alerts again, with a sound. Without security analysis no clip
-  is rated, so nothing later in an incident sounds again.
+  incident so far alerts again, with a sound.
+- A clip with no rating could be anything, so email, Discord and notify groups,
+  whose messages cannot be updated, are sent every one of those. Without security
+  analysis no clip is rated.
 
 A clip joins when it was recorded within 3 minutes of the incident, and an
 incident runs for 30 minutes at most, so long activity alerts again after that.
@@ -2855,15 +2857,15 @@ alert for every clip. Changes apply from the next alert.
 This changes what you are sent, nothing else: every clip is still analyzed,
 judged and listed on its own. Grouping goes only by when clips were recorded. It
 does not mean the same person or car is in them, so two separate things
-happening within a few minutes are one incident too, and the second is a quiet
-update unless it is rated more severe.
+happening within a few minutes are one incident too, and the second changes only
+what the table below says unless it is rated more severe.
 
 | Channel | Later clips of an incident |
 |---------|----------------------------|
 | Companion app push (`mobile_app_*` target) | The notification is replaced, asking the phone not to sound. How quiet that is also depends on the phone's notification settings. |
 | HA persistent notification | The notification is replaced |
-| Email, Discord | Nothing more, unless the incident becomes more severe |
-| Another mobile target (a notify group, say) | Nothing more, unless the incident becomes more severe |
+| Email, Discord | Every clip without a rating. Otherwise nothing more, unless the incident becomes more severe |
+| Another mobile target (a notify group, say) | The same as email and Discord |
 
 - A channel that has not yet had an alert with a sound, for example because one
   was refused, gets one.

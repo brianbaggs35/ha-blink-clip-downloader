@@ -255,19 +255,24 @@ class NotificationDispatcher:
 
         A channel alerts with a sound for a new incident, a more severe clip,
         and whenever it has not had such an alert yet. Otherwise the phone and
-        Home Assistant notifications are updated quietly, and email and
-        Discord, which cannot be updated, get nothing more.
+        Home Assistant notifications are updated quietly. Email and Discord,
+        which cannot be updated, get nothing more for a clip rated no more
+        severe, but are sent every clip that has no rating to go by.
         """
         loud: list[str] = []
         quiet: list[str] = []
+        separate: list[str] = []
         for channel in channels:
             state = "none"
             if not plan.rise:
                 state = await outbox.delivery_state(channel, list(plan.sounded))
             if state == "none":
                 loud.append(channel)
-            elif state == "delivered" and self._can_update(channel):
-                quiet.append(channel)
+            elif self._can_update(channel):
+                if state == "delivered":
+                    quiet.append(channel)
+            elif not plan.rated:
+                separate.append(channel)
         message = plan.message
         if loud:
             assert self._incidents is not None
@@ -277,10 +282,19 @@ class NotificationDispatcher:
             await outbox.submit(
                 loud, message, replaces={c: list(plan.sounded) for c in replaced}
             )
+        await asyncio.gather(
+            self._update_quietly(quiet, message),
+            outbox.submit(separate, plan.own),
+        )
+
+    async def _update_quietly(self, channels: list[str], message: AlertMessage) -> None:
+        """Replace the notification on *channels* without a sound.
+
+        One attempt: the incident's alert has already arrived.
+        """
         silent = message.with_extras(quiet=True)
-        # One attempt: the incident's alert has already arrived.
-        outcomes = await asyncio.gather(*(self.deliver(c, silent) for c in quiet))
-        for channel, outcome in zip(quiet, outcomes, strict=True):
+        outcomes = await asyncio.gather(*(self.deliver(c, silent) for c in channels))
+        for channel, outcome in zip(channels, outcomes, strict=True):
             if not outcome.ok:
                 _LOGGER.warning(
                     "Could not update the incident's %s notification: %s",
