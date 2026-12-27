@@ -70,6 +70,12 @@ export const TAB_CHECKS = {
     loadedText: "Suspicious clip alert",
     loadingSelector: null,
   },
+  insights: {
+    // The camera table's heading, shown once everything has loaded, with or
+    // without cameras.
+    loadedText: "What each camera does",
+    loadingSelector: ".loading-indicator",
+  },
   syncmodule: {
     // No real Blink connection in this container, so blink.sync is empty -
     // same "no data yet" bar as every other data-driven tab.

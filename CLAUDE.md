@@ -1240,7 +1240,9 @@ removed in 5.0.0.
   state shown only, never switched); **Watch** Library, Live View,
   Security Feed; **Security** Security Events, Security Assistant (tab id
   `assistant`, `components/assistant/`), Vehicles, Assets, Biometrics;
-  **System** Status, Sync Module, Automations; **Artificial Intelligence** AI,
+  **System** Status, Sync Module, Automations, Insights (`components/insights/`,
+  an overview that writes only `auto_analyze` and `is_car_camera` in the camera
+  configs); **Artificial Intelligence** AI,
   AI Usage, Models; **Storage** Storage, Backup & Restore (tab id `backup`,
   `components/backup/`); then Settings (tab id `settings`,
   `components/settings/`) on its own. A closed section is remembered in

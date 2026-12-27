@@ -649,6 +649,13 @@ that opens offline, and SHA-256 checksums. AI descriptions and household members
 left out unless you tick them. See
 [Evidence export](blink_clip_downloader/DOCS.md#evidence-export).
 
+## Insights
+
+The **Insights** tab shows on one page how much of the set-up is done, who and
+what the AI watches for, whether the AI is answering, and what each camera does,
+with switches for AI analysis and watching the car. See
+[Insights](blink_clip_downloader/DOCS.md#insights).
+
 ## Security Assistant
 
 The **Security Assistant** tab is a chat that answers questions about your security

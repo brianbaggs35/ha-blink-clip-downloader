@@ -719,7 +719,7 @@ The menu on the left has **Dashboard** at the top and is grouped into sections:
 |---------|-------|
 | Watch | Library, Live View, Security Feed |
 | Security | Security Events, Security Assistant, Vehicles, Assets, Biometrics |
-| System | Status, Sync Module, Automations |
+| System | Status, Sync Module, Automations, Insights |
 | Artificial Intelligence | AI, AI Usage, Models |
 | Storage | Storage, Backup & Restore |
 
@@ -729,6 +729,22 @@ holds the page you are on keeps its heading highlighted. The button at the
 bottom collapses the menu to icons only: every link is then shown, and pointing
 at an icon tells you its name. On a tall enough screen the connection status and
 buttons stay in view while the links scroll.
+
+#### Insights
+
+**Insights** puts what the AI knows about your home on one page:
+
+- **Set-up** shows what is done out of: connecting the AI, describing every
+  camera it looks at, describing and marking your car, and adding a face. Each
+  step opens the page where you do it. Adding faces is left out where face
+  recognition cannot run.
+- A card each for **People** (the household members who can clear a clip),
+  **Vehicles**, **Assets** and the **AI model**, which says whether the AI is
+  answering. Each has a link to its own page.
+- **What each camera does** switches **AI analysis** and **Watch the car** on or
+  off for a camera. A switch saves at once, and it is the same setting as on the
+  AI and Vehicles pages. With no camera chosen for the car, it is watched for on
+  all of them.
 
 #### On a phone
 
