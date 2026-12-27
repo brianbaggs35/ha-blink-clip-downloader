@@ -322,10 +322,14 @@ async function removeTag(tag: string) {
   await saveTags(previous)
 }
 
+// Playing through an incident turns auto-play on; the person's own choice comes
+// back afterwards.
+let ownAutoplay = false
 watch(
   () => props.playThrough,
-  (on) => {
-    autoplayNext.value = on
+  (on, before) => {
+    if (on) ownAutoplay = autoplayNext.value
+    if (on || before) autoplayNext.value = on || ownAutoplay
   },
   { immediate: true },
 )

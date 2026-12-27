@@ -1358,6 +1358,22 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  it('gives auto-play back the way it was after an incident', async () => {
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    const box = () =>
+      wrapper
+        .findAll('label')
+        .find((l) => l.text().includes('Auto-play next clip'))!
+        .get('input')
+    await box().setValue(true)
+
+    await wrapper.setProps({ playThrough: true })
+    await wrapper.setProps({ playThrough: false })
+    expect((box().element as HTMLInputElement).checked).toBe(true)
+    wrapper.unmount()
+  })
+
   it('does not auto-play the next clip when the video ends and autoplay is left unchecked', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()

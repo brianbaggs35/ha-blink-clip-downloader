@@ -272,6 +272,16 @@ describe('DashboardPage', () => {
     expect(tile('storage').text()).toContain('0 clips kept')
   })
 
+  it('does not call the library empty when its figures cannot be loaded', async () => {
+    answers()
+    vi.spyOn(clips, 'getStats').mockRejectedValue(new Error('no'))
+    vi.spyOn(budgetApi, 'getAiBudget').mockResolvedValue({ enabled: false } as never)
+    await show()
+
+    expect(tile('storage').text()).toContain('Not available right now')
+    expect(tile('storage').text()).not.toContain('0')
+  })
+
   it('still shows the cost when the usage history cannot be read', async () => {
     vi.spyOn(ai, 'getAiUsage').mockRejectedValue(new Error('no'))
     await show()
