@@ -140,6 +140,25 @@ describe('ArchiveAgeLimit', () => {
     if (which === 'previewOk') expect(calls(fetchMock, 'PUT')).toEqual([])
   })
 
+  it('keeps a typed value that is not saved yet through a refresh', async () => {
+    server({ limit: { ...OFF, retention_days: 60 } })
+    const wrapper = await mountCard()
+    const box = () => wrapper.findComponent(InputNumber)
+    box().vm.$emit('update:modelValue', 90)
+
+    server({ limit: { ...OFF, retention_days: 30 } })
+    useRefreshStore().tick++
+    await flushPromises()
+    expect(box().props('modelValue')).toBe(90)
+
+    // Untouched, it follows the saved limit.
+    box().vm.$emit('update:modelValue', 30)
+    server({ limit: { ...OFF, retention_days: 45 } })
+    useRefreshStore().tick++
+    await flushPromises()
+    expect(box().props('modelValue')).toBe(45)
+  })
+
   it('says when the library is off', async () => {
     server({ limit: { available: false } })
     const wrapper = await mountCard()

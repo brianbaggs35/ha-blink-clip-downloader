@@ -205,8 +205,9 @@ const tiles = computed(() => {
     list.push({
       key: 'storage',
       label: 'Storage used',
-      value: fmtUsedStorage(stats.value?.disk?.used_mb ?? 0),
-      note: plural(stats.value?.total_count ?? 0, 'clip') + ' kept',
+      // No figures is not the same as an empty library.
+      value: stats.value ? fmtUsedStorage(stats.value.disk?.used_mb ?? 0) : '—',
+      note: stats.value ? plural(stats.value.total_count ?? 0, 'clip') + ' kept' : 'Not available right now',
       icon: 'pi-database',
       tone: '',
       line: null,

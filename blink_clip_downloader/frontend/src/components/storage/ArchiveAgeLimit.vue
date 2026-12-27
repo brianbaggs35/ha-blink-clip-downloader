@@ -22,11 +22,12 @@ const saving = ref(false)
 const limit = ref<ArchiveAgeLimit | null>(null)
 const days = ref<number | null>(0)
 
-async function load() {
+async function load(keepTyped = false) {
   try {
     const data = await getArchiveAgeLimit()
+    const typed = limit.value?.available && days.value !== limit.value.retention_days
     limit.value = data
-    if (data.available) days.value = data.retention_days
+    if (data.available && !(keepTyped && typed)) days.value = data.retention_days
     failed.value = false
   } catch {
     failed.value = true
@@ -38,7 +39,8 @@ async function load() {
 onMounted(() => void load())
 watch(
   () => refresh.tick,
-  () => void load(),
+  // A new clip's refresh must not undo a value that is not saved yet.
+  () => void load(true),
 )
 
 function counted(due: ArchiveExpiry): string {
