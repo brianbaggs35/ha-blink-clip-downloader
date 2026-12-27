@@ -108,7 +108,7 @@ describe('AppSidebar', () => {
     expect(groups).toEqual([
       { heading: 'Watch', tabs: ['Library', 'Live View', 'Security Feed'] },
       { heading: 'Security', tabs: ['Security Events', 'Security Assistant', 'Vehicles', 'Assets', 'Biometrics'] },
-      { heading: 'System', tabs: ['Status', 'Sync Module', 'Automations'] },
+      { heading: 'System', tabs: ['Status', 'Sync Module', 'Automations', 'Insights'] },
       { heading: 'Artificial Intelligence', tabs: ['AI', 'AI Usage', 'Models'] },
       { heading: 'Storage', tabs: ['Storage', 'Backup & Restore'] },
       { heading: null, tabs: ['Settings'] },

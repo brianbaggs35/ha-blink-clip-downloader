@@ -25,6 +25,7 @@ import {
   SyncModulePage,
   UsagePage,
   VehiclesPage,
+  InsightsPage,
 } from './components/layout/pages'
 import PromptOverlay from './components/layout/PromptOverlay.vue'
 import { useThemeStore } from './stores/theme'
@@ -119,6 +120,9 @@ onUnmounted(() => {
   </div>
   <div id="page-automations" class="page" :class="{ active: activeTab === 'automations' }">
     <AutomationsPage v-if="opened.has('automations')" />
+  </div>
+  <div id="page-insights" class="page" :class="{ active: activeTab === 'insights' }">
+    <InsightsPage v-if="activeTab === 'insights'" @navigate="activeTab = $event" />
   </div>
   <div id="page-syncmodule" class="page" :class="{ active: activeTab === 'syncmodule' }">
     <SyncModulePage v-if="activeTab === 'syncmodule'" />

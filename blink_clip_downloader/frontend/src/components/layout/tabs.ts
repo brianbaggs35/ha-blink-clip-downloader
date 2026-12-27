@@ -9,6 +9,7 @@ export type TabName =
   | 'liveview'
   | 'securityfeed'
   | 'automations'
+  | 'insights'
   | 'syncmodule'
   | 'status'
   | 'ai'
@@ -28,6 +29,7 @@ export const TABS: { name: TabName; label: string; icon: IconName }[] = [
   { name: 'liveview', label: 'Live View', icon: 'tab-liveview' },
   { name: 'securityfeed', label: 'Security Feed', icon: 'tab-securityfeed' },
   { name: 'automations', label: 'Automations', icon: 'tab-automations' },
+  { name: 'insights', label: 'Insights', icon: 'tab-insights' },
   { name: 'syncmodule', label: 'Sync Module', icon: 'tab-syncmodule' },
   { name: 'status', label: 'Status', icon: 'tab-status' },
   { name: 'ai', label: 'AI', icon: 'tab-ai' },
@@ -55,7 +57,7 @@ export interface NavSection {
 const MENU: [id: string, label: string, names: TabName[]][] = [
   ['watch', 'Watch', ['library', 'liveview', 'securityfeed']],
   ['security', 'Security', ['security', 'assistant', 'vehicles', 'assets', 'biometrics']],
-  ['system', 'System', ['status', 'syncmodule', 'automations']],
+  ['system', 'System', ['status', 'syncmodule', 'automations', 'insights']],
   ['ai', 'Artificial Intelligence', ['ai', 'usage', 'models']],
   ['storage', 'Storage', ['storage', 'backup']],
   ['settings', '', ['settings']],

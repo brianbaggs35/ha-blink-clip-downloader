@@ -301,6 +301,20 @@ describe('App', () => {
     wrapper.unmount()
   })
 
+  it('switches to the Insights tab, whose steps open the page to finish them', async () => {
+    mockArrayAwareFetch()
+    const wrapper = mountApp()
+
+    await wrapper.find('[data-tab="insights"]').trigger('click')
+    await settle()
+    expect(wrapper.find('#page-insights h2').text()).toBe('Insights')
+
+    await wrapper.find('#page-insights [data-step="car"]').trigger('click')
+    await settle()
+    expect(wrapper.find('#page-vehicles').classes()).toContain('active')
+    wrapper.unmount()
+  })
+
   it('toggling the help overlay from the sidebar opens HelpOverlay', async () => {
     const wrapper = mountApp()
     const helpOverlay = wrapper.findAll('.modal-bg').find((el) => el.text().includes('Keyboard Shortcuts'))
