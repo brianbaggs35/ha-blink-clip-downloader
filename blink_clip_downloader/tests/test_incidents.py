@@ -450,10 +450,11 @@ class _Phone:
         minutes: float,
         camera: str = "Front",
         severity: str = "suspicious",
+        rated: bool = True,
     ) -> None:
         self.sent.clear()
         await self.dispatcher.dispatch(
-            _result(clip_id, camera, severity),
+            _result(clip_id, camera, severity, rated),
             {"id": clip_id, "timestamp": _at(minutes), "camera": camera},
         )
 
@@ -464,7 +465,10 @@ class _Phone:
         return sorted(c for c, m in self.sent if m.extras.quiet)
 
 
-def _result(clip_id: str, camera: str, severity: str) -> AnalysisResult:
+def _result(
+    clip_id: str, camera: str, severity: str, rated: bool = True
+) -> AnalysisResult:
+    score = 90.0 if severity == "critical" else 60.0
     return AnalysisResult(
         clip_id=clip_id,
         camera=camera,
@@ -476,7 +480,7 @@ def _result(clip_id: str, camera: str, severity: str) -> AnalysisResult:
         frame_count=1,
         analysis_duration=1.0,
         analyzed_at=_at(0),
-        risk_score=90.0 if severity == "critical" else 60.0,
+        risk_score=score if rated else 0.0,
         severity=severity,
     )
 
@@ -504,6 +508,53 @@ async def test_one_visit_is_one_alert_that_updates(db: ClipDatabase) -> None:
         assert {m.extras.incident_id for _, m in phone.sent} == {first}
 
     assert "Incident: 5 clips from Front, Back and Side" in phone.sent[0][1].body
+
+
+@pytest.mark.parametrize(
+    ("target", "sent_again", "updated"),
+    [
+        ("mobile_app_x", ["discord", "email"], ["ha", "mobile"]),
+        ("family_group", ["discord", "email", "mobile"], ["ha"]),
+    ],
+)
+async def test_an_unrated_clip_is_sent_where_nothing_can_be_updated(
+    db: ClipDatabase, target: str, sent_again: list[str], updated: list[str]
+) -> None:
+    """Without a rating, nothing says the later clip is no worse."""
+    phone = _Phone(db, target=target)
+    await phone.alert("a", 0, rated=False)
+    assert (phone.loud(), phone.quiet()) == (ALL, [])
+    for number, camera in enumerate(["Back", "Side"], start=1):
+        await phone.alert(f"b{number}", number, camera, rated=False)
+        assert (phone.loud(), phone.quiet()) == (sent_again, updated)
+        assert all(m.body.startswith(f"Camera: {camera}") for _, m in phone.sent)
+    assert "Incident: 3 clips from Front, Back and Side" in phone.sent[0][1].body
+
+
+async def test_an_unrated_clip_of_a_rated_incident_is_sent_as_itself(
+    db: ClipDatabase,
+) -> None:
+    phone = _Phone(db)
+    await phone.alert("a", 0)
+    await phone.alert("b", 1, "Back", rated=False)
+    # The notifications keep showing the rated clip; the mail is about this one.
+    assert {c: m.extras.clip_id for c, m in phone.sent} == {
+        "ha": "a",
+        "mobile": "a",
+        "discord": "b",
+        "email": "b",
+    }
+
+
+async def test_an_unrated_clip_is_retried_like_any_alert(db: ClipDatabase) -> None:
+    phone = _Phone(db)
+    await phone.alert("a", 0, rated=False)
+    phone.outcomes = {"email": [Delivery(error="down")]}
+    await phone.alert("b", 1, rated=False)
+    phone.sent.clear()
+    phone.clock.now += timedelta(minutes=1)
+    await phone.outbox.deliver_due("email")
+    assert [(c, m.extras.clip_id) for c, m in phone.sent] == [("email", "b")]
 
 
 async def test_events_an_hour_apart_alert_twice(db: ClipDatabase) -> None:

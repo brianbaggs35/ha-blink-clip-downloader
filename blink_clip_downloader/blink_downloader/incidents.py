@@ -4,7 +4,9 @@ Blink cuts long activity into short clips, often on several cameras, so one
 visit would otherwise alert once per clip. A clip recorded within a few
 minutes of an incident's first or last clip joins it. The first clip alerts as
 before, at once; later clips update that notification without a sound, unless
-one is rated more severe than the incident was, which alerts again.
+one is rated more severe than the incident was, which alerts again. A later
+clip with no rating at all could be anything, so email, Discord and other
+channels that cannot update a message are sent it too.
 
 This only changes which alerts are sent and what they say. It never changes a
 clip's verdict, and it does not claim that two clips show the same person or
@@ -253,6 +255,10 @@ class Plan:
     """How to send one clip's alert."""
 
     message: AlertMessage
+    #: This clip's own alert, where ``message`` may be a more severe clip's.
+    own: AlertMessage
+    #: Whether this clip has a severity rating to compare with the incident's.
+    rated: bool
     incident_id: str
     #: A new incident, or a more severe clip: every channel alerts with a sound.
     rise: bool
@@ -345,7 +351,7 @@ class AlertIncidents:
         if found is None:
             incident = Incident(uuid.uuid4().hex[:12], (member,), stored, (), now)
             rise, earlier = True, ()
-            worded = _worded(message, incident)
+            worded = own = _worded(message, incident)
         else:
             rise = rank > found.rank
             earlier = found.sounded
@@ -361,9 +367,10 @@ class AlertIncidents:
                 sounded=() if rise else found.sounded,
                 touched=now,
             )
-            worded = _worded(message if leads else lead, incident)
+            own = _worded(message, incident)
+            worded = own if leads else _worded(lead, incident)
         self._write([incident, *(i for i in incidents if i.id != incident.id)])
-        return Plan(worded, incident.id, rise, earlier)
+        return Plan(worded, own, message.risk is not None, incident.id, rise, earlier)
 
     async def _find(
         self,
