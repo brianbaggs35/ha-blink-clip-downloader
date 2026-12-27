@@ -10,7 +10,7 @@
 //      data fetch has resolved and its template branched into its actual
 //      (here: no-data/not-connected, since this container boots with
 //      placeholder Blink credentials) state.
-//   2. Confirms the tab's loading spinner is gone once that content has
+//   2. Confirms the tab's loading spinners go away once that content has
 //      appeared, catching a stuck/partial render.
 //   3. Fails (with a timeout, not a silent pass) if a tab never settles.
 // Also fails if the SPA throws a console/page error or a network request
@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 // container has fake Blink credentials and no AI provider configured, so
 // every data-driven tab is expected to land on its "no data yet" state, not
 // populated content - that's still a real, meaningful render to prove.
-// `loadingSelector`, when set, is asserted to be gone once `loadedText`
+// `loadingSelector`, when set, has to be gone soon after `loadedText`
 // appears (scoped to that tab, since some tabs also nest independently
 // loading child cards outside their own loading branch).
 export const TAB_CHECKS = {
@@ -196,14 +196,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       return;
     }
     if (loadingSelector) {
-      const stillLoading = await container
-        .locator(loadingSelector)
-        .first()
-        .isVisible()
-        .catch(() => false);
-      if (stillLoading) {
+      // Other cards on the tab load on their own, so their spinners may
+      // outlast the text above for a moment. One that stays is a failure.
+      try {
+        await container
+          .locator(loadingSelector)
+          .filter({ visible: true })
+          .first()
+          .waitFor({ state: "hidden", timeout: 12000 });
+      } catch {
         issues.push(
-          `[${name}] loading indicator is still visible even after its content rendered ` +
+          `[${name}] loading indicator is still visible 12s after its content rendered ` +
             `- possible partial/inconsistent render`,
         );
       }
