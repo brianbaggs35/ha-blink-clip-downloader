@@ -116,10 +116,13 @@ class ClipArchiver:
     ) -> None:
         self._db = db
         self._on_change = on_change
-        # Held while a month's clips are written and recorded, and while a
-        # ZIP is judged to have no records, so one gaining a clip is never
-        # taken for empty. Not _lock, which a run keeps for every month.
+        # Held while a clip is written and recorded, and while a ZIP is judged
+        # to have no records, so one gaining a clip is never taken for empty.
+        # Not _lock, which a run keeps for every month.
         self._zip_lock = asyncio.Lock()
+        # ZIPs given a clip that the database then failed to record. What they
+        # hold is known, so they are not passed over for having no records.
+        self._unrecorded_writes: set[str] = set()
         self._leave_alone = leave_alone
         self._on_damaged = on_damaged
         # Damaged ZIPs already logged, and those on_damaged has passed on.
@@ -553,7 +556,7 @@ class ClipArchiver:
                     return zip_path
                 if not await asyncio.to_thread(is_readable, zip_path):
                     await self._report_damaged(zip_path)
-                elif zip_path.name in recorded:
+                elif zip_path.name in recorded | self._unrecorded_writes:
                     return zip_path
             number += 1
 
@@ -579,10 +582,7 @@ class ClipArchiver:
         self, month: str, clips: list[dict]
     ) -> list[dict[str, Any]]:
         async with self._zip_lock:
-            return await self._write_month(month, clips)
-
-    async def _write_month(self, month: str, clips: list[dict]) -> list[dict[str, Any]]:
-        zip_path = await self._writable_zip(month)
+            zip_path = await self._writable_zip(month)
         archived: list[dict[str, Any]] = []
 
         for i, clip in enumerate(clips):
@@ -593,70 +593,14 @@ class ClipArchiver:
 
             src = Path(str(clip.get("file_path", "")))
             if not src.exists():
-                # File already gone before we ever got to archive it —
-                # there's nothing left to write into the ZIP. Marking this
-                # clip archived with zip_path here (the old behavior) was a
-                # data-integrity bug: zip_path is only ever actually created
-                # a few lines below, inside the branch that requires a real
-                # source file, so a month whose clips *all* hit this branch
-                # left every one of them pointing at a ZIP that was never
-                # created — surfacing later as "Archive ... is missing"
-                # Google Drive upload failures (see
-                # GDriveUploadQueue._extract_archived_clip). The clip's data
-                # is unrecoverable at this point, so remove the row entirely
-                # rather than keep a phantom archive reference around —
-                # matches how retention/gdrive_queue.py already treat a
-                # confirmed-gone source file elsewhere in this codebase
-                # (delete the record, don't invent a fake success state).
-                # See ClipArchiver.prune_orphaned_archives() for the
-                # one-time cleanup of rows this bug already produced.
-                try:
-                    await self._db.delete_clip(str(clip["id"]))
-                except Exception as exc:  # noqa: BLE001
-                    _LOGGER.warning(
-                        "Could not remove already-missing clip %s: %s",
-                        clip.get("id"),
-                        exc,
-                    )
+                await self._remove_missing_clip(clip)
                 continue
-
-            arcname = f"{clip.get('camera', 'unknown')}/{src.name}"
-            try:
-                # One clip per write, each finished and on disk before its
-                # source is deleted; a stop part way through is rolled back
-                # (see zip_journal), so it can cost no earlier clip.
-                #
-                # In a thread: copying and syncing a multi-megabyte video is
-                # real, uninterruptible IO work, and doing it inline held the
-                # loop for the whole of it — the per-clip yield below only
-                # ever got a turn *between* files, which is precisely the
-                # blocking _YIELD_EVERY_N_CLIPS exists to avoid. The
-                # archiver's own lock means no other task can be writing
-                # this ZIP concurrently.
-                await asyncio.to_thread(append_member, zip_path, src, arcname)
-            except (zipfile.BadZipFile, OSError) as exc:
-                _LOGGER.warning("Could not archive %s: %s", src, exc)
-                continue
-            finally:
-                self._changed(zip_path)
-
-            try:
-                # A DB failure here (e.g. a dropped connection) must not
-                # propagate: the clip is already written into the ZIP, and
-                # letting this raise would abort every remaining clip/month
-                # in this run. Leave the source file in place (not marked
-                # archived) so the next run retries it — it'll be re-written
-                # into the ZIP as a duplicate entry, but that's preferable to
-                # losing the rest of this batch.
-                await self._db.mark_archived(str(clip["id"]), str(zip_path))
-            except Exception as exc:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Archived %s into %s but failed to record it in the "
-                    "database; will retry next run: %s",
-                    src,
-                    zip_path.name,
-                    exc,
-                )
+            # Taken again for every clip: the Storage tab waits for it, and a
+            # month of videos can take many minutes. A ZIP deleted in between
+            # had no clip left in it, and is started again.
+            async with self._zip_lock:
+                recorded = await self._write_clip(zip_path, clip, src)
+            if not recorded:
                 continue
 
             try:
@@ -674,6 +618,58 @@ class ClipArchiver:
             _LOGGER.debug("Archived %s → %s", src.name, zip_path.name)
 
         return archived
+
+    async def _remove_missing_clip(self, clip: dict[str, Any]) -> None:
+        """Remove the record of a clip whose file went before it was archived.
+
+        Never mark one archived instead: its ZIP may never be created, which
+        used to surface later as "Archive ... is missing" upload failures.
+        ``prune_orphaned_archives`` clears what that left behind.
+        """
+        try:
+            await self._db.delete_clip(str(clip["id"]))
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning(
+                "Could not remove already-missing clip %s: %s", clip.get("id"), exc
+            )
+
+    async def _write_clip(
+        self, zip_path: Path, clip: dict[str, Any], src: Path
+    ) -> bool:
+        """Add *clip* to *zip_path* and record it there; whether both worked.
+
+        Only under ``_zip_lock``. A failure leaves the source file for the next
+        run, and is not raised, so it costs no other clip of this one.
+        """
+        arcname = f"{clip.get('camera', 'unknown')}/{src.name}"
+        try:
+            # One clip per write, each finished and on disk before its
+            # source is deleted; a stop part way through is rolled back
+            # (see zip_journal), so it can cost no earlier clip.
+            #
+            # In a thread: copying and syncing a multi-megabyte video is
+            # real, uninterruptible IO work that would hold the event loop.
+            await asyncio.to_thread(append_member, zip_path, src, arcname)
+        except (zipfile.BadZipFile, OSError) as exc:
+            _LOGGER.warning("Could not archive %s: %s", src, exc)
+            return False
+        finally:
+            self._changed(zip_path)
+
+        try:
+            await self._db.mark_archived(str(clip["id"]), str(zip_path))
+        except Exception as exc:  # noqa: BLE001
+            # The next run adds the clip once more, to the same ZIP.
+            self._unrecorded_writes.add(zip_path.name)
+            _LOGGER.warning(
+                "Archived %s into %s but failed to record it in the "
+                "database; will retry next run: %s",
+                src,
+                zip_path.name,
+                exc,
+            )
+            return False
+        return True
 
 
 def _total_size(paths: list[str]) -> int:

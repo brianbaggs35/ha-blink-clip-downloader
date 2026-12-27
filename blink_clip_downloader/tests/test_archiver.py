@@ -1068,6 +1068,44 @@ async def test_remove_if_emptied_waits_for_the_month_being_written(
         assert "Cam/clip0.mp4" in zf.namelist()
 
 
+async def test_the_storage_tab_does_not_wait_for_a_whole_month(
+    tmp_path: Path,
+) -> None:
+    """Listing left-over ZIPs gets its turn between two clips (BCD-275)."""
+    archiver, db = _make_archiver(tmp_path, clips=_june_clips(tmp_path, 4))
+    listing: list[asyncio.Task[list[dict]]] = []
+    done_after: list[int] = []
+
+    async def mark_archived(_clip_id: str, _archive_path: str) -> None:
+        if not listing:
+            listing.append(asyncio.create_task(archiver.unrecorded_archives()))
+            listing[0].add_done_callback(
+                lambda _task: done_after.append(db.mark_archived.await_count)
+            )
+            await asyncio.sleep(0)
+
+    db.mark_archived.side_effect = mark_archived
+
+    assert len(await archiver.run()) == 4
+    assert done_after[0] < 4
+
+
+async def test_a_retry_after_a_failed_record_uses_the_same_zip(
+    tmp_path: Path,
+) -> None:
+    """Not a second ZIP beside the first for every run the database is away."""
+    archiver, db = _make_archiver(tmp_path, clips=_june_clips(tmp_path, 1))
+    db.mark_archived.side_effect = [RuntimeError("connection dropped"), None]
+
+    await archiver.run()
+    # A clip its ZIP already holds is simply added again.
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        assert len(await archiver.run()) == 1
+
+    zips = list((tmp_path / "archives").glob("*.zip"))
+    assert [z.name for z in zips] == ["blink_archive_2024-06.zip"]
+
+
 async def test_unrecorded_archives_lists_only_left_over_zips(tmp_path: Path) -> None:
     left_over = _june_zip(tmp_path)
     used = _june_zip(tmp_path, "blink_archive_2024-07.zip")
