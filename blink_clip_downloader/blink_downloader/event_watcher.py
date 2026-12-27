@@ -403,8 +403,11 @@ class HAEventWatcher:
             names = (*map(self._current_camera_name, names), *names)
         camera_name = names[0]
 
+        # A list written before 6.3.0 may name the camera as the old entity id
+        # spells it ("kid s room"), which the registry's own name never matches.
+        listed_as = (*names, legacy_camera_name(entity_id) or "")
         if self._event_cameras and self._event_cameras.isdisjoint(
-            name.lower() for name in names
+            name.lower() for name in listed_as
         ):
             _LOGGER.debug(
                 "Ignoring motion on %r (not in event_cameras whitelist)", camera_name

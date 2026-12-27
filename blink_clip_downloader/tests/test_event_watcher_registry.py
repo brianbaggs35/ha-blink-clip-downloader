@@ -194,6 +194,23 @@ async def test_the_allowlist_matches_the_users_device_name_and_a_renamed_camera(
     assert heard == ["Front Door", "Shed"]
 
 
+async def test_the_allowlist_still_matches_a_name_taken_from_the_old_entity_id(
+    ha: _HomeAssistant,
+) -> None:
+    """What the list had to hold before the registry was read (BCD-272)."""
+    ha.entries = [
+        _entry("binary_sensor.blink_kid_s_room_motion"),
+        _entry("binary_sensor.blink_garage_motion", device="d2"),
+    ]
+    ha.devices = [{"id": "d1", "name": "Kid's Room"}, {"id": "d2", "name": "Garage"}]
+    async with _watching(event_cameras=["Kid s Room"]) as (watcher, heard):
+        await _until(lambda: watcher._sensors)
+        await ha.motion("binary_sensor.blink_garage_motion")
+        await ha.motion("binary_sensor.blink_kid_s_room_motion")
+        await _until(lambda: heard)
+    assert heard == ["Kid's Room"]
+
+
 async def test_no_sensors_is_a_warning_logged_once(
     ha: _HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
