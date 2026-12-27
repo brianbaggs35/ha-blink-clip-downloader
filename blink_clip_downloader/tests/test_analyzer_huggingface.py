@@ -14,6 +14,7 @@ import base64
 import json
 import logging
 import sys
+import time
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -353,6 +354,31 @@ async def test_the_catalog_is_fetched_once_and_then_reused(
     router[0].catalog_status = 500
     # A failed refresh must not throw away the prices already known.
     analyzer._catalog_fetched_at = 0.0
+    await analyzer.refresh_pricing()
+    assert analyzer.price_for_model("Qwen/Qwen3.5-9B") == (0.17, 0.25)
+
+
+async def test_a_catalog_that_fails_is_not_asked_for_again_with_every_clip(
+    router: tuple[FakeRouter, TestServer], analyzer: HuggingFaceAnalyzer
+) -> None:
+    router[0].catalog_status = 503
+    await analyzer.refresh_pricing()
+    router[0].catalog_status = 200
+    await analyzer.refresh_pricing()
+    assert analyzer.price_for_model("Qwen/Qwen3.5-9B") is None
+
+    # Someone opening the model list is answered at once, and that ends the wait.
+    assert "Qwen/Qwen3.5-9B" in [m["name"] for m in await analyzer.fetch_models()]
+    assert analyzer._catalog_retry_at == 0.0
+
+
+async def test_the_catalog_is_asked_for_again_once_the_wait_is_over(
+    router: tuple[FakeRouter, TestServer], analyzer: HuggingFaceAnalyzer
+) -> None:
+    router[0].catalog_status = 503
+    await analyzer.refresh_pricing()
+    router[0].catalog_status = 200
+    analyzer._catalog_retry_at = time.monotonic()
     await analyzer.refresh_pricing()
     assert analyzer.price_for_model("Qwen/Qwen3.5-9B") == (0.17, 0.25)
 
