@@ -135,6 +135,17 @@ const costLine = computed(() => {
   return spark(cost)
 })
 
+const storageTile = computed(() => {
+  const tile = { key: 'storage', label: 'Storage used', icon: 'pi-database', tone: '', line: null }
+  // No figures is not the same as an empty library.
+  if (!stats.value) return { ...tile, value: '—', note: 'Not available right now' }
+  return {
+    ...tile,
+    value: fmtUsedStorage(stats.value.disk?.used_mb ?? 0),
+    note: plural(stats.value.total_count ?? 0, 'clip') + ' kept',
+  }
+})
+
 const tiles = computed(() => {
   const d = data.value as DashboardData
   // The server always sends a week, today last.
@@ -202,16 +213,7 @@ const tiles = computed(() => {
       line: costLine.value,
     })
   } else {
-    list.push({
-      key: 'storage',
-      label: 'Storage used',
-      // No figures is not the same as an empty library.
-      value: stats.value ? fmtUsedStorage(stats.value.disk?.used_mb ?? 0) : '—',
-      note: stats.value ? plural(stats.value.total_count ?? 0, 'clip') + ' kept' : 'Not available right now',
-      icon: 'pi-database',
-      tone: '',
-      line: null,
-    })
+    list.push(storageTile.value)
   }
   return list
 })
