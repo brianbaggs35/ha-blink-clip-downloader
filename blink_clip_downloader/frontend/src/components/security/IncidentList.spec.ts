@@ -177,6 +177,47 @@ describe('IncidentList', () => {
     expect(button(wrapper, 'Load more')).toBeUndefined()
   })
 
+  it('keeps what was loaded with "Load more" when something changes', async () => {
+    const many = (count: number) => Array.from({ length: count }, (_, n) => incident([incidentClip(`c${n}`)]))
+    const fetch = stubFetch(
+      response(many(20), { total: 130 }),
+      response(many(40).slice(20), { total: 130 }),
+      response(many(40), { total: 130 }),
+      response(many(20), { total: 130 }),
+    )
+    const wrapper = await open()
+    await button(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+
+    useRefreshStore().bump()
+    await flushPromises()
+    expect(fetch.mock.calls[2]![0]).toContain('limit=40&offset=0')
+    expect(wrapper.findAll('article')).toHaveLength(40)
+
+    // Other filters start again from the first page.
+    await wrapper.setProps({ period: 'week' })
+    await flushPromises()
+    expect(fetch.mock.calls[3]![0]).toContain('limit=20&offset=0')
+  })
+
+  it('does not offer more while the list is being replaced', async () => {
+    let answer: (response: Response) => void = () => {}
+    stubFetch(
+      response([incident([incidentClip('c1')])], { total: 2 }),
+      new Promise<Response>((resolve) => (answer = resolve)),
+    )
+    const wrapper = await open()
+    const disabled = () => button(wrapper, 'Load more').element.disabled
+    expect(disabled()).toBe(false)
+
+    await wrapper.setProps({ period: 'week' })
+    expect(disabled()).toBe(true)
+
+    answer(new Response(JSON.stringify(response([incident([incidentClip('c3')])], { total: 2 }))))
+    await flushPromises()
+    expect(disabled()).toBe(false)
+  })
+
   it('says when loading more fails and keeps what is shown', async () => {
     stubFetch(response([incident([incidentClip('c1')])], { total: 2 }), 'fail')
     const show = vi.spyOn(useToastStore(), 'show')
