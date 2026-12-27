@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any, Self
@@ -311,6 +312,40 @@ async def test_database_errors_never_stop_an_alert(
         await outbox.submit(["email"], _message())
     assert "Could not record" in caplog.text
     assert [c for c, _ in send.sent] == ["discord", "email"]
+
+
+async def test_an_outcome_the_database_refused_is_recorded_on_the_next_sweep(
+    db: ClipDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _Clock()
+    send = _Channels(discord=[_DOWN, DELIVERED])
+    outbox = AlertOutbox(db, send, clock=clock)
+
+    away = True
+
+    def unreliable(update: Callable[..., Awaitable[None]]) -> Any:
+        async def attempt(*args: Any) -> None:
+            if away:
+                raise OSError("db")
+            await update(*args)
+
+        return attempt
+
+    for name in ("reschedule_alert_delivery", "finish_alert_delivery"):
+        monkeypatch.setattr(db, name, unreliable(getattr(db, name)))
+
+    await outbox.submit(["discord"], _message())
+    # Still away at the next sweep: kept, and nothing is sent twice.
+    clock.advance(60)
+    await outbox.deliver_due("discord")
+    assert (await _rows(db))[0]["status"] == "sending"
+    assert send.count("discord") == 1
+
+    away = False
+    await outbox.deliver_due("discord")
+    assert await outbox.delivery_state("discord", ["clip-1"]) == "delivered"
+    assert send.count("discord") == 2
+    assert outbox._unsaved == {}
 
 
 async def test_a_sender_that_raises_is_retried(db: ClipDatabase) -> None:

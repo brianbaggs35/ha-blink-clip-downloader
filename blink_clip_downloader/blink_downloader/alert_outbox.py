@@ -19,6 +19,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, Self
 
 from .delivery import Delivery
@@ -49,6 +50,7 @@ _NOTICE_TITLE = "Blink Clip Downloader: alerts are not being delivered"
 
 Sender = Callable[[str, "AlertMessage"], Awaitable[Delivery]]
 Announcer = Callable[[str, str, str], Awaitable[bool]]
+RowUpdate = Callable[[], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,8 @@ class AlertOutbox:
         self._announce = announce
         self._clock = clock
         self._failures: dict[str, int] = {}
+        # What became of alerts whose rows could not be updated, per channel.
+        self._unsaved: dict[str, list[RowUpdate]] = {}
         self._announced: set[str] = set()
 
     # ------------------------------------------------------------------
@@ -182,16 +186,25 @@ class AlertOutbox:
             outcome = await self._send(channel, message)
         except Exception as exc:  # noqa: BLE001
             outcome = Delivery(error=f"Unexpected error ({type(exc).__name__})")
+        await self._record(
+            channel, message, row_id, outcome, attempts=attempts, created=created
+        )
+
+    async def _save(self, channel: str, update: RowUpdate) -> None:
+        """Make *update* to a row, or keep it for the channel's next sweep.
+
+        A row left as ``sending`` would never be tried again, and would count
+        as still on its way, until the add-on restarts.
+        """
         try:
-            await self._record(
-                channel, message, row_id, outcome, attempts=attempts, created=created
-            )
+            await update()
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning(
-                "Could not record the %s alert's outcome: %s",
+                "Could not record the %s alert's outcome, trying again shortly: %s",
                 CHANNEL_LABELS[channel],
                 exc,
             )
+            self._unsaved.setdefault(channel, []).append(update)
 
     async def _record(
         self,
@@ -211,8 +224,15 @@ class AlertOutbox:
                 self._announced.discard(channel)
             if row_id is not None:
                 status = "delivered" if outcome.ok else "dropped"
-                await self._db.finish_alert_delivery(
-                    row_id, status, attempts, now.isoformat()
+                await self._save(
+                    channel,
+                    partial(
+                        self._db.finish_alert_delivery,
+                        row_id,
+                        status,
+                        attempts,
+                        now.isoformat(),
+                    ),
                 )
             return
 
@@ -226,16 +246,28 @@ class AlertOutbox:
             channel, message, outcome, status, attempts=attempts, delay=delay
         )
         if row_id is not None and status == "pending":
-            await self._db.reschedule_alert_delivery(
-                row_id,
-                attempts,
-                next_attempt.isoformat(),
-                outcome.error,
-                now.isoformat(),
+            await self._save(
+                channel,
+                partial(
+                    self._db.reschedule_alert_delivery,
+                    row_id,
+                    attempts,
+                    next_attempt.isoformat(),
+                    outcome.error,
+                    now.isoformat(),
+                ),
             )
         elif row_id is not None:
-            await self._db.finish_alert_delivery(
-                row_id, status, attempts, now.isoformat(), outcome.error
+            await self._save(
+                channel,
+                partial(
+                    self._db.finish_alert_delivery,
+                    row_id,
+                    status,
+                    attempts,
+                    now.isoformat(),
+                    outcome.error,
+                ),
             )
         await self._maybe_announce(channel, outcome)
 
@@ -313,6 +345,8 @@ class AlertOutbox:
 
     async def deliver_due(self, channel: str) -> None:
         """Send *channel*'s alerts whose turn has come, oldest first."""
+        for update in self._unsaved.pop(channel, []):
+            await self._save(channel, update)
         while row := await self._db.claim_alert_delivery(
             channel, self._clock().isoformat()
         ):
@@ -325,9 +359,7 @@ class AlertOutbox:
             message = AlertMessage.from_stored(row["payload"], row["image"])
         except (ValueError, TypeError, KeyError) as exc:
             _LOGGER.warning("Dropping an unreadable saved alert: %s", exc)
-            await self._db.finish_alert_delivery(
-                row["id"], "failed", row["attempts"], now.isoformat()
-            )
+            await self._finish_unsent(channel, row, "failed", now)
             return
         if now - created > MAX_AGE:
             _LOGGER.warning(
@@ -336,9 +368,7 @@ class AlertOutbox:
                 row["clip_id"] or "(unknown)",
                 MAX_AGE.total_seconds() // 3600,
             )
-            await self._db.finish_alert_delivery(
-                row["id"], "expired", row["attempts"], now.isoformat()
-            )
+            await self._finish_unsent(channel, row, "expired", now)
             return
         # A row with no recorded attempt was cut off mid-send by a restart,
         # which is only worth mentioning if that was a while ago.
@@ -349,4 +379,19 @@ class AlertOutbox:
             row["id"],
             attempts=row["attempts"] + 1,
             created=created,
+        )
+
+    async def _finish_unsent(
+        self, channel: str, row: dict[str, Any], status: str, now: datetime
+    ) -> None:
+        """Close a saved alert that will not be sent at all."""
+        await self._save(
+            channel,
+            partial(
+                self._db.finish_alert_delivery,
+                row["id"],
+                status,
+                row["attempts"],
+                now.isoformat(),
+            ),
         )
