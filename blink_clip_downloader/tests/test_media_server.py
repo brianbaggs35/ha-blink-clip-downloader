@@ -8170,53 +8170,6 @@ async def test_finetune_create_raises_returns_500(
         await tc.close()
 
 
-async def test_finetune_get_found(db: ClipDatabase, tmp_path: Path) -> None:
-    server = _make_finetune_server(db, tmp_path)
-    tc = TestClient(TestServer(server._build_app()))
-    await tc.start_server()
-    try:
-        with (
-            patch(
-                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.get_finetune",
-                new=AsyncMock(return_value={"finetune_id": "ft1"}),
-            ),
-            patch(
-                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.close",
-                new=AsyncMock(),
-            ),
-        ):
-            resp = await tc.get("/api/ai/finetune/ft1")
-        assert resp.status == 200
-    finally:
-        await tc.close()
-
-
-async def test_finetune_get_not_found(db: ClipDatabase, tmp_path: Path) -> None:
-    server = _make_finetune_server(db, tmp_path)
-    tc = TestClient(TestServer(server._build_app()))
-    await tc.start_server()
-    try:
-        with (
-            patch(
-                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.get_finetune",
-                new=AsyncMock(return_value=None),
-            ),
-            patch(
-                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.close",
-                new=AsyncMock(),
-            ),
-        ):
-            resp = await tc.get("/api/ai/finetune/ghost")
-        assert resp.status == 404
-    finally:
-        await tc.close()
-
-
-async def test_finetune_get_not_configured(client: TestClient) -> None:
-    resp = await client.get("/api/ai/finetune/ft1")
-    assert resp.status == 400
-
-
 async def test_finetune_delete(db: ClipDatabase, tmp_path: Path) -> None:
     server = _make_finetune_server(db, tmp_path)
     tc = TestClient(TestServer(server._build_app()))

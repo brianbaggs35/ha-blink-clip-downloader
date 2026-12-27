@@ -104,6 +104,10 @@ async def test_archived_clips_are_left_out(db):
     assert await db.get_cleanup_clips() == []
 
 
+async def _suspicious_ids(db) -> set[str]:
+    return {i for i, clip in (await _by_id(db)).items() if clip["suspicious"]}
+
+
 async def test_the_latest_verdict_decides_whether_a_clip_is_suspicious(db):
     for clip_id in ("flagged", "cleared-later", "flagged-later"):
         await _clip(db, clip_id)
@@ -113,10 +117,7 @@ async def test_the_latest_verdict_decides_whether_a_clip_is_suspicious(db):
     await _verdict(db, "flagged-later", False, "2026-01-01T10:00:00+00:00")
     await _verdict(db, "flagged-later", True, "2026-01-02T10:00:00+00:00")
 
-    assert await db.get_suspicious_clip_ids() == {"flagged", "flagged-later"}
-    clips = await _by_id(db)
-    assert clips["flagged"]["suspicious"] is True
-    assert clips["cleared-later"]["suspicious"] is False
+    assert await _suspicious_ids(db) == {"flagged", "flagged-later"}
 
 
 @pytest.mark.parametrize(
@@ -137,7 +138,7 @@ async def test_a_persons_answer_wins_over_the_verdict_it_was_about(
     result_id = await _verdict(db, "c", verdict, "2026-01-01T10:00:00+00:00")
     await _answer(db, "c", result_id, verdict, correct)
 
-    assert (await db.get_suspicious_clip_ids() == {"c"}) is suspicious
+    assert (await _suspicious_ids(db) == {"c"}) is suspicious
 
 
 async def test_a_clip_a_person_called_suspicious_stays_so(db):
@@ -146,7 +147,7 @@ async def test_a_clip_a_person_called_suspicious_stays_so(db):
     await _answer(db, "c", first, False, correct=False)
     await _verdict(db, "c", False, "2026-01-02T10:00:00+00:00")
 
-    assert await db.get_suspicious_clip_ids() == {"c"}
+    assert await _suspicious_ids(db) == {"c"}
 
 
 @pytest.mark.parametrize("about_known_run", [True, False])
@@ -156,11 +157,10 @@ async def test_a_later_flag_counts_again_after_a_clip_was_cleared(db, about_know
     await _answer(db, "c", first if about_known_run else None, True, correct=False)
     await _verdict(db, "c", True, "2026-01-02T10:00:00+00:00")
 
-    assert await db.get_suspicious_clip_ids() == {"c"}
+    assert await _suspicious_ids(db) == {"c"}
 
 
 async def test_nothing_is_reported_without_a_connection():
     db = ClipDatabase("postgresql://unused")
 
     assert await db.get_cleanup_clips() == []
-    assert await db.get_suspicious_clip_ids() == set()

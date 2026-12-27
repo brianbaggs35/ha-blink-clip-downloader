@@ -337,11 +337,6 @@ class Zone:
             )
         )
 
-    @property
-    def is_polygon(self) -> bool:
-        """True when this zone was drawn as a freeform outline."""
-        return bool(self.points)
-
     def contains(self, x: float, y: float) -> bool:
         """True if the normalized point ``(x, y)`` falls inside this zone.
 
@@ -370,7 +365,7 @@ class Zone:
         """Return this zone's outline scaled to a *width* × *height* frame.
 
         A rectangle zone reports its four corners, so callers get a real
-        ring either way and never have to branch on :attr:`is_polygon`.
+        ring either way and never have to branch on the zone's shape.
         """
         if self.points:
             return [(x * width, y * height) for x, y in self.points]

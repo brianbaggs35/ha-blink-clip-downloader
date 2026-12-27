@@ -139,7 +139,7 @@ def test_zone_from_config_rectangle() -> None:
     zone = Zone.from_config({"x_min": 0.1, "y_min": 0.2, "x_max": 0.5, "y_max": 0.6})
     assert zone is not None
     assert zone.bounds == (0.1, 0.2, 0.5, 0.6)
-    assert zone.is_polygon is False
+    assert not zone.points
 
 
 def test_zone_from_config_rectangle_missing_keys_defaults_to_full_frame() -> None:
@@ -153,7 +153,7 @@ def test_zone_from_config_polygon_bounds_are_its_bounding_box() -> None:
         {"shape": "polygon", "points": [[0.2, 0.3], [0.8, 0.1], [0.5, 0.9]]}
     )
     assert zone is not None
-    assert zone.is_polygon is True
+    assert len(zone.points) == 3
     assert zone.bounds == (0.2, 0.1, 0.8, 0.9)
 
 

@@ -15,7 +15,6 @@ import type {
   FeedbackStats,
   FeedbackSubmission,
   FinetuneListResponse,
-  MoondreamFinetune,
   MoondreamInstallStatusResponse,
   SuspiciousClipsResponse,
   SuspiciousPeriod,
@@ -210,10 +209,6 @@ export function listFinetunes(): Promise<FinetuneListResponse> {
 
 export function createFinetune(name: string, rank = 16): Promise<{ finetune_id: string }> {
   return apiPost('/api/ai/finetune', { name, rank })
-}
-
-export function getFinetune(finetuneId: string): Promise<MoondreamFinetune> {
-  return apiGet(`/api/ai/finetune/${finetuneId}`)
 }
 
 export function deleteFinetune(finetuneId: string): Promise<{ deleted: boolean }> {

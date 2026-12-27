@@ -69,7 +69,6 @@ class _MediaServerBase:
     _moondream_api_key: str
     _prompt_debug_enabled: bool
     _face_recognition_enabled: bool
-    _face_ignore_unclear: bool
     _detection: DetectionControls
     _face_frame_width: int
     _face_backend: str
