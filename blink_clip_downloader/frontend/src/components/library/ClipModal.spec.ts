@@ -1023,12 +1023,14 @@ describe('ClipModal', () => {
     fakePlayer.exitFullscreen.mockClear()
     wrapper.find('.modal-title').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))
     expect(pressed).toHaveBeenCalledTimes(1)
-    // It also leaves fullscreen the same way, rather than calling exitFullscreen itself.
+    expect(fakePlayer.exitFullscreen).not.toHaveBeenCalled()
+    // Leaving asks the browser: the skin may not know it is fullscreen yet, and
+    // pressing its button then would ask to enter again.
     fullscreenElement = skin
     wrapper.find('.modal-title').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', bubbles: true }))
-    expect(pressed).toHaveBeenCalledTimes(2)
+    expect(fakePlayer.exitFullscreen).toHaveBeenCalled()
+    expect(pressed).toHaveBeenCalledTimes(1)
     expect(fakePlayer.requestFullscreen).not.toHaveBeenCalled()
-    expect(fakePlayer.exitFullscreen).not.toHaveBeenCalled()
     fullscreenElement = null
     wrapper.unmount()
   })

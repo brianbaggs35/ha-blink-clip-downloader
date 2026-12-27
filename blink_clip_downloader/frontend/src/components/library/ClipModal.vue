@@ -362,18 +362,23 @@ function onEscape(target: HTMLElement, isTextInput: boolean) {
 const OWN_KEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'f', 'F', 'm', 'M', 'l', 'L'])
 
 /** Fullscreen for the whole skin, so the controls come with the picture.
- *  The skin's own Fullscreen button decides what "fullscreen" means (it
- *  compares the fullscreen element with its inner container, not the
- *  `<video-skin>` host), so pressing it keeps its label and state right for
- *  both the F key and a click. Without one (a layout that hides it) the host
+ *  Leaving asks the browser, not the skin: the skin only learns it is
+ *  fullscreen from the `fullscreenchange` event, which comes a moment after,
+ *  and a second F in that gap asked to enter again instead of leaving.
+ *  Entering presses the skin's own Fullscreen button, which decides what
+ *  goes fullscreen (its inner container, not the `<video-skin>` host), so its
+ *  label and state stay right. Without one (a layout that hides it) the host
  *  goes fullscreen directly. */
 function toggleFullscreen() {
-  const button = skinEl.value!.shadowRoot?.querySelector<HTMLElement>('media-fullscreen-button')
-  if (button) {
-    button.click()
-    return
+  const leaving = Boolean(document.fullscreenElement)
+  if (!leaving) {
+    const button = skinEl.value!.shadowRoot?.querySelector<HTMLElement>('media-fullscreen-button')
+    if (button) {
+      button.click()
+      return
+    }
   }
-  const action = document.fullscreenElement ? document.exitFullscreen() : skinEl.value!.requestFullscreen()
+  const action = leaving ? document.exitFullscreen() : skinEl.value!.requestFullscreen()
   action.catch(() => toast.show('Fullscreen not available', true))
 }
 
