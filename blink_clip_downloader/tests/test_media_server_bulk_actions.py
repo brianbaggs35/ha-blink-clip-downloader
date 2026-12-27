@@ -174,6 +174,39 @@ async def test_export_reports_a_clip_it_cannot_read(
     assert "could not be read" in members[clip_export.NOT_INCLUDED_NAME].decode()
 
 
+@pytest.mark.parametrize("fails_on", ["open", "read"])
+async def test_one_clip_that_fails_part_way_does_not_fail_the_export(
+    client: TestClient, db: ClipDatabase, tmp_path: Path, fails_on: str
+) -> None:
+    await _add(db, "bad", tmp_path / "bad.mp4", b"bad")
+    await _add(db, "good", tmp_path / "good.mp4", b"good")
+    real = Path.open
+    opens = 0
+
+    class _Failing(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            raise OSError("I/O error")
+
+    def opened(self: Path, *args: Any, **kwargs: Any) -> Any:
+        nonlocal opens
+        if self.name == "bad.mp4":
+            opens += 1
+            # The first open is the check that the file can be opened at all.
+            if opens > 1:
+                if fails_on == "open":
+                    raise OSError("vanished")
+                return _Failing()
+        return real(self, *args, **kwargs)
+
+    with patch.object(Path, "open", opened):
+        headers, members = await _export(client, ["bad", "good"])
+
+    assert json.loads(headers["X-Export-Left-Out"]) == {"unreadable": 1}
+    note = members.pop(clip_export.NOT_INCLUDED_NAME).decode()
+    assert "could not be read" in note
+    assert members == {"good.mp4": b"good"}
+
+
 async def test_export_that_cannot_be_written_says_so(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
