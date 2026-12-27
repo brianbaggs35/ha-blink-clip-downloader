@@ -7,6 +7,7 @@ for the caller and listed in the export itself.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import tempfile
 import zipfile
@@ -39,6 +40,13 @@ REASON_TEXT = {
     NO_FILE: "its video file is missing",
     UNREADABLE: "its video file could not be read",
 }
+
+
+_COPY_CHUNK = 1 << 20
+
+
+class SourceUnreadable(Exception):
+    """A clip's video could not be read all the way through."""
 
 
 @dataclass
@@ -111,6 +119,29 @@ def open_source(clip: dict[str, Any], scratch: Path) -> tuple[Path | None, str |
         return None, UNREADABLE
 
 
+def copy_and_hash(source: Path, dest: Path) -> str:
+    """Copy *source* to *dest* and return the SHA-256 of what was copied.
+
+    A failure to read the source is one clip's problem; a failure to write
+    the copy (a full disk) is raised as it is, for the whole export.
+    """
+    digest = hashlib.sha256()
+    try:
+        reader = source.open("rb")
+    except OSError as exc:
+        raise SourceUnreadable(str(exc)) from exc
+    with reader, dest.open("wb") as writer:
+        while True:
+            try:
+                chunk = reader.read(_COPY_CHUNK)
+            except OSError as exc:
+                raise SourceUnreadable(str(exc)) from exc
+            if not chunk:
+                return digest.hexdigest()
+            digest.update(chunk)
+            writer.write(chunk)
+
+
 def _add_clip(
     zf: zipfile.ZipFile, clip: dict[str, Any], name: str, scratch: Path
 ) -> str | None:
@@ -122,9 +153,21 @@ def _add_clip(
     source, reason = open_source(clip, scratch)
     if source is None:
         return reason
+    copy = scratch / "video"
     try:
-        zf.write(source, name)
+        # Read to the end before the ZIP is touched: a clip that fails half-way
+        # through a member could not be taken out again.
+        copy_and_hash(source, copy)
+        zf.write(copy, name)
+    except SourceUnreadable as exc:
+        _LOGGER.warning(
+            "Could not read clip %s for a ZIP export: %s",
+            loggable(str(clip.get("id"))),
+            loggable(str(exc)),
+        )
+        return UNREADABLE
     finally:
+        copy.unlink(missing_ok=True)
         if source.parent == scratch:
             source.unlink(missing_ok=True)
     return None

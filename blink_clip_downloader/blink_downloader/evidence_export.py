@@ -50,7 +50,6 @@ CHECKSUMS_NAME = "checksums.txt"
 
 # Stills compared when no detection says which moment matters: one a second.
 _MOTION_SAMPLE_FRAMES = 10
-_COPY_CHUNK = 1024 * 1024
 _SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,8}", re.ASCII)
 
 
@@ -75,10 +74,6 @@ class EvidenceClip:
     events: Sequence[dict[str, Any]] = field(default_factory=tuple)
     boxes: Sequence[dict[str, Any]] = field(default_factory=tuple)
     analysis: dict[str, Any] | None = None
-
-
-class _SourceUnreadable(Exception):
-    """The clip's video could not be read to its end."""
 
 
 def _instant(record: dict[str, Any]) -> datetime | None:
@@ -109,29 +104,6 @@ def _member_stem(number: int, when: datetime | None, camera: str) -> str:
     """A name no other clip in the package has, that sorts as a timeline."""
     stamp = f"{when.astimezone():%Y%m%d-%H%M%S}" if when else "unknown-time"
     return f"{number:03d}_{stamp}_{_safe_name(camera)[:60]}"
-
-
-def _copy_and_hash(source: Path, dest: Path) -> str:
-    """Copy *source* to *dest* and return the SHA-256 of what was copied.
-
-    A failure to read the source is one clip's problem; a failure to write
-    the copy (a full disk) is raised as it is, for the whole export.
-    """
-    digest = hashlib.sha256()
-    try:
-        reader = source.open("rb")
-    except OSError as exc:
-        raise _SourceUnreadable(str(exc)) from exc
-    with reader, dest.open("wb") as writer:
-        while True:
-            try:
-                chunk = reader.read(_COPY_CHUNK)
-            except OSError as exc:
-                raise _SourceUnreadable(str(exc)) from exc
-            if not chunk:
-                return digest.hexdigest()
-            digest.update(chunk)
-            writer.write(chunk)
 
 
 async def _still(
@@ -257,8 +229,8 @@ class _Package:
         copy = self.scratch / "video"
         try:
             try:
-                sha = await asyncio.to_thread(_copy_and_hash, source, copy)
-            except _SourceUnreadable as exc:
+                sha = await asyncio.to_thread(clip_export.copy_and_hash, source, copy)
+            except clip_export.SourceUnreadable as exc:
                 _LOGGER.warning(
                     "Could not read clip %s for an evidence package: %s",
                     loggable(clip.clip_id),
