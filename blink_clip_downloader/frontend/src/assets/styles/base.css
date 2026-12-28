@@ -770,8 +770,12 @@ body.nav-collapsed {
    just needs an inset to actually engage the sticky behavior, and
    right-alignment already comes from PrimeVue's own .p-scrolltop-sticky
    rule (margin-inline-start: auto). */
+/* PrimeVue gives the button an inline z-index from its overlay layer (1100 and
+   up), which puts it on top of the clip player, the dialogs and the phone menu.
+   It only has to sit above the grid, so it is held below all of those. */
 .lib-main .p-scrolltop {
   bottom: 0.75rem;
+  z-index: 90 !important;
 }
 
 /* ── Clip grid ────────────────────────────────────────── */
