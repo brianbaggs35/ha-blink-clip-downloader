@@ -396,7 +396,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --start-interval=5s
 # here lets code-only releases reuse the large Python/CV layers and lets
 # Supervisor pull only the changed application layer.
 ARG BUILD_ARCH
-ARG BUILD_VERSION=6.3.0
+ARG BUILD_VERSION=6.3.1
 
 LABEL \
     org.opencontainers.image.title="Blink Clip Downloader" \
