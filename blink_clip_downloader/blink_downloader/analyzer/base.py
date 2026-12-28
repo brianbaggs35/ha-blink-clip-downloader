@@ -2635,15 +2635,19 @@ class BaseAnalyzer(abc.ABC):
         """How many candidate frames the configured strategy wants to rank.
 
         The motion-ranking strategies oversample so there is something to
-        choose between; the others only ever need the budget itself. The
-        budget is ``max_frames``, or ``ai_max_frames_long_clips`` on a clip
-        known to be long, so that a long-clip budget larger than the frames
-        ``frame_interval`` gives is still met.
+        choose between; the others only need what will be sent. On a clip
+        known to be long that is ``ai_max_frames_long_clips``, or twice
+        ``max_frames`` (see :meth:`_target_frame_count`), so that a budget
+        larger than the frames ``frame_interval`` gives is still met.
         """
+        long_clip = clip_duration > _LONG_CLIP_THRESHOLD_SECONDS
         budget = self._max_frames
-        if self._long_clip_frames and clip_duration > _LONG_CLIP_THRESHOLD_SECONDS:
+        if self._long_clip_frames and long_clip:
             budget = self._long_clip_frames
-        return budget * 2 if self._frame_strategy in ("smart", "adaptive") else budget
+        pool = budget * 2 if self._frame_strategy in ("smart", "adaptive") else budget
+        if long_clip and not self._long_clip_frames:
+            pool = max(pool, self._max_frames * _LONG_CLIP_FRAME_MULTIPLIER)
+        return pool
 
     def _extraction_interval(self, clip_duration: float) -> float:
         """Seconds between extracted frames, tightened for a short clip.
