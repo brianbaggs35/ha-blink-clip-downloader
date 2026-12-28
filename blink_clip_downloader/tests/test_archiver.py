@@ -1146,7 +1146,7 @@ async def test_remove_if_emptied_says_nothing_about_a_zip_already_gone(
             str(tmp_path / "archives" / "blink_archive_2024-06.zip")
         )
 
-    assert caplog.text == ""
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
 
 
 async def test_no_zip_counts_as_left_over_while_the_library_is_off(

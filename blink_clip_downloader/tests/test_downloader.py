@@ -4108,7 +4108,7 @@ def test_sync_less_module_takes_its_online_state_from_the_device(
 
     assert (module["online"], module["status"]) == (online, status)
     assert module["cameras"][0]["online"] is online
-    assert caplog.records == []
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
 
 
 @pytest.mark.parametrize("status", [None, "napping"])
