@@ -106,7 +106,8 @@ def test_gone_means_no_record_and_no_video(tmp_path):
 
     gone = m.find_gone({"recorded"}, {str(tmp_path / "same-path.mp4")})
 
-    assert m.remove(gone) == 1
+    removed = m.remove(gone)
+    assert removed == 1
     assert _ids(m) == ["recorded", "same-path", "on-disk", "no-path"]
     # Damaged lines are left as they are.
     assert "not json\n[1]\n" in (tmp_path / "manifest.json").read_text()
@@ -120,7 +121,8 @@ def test_without_a_library_missing_storage_removes_nothing(tmp_path):
     assert m.find_gone(None, set()) == set()
 
     _listed(m, tmp_path, "c", video=True)
-    assert m.remove(m.find_gone(None, set())) == 2
+    removed = m.remove(m.find_gone(None, set()))
+    assert removed == 2
     assert _ids(m) == ["c"]
 
 
@@ -130,13 +132,16 @@ def test_an_entry_added_while_looking_is_kept(tmp_path):
     gone = m.find_gone(set(), set())
     _listed(m, tmp_path, "new", video=False)
 
-    assert m.remove(gone) == 1
+    removed = m.remove(gone)
+    assert removed == 1
     assert _ids(m) == ["new"]
 
 
 def test_nothing_to_remove_leaves_the_file_alone(tmp_path):
     m = make_manifest(tmp_path)
     assert m.find_gone(set(), set()) == set()
-    assert m.remove(set()) == 0
-    assert m.remove({b"never there"}) == 0
+    removed = m.remove(set())
+    assert removed == 0
+    removed = m.remove({b"never there"})
+    assert removed == 0
     assert not (tmp_path / "manifest.json").exists()
