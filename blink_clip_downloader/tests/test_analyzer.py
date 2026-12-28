@@ -10821,6 +10821,32 @@ def test_long_clip_budget_is_extracted_finely_enough_to_be_met(
     assert math.ceil(45.0 / interval) >= 40
 
 
+@pytest.mark.parametrize(
+    ("strategy", "pool"),
+    [("smart", 40), ("adaptive", 40), ("sequential", 40), ("uniform", 40)],
+)
+def test_twice_max_frames_is_extracted_for_a_long_clip(
+    strategy: str, pool: int
+) -> None:
+    """A 60 s clip yields 30 frames at the configured 2 s spacing, fewer than
+    the 40 a Max Frames of 20 asks for (BCD-219)."""
+    analyzer = ClipAnalyzer(
+        ollama_url="http://localhost:11434",
+        model="llava:7b",
+        prompt="p",
+        max_frames=20,
+        frame_interval=2.0,
+        frame_strategy=strategy,
+    )
+
+    assert analyzer._target_frame_count(30, clip_duration=60.0) == 40
+    assert analyzer._extraction_pool_size(60.0) == pool
+    assert math.ceil(60.0 / analyzer._extraction_interval(60.0)) == 40
+    # A short clip is as it was.
+    assert analyzer._extraction_interval(30.0) * pool >= 30.0
+    assert analyzer._extraction_pool_size(30.0) == analyzer._extraction_pool_size()
+
+
 def test_long_clip_budget_is_capped_at_what_the_clip_can_supply() -> None:
     """Asking for more frames than exist must not read as missing evidence."""
     analyzer = _long_budget_analyzer(120)
