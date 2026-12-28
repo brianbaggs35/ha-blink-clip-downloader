@@ -504,6 +504,13 @@ class ClipLibraryMixin(_DatabaseBase):
         )
         return [_row_to_dict(r) for r in rows]
 
+    async def get_all_clip_ids(self) -> set[str]:
+        """Return the id of every clip in the library, archived ones included."""
+        if self._pool is None:
+            return set()
+        rows = await self._pool.fetch("SELECT id FROM clips")
+        return {r["id"] for r in rows}
+
     async def get_all_file_paths(self) -> set[str]:
         """Return the set of all ``file_path`` values currently indexed."""
         if self._pool is None:

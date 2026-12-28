@@ -124,7 +124,8 @@ configuration:
     name: Clip-Manifest erstellen
     description: >-
       Pflegt ein JSON-Manifest unter /data/clip_manifest.json mit
-      Metadaten zu jedem heruntergeladenen Clip.
+      Metadaten zu jedem heruntergeladenen Clip. Gelöschte Clips werden daraus
+      entfernt.
   ha_camera_entities:
     name: Entitäten pro Kamera in Home Assistant
     description: >-

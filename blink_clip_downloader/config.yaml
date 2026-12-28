@@ -69,7 +69,7 @@ options:
   download_path: "/share/blink-clips"
   # Create a sub-folder for each camera inside download_path.
   organize_by_camera: true
-  # Create a YYYY/MM/DD sub-folder structure inside each camera folder.
+  # Create one YYYY-MM-DD sub-folder per recording date.
   organize_by_date: true
   # Filename template. Supports {camera} and {timestamp}.
   filename_format: "{camera}_{timestamp}"

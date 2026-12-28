@@ -6296,3 +6296,14 @@ async def test_get_clips_sharing_name_finds_a_name_and_its_id_copies(
 
 async def test_get_clips_sharing_name_without_a_database() -> None:
     assert await ClipDatabase().get_clips_sharing_name("/share/c/a.mp4") == []
+
+
+async def test_clip_ids_of_a_library_that_is_off_are_none():
+    assert await ClipDatabase().get_all_clip_ids() == set()
+
+
+async def test_clip_ids_include_every_clip(db):
+    await db.add_clip(
+        {"id": "a", "camera": "c", "path": "/x/a.mp4", "timestamp": "2026-01-01"}
+    )
+    assert await db.get_all_clip_ids() == {"a"}

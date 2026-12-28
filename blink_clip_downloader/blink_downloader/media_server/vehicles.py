@@ -25,6 +25,7 @@ from .support import (
     _CLIP_NOT_FOUND,
     _INVALID_JSON_BODY,
     _SETTINGS_WRITE_FAILED,
+    _json_object,
     confined_path,
 )
 
@@ -80,11 +81,11 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
         return web.json_response({"car_description": fallback})
 
     async def _handle_vehicle_settings_put(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-            car_description = str(body.get("car_description", "") or "").strip()
-        except Exception:  # noqa: BLE001
-            raise web.HTTPBadRequest(text=_INVALID_JSON_BODY)
+        body = await _json_object(request)
+        description = body.get("car_description")
+        if not isinstance(description, str):
+            raise web.HTTPBadRequest(text="car_description must be text")
+        car_description = description.strip()
 
         # Applied before the write attempt, not after: a failure to persist
         # for next restart shouldn't also cost the user the immediate,

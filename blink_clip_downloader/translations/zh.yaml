@@ -94,7 +94,7 @@ configuration:
   create_clip_manifest:
     name: 创建片段清单
     description: >-
-      在 /data/clip_manifest.json 中维护一份 JSON 清单，记录每个已下载片段的元数据。
+      在 /data/clip_manifest.json 中维护一份 JSON 清单，记录每个已下载片段的元数据。已删除的片段会从中移除。
   ha_camera_entities:
     name: 每个摄像头的 Home Assistant 实体
     description: >-

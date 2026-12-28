@@ -125,7 +125,8 @@ configuration:
     name: Créer un manifeste des clips
     description: >-
       Tient à jour un manifeste JSON dans /data/clip_manifest.json avec
-      les métadonnées de chaque clip téléchargé.
+      les métadonnées de chaque clip téléchargé. Les clips supprimés en sont
+      retirés.
   ha_camera_entities:
     name: Entités par caméra dans Home Assistant
     description: >-

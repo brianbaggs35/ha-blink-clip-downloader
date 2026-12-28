@@ -121,7 +121,7 @@ configuration:
     name: Создавать манифест клипов
     description: >-
       Ведёт JSON-манифест в /data/clip_manifest.json с метаданными
-      каждого загруженного клипа.
+      каждого загруженного клипа. Удалённые клипы из него убираются.
   ha_camera_entities:
     name: Объекты Home Assistant для каждой камеры
     description: >-
