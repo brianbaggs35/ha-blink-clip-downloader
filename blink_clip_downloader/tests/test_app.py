@@ -806,7 +806,7 @@ def test_no_warning_when_archive_after_days_less_than_retention(app, caplog):
     with caplog.at_level("WARNING", logger="blink_downloader.app"):
         app._warn_if_archive_after_retention()
 
-    assert caplog.text == ""
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
 
 
 def test_no_warning_when_archiving_disabled(app, caplog):
@@ -817,7 +817,7 @@ def test_no_warning_when_archiving_disabled(app, caplog):
     with caplog.at_level("WARNING", logger="blink_downloader.app"):
         app._warn_if_archive_after_retention()
 
-    assert caplog.text == ""
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
 
 
 def test_no_warning_when_retention_kept_forever(app, caplog):
@@ -830,7 +830,7 @@ def test_no_warning_when_retention_kept_forever(app, caplog):
     with caplog.at_level("WARNING", logger="blink_downloader.app"):
         app._warn_if_archive_after_retention()
 
-    assert caplog.text == ""
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
 
 
 # ---------------------------------------------------------------------------

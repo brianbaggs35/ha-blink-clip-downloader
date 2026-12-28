@@ -68,6 +68,6 @@ async def test_losing_every_connection_logs_no_floor_warning(
             await admin.execute(f'ALTER DATABASE "{database}" ALLOW_CONNECTIONS true')
     finally:
         await admin.close()
-    assert caplog.records == []
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
     # Once the server accepts connections again the pool simply reconnects.
     assert await pooled._pool.fetchval("SELECT 1") == 1

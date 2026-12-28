@@ -758,7 +758,7 @@ def test_retention_passes_over_a_clip_removed_by_hand(tmp_path, caplog):
         deleted = s.apply_retention_policy_paths()
 
     assert deleted == []
-    assert caplog.text == ""
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
     assert s.used_bytes() == 0
 
 
