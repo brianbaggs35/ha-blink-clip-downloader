@@ -285,6 +285,11 @@ class ClipArchiver:
             return
         _LOGGER.info("Deleted %s: its last clip was deleted", loggable(zip_path.name))
 
+    def hold_zips(self) -> asyncio.Lock:
+        """Held while a whole archive is deleted, so that no clip is added to
+        its ZIP between reading its records and removing the file."""
+        return self._zip_lock
+
     async def unrecorded_archives(self) -> list[dict[str, Any]]:
         """``{archive_path, size}`` of each monthly ZIP no clip record points at."""
         async with self._zip_lock:
