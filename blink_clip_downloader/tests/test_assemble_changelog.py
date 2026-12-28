@@ -388,8 +388,8 @@ def test_assembling_writes_the_entries_and_removes_the_fragments(
     _fragment(root, "BCD-3.release.md", "changed the release.")
     assert ac.main(["--root", str(root), "--yes"]) == 0
     section = _changelog(root).split("## 6.2.4")[0]
-    assert "- BCD-2: fixed the thing." in section
-    assert "- BCD-3: changed the release." in section
+    assert "- fixed the thing (BCD-2)" in section
+    assert "- changed the release (BCD-3)" in section
     assert "### Release Workflow" in section
     assert _fragments_left(root) == ["README.md"]
     out = capsys.readouterr().out
@@ -445,7 +445,7 @@ def test_the_question_is_asked_and_yes_builds(
     monkeypatch.setattr("builtins.input", lambda q: asked.append(q) or " Yes ")
     assert ac.main(["--root", str(root)]) == 0
     assert asked == ["Build these 1 fragment(s) into '## 6.2.5'? [y/N] "]
-    assert "- BCD-2: fixed the thing." in _changelog(root)
+    assert "- fixed the thing (BCD-2)" in _changelog(root)
 
 
 @pytest.mark.parametrize("answer", ["", "n", "no", "maybe"])
@@ -502,7 +502,7 @@ def test_the_version_comes_from_config_unless_one_is_given(tmp_path: Path) -> No
     assert ac.main(["--root", str(root), "--yes"]) == 0
     text = _changelog(root)
     assert text.index("## 6.3.0") < text.index("## 6.2.5")
-    assert "- BCD-2: fixed the thing." in text.split("## 6.2.5")[0]
+    assert "- fixed the thing (BCD-2)" in text.split("## 6.2.5")[0]
 
 
 def test_with_nothing_to_assemble_nothing_changes(

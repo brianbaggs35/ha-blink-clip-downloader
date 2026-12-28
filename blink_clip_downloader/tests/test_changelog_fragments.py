@@ -114,7 +114,7 @@ def test_a_badly_named_file_is_reported(fragments_dir: Path, name: str) -> None:
     assert fragments == []
     assert len(problems) == 1
     assert name in problems[0]
-    assert "<KEY>.<bug|dependency|release>.md" in problems[0]
+    assert "<KEY>.<feature|notice|improvement|bug|dependency|release>.md" in problems[0]
 
 
 @pytest.mark.parametrize(
@@ -126,8 +126,8 @@ def test_a_badly_named_file_is_reported(fragments_dir: Path, name: str) -> None:
         ("* starts with a star", "leading '- '"),
         ("BCD-3: repeats the key", "leave the ticket key out"),
         ("BCD-3 repeats the key", "leave the ticket key out"),
-        ("fine first line\n## a heading", "heading"),
-        ("fine first line\n#### four hashes is not an outline heading", None),
+        ("## a heading", "heading"),
+        ("#### four hashes is not an outline heading", None),
     ],
 )
 def test_bad_content_is_reported(
@@ -151,10 +151,11 @@ def test_another_projects_ticket_key_is_accepted(fragments_dir: Path) -> None:
     assert fragments[0].key == "AR-12"
 
 
-def test_windows_line_endings_are_normalised(fragments_dir: Path) -> None:
-    (fragments_dir / "BCD-3.bug.md").write_bytes(b"one\r\ntwo\r\n")
-    fragments, _ = cf.load_fragments(fragments_dir)
-    assert fragments[0].text == "one\ntwo"
+def test_a_windows_line_ending_is_not_a_second_line(fragments_dir: Path) -> None:
+    (fragments_dir / "BCD-3.bug.md").write_bytes(b"one\r\n")
+    fragments, problems = cf.load_fragments(fragments_dir)
+    assert problems == []
+    assert fragments[0].text == "one"
 
 
 def test_an_entry_written_twice_is_reported(fragments_dir: Path) -> None:
@@ -166,17 +167,63 @@ def test_an_entry_written_twice_is_reported(fragments_dir: Path) -> None:
     assert "already has this ticket, type and index" in problems[0]
 
 
-def test_a_fragment_renders_as_a_bullet_with_its_key(fragments_dir: Path) -> None:
-    _fragment(
-        fragments_dir, "BCD-3.bug.md", "first line\n\nsecond paragraph\nthird line"
-    )
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("fixed a thing", "- fixed a thing (BCD-3)"),
+        # one trailing full stop goes, so the key does not sit after it
+        ("fixed a thing.", "- fixed a thing (BCD-3)"),
+        ("**Live View**: fixed it", "- **Live View**: fixed it (BCD-3)"),
+    ],
+)
+def test_a_fragment_renders_as_one_bullet_ending_in_its_key(
+    fragments_dir: Path, text: str, line: str
+) -> None:
+    _fragment(fragments_dir, "BCD-3.bug.md", text)
     fragments, _ = cf.load_fragments(fragments_dir)
-    assert fragments[0].render() == [
-        "- BCD-3: first line",
-        "",
-        "  second paragraph",
-        "  third line",
-    ]
+    assert fragments[0].render() == line
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "complaint"),
+    [
+        ("BCD-3.bug.md", "first line\nsecond line", "write one line"),
+        ("BCD-3.bug.md", "x" * (cf.MAX_ENTRY_LENGTH + 1), "221 characters is too long"),
+        ("BCD-3.feature.md", "a new page", "name in bold"),
+        ("BCD-3.bug.md", "fixed it (BCD-3)", "leave the ticket key out"),
+        ("BCD-3.bug.md", "fixed it (BCD-3).", "leave the ticket key out"),
+    ],
+)
+def test_an_entry_nobody_would_skim_is_refused(
+    fragments_dir: Path, name: str, text: str, complaint: str
+) -> None:
+    _fragment(fragments_dir, name, text)
+    fragments, problems = cf.load_fragments(fragments_dir)
+    assert fragments == []
+    assert complaint in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "entry"),
+    [
+        ("New: **Notes**: on a clip", "**Notes**: on a clip"),
+        ("New: you can leave a note", "You can leave a note"),
+    ],
+)
+def test_a_feature_written_as_a_bug_before_there_was_a_feature_type_is_listed_as_new(
+    fragments_dir: Path, text: str, entry: str
+) -> None:
+    _fragment(fragments_dir, "BCD-3.bug.md", text)
+    fragments, problems = cf.load_fragments(fragments_dir)
+    assert problems == []
+    assert (fragments[0].kind, fragments[0].text) == ("feature", entry)
+
+
+def test_an_entry_of_exactly_the_longest_length_is_accepted(
+    fragments_dir: Path,
+) -> None:
+    _fragment(fragments_dir, "BCD-3.bug.md", "x" * cf.MAX_ENTRY_LENGTH)
+    assert cf.load_fragments(fragments_dir)[1] == []
 
 
 # --- assembling CHANGELOG.md ----------------------------------------------------------------
@@ -190,20 +237,73 @@ def _load(directory: Path, **files: str) -> list:
     return fragments
 
 
-def test_entries_are_separated_by_a_blank_line_like_the_ones_already_there(
-    fragments_dir: Path,
-) -> None:
+def test_new_entries_are_listed_one_under_the_other(fragments_dir: Path) -> None:
     fragments = _load(
         fragments_dir, BCD_5_bug="fix five", BCD_6_bug="fix six", BCD_7_bug="fix seven"
     )
     out = cf.assemble(CHANGELOG, "6.2.4", fragments)
     assert (
-        "- BCD-70: fixed a test.\n\n- BCD-5: fix five\n\n- BCD-6: fix six\n\n- BCD-7: fix seven\n\n### Dependency Updates"
+        "- BCD-70: fixed a test.\n- fix five (BCD-5)\n- fix six (BCD-6)\n- fix seven (BCD-7)\n\n### Dependency Updates"
         in out
     )
     # a subsection with nothing in it yet starts straight after its heading
     out = cf.assemble(CHANGELOG, "6.2.4", _load(fragments_dir, BCD_8_release="ship"))
-    assert "### Release Workflow\n\n- BCD-8: ship\n\n## 6.2.3" in out
+    assert "### Release Workflow\n\n- ship (BCD-8)\n\n## 6.2.3" in out
+
+
+def test_what_is_new_comes_first_and_internal_work_last(fragments_dir: Path) -> None:
+    fragments = _load(
+        fragments_dir,
+        BCD_1_release="ship it",
+        BCD_2_dependency="bump it",
+        BCD_3_bug="fix it",
+        BCD_4_improvement="better",
+        BCD_5_notice="check this",
+        BCD_6_feature="**Dashboard**: a first page",
+    )
+    out = cf.assemble("# Changelog\n", "1.0.0", fragments)
+    assert [line for line in out.split("\n") if line.startswith("### ")] == [
+        "### New features",
+        "### Before you update",
+        "### Improvements",
+        "### Bug fixes",
+        "### Dependency Updates",
+        "### Release Workflow",
+    ]
+
+
+def test_entries_about_the_same_thing_are_kept_together(fragments_dir: Path) -> None:
+    fragments = _load(
+        fragments_dir,
+        BCD_1_bug="**Live View**: one",
+        BCD_2_bug="**Library**: two",
+        BCD_3_bug="**live view**: three",
+        BCD_4_bug="four",
+    )
+    out = cf.assemble("# Changelog\n", "1.0.0", fragments)
+    assert out.split("### Bug fixes\n\n")[1] == (
+        "- **Live View**: one (BCD-1)\n"
+        "- **live view**: three (BCD-3)\n"
+        "- **Library**: two (BCD-2)\n"
+        "- four (BCD-4)\n"
+    )
+
+
+def test_a_later_build_joins_the_lines_already_there_for_that_thing(
+    fragments_dir: Path,
+) -> None:
+    changelog = (
+        "# Changelog\n\n## 6.2.4\n\n### Bug fixes\n\n"
+        "- **Live View**: written by hand,\n  over two lines\n"
+        "- **Library**: another\n"
+    )
+    fragments = _load(fragments_dir, BCD_9_bug="**Live View**: added later")
+    out = cf.assemble(changelog, "6.2.4", fragments)
+    assert out.split("### Bug fixes\n\n")[1] == (
+        "- **Live View**: written by hand,\n  over two lines\n"
+        "- **Live View**: added later (BCD-9)\n"
+        "- **Library**: another\n"
+    )
 
 
 def test_a_new_release_is_added_above_the_newest(fragments_dir: Path) -> None:
@@ -216,9 +316,9 @@ def test_a_new_release_is_added_above_the_newest(fragments_dir: Path) -> None:
     out = cf.assemble(CHANGELOG, "6.2.5", fragments)
     assert out.startswith(
         "# Changelog\n\n## 6.2.5\n\n"
-        "### Bug fixes\n\n- BCD-5: fix five\n\n"
-        "### Dependency Updates\n\n- BCD-6: bump six\n\n"
-        "### Release Workflow\n\n- BCD-7: ship seven\n\n"
+        "### Bug fixes\n\n- fix five (BCD-5)\n\n"
+        "### Dependency Updates\n\n- bump six (BCD-6)\n\n"
+        "### Release Workflow\n\n- ship seven (BCD-7)\n\n"
         "## 6.2.4\n"
     )
     assert out.endswith(CHANGELOG.split("# Changelog\n\n", 1)[1])
@@ -236,7 +336,7 @@ def test_a_new_release_only_has_the_subsections_it_needs(fragments_dir: Path) ->
 
 def test_a_changelog_with_no_releases_gets_the_first(fragments_dir: Path) -> None:
     out = cf.assemble("# Changelog\n", "1.0.0", _load(fragments_dir, BCD_1_bug="first"))
-    assert out == "# Changelog\n\n## 1.0.0\n\n### Bug fixes\n\n- BCD-1: first\n"
+    assert out == "# Changelog\n\n## 1.0.0\n\n### Bug fixes\n\n- first (BCD-1)\n"
 
 
 def test_fragments_join_the_existing_section_for_that_version(
@@ -251,22 +351,22 @@ def test_fragments_join_the_existing_section_for_that_version(
     section = out.split("## 6.2.4", 1)[1].split("## 6.2.3", 1)[0]
     # appended after the entries already there, in the right subsection, with the rest left as it was
     assert section.index("- BCD-70: fixed a test.") < section.index(
-        "- BCD-75: a new bug fix"
+        "- a new bug fix (BCD-75)"
     )
-    assert section.index("- BCD-75: a new bug fix") < section.index(
+    assert section.index("- a new bug fix (BCD-75)") < section.index(
         "### Dependency Updates"
     )
     assert section.index("### Release Workflow") < section.index(
-        "- BCD-82: a workflow change"
+        "- a workflow change (BCD-82)"
     )
     assert (
-        "- BCD-67: this release is version 6.2.4.\n\n- BCD-70: fixed a test.\n\n- BCD-75"
+        "- BCD-67: this release is version 6.2.4.\n\n- BCD-70: fixed a test.\n- a new bug fix"
         in section
     )
     assert "- BCD-68: updated everything." in section
     # the next release is untouched and still separated by a blank line
     assert out.endswith("## 6.2.3\n\n### Bug fixes\n\n- BCD-61: an older entry.\n")
-    assert "a workflow change\n\n## 6.2.3" in out
+    assert "a workflow change (BCD-82)\n\n## 6.2.3" in out
 
 
 def test_a_missing_subsection_is_added_in_its_place(fragments_dir: Path) -> None:
@@ -283,7 +383,7 @@ def test_a_missing_subsection_goes_last_when_nothing_follows_it(
     changelog = "# Changelog\n\n## 6.2.4\n\n### Bug fixes\n\n- BCD-1: one\n"
     out = cf.assemble(changelog, "6.2.4", _load(fragments_dir, BCD_3_release="three"))
     assert out == (
-        "# Changelog\n\n## 6.2.4\n\n### Bug fixes\n\n- BCD-1: one\n\n### Release Workflow\n\n- BCD-3: three\n"
+        "# Changelog\n\n## 6.2.4\n\n### Bug fixes\n\n- BCD-1: one\n\n### Release Workflow\n\n- three (BCD-3)\n"
     )
 
 
@@ -312,7 +412,7 @@ def test_the_assembly_is_idempotent_once_the_fragments_are_gone(
 
     assert cf.main(args) == 0
     once = changelog.read_text(encoding="utf-8")
-    assert "- BCD-5: fix five" in once
+    assert "- fix five (BCD-5)" in once
     assert list(fragments_dir.iterdir()) == []
 
     assert cf.main(args) == 0
@@ -329,10 +429,18 @@ def test_the_real_changelog_survives_an_assembly_unchanged_apart_from_the_additi
     ]  # the newest release's version
     out = cf.assemble(original, top, fragments)
     added = [line for line in out.split("\n") if line not in original.split("\n")]
-    assert added == ["- BCD-999: a new entry"]
+    assert added == ["- a new entry (BCD-999)"]
     # nothing was lost: every original line is still there, in order
     remaining = iter(out.split("\n"))
     assert all(line in remaining for line in original.split("\n") if line.strip())
+
+
+def test_an_entry_already_written_in_the_new_form_is_reported(
+    fragments_dir: Path,
+) -> None:
+    fragments = _load(fragments_dir, BCD_5_bug="fix five.")
+    assert cf.already_written("## 1.0.0\n\n- fix five (BCD-5)\n", fragments)
+    assert not cf.already_written("## 1.0.0\n\n- fix five (BCD-6)\n", fragments)
 
 
 # --- the version -----------------------------------------------------------------------------
@@ -371,7 +479,7 @@ def test_build_defaults_to_the_version_in_config_yaml(
 
     assert code == 0
     assert (
-        "## 6.2.9\n\n### Bug fixes\n\n- BCD-5: fix five\n\n## 6.2.4"
+        "## 6.2.9\n\n### Bug fixes\n\n- fix five (BCD-5)\n\n## 6.2.4"
         in changelog.read_text(encoding="utf-8")
     )
 
@@ -562,7 +670,10 @@ def test_requirement(
     problem = cf.requirement_problem(changes, base, labels)
     assert (problem is not None) is needs_one
     if problem is not None:
-        assert "changelog.d/<TICKET>.<bug|dependency|release>.md" in problem
+        assert (
+            "changelog.d/<TICKET>.<feature|notice|improvement|bug|dependency|release>.md"
+            in problem
+        )
         assert "skip-changelog" in problem
 
 
@@ -787,7 +898,7 @@ def test_building_then_releasing_passes(
     assert cf.main(["release", *shared]) == 1
     assert cf.main(["build", *shared]) == 0
     assert cf.main(["release", *shared]) == 0
-    assert "- BCD-5: fix five" in changelog.read_text(encoding="utf-8")
+    assert "- fix five (BCD-5)" in changelog.read_text(encoding="utf-8")
 
 
 def test_a_release_whose_section_is_missing_fails(
@@ -1043,7 +1154,7 @@ def test_an_empty_heading_is_filled_by_build_and_then_passes_the_gate(
     assert cf.main(["build", *args]) == 0
     assert cf.main(["release", *args]) == 0
     text = changelog.read_text(encoding="utf-8")
-    assert "## 6.2.5\n\n### Bug fixes\n\n- BCD-5: fix five\n\n## 6.2.4" in text
+    assert "## 6.2.5\n\n### Bug fixes\n\n- fix five (BCD-5)\n\n## 6.2.4" in text
     assert text.count("## 6.2.5") == 1
 
 
