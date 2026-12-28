@@ -119,7 +119,7 @@ export const AppTheme = definePreset(Aura, {
     // Same reasoning: Aura's light muted text (surface.500, 4.47:1 on white)
     // becomes base.css's own light --muted.
     text: {
-      mutedColor: 'light-dark(#6b6b78, {surface.400})',
+      mutedColor: 'light-dark(#62626f, {surface.400})',
     },
     colorScheme: {
       light: {
@@ -177,7 +177,7 @@ export const AppTheme = definePreset(Aura, {
       // surface.500 placeholder is 4.47:1 on a white field. Placeholders are
       // text someone has to read ("Choose what it is"), so they are held to
       // the same 4.5.
-      placeholderColor: 'light-dark(#6b6b78, {surface.400})',
+      placeholderColor: 'light-dark(#62626f, {surface.400})',
     },
   },
   components: {
@@ -188,21 +188,34 @@ export const AppTheme = definePreset(Aura, {
     // (warn 2.8). One shade darker passes (secondary takes base.css's own
     // --muted, as text.mutedColor above does); dark halves are Aura's own.
     button: {
+      // White on Aura's light-mode red.500 is 3.76:1 (Disarm Entire System,
+      // Clear Stats, every confirm dialog); one shade darker passes. The
+      // dark halves are Aura's own.
+      root: {
+        danger: {
+          background: 'light-dark({red.600}, {red.400})',
+          hoverBackground: 'light-dark({red.700}, {red.300})',
+          activeBackground: 'light-dark({red.800}, {red.200})',
+          borderColor: 'light-dark({red.600}, {red.400})',
+          hoverBorderColor: 'light-dark({red.700}, {red.300})',
+          activeBorderColor: 'light-dark({red.800}, {red.200})',
+        },
+      },
       text: {
         danger: { color: 'light-dark({red.700}, {red.400})' },
-        secondary: { color: 'light-dark(#6b6b78, {surface.400})' },
+        secondary: { color: 'light-dark(#62626f, {surface.400})' },
       },
       outlined: {
         danger: { color: 'light-dark({red.700}, {red.400})' },
-        secondary: { color: 'light-dark(#6b6b78, {surface.400})' },
+        secondary: { color: 'light-dark(#62626f, {surface.400})' },
       },
     },
     // The unchosen options of every SelectButton (the Assets editor's
     // Rectangle/Freeform, Automations' pickers): surface.500 on the group's
     // surface.100 background is 3.87:1. Same fix as the secondary button.
     togglebutton: {
-      root: { color: 'light-dark(#6b6b78, {surface.400})' },
-      icon: { color: 'light-dark(#6b6b78, {surface.400})' },
+      root: { color: 'light-dark(#62626f, {surface.400})' },
+      icon: { color: 'light-dark(#62626f, {surface.400})' },
     },
     message: {
       warn: {

@@ -80,7 +80,8 @@ class FaceOutcome(StrEnum):
     UNFAMILIAR = "unfamiliar"
     #: Someone enrolled but not approved is in the clip.
     NOT_APPROVED = "not_approved"
-    #: A frame could not be examined.
+    #: A frame could not be examined, or the check of who else was in view
+    #: could not be made.
     UNEXAMINED = "unexamined"
     #: A face too small to judge matched nobody (``_MIN_JUDGEABLE_WIDTH``):
     #: recognition cannot tell who it is at this resolution, and the Ignore
@@ -113,7 +114,11 @@ HELD_BACK_OUTCOMES = (
 
 
 def classify_face_outcome(
-    result: RecognitionOutcome, *, recognized: bool, extra_people: bool
+    result: RecognitionOutcome,
+    *,
+    recognized: bool,
+    extra_people: bool,
+    people_unchecked: bool = False,
 ) -> str:
     """The :class:`FaceOutcome` of a clip, or ``""`` if nothing was examined.
 
@@ -126,6 +131,9 @@ def classify_face_outcome(
     set aside when that would leave the clip recognized, so the panel never
     promises more than turning it on delivers: with more people in view than
     were recognized, it would still not count, and that is the reason given.
+
+    *people_unchecked* is the check of who else was in view failing (object
+    detection was on and did not run), which counts as something unexamined.
     """
     tally = result.tally
     if tally is None:
@@ -138,7 +146,7 @@ def classify_face_outcome(
         return FaceOutcome.UNFAMILIAR
     if result.other_names:
         return FaceOutcome.NOT_APPROVED
-    if tally.unexamined:
+    if tally.unexamined or people_unchecked:
         return FaceOutcome.UNEXAMINED
     if tally.small:
         return FaceOutcome.TOO_SMALL

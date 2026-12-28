@@ -63,7 +63,7 @@ async function serveArchives(page: import('@playwright/test').Page, opts: { fail
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 
@@ -84,6 +84,30 @@ test('an archive with more clips than one page shows its own paginator', async (
   // own paginator appears to reach the rest.
   await expect(panel.locator('.archive-clips-table-wrap tbody tr[data-p-index]')).toHaveCount(50)
   await expect(panel.locator('.archive-clips-paginator')).toBeVisible()
+})
+
+test('an archive can be shown 100 or 200 clips to a page', async ({ page }) => {
+  await serveArchives(page)
+  const panel = page.locator('.archive-panel').first()
+  await panel.locator('.archive-panel-header').click()
+  const rows = panel.locator('.archive-clips-table-wrap tbody tr[data-p-index]')
+  const paginator = panel.locator('.archive-clips-paginator')
+  const choose = async (size: string) => {
+    await paginator.locator('.p-select').click()
+    await page.getByRole('option', { name: size, exact: true }).click()
+  }
+  await expect(rows).toHaveCount(50)
+
+  await choose('100')
+  await expect(rows).toHaveCount(100)
+  await paginator.getByRole('button', { name: 'Next Page' }).click()
+  await expect(rows).toHaveCount(20)
+
+  // All 120 fit on one page of 200, and the list is still there to go back.
+  await choose('200')
+  await expect(rows).toHaveCount(120)
+  await choose('50')
+  await expect(rows).toHaveCount(50)
 })
 
 test('one archive failing to expand says so without breaking its neighbours', async ({ page }) => {

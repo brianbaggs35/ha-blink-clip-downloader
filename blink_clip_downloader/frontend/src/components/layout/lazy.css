@@ -1,0 +1,22 @@
+/* The clip player is shown straight under <body>, so while its code loads, or
+   when it cannot be loaded, what stands in for it has to cover the page
+   itself. A tab's own placeholder sits inside the tab and needs none of this. */
+body > .loading-indicator {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  justify-content: center;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+}
+body > .chunk-error {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  left: 1rem;
+  z-index: 1100;
+  max-width: 34rem;
+  margin: 0 auto;
+  border-radius: 8px;
+  background: var(--card);
+}

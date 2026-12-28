@@ -32,6 +32,7 @@ __all__ = [
     "REPLICATE_VISION_MODELS",
     "YOLO_CURRENT_GENERATIONS",
     "YOLO_DEPRECATED_GENERATIONS",
+    "YOLO_SIZES",
     "_ANTHROPIC_DATED_SNAPSHOT_RE",
     "_ANTHROPIC_FALLBACK_MODELS",
     "_OLLAMA_CLOUD_RECOMMENDED_MODELS",
@@ -742,20 +743,27 @@ def lookup_model_pricing(model: str) -> tuple[float, float] | None:
 # ----------------------------------------------------------------------
 
 #: Generations the add-on recommends and tests against. YOLO27 joins this
-#: tuple (and ``config.yaml``'s two ``list(...)`` schemas) once Ultralytics
-#: publishes weights: as of ultralytics 8.4.216 its README still says "Models
+#: tuple and :data:`YOLO_SIZES` (and ``config.yaml``'s two ``list(...)``
+#: schemas, and their translations) once Ultralytics publishes weights: as of ultralytics 8.4.216 its README still says "Models
 #: are not yet available, and no launch date is set", and its list of
 #: downloadable assets (``GITHUB_ASSETS_NAMES``) has no ``yolo27`` entry, so
 #: offering it now would only produce a failed download.
 YOLO_CURRENT_GENERATIONS: tuple[int, ...] = (26,)
 
-#: Generations that still load but are on their way out. They stay in the
+#: Generations that are on their way out: a checkpoint of one is replaced when
+#: it is loaded (:func:`yolo_replacement`). They stay in the
 #: options' schemas on purpose: Supervisor rejects an option value its schema
 #: does not list, so dropping them would stop the add-on starting for anyone
 #: whose saved configuration names one. Removing them is a later, separate
 #: step once nobody is expected to be on one.
 YOLO_DEPRECATED_GENERATIONS: tuple[int, ...] = (11,)
 
+#: The sizes each registered generation publishes, smallest first. A new one
+#: need not publish them all: Ultralytics' YOLO27 preview lists no "x".
+YOLO_SIZES: dict[int, str] = {11: "nsmlx", 26: "nsmlx"}
+
+_YOLO_SIZE_ORDER = "nsmlx"
+_YOLO_CHECKPOINT_RE = re.compile(r"yolo(\d+)([nsmlx])(-pose)?\.pt", re.IGNORECASE)
 _YOLO_GENERATION_RE = re.compile(r"^yolo(\d+)(?=[a-z])", re.IGNORECASE)
 
 
@@ -775,23 +783,43 @@ def yolo_generation(model: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def yolo_replacement(model: str) -> str | None:
+    """The checkpoint loaded in place of a deprecated *model*, else ``None``.
+
+    It is the oldest current generation (the smallest step from what was
+    chosen) in the same size and task; where that generation lacks the size,
+    the largest smaller one it has. Only a bare Ultralytics file name is
+    replaced: a path is somebody's own file, and is loaded as it is.
+    """
+    match = _YOLO_CHECKPOINT_RE.fullmatch(model)
+    if not match or int(match[1]) not in YOLO_DEPRECATED_GENERATIONS:
+        return None
+    target = min(YOLO_CURRENT_GENERATIONS)
+    wanted = _YOLO_SIZE_ORDER.index(match[2].lower())
+    offered = YOLO_SIZES[target]
+    fitting = [s for s in offered if _YOLO_SIZE_ORDER.index(s) <= wanted]
+    size = fitting[-1] if fitting else offered[0]
+    return f"yolo{target}{size}{(match[3] or '').lower()}.pt"
+
+
 def yolo_deprecation_notice(option: str, model: str) -> str | None:
     """A log line for a configured checkpoint of a deprecated generation.
 
-    Says which option holds it and what to set instead (the same size and
-    task of the newest current generation), or ``None`` when the checkpoint is
-    current or is not one of the add-on's own generations. It is a notice
-    only: the checkpoint keeps working and is never swapped for another, since
-    a different model detects differently from the one the user chose.
+    Says what is loaded instead (see :func:`yolo_replacement`), or for a path,
+    which is never replaced, that it should be changed by hand. ``None`` when
+    the checkpoint is current or is not one of the add-on's own generations.
     """
     generation = yolo_generation(model)
     if generation is None or generation not in YOLO_DEPRECATED_GENERATIONS:
         return None
-    replacement = _YOLO_GENERATION_RE.sub(
-        f"yolo{max(YOLO_CURRENT_GENERATIONS)}", _checkpoint_file_name(model), count=1
-    )
+    deprecated = f"{option} is '{model}': YOLO{generation} is deprecated"
+    replacement = yolo_replacement(model)
+    if replacement is None:
+        return (
+            f"{deprecated} and will be removed in a later release. Switch to "
+            f"a YOLO{min(YOLO_CURRENT_GENERATIONS)} checkpoint."
+        )
     return (
-        f"{option} is '{model}': YOLO{generation} is deprecated and will be "
-        f"removed in a later release. Switch to '{replacement}' (it needs a "
-        "one-off download on first use)."
+        f"{deprecated}, so '{replacement}' is used instead (downloaded once, on "
+        f"first use). Set {option} to '{replacement}' to stop this warning."
     )

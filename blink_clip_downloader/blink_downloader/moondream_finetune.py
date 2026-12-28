@@ -140,27 +140,6 @@ class MoondreamFineTuneManager:
             _LOGGER.debug("Moondream list_finetunes failed: %s", exc)
             return []
 
-    async def get_finetune(self, finetune_id: str) -> dict[str, Any] | None:
-        """Return details for a specific fine-tune, or ``None`` if not found."""
-        url = self._finetune_url(finetune_id)
-        if url is None:
-            return None
-        try:
-            session = self._get_session()
-            async with session.get(
-                url,
-                headers=self._headers(),
-                timeout=_HEALTH_TIMEOUT,
-            ) as resp:
-                if resp.status in (404, 400):
-                    return None
-                if resp.status != 200:
-                    return None
-                return dict(await resp.json())
-        except (aiohttp.ClientError, OSError) as exc:
-            _LOGGER.debug("Moondream get_finetune failed: %s", exc)
-            return None
-
     async def delete_finetune(self, finetune_id: str) -> bool:
         """Soft-delete a fine-tune and all its checkpoints."""
         url = self._finetune_url(finetune_id)
@@ -412,44 +391,6 @@ class MoondreamFineTuneManager:
         except (aiohttp.ClientError, OSError) as exc:
             _LOGGER.debug("Moondream list_checkpoints failed: %s", exc)
             return []
-
-    async def delete_checkpoint(self, finetune_id: str, step: int) -> bool:
-        """Delete a specific checkpoint by training step number."""
-        url = self._finetune_url(finetune_id, f"/checkpoints/{int(step)}")
-        if url is None:
-            return False
-        try:
-            session = self._get_session()
-            async with session.delete(
-                url,
-                headers=self._headers(),
-                timeout=_HEALTH_TIMEOUT,
-            ) as resp:
-                return resp.status == 200
-        except (aiohttp.ClientError, OSError) as exc:
-            _LOGGER.debug("Moondream delete_checkpoint failed: %s", exc)
-            return False
-
-    async def log_metrics(
-        self, finetune_id: str, step: int, metrics: dict[str, float]
-    ) -> bool:
-        """Record custom evaluation metrics for a given training step."""
-        url = self._finetune_url(finetune_id, "/metrics")
-        if url is None:
-            return False
-        payload: dict[str, Any] = {"step": step, "metrics": metrics}
-        try:
-            session = self._get_session()
-            async with session.post(
-                url,
-                json=payload,
-                headers=self._headers(),
-                timeout=_HEALTH_TIMEOUT,
-            ) as resp:
-                return resp.status == 200
-        except (aiohttp.ClientError, OSError) as exc:
-            _LOGGER.debug("Moondream log_metrics failed: %s", exc)
-            return False
 
     @staticmethod
     def get_model_id(finetune_id: str, step: int) -> str:

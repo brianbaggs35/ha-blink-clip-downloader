@@ -251,4 +251,101 @@ describe('AnalysisFailuresModal', () => {
     await wrapper.findComponent({ name: 'Dialog' }).vm.$emit('update:visible', false)
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
+
+  function retryFetch(response: () => Promise<Response>) {
+    const failure = (clip_id: string, camera: string) => ({
+      clip_id,
+      camera,
+      clip_path: `/clips/${clip_id}.mp4`,
+      error_message: 'boom',
+      completed_at: '2026-01-05T10:00:00Z',
+      retry_count: 0,
+    })
+    let lists = 0
+    return vi.fn((url: string) => {
+      if (url === '/api/ai/queue/retry') return response()
+      lists += 1
+      return Promise.resolve(
+        jsonResponse(lists === 1 ? [failure('c1', 'Front Door'), failure('c2', 'Garage')] : [failure('c2', 'Garage')]),
+      )
+    })
+  }
+
+  async function retryWith(result: { retried: number; missing: number }, label: string) {
+    const fetchMock = retryFetch(() => Promise.resolve(jsonResponse(result)))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(AnalysisFailuresModal)
+    await flushPromises()
+    const body = new DOMWrapper(document.body)
+    await body
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === label || b.text() === label)!
+      .trigger('click')
+    await flushPromises()
+    return { fetchMock, wrapper, body, toast: useToastStore() }
+  }
+
+  it('retries one failed analysis, reloads the list and says it was queued', async () => {
+    const { fetchMock, wrapper, body, toast } = await retryWith(
+      { retried: 1, missing: 0 },
+      'Retry the analysis for Front Door',
+    )
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/ai/queue/retry',
+      expect.objectContaining({ body: JSON.stringify({ clip_id: 'c1' }) }),
+    )
+    expect(body.findAll('.failure-row')).toHaveLength(1)
+    expect(toast.message).toBe('Queued 1 clip for analysis')
+    expect(wrapper.emitted('retried')).toHaveLength(1)
+  })
+
+  it('retries every failed analysis with no clip id', async () => {
+    const { fetchMock, toast } = await retryWith({ retried: 2, missing: 0 }, 'Retry All')
+    expect(fetchMock).toHaveBeenCalledWith('/api/ai/queue/retry', expect.objectContaining({ body: undefined }))
+    expect(toast.message).toBe('Queued 2 clips for analysis')
+  })
+
+  it('says which clips could not be retried because the video is gone', async () => {
+    const { toast } = await retryWith({ retried: 2, missing: 1 }, 'Retry All')
+    expect(toast.message).toBe(
+      'Queued 2 clips for analysis. 1 clip could not be retried: the video is no longer on disk (archived or deleted)',
+    )
+    expect(toast.isError).toBe(false)
+  })
+
+  it('reports an error when nothing could be retried for that reason', async () => {
+    const { toast } = await retryWith({ retried: 0, missing: 2 }, 'Retry All')
+    expect(toast.message).toBe('2 clips could not be retried: the video is no longer on disk (archived or deleted)')
+    expect(toast.isError).toBe(true)
+  })
+
+  it('says so when the row had already left the failed list', async () => {
+    const { toast } = await retryWith({ retried: 0, missing: 0 }, 'Retry All')
+    expect(toast.message).toBe('Nothing to retry — it is no longer in the failed list')
+  })
+
+  it("shows the server's reason when a retry fails, and keeps the list", async () => {
+    vi.stubGlobal(
+      'fetch',
+      retryFetch(() =>
+        Promise.resolve({
+          ok: false,
+          status: 400,
+          statusText: 'Bad Request',
+          text: () => Promise.resolve(JSON.stringify({ error: 'AI analysis not configured' })),
+        } as Response),
+      ),
+    )
+    const wrapper = mount(AnalysisFailuresModal)
+    await flushPromises()
+    const body = new DOMWrapper(document.body)
+    await body
+      .findAll('button')
+      .find((b) => b.text() === 'Retry All')!
+      .trigger('click')
+    await flushPromises()
+    expect(useToastStore().message).toBe('AI analysis not configured')
+    expect(body.findAll('.failure-row')).toHaveLength(2)
+    expect(wrapper.emitted('retried')).toBeUndefined()
+  })
 })

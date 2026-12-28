@@ -23,9 +23,10 @@ from blink_downloader.security import (
     assess_clip,
 )
 from blink_downloader.security.sounds import (
+    _CORROBORATION_CONFIDENCE,
     _EVENT_CONFIDENCE,
     detect_audio_events,
-    raises_event,
+    is_alarming,
 )
 
 
@@ -47,24 +48,113 @@ def _assess(labels, **kwargs):
 # ----------------------------------------------------------------------
 
 
+_GLASS = SecurityEventType.GLASS_BREAK_HEARD
+_GUNSHOT = SecurityEventType.GUNSHOT_HEARD
+_ALARM = SecurityEventType.ALARM_HEARD
+
+
 @pytest.mark.parametrize(
     ("label", "expected"),
     [
-        ("Glass", SecurityEventType.GLASS_BREAK_HEARD),
-        ("Breaking glass, shatter", SecurityEventType.GLASS_BREAK_HEARD),
-        ("Smash, crash", SecurityEventType.GLASS_BREAK_HEARD),
-        ("Gunshot, gunfire", SecurityEventType.GUNSHOT_HEARD),
-        ("Explosion", SecurityEventType.GUNSHOT_HEARD),
-        ("Car alarm", SecurityEventType.ALARM_HEARD),
-        ("Smoke detector, smoke alarm", SecurityEventType.ALARM_HEARD),
-        ("Siren", SecurityEventType.ALARM_HEARD),
+        # Every class of the default checkpoint's AudioSet labels that
+        # contains a keyword, heard on its own.
+        ("Glass", None),
+        ("Shatter", _GLASS),
+        ("Smash, crash", None),
+        ("Breaking", None),
+        ("Gunshot, gunfire", _GUNSHOT),
+        ("Explosion", _GUNSHOT),
+        ("Alarm", _ALARM),
+        ("Alarm clock", None),
+        ("Car alarm", _ALARM),
+        ("Fire alarm", _ALARM),
+        ("Smoke detector, smoke alarm", _ALARM),
+        ("Siren", _ALARM),
+        ("Civil defense siren", _ALARM),
+        ("Police car (siren)", _ALARM),
+        ("Ambulance (siren)", _ALARM),
+        ("Fire engine, fire truck (siren)", _ALARM),
+        # The glass class that holds no keyword.
+        ("Chink, clink", None),
+        # Other checkpoints' spellings: one class that says both things.
+        ("Breaking glass", _GLASS),
+        ("Breaking glass, shatter", _GLASS),
+        ("Glass break", _GLASS),
+        ("glass_break", _GLASS),
+        ("alarm_clock", None),
     ],
 )
-def test_an_alarming_sound_raises_its_event(
-    label: str, expected: SecurityEventType
+def test_what_each_label_raises_on_its_own(
+    label: str, expected: SecurityEventType | None
 ) -> None:
     events = detect_audio_events([(label, 0.9)])
-    assert [e.event_type for e in events] == [expected]
+    assert [e.event_type for e in events] == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize(
+    ("general", "other"),
+    [
+        ("Glass", "Shatter"),
+        ("Glass", "Breaking"),
+        ("Glass", "Smash, crash"),
+        ("Smash, crash", "Glass"),
+        ("Smash, crash", "Shatter"),
+        ("Smash, crash", "Breaking"),
+    ],
+)
+def test_a_general_sound_raises_with_a_second_breaking_sound(
+    general: str, other: str
+) -> None:
+    """The second sound only has to be audible, not loud enough to raise
+    anything itself."""
+    heard = [(general, _EVENT_CONFIDENCE), (other, _CORROBORATION_CONFIDENCE)]
+    (event,) = detect_audio_events(heard)
+    assert event.event_type is SecurityEventType.GLASS_BREAK_HEARD
+    assert event.evidence["sound"] == general
+    assert f"also heard '{other}'" in event.detail
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        ("Chink, clink", 0.9),
+        ("Speech", 0.9),
+        ("Glass", 0.9),
+        ("Shatter", _CORROBORATION_CONFIDENCE - 0.01),
+    ],
+)
+def test_a_general_sound_is_not_backed_up_by_just_anything(
+    other: tuple[str, float],
+) -> None:
+    assert detect_audio_events([("Glass", 0.9), other]) == []
+
+
+def test_two_quiet_breaking_sounds_raise_nothing() -> None:
+    """One of them still has to reach the event bar."""
+    assert detect_audio_events([("Glass", 0.4), ("Smash, crash", 0.4)]) == []
+
+
+@pytest.mark.parametrize(
+    "clock_score", [_EVENT_CONFIDENCE, 0.9], ids=["at the bar", "certain"]
+)
+def test_an_alarm_clock_also_explains_the_general_alarm(clock_score: float) -> None:
+    """AudioSet files "Alarm clock" under "Alarm", so a ringing clock is
+    heard as both."""
+    assert detect_audio_events([("Alarm", 0.9), ("Alarm clock", clock_score)]) == []
+
+
+def test_a_faint_alarm_clock_does_not_explain_an_alarm_away() -> None:
+    heard = [("Alarm", 0.9), ("Alarm clock", _EVENT_CONFIDENCE - 0.01)]
+    (event,) = detect_audio_events(heard)
+    assert event.event_type is _ALARM
+
+
+@pytest.mark.parametrize(
+    "label", ["Car alarm", "Fire alarm", "Smoke detector, smoke alarm", "Siren"]
+)
+def test_an_alarm_clock_does_not_explain_a_specific_alarm_away(label: str) -> None:
+    (event,) = detect_audio_events([("Alarm clock", 0.9), (label, 0.8)])
+    assert event.evidence["sound"] == label
 
 
 @pytest.mark.parametrize(
@@ -87,8 +177,8 @@ def test_matching_respects_word_boundaries() -> None:
 def test_a_sound_below_the_event_bar_is_a_hint_and_nothing_more() -> None:
     """Far above the 15% at which a sound is worth mentioning: a hint is
     weighed by the model, an event moves a score and can raise an alert."""
-    assert detect_audio_events([("Glass", _EVENT_CONFIDENCE - 0.01)]) == []
-    assert len(detect_audio_events([("Glass", _EVENT_CONFIDENCE)])) == 1
+    assert detect_audio_events([("Shatter", _EVENT_CONFIDENCE - 0.01)]) == []
+    assert len(detect_audio_events([("Shatter", _EVENT_CONFIDENCE)])) == 1
 
 
 def test_nothing_heard_produces_nothing() -> None:
@@ -117,7 +207,7 @@ def test_every_audio_event_type_is_declared_as_one() -> None:
     described to the model as measured from bounding boxes."""
     produced = {
         e.event_type
-        for label in ("Glass", "Gunshot", "Car alarm")
+        for label in ("Shatter", "Gunshot", "Car alarm")
         for e in detect_audio_events([(label, 0.9)])
     }
     assert produced == set(AUDIO_EVENTS)
@@ -145,7 +235,18 @@ def test_a_gunshot_alerts_with_nothing_in_frame() -> None:
 def test_glass_at_the_very_bar_still_alerts() -> None:
     """Selectivity lives in the confidence bar, not in a scoring curve
     that quietly lets a just-qualifying detection through unnoticed."""
-    assert _assess([("Glass", _EVENT_CONFIDENCE)]).risk_score >= 75
+    assert _assess([("Shatter", _EVENT_CONFIDENCE)]).risk_score >= 75
+
+
+def test_clinking_glass_alone_scores_nothing() -> None:
+    """Bottles going into a bin: a hint for the model, not an event."""
+    outcome = _assess([("Glass", 0.9), ("Chink, clink", 0.8)])
+    assert outcome.events == []
+    assert outcome.risk_score == 0
+
+
+def test_a_backed_up_glass_sound_alerts_with_nothing_in_frame() -> None:
+    assert _assess([("Glass", 0.8), ("Breaking", 0.2)]).risk_score >= 75
 
 
 def test_an_alarm_alone_does_not_force_an_alert() -> None:
@@ -159,8 +260,8 @@ def test_an_alarm_alone_does_not_force_an_alert() -> None:
 def test_a_dark_clip_does_not_mute_what_was_heard() -> None:
     """Evidence quality rates the picture. Damping a sound by it would
     silence audio precisely when it is the only witness there is."""
-    dark = _assess([("Glass", 0.9)], frames_analyzed=1)
-    lit = _assess([("Glass", 0.9)], frames_analyzed=8)
+    dark = _assess([("Shatter", 0.9)], frames_analyzed=1)
+    lit = _assess([("Shatter", 0.9)], frames_analyzed=8)
     assert dark.risk_score == lit.risk_score >= 75
 
 
@@ -168,14 +269,14 @@ def test_a_recognized_face_cannot_cancel_a_glass_break() -> None:
     """A known face explains what the person in frame is doing. It says
     nothing about a window going at the back of the house, so the
     known-person discount must not reach a heard event."""
-    outcome = _assess([("Glass", 0.9)], approved_person_recognized=True)
+    outcome = _assess([("Shatter", 0.9)], approved_person_recognized=True)
     assert outcome.risk_score >= 75
 
 
 def test_the_score_stays_within_its_own_range() -> None:
     """Undamped points are large by design; the score is still 0-100, and
     the UI draws a bar the width of it."""
-    outcome = _assess([("Glass", 1.0), ("Gunshot", 1.0), ("Car alarm", 1.0)])
+    outcome = _assess([("Shatter", 1.0), ("Gunshot", 1.0), ("Car alarm", 1.0)])
     assert 0.0 <= outcome.risk_score <= 100.0
     assert 0.0 <= outcome.assessment.raw_score <= 100.0
 
@@ -246,7 +347,7 @@ def test_a_clip_with_both_says_both() -> None:
                 confidence=0.9,
                 detail="A person was tracked",
             ),
-            *detect_audio_events([("Glass", 0.9)]),
+            *detect_audio_events([("Shatter", 0.9)]),
         ],
     )
     segment = build_security_segment(assessment, EvidenceQuality(score=0.7))
@@ -260,12 +361,14 @@ def test_a_clip_with_both_says_both() -> None:
         ("Breaking glass", _EVENT_CONFIDENCE, True),
         ("Gunshot, gunfire", 0.9, True),
         ("Smoke detector, smoke alarm", 0.7, True),
+        # Raises nothing alone, but must still reach the prompt.
+        ("Glass", 0.9, True),
         ("Breaking glass", _EVENT_CONFIDENCE - 0.01, False),
         ("Speech", 0.99, False),
+        ("Alarm clock", 0.99, False),
     ],
 )
-def test_raises_event_agrees_with_detect_audio_events(
+def test_which_sounds_are_alarming_enough_to_keep(
     label: str, score: float, expected: bool
 ) -> None:
-    assert raises_event(label, score) is expected
-    assert bool(detect_audio_events([(label, score)])) is expected
+    assert is_alarming(label, score) is expected

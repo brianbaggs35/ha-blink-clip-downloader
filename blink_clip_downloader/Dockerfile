@@ -1,15 +1,12 @@
 # Separate build stage so the Node toolchain (and its node_modules) never
 # lands in the final image — only the static build output (frontend/dist,
 # written to blink_downloader/static/ per vite.config.ts) is copied over
-# below. Pinned to the same Node LTS already used everywhere else in CI
-# (ci.yaml's lint/test/smoke-test jobs all set node-version: "24"); bumping
-# this needs no coordination with the base image below. Those CI jobs run
-# eslint/vue-tsc/vitest/playwright directly on the runner under Node 24,
-# but never `npm run build` itself (the actual Vite production bundle,
-# which only ever runs inside this Docker stage) — verified separately by
-# hand via `docker build --target frontend-builder`: type-checks and
-# bundles identically to Node 22, same asset output shape/sizes.
-FROM node:26-bookworm-slim AS frontend-builder
+# below. Same Node LTS line as CI (the workflows set node-version: "26"), on
+# the same Debian release (trixie) as the final stage; bumping this needs no
+# coordination with the base image below. CI's lint/test jobs run
+# eslint/vue-tsc/vitest/playwright directly on the runner, but the image
+# that ships is built by the `npm run build` in this stage.
+FROM node:26-trixie-slim AS frontend-builder
 WORKDIR /frontend
 
 # Pinned to match ci.yaml's own npm pin, rather than whatever version
@@ -117,7 +114,7 @@ ENV HF_HOME=/data/model_cache/hf
 # unconditionally, matching the previous Alpine image's behavior.
 # postgresql-17: the add-on's clip library database (see database.py) — a
 # real Postgres server bundled and supervised in this same container (see
-# rootfs/etc/services.d/postgresql), not a user-configured external
+# rootfs/etc/s6-overlay/s6-rc.d/postgresql), not a user-configured external
 # database. Directly available in Debian trixie's own archive (verified at
 # https://packages.debian.org/trixie/postgresql-17), so no extra apt
 # repository is needed to pin this exact major version. Was postgresql-16
@@ -190,7 +187,7 @@ RUN : "apt cache bust: ${APT_CACHE_BUST}" \
 COPY --from=python-runtime /usr/local /usr/local
 # Explicit rather than relying on the base image's default PATH: s6's
 # `with-contenv` hands the services this value, and `exec python3` in
-# rootfs/etc/services.d/blink-downloader/run must find /usr/local/bin first.
+# rootfs/etc/s6-overlay/s6-rc.d/blink-downloader/run must find /usr/local/bin first.
 ENV PATH=/usr/local/bin:${PATH}
 RUN ldconfig \
     && test "$(command -v python3)" = /usr/local/bin/python3 \
@@ -277,7 +274,7 @@ RUN ( \
         # enough, and nothing apt owns is left for a CVE scan to find.
         && pip3 install --no-cache-dir --upgrade "setuptools>=84.2.1" "wheel>=0.48.0" \
         && pip3 install --no-cache-dir --only-binary :all: \
-            "filelock==4.6.1" \
+            "filelock==4.7.0" \
             # lap isn't in ultralytics' own declared dependencies (`pip show
             # ultralytics` doesn't list it) — it's an optional extra
             # ultralytics only imports inside YOLO.track() (the Hungarian-
@@ -317,7 +314,7 @@ RUN ( \
             # add-on's usage here is exactly that surface, never
             # trust_remote_code (which stays at its safe default of False).
             "transformers==5.27.1" \
-            "ultralytics==8.4.240" \
+            "ultralytics==8.4.255" \
         && pip3 install --no-cache-dir --only-binary :all: --no-deps "facenet-pytorch==2.6.0" \
         2>&1 | tail -20 \
     ) || echo "INFO: computer-vision pipeline install failed; ai_object_detection_enabled \
@@ -370,15 +367,24 @@ COPY --from=frontend-builder /blink_downloader/static /app/blink_downloader/stat
 RUN pip3 install --no-cache-dir --no-deps /app \
     && rm -rf /app
 
-# Copy rootfs overlay (services.d service definitions + cont-init.d)
+# Copy rootfs overlay (s6-rc service definitions + cont-init.d)
 COPY rootfs /
 
 # Belt-and-suspenders chmod — git already tracks 100755, but some CI/CD
 # pipelines don't preserve git file modes through COPY.
-RUN chmod a+x /etc/services.d/blink-downloader/run \
-    && chmod a+x /etc/services.d/blink-downloader/finish \
-    && chmod a+x /etc/services.d/postgresql/run \
+RUN chmod a+x /etc/s6-overlay/s6-rc.d/blink-downloader/run \
+    && chmod a+x /etc/s6-overlay/s6-rc.d/blink-downloader/finish \
+    && chmod a+x /etc/s6-overlay/s6-rc.d/postgresql/run \
+    && chmod a+x /usr/bin/blink-db-ensure \
     && chmod a+x /etc/cont-init.d/01-postgres-init.sh
+
+# Supervisor restarts an unhealthy add-on when its Watchdog switch is on.
+# /health answers 503 only for a stuck poll loop, never while signed out,
+# waiting for 2FA or during a Blink outage (blink_downloader/poll_health.py).
+# Failures in the start period are not counted: a large database migration runs
+# before the web server does.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --start-interval=5s --retries=3 \
+    CMD curl --fail --silent --output /dev/null --max-time 8 http://127.0.0.1:8099/health || exit 1
 
 # No ENTRYPOINT override — the base image's ENTRYPOINT ["/init"] starts
 # s6-overlay exactly once. Any override here (including a wrapper that
@@ -390,7 +396,7 @@ RUN chmod a+x /etc/services.d/blink-downloader/run \
 # here lets code-only releases reuse the large Python/CV layers and lets
 # Supervisor pull only the changed application layer.
 ARG BUILD_ARCH
-ARG BUILD_VERSION=6.2.5
+ARG BUILD_VERSION=6.3.0
 
 LABEL \
     org.opencontainers.image.title="Blink Clip Downloader" \

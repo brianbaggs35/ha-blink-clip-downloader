@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
 import BackupPage from './BackupPage.vue'
+import PageIntro from '../layout/PageIntro.vue'
 import BackupCreateSection from './BackupCreateSection.vue'
 import RestoreSection from './RestoreSection.vue'
 
@@ -14,6 +15,10 @@ describe('BackupPage', () => {
   })
 
   it('tells you to keep the file away from this device', () => {
-    expect(shallowMount(BackupPage).find('.page-intro').text()).toContain('somewhere other than this device')
+    expect(
+      shallowMount(BackupPage, { global: { renderStubDefaultSlot: true } })
+        .findComponent(PageIntro)
+        .text(),
+    ).toContain('somewhere other than this device')
   })
 })

@@ -16,7 +16,7 @@ async function fulfilJson(route: Route, json: unknown) {
 }
 
 async function openStatus(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="status"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
   await expect(page.locator('#status-page-content')).toBeVisible()

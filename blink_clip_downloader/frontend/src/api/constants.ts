@@ -52,6 +52,12 @@ export function fmtCost(cost: number | null | undefined): string {
   return cost < 0.001 ? '<$0.001' : '$' + cost.toFixed(4)
 }
 
+/** US dollars to the cent, for budget amounts (`fmtCost` keeps the small
+ *  per-clip costs readable instead). */
+export function fmtUsd(amount: number): string {
+  return '$' + amount.toFixed(2)
+}
+
 export function fmtTs(ts: string | null | undefined): string {
   if (!ts) return ''
   try {

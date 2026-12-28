@@ -50,7 +50,7 @@ async function openUsage(page: Page, payload: Record<string, unknown>) {
   await page.route('**/api/ai/usage', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) }),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
 }

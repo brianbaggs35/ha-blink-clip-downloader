@@ -220,6 +220,7 @@ try {
     .locator('.app-nav-tab[data-tab="library"]')
     .waitFor({ state: "visible", timeout: 20000 });
   console.log("Real app content rendered inside the ingress iframe.");
+  await checkThemeFollowsHa(page, frame, issues);
 
   for (const tab of TABS_TO_VERIFY) {
     const check = TAB_CHECKS[tab];
@@ -271,6 +272,7 @@ try {
 
   // Escapes the ingress iframe entirely - everything from here on is
   // Home Assistant's own top-level UI, not the app's.
+  await checkAddonEntities(page, issues);
   await checkAddonSupervisorTabs(page, baseUrl, addonSlug, addonName, issues);
 
   if (badResponses.length > 0) {
@@ -300,6 +302,43 @@ try {
   process.exitCode = 1;
 } finally {
   await browser.close();
+}
+
+/**
+ * The app takes Home Assistant's light or dark look, which it can only read
+ * from the page around its frame. The browser stays on light throughout, so
+ * a dark app can only have come from Home Assistant's own setting.
+ */
+async function checkThemeFollowsHa(page, frame, issuesList) {
+  // The same event Home Assistant's profile page sends; null is "auto".
+  const setHaTheme = (dark) =>
+    page.evaluate((value) => {
+      document.querySelector("home-assistant").dispatchEvent(
+        new CustomEvent("settheme", {
+          detail: { dark: value === null ? undefined : value },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    }, dark);
+  try {
+    for (const [dark, expected] of [
+      [true, "dark"],
+      [false, "light"],
+    ]) {
+      await setHaTheme(dark);
+      await frame
+        .locator(`body.${expected}`)
+        .waitFor({ state: "attached", timeout: 10000 });
+    }
+    console.log("The app follows Home Assistant's light and dark setting.");
+  } catch (err) {
+    issuesList.push(
+      `the app did not follow Home Assistant's theme: ${err.message}`,
+    );
+  } finally {
+    await setHaTheme(null).catch(() => {});
+  }
 }
 
 /**
@@ -449,6 +488,30 @@ async function checkHaNotification(frame, issuesList) {
       `Clicking "Send test HA notification" never showed the expected success message ` +
         `(${err.message}) - the add-on's homeassistant_api integration (its Supervisor-token-backed ` +
         `call into Home Assistant Core) may be broken.`,
+    );
+  }
+}
+
+/**
+ * The add-on publishes its own entities (camera_entities.py). This Home
+ * Assistant has no MQTT, so the connection sensor arrives as a state written
+ * through Core's API with the Supervisor token. Read from the frontend's own
+ * copy of Core's states, so it is what a dashboard would show.
+ */
+async function checkAddonEntities(page, issuesList) {
+  const entityId = "binary_sensor.blink_downloader_connected";
+  console.log(`Looking for ${entityId} in Home Assistant's states...`);
+  try {
+    await page.waitForFunction(
+      (id) => Boolean(document.querySelector("home-assistant")?.hass?.states?.[id]),
+      entityId,
+      { timeout: 90000 },
+    );
+    console.log("  confirmed: the add-on's entity is in Home Assistant.");
+  } catch (err) {
+    issuesList.push(
+      `${entityId} never appeared in Home Assistant (${err.message}) - the add-on's ` +
+        `camera entities are not reaching Core.`,
     );
   }
 }

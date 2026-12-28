@@ -28,4 +28,22 @@ describe('useNavCollapsedStore', () => {
     expect(store.collapsed).toBe(false)
     expect(localStorage.getItem('blink_nav_collapsed')).toBe('0')
   })
+
+  it('has every menu section open until one is closed', () => {
+    expect(useNavCollapsedStore().closedSections).toEqual([])
+  })
+
+  it('closes and reopens a section, and remembers it', () => {
+    const store = useNavCollapsedStore()
+    store.toggleSection('security')
+    store.toggleSection('system')
+    expect(localStorage.getItem('blink_nav_closed_sections')).toBe('security,system')
+    setActivePinia(createPinia())
+    expect(useNavCollapsedStore().closedSections).toEqual(['security', 'system'])
+
+    useNavCollapsedStore().toggleSection('security')
+    expect(useNavCollapsedStore().closedSections).toEqual(['system'])
+    useNavCollapsedStore().openSection('system')
+    expect(localStorage.getItem('blink_nav_closed_sections')).toBe('')
+  })
 })

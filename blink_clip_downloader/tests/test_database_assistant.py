@@ -8,6 +8,7 @@ from typing import Any
 
 from blink_downloader.assistant_search import ClipSearch, SearchTerm
 from blink_downloader.database import ClipDatabase
+from blink_downloader.database.schema import _MIGRATIONS
 from blink_downloader.security import SecurityEvent, SecurityEventType, Severity
 
 NOW = datetime.now(UTC)
@@ -143,11 +144,63 @@ async def test_clips_respects_the_limit_and_window(db: ClipDatabase) -> None:
     assert await db.get_assistant_clips(30, 0, False) == []
 
 
-async def test_enrolled_names_are_listed_once_for_redaction(db: ClipDatabase) -> None:
+async def test_enrolled_names_are_listed_once(db: ClipDatabase) -> None:
     await db.add_face_enrollment("Riley", [0.1, 0.2])
     await db.add_face_enrollment("Riley", [0.3, 0.4])
     await db.add_face_enrollment("Sam", [0.5, 0.6])
     assert await db.get_face_enrollment_names() == ["Riley", "Sam"]
+
+
+async def test_names_in_stored_summaries_are_redacted_after_a_removal(
+    db: ClipDatabase,
+) -> None:
+    """Whoever a summary names must stay hidden once they are not enrolled."""
+    for name in ("Riley", "Sam", "Alex"):
+        await db.add_face_enrollment(name, [0.1, 0.2])
+    await db.add_face_enrollment("Smith, Jo", [0.3, 0.4])
+    result = {"clip_id": "c", "camera": "Porch", "model": "m"}
+    await _clip(db, "c", "Porch", 1)
+    await db.add_analysis_result(
+        {**result, "analyzed_at": "1", "summary_names": "Riley, Sam"}
+    )
+    await db.add_analysis_result(
+        {**result, "analyzed_at": "2", "face_bypass_names": "Kim"}
+    )
+    for enrollment in await db.list_face_enrollments():
+        if enrollment["name"] in ("Riley", "Sam"):
+            await db.delete_face_enrollment(enrollment["id"])
+
+    assert await db.get_face_enrollment_names() == ["Alex", "Smith, Jo"]
+    assert await db.get_names_to_redact() == [
+        "Alex",
+        "Kim",
+        "Riley",
+        "Sam",
+        "Smith, Jo",
+    ]
+
+
+async def test_names_in_summaries_from_before_the_column_are_worked_out_once(
+    db: ClipDatabase,
+) -> None:
+    await _clip(db, "c", "Porch", 1)
+    await db.add_face_enrollment("Riley", [0.1, 0.2])
+    await db.add_face_enrollment("Sam", [0.1, 0.2])
+    await db.add_analysis_result(
+        {"clip_id": "c", "camera": "Porch", "model": "m", "analyzed_at": "1"}
+    )
+    pool = db._pool
+    assert pool is not None
+    await pool.execute(
+        "UPDATE analysis_results SET summary = 'Riley walks in.', summary_names = NULL"
+    )
+    await pool.execute(_MIGRATIONS)
+    assert await pool.fetchval("SELECT summary_names FROM analysis_results") == "Riley"
+
+    # Worked out already: a later enrolment does not change it.
+    await pool.execute("UPDATE analysis_results SET summary = 'Sam and Riley.'")
+    await pool.execute(_MIGRATIONS)
+    assert await pool.fetchval("SELECT summary_names FROM analysis_results") == "Riley"
 
 
 async def test_chats_are_created_renamed_appended_and_deleted(
@@ -214,6 +267,7 @@ async def test_nothing_is_stored_before_the_database_is_open() -> None:
     assert await closed.get_assistant_camera_counts(7) == []
     assert await closed.get_assistant_clips(7, 5, False) == []
     assert await closed.get_face_enrollment_names() == []
+    assert await closed.get_names_to_redact() == []
     assert await closed.list_assistant_chats() == []
     assert await closed.get_assistant_chat("x") is None
     assert not await closed.rename_assistant_chat("x", "y")

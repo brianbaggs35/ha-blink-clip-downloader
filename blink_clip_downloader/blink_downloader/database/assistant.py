@@ -247,19 +247,33 @@ class AssistantMixin(_DatabaseBase):
         return [_clip_row(r) for r in rows]
 
     async def get_face_enrollment_names(self) -> list[str]:
-        """The distinct names enrolled on the Biometrics tab, for redaction only.
-
-        The assistant never sends a name to a provider: a stored summary may
-        have had a household member's name written into it after the model
-        answered (see ``BaseAnalyzer._personalize_summary``), so each name is
-        looked up here to be replaced before the summary leaves this process.
-        """
+        """The distinct names enrolled on the Biometrics tab now."""
         if self._pool is None:
             return []
         rows = await self._pool.fetch(
             "SELECT DISTINCT name FROM face_enrollments WHERE name <> '' ORDER BY name"
         )
         return [str(r["name"]) for r in rows]
+
+    async def get_names_to_redact(self) -> list[str]:
+        """Every household member's name that stored text may hold.
+
+        A summary may have had a name written into it after the model answered
+        (see ``BaseAnalyzer._personalize_summary``), so each one is looked up
+        here to be replaced before the text leaves this add-on. That includes
+        people no longer enrolled: their names stay in the older summaries.
+        """
+        if self._pool is None:
+            return []
+        rows = await self._pool.fetch(
+            """
+            SELECT face_bypass_names AS names FROM analysis_results
+            UNION SELECT summary_names FROM analysis_results
+            """
+        )
+        stored = {n.strip() for r in rows for n in (r["names"] or "").split(",")}
+        enrolled = await self.get_face_enrollment_names()
+        return sorted(stored.union(enrolled) - {""})
 
     # ------------------------------------------------------------------
     # Saved chats
@@ -374,7 +388,8 @@ class AssistantMixin(_DatabaseBase):
     async def add_assistant_usage(
         self, provider: str, model: str, tokens_prompt: int, tokens_completion: int
     ) -> None:
-        """Record what one answered question cost, for the AI Usage tab."""
+        """Record what one answered question cost, for the AI Usage tab and
+        the monthly budget's ledger (``ai_spend``)."""
         if self._pool is None:
             return
         await self._pool.execute(
@@ -389,3 +404,15 @@ class AssistantMixin(_DatabaseBase):
             max(0, int(tokens_completion)),
             datetime.now(UTC).isoformat(),
         )
+        if tokens_prompt > 0 or tokens_completion > 0:
+            await self._pool.execute(
+                _qm(
+                    "INSERT INTO ai_spend (recorded_at, provider, model, "
+                    "tokens_prompt, tokens_completion) VALUES (?, ?, ?, ?, ?)"
+                ),
+                datetime.now(UTC).isoformat(),
+                provider,
+                model,
+                max(0, int(tokens_prompt)),
+                max(0, int(tokens_completion)),
+            )

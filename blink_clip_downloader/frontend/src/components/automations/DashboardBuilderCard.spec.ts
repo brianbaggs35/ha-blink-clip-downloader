@@ -63,6 +63,15 @@ describe('DashboardBuilderCard', () => {
     expect(wrapper.findAllComponents({ name: 'CodeBlock' })[1].props('code')).not.toContain('type: entities')
   })
 
+  it('adds the suspicious activity cards when asked for', async () => {
+    const wrapper = mountCard()
+    const view = () => wrapper.findAllComponents({ name: 'CodeBlock' })[1].props('code') as string
+    expect(view()).not.toContain('_suspicious')
+
+    await wrapper.findAllComponents({ name: 'ToggleSwitch' })[2].vm.$emit('update:modelValue', true)
+    expect(view()).toContain('binary_sensor.blink_back_yard_suspicious')
+  })
+
   it('threads the chosen display into the cast script', async () => {
     const wrapper = mountCard()
     await wrapper.find('#dash-player').setValue('media_player.hallway')

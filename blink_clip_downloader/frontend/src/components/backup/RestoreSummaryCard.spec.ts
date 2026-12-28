@@ -58,6 +58,21 @@ describe('RestoreSummaryCard', () => {
     expect(text).toContain('Nothing that is already here is overwritten or deleted.')
   })
 
+  it('says how much learned history will be replaced, even when nothing is added', () => {
+    const wrapper = mountCard(
+      summary({
+        tables: [{ ...row('camera_baselines', 3, 0, 'Hourly activity baselines'), skipped: 1, updated: 2 }],
+        clips: breakdown(),
+        files: [],
+      }),
+    )
+    const cells = wrapper.find('[data-table="camera_baselines"]').findAll('th, td')
+    expect(cells.map((c) => c.text())).toEqual(['Hourly activity baselines', '3', '0', '3'])
+    expect(wrapper.find('.history-note').text()).toContain('2 records of learned camera history')
+    expect(wrapper.find('.total-line').text()).toContain('Apart from that camera history, nothing that is already here')
+    expect(wrapper.find('.nothing-to-add').exists()).toBe(false)
+  })
+
   it('tells you when restoring would change nothing', () => {
     const wrapper = mountCard(
       summary({

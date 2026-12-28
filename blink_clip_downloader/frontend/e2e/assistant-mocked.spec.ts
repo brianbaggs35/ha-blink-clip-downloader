@@ -119,7 +119,7 @@ async function fakeAssistant(page: Page, opts: Opts = {}) {
 }
 
 async function openTab(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="assistant"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="assistant"]')
 }
@@ -335,8 +335,9 @@ test('deleting asks first, reports a refusal, and moves to the next chat when th
 
 test('on a phone the chats open in a drawer, which a wider window closes again', async ({ page }) => {
   await fakeAssistant(page, { chats: [chat('c1', 'First'), chat('c2', 'Second')] })
-  await page.setViewportSize({ width: 600, height: 800 })
   await openTab(page)
+  // Narrowed afterwards: on a phone the tabs are behind the menu button.
+  await page.setViewportSize({ width: 600, height: 800 })
   await page.getByTestId('assistant-open-chats').click()
   const drawer = page.locator('.p-drawer')
   await expect(drawer).toBeVisible()

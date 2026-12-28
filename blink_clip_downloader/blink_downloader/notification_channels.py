@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
@@ -13,10 +14,25 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
+from .alert_outbox import AlertMessage
+from .alert_rules import PHONE_MUTE_MINUTES
+from .delivery import (
+    DELIVERED,
+    SWITCHED_OFF,
+    Delivery,
+    home_assistant_status,
+    not_set_up,
+    request_failure,
+    smtp_failure,
+    webhook_status,
+)
 from .rich_alerts import AlertExtras, format_local_time, parse_instant
 
 if TYPE_CHECKING:
+    from .alert_outbox import AlertOutbox
+    from .alert_rules import AlertRules
     from .analyzer import AnalysisResult
+    from .incidents import AlertIncidents, Plan
     from .rich_alerts import RichAlertBuilder
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +48,7 @@ _TEST_NOTIFICATION_TITLE = "Blink Clip Downloader — Test Notification"
 # another platform reject the whole message.
 _COMPANION_APP_PREFIX = "mobile_app_"
 _NOT_A_THREAT_TITLE = "Not a threat"
+_MUTE_TITLE = f"Mute this camera {PHONE_MUTE_MINUTES // 60} h"
 _KEY_FRAME_FILENAME = "keyframe.jpg"
 
 
@@ -43,7 +60,11 @@ def _discord_fields(
     risk_override: bool,
 ) -> list[dict[str, Any]]:
     """The inline facts under a Discord alert's description."""
-    fields: list[dict[str, Any]] = [{"name": "Camera", "value": camera, "inline": True}]
+    fields: list[dict[str, Any]] = []
+    # Discord refuses a field with an empty value, and a system alert has no
+    # camera.
+    if camera:
+        fields.append({"name": "Camera", "value": camera, "inline": True})
     if confidence is not None:
         fields.append(
             {"name": "Confidence", "value": f"{confidence:.0%}", "inline": True}
@@ -101,16 +122,56 @@ class NotificationDispatcher:
         # Builds each alert's picture, clip link and "Not a threat" button
         # (see rich_alerts.py). None sends the plain text alerts alone.
         self._rich: RichAlertBuilder | None = None
+        # Saves and retries suspicious-activity alerts (see alert_outbox.py).
+        # None gives each channel one attempt.
+        self._outbox: AlertOutbox | None = None
+        # Quiet hours, home/away and mutes (see alert_rules.py). None sends
+        # every alert.
+        self._rules: AlertRules | None = None
+        # One alert per incident (see incidents.py). None alerts per clip.
+        self._incidents: AlertIncidents | None = None
         self._session: aiohttp.ClientSession | None = None
 
     def attach_rich_alerts(self, builder: RichAlertBuilder) -> None:
         """Send each alert with the extras *builder* gathers (rich_alerts.py)."""
         self._rich = builder
 
+    def attach_rules(self, rules: AlertRules) -> None:
+        """Hold back the suspicious-activity alerts *rules* say to."""
+        self._rules = rules
+
+    def attach_incidents(self, incidents: AlertIncidents) -> None:
+        """Group related clips' alerts. Needs an outbox, which knows whether
+        an incident's first alert arrived."""
+        self._incidents = incidents
+
+    def attach_outbox(self, outbox: AlertOutbox) -> None:
+        """Save each alert until it is delivered, retrying through *outbox*."""
+        self._outbox = outbox
+
     @property
     def smtp_configured(self) -> bool:
         """True if enough SMTP settings are present to attempt sending."""
         return bool(self._smtp_host and self._smtp_recipients)
+
+    @property
+    def enabled_channels(self) -> list[str]:
+        """The channels suspicious-activity alerts are sent on."""
+        return [
+            channel
+            for channel, enabled in (
+                ("mobile", self._mobile_enabled),
+                ("email", self._smtp_enabled),
+                ("discord", self._discord_enabled),
+                ("ha", self._ha_notify_enabled),
+            )
+            if enabled
+        ]
+
+    @property
+    def offers_phone_buttons(self) -> bool:
+        """Whether alerts go to a phone that can show their buttons."""
+        return self._phone_is_companion_app
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -142,6 +203,9 @@ class NotificationDispatcher:
             return
 
         camera = result.camera or clip.get("camera", "Unknown")
+        channels = self.enabled_channels
+        if channels and await self._held_back(result, clip, camera):
+            return
         title = f"Suspicious Activity — {camera}"
         extras = await self._build_extras(result, clip)
         # The deterministic assessment, when there is one. Two independent
@@ -161,23 +225,173 @@ class NotificationDispatcher:
             f"{self._time_line(result, extras)}"
         )
 
-        if self._mobile_enabled:
-            await self.send_mobile(title, body, extras=extras)
-        if self._smtp_enabled:
-            await self.send_email(title, body, extras=extras)
-        if self._discord_enabled:
-            await self.send_discord(
-                title,
-                result.summary,
-                camera,
-                result.confidence,
-                risk=result.risk_score if result.risk_score > 0 else None,
-                severity=result.severity,
-                risk_override=result.risk_override_applied,
-                extras=extras,
+        message = AlertMessage(
+            title=title,
+            body=body,
+            camera=camera,
+            summary=result.summary,
+            confidence=result.confidence,
+            risk=result.risk_score if result.risk_score > 0 else None,
+            severity=result.severity,
+            risk_override=result.risk_override_applied,
+            extras=extras,
+        )
+        if self._outbox is None:
+            # All at once, so a channel that is slow to fail delays no other.
+            await asyncio.gather(*(self._send_once(c, message) for c in channels))
+            return
+        plan = None
+        if self._incidents is not None and channels:
+            plan = await self._incidents.plan(message, str(clip.get("timestamp") or ""))
+        if plan is None:
+            await self._outbox.submit(channels, message)
+        else:
+            await self._send_incident(self._outbox, channels, plan)
+
+    async def _send_incident(
+        self, outbox: AlertOutbox, channels: list[str], plan: Plan
+    ) -> None:
+        """Send one clip's alert as part of its incident.
+
+        A channel alerts with a sound for a new incident, a more severe clip,
+        and whenever it has not had such an alert yet. Otherwise the phone and
+        Home Assistant notifications are updated quietly. Email and Discord,
+        which cannot be updated, get nothing more for a clip rated no more
+        severe, but are sent every clip that has no rating to go by.
+        """
+        loud: list[str] = []
+        quiet: list[str] = []
+        separate: list[str] = []
+        for channel in channels:
+            state = "none"
+            if not plan.rise:
+                state = await outbox.delivery_state(channel, list(plan.sounded))
+            if state == "none":
+                loud.append(channel)
+            elif self._can_update(channel):
+                if state == "delivered":
+                    quiet.append(channel)
+            elif not plan.rated:
+                separate.append(channel)
+        message = plan.message
+        if loud:
+            assert self._incidents is not None
+            self._incidents.note_sounded(plan.incident_id, message.extras.clip_id)
+            # A newer notification replaces one still waiting to be sent.
+            replaced = [c for c in loud if self._can_update(c)]
+            await outbox.submit(
+                loud, message, replaces={c: list(plan.sounded) for c in replaced}
             )
-        if self._ha_notify_enabled:
-            await self.send_ha_notification(title, body)
+        await asyncio.gather(
+            self._update_quietly(quiet, message),
+            outbox.submit(separate, plan.own),
+        )
+
+    async def _update_quietly(self, channels: list[str], message: AlertMessage) -> None:
+        """Replace the notification on *channels* without a sound.
+
+        One attempt: the incident's alert has already arrived.
+        """
+        silent = message.with_extras(quiet=True)
+        outcomes = await asyncio.gather(*(self.deliver(c, silent) for c in channels))
+        for channel, outcome in zip(channels, outcomes, strict=True):
+            if not outcome.ok:
+                _LOGGER.warning(
+                    "Could not update the incident's %s notification: %s",
+                    channel,
+                    outcome.error,
+                )
+
+    def _can_update(self, channel: str) -> bool:
+        """Whether *channel* can replace a notification it already showed."""
+        return channel == "ha" or (channel == "mobile" and self._phone_is_companion_app)
+
+    async def _held_back(
+        self, result: AnalysisResult, clip: dict[str, Any], camera: str
+    ) -> bool:
+        """Whether the alert rules hold this one back."""
+        if self._rules is None:
+            return False
+        # A score of 0 means the security layer assessed nothing, so there is
+        # no severity to hold the alert to.
+        severity = result.severity if result.risk_score > 0 else None
+        clip_id = str(clip.get("id") or result.clip_id or "")
+        return await self._rules.holds(camera, severity, clip_id)
+
+    async def _send_once(self, channel: str, message: AlertMessage) -> None:
+        if channel == "mobile":
+            await self.send_mobile(message.title, message.body, extras=message.extras)
+        elif channel == "email":
+            await self.send_email(message.title, message.body, extras=message.extras)
+        elif channel == "discord":
+            await self.send_discord(
+                message.title,
+                message.summary,
+                message.camera,
+                message.confidence,
+                risk=message.risk,
+                severity=message.severity,
+                risk_override=message.risk_override,
+                extras=message.extras,
+            )
+        else:
+            await self.send_ha_notification(message.title, message.body)
+
+    async def deliver(self, channel: str, message: AlertMessage) -> Delivery:
+        """One attempt to send *message* on *channel*, and what came of it."""
+        unsendable = self._unsendable(channel)
+        if unsendable is not None:
+            return unsendable
+        if channel == "mobile":
+            return await self._deliver_mobile(
+                message.title, message.body, message.extras
+            )
+        if channel == "email":
+            return await self._deliver_email(
+                message.title, message.body, message.extras
+            )
+        if channel == "discord":
+            return await self._deliver_discord(
+                message.title,
+                message.summary,
+                message.camera,
+                message.confidence,
+                message.risk,
+                message.severity,
+                message.risk_override,
+                extras=message.extras,
+            )
+        return await self._deliver_ha_notification(
+            message.title, message.body, message.extras.incident_id
+        )
+
+    def _unsendable(self, channel: str) -> Delivery | None:
+        """Why *channel* cannot be tried at all, or None when it can."""
+        enabled, ready, missing = {
+            "mobile": (
+                self._mobile_enabled,
+                bool(self._mobile_target and self._token),
+                "no mobile app target or Home Assistant token",
+            ),
+            "email": (
+                self._smtp_enabled,
+                self.smtp_configured,
+                "no mail server or recipients",
+            ),
+            "discord": (
+                self._discord_enabled,
+                bool(self._discord_url),
+                "no webhook URL",
+            ),
+            "ha": (
+                self._ha_notify_enabled,
+                bool(self._token),
+                "no Home Assistant token",
+            ),
+        }[channel]
+        if not enabled:
+            return SWITCHED_OFF
+        return None if ready else not_set_up(missing)
 
     @property
     def _phone_is_companion_app(self) -> bool:
@@ -213,9 +427,19 @@ class NotificationDispatcher:
 
     @staticmethod
     def _time_line(result: AnalysisResult, extras: AlertExtras) -> str:
-        """When it happened: the clip's local recorded time when known."""
+        """When it happened: the clip's local recorded time when known, saying
+        so when the clip was only analyzed hours later."""
         if extras.recorded_local:
-            return f"Recorded: {extras.recorded_local}"
+            line = f"Recorded: {extras.recorded_local}"
+            recorded = parse_instant(extras.recorded_iso)
+            analyzed = parse_instant(result.analyzed_at)
+            if recorded is None or analyzed is None:
+                return line
+            hours = int((analyzed - recorded).total_seconds() // 3600)
+            if hours < 1:
+                return line
+            unit = "hour" if hours == 1 else "hours"
+            return f"{line} (analyzed {hours} {unit} later)"
         analyzed = parse_instant(result.analyzed_at)
         if analyzed is not None:
             return f"Analyzed: {format_local_time(analyzed)}"
@@ -256,6 +480,20 @@ class NotificationDispatcher:
         if self._ha_notify_enabled:
             await self.send_ha_notification(title, body)
 
+    async def dispatch_system_alert(self, title: str, body: str) -> None:
+        """Send a problem with the add-on itself on the phone, email and
+        Discord channels that are turned on.
+
+        No Home Assistant persistent notification here: the caller raises
+        that one itself, under an id it can dismiss (problem_notices.py).
+        """
+        if self._mobile_enabled:
+            await self.send_mobile(title, body)
+        if self._smtp_enabled:
+            await self.send_email(title, body)
+        if self._discord_enabled:
+            await self.send_discord(title, body, confidence=None)
+
     # ------------------------------------------------------------------
     # Mobile App (HA Companion)
     # ------------------------------------------------------------------
@@ -272,19 +510,22 @@ class NotificationDispatcher:
         """
         if not self._mobile_enabled or not self._mobile_target or not self._token:
             return False
+        return (await self._deliver_mobile(title, message, extras)).ok
+
+    async def _deliver_mobile(
+        self, title: str, message: str, extras: AlertExtras | None
+    ) -> Delivery:
         data = self._companion_app_data(extras)
         if data:
-            status = await self._post_mobile(title, message, data)
-            if status in (200, 201):
-                return True
-            if status is not None:
-                _LOGGER.warning(
-                    "Mobile notify rejected the alert's picture/actions "
-                    "(HTTP %d); resending it as plain text",
-                    status,
-                )
-                return await self._send_mobile_now(title, message)
-            return False
+            outcome = await self._post_mobile(title, message, data)
+            # A quiet update is not resent as plain text, which would sound.
+            if outcome.ok or outcome.status is None or data.get("alert_once"):
+                return outcome
+            _LOGGER.warning(
+                "Mobile notify rejected the alert's picture/actions "
+                "(HTTP %d); resending it as plain text",
+                outcome.status,
+            )
         return await self._send_mobile_now(title, message)
 
     def _companion_app_data(self, extras: AlertExtras | None) -> dict[str, Any]:
@@ -293,8 +534,7 @@ class NotificationDispatcher:
         ``url`` is the iOS app's tap target and ``clickAction`` Android's;
         both are paths into Home Assistant, which the app opens itself.
         ``authenticationRequired`` makes a locked phone ask to be unlocked
-        before "Not a threat" counts, since that button teaches the camera
-        to alert less.
+        before a button counts, since both lead to fewer alerts.
         """
         if extras is None or not self._mobile_target.startswith(_COMPANION_APP_PREFIX):
             return {}
@@ -304,18 +544,27 @@ class NotificationDispatcher:
         if extras.open_path:
             data["url"] = extras.open_path
             data["clickAction"] = extras.open_path
-        if extras.not_a_threat_action:
-            data["actions"] = [
-                {
-                    "action": extras.not_a_threat_action,
-                    "title": _NOT_A_THREAT_TITLE,
-                    "authenticationRequired": True,
-                }
-            ]
-        if data and extras.clip_id:
+        actions = [
+            {"action": action, "title": title, "authenticationRequired": True}
+            for action, title in (
+                (extras.not_a_threat_action, _NOT_A_THREAT_TITLE),
+                (extras.mute_action, _MUTE_TITLE),
+            )
+            if action
+        ]
+        if actions:
+            data["actions"] = actions
+        if extras.incident_id:
+            # Later alerts of an incident replace its notification.
+            data["tag"] = f"blink-incident-{extras.incident_id}"
+        elif data and extras.clip_id:
             # A second alert about the same clip (Analyze now) replaces the
             # first on the phone rather than stacking beside it.
             data["tag"] = f"blink-clip-{extras.clip_id}"
+        if extras.quiet:
+            # alert_once is Android's, push is iOS's.
+            data["alert_once"] = True
+            data["push"] = {"sound": "none", "interruption-level": "passive"}
         return data
 
     async def send_test_mobile(self) -> tuple[bool, str]:
@@ -328,31 +577,29 @@ class NotificationDispatcher:
             return False, "Mobile app target is not configured."
         if not self._token:
             return False, "No Supervisor token available."
-        ok = await self._send_mobile_now(
+        outcome = await self._send_mobile_now(
             _TEST_NOTIFICATION_TITLE,
             "This is a test push notification from the Blink Clip Downloader "
             "add-on. If you received this, your mobile_app target is working "
             "correctly.",
         )
-        if ok:
+        if outcome.ok:
             return True, f"Test notification sent to {self._mobile_target}."
         return (
             False,
             "Failed to send test notification — check the add-on logs for details.",
         )
 
-    async def _send_mobile_now(self, title: str, message: str) -> bool:
-        status = await self._post_mobile(title, message)
-        if status in (200, 201):
-            return True
-        if status is not None:
-            _LOGGER.warning("Mobile notify returned HTTP %d", status)
-        return False
+    async def _send_mobile_now(self, title: str, message: str) -> Delivery:
+        outcome = await self._post_mobile(title, message)
+        if not outcome.ok and outcome.status is not None:
+            _LOGGER.warning("Mobile notify returned HTTP %d", outcome.status)
+        return outcome
 
     async def _post_mobile(
         self, title: str, message: str, data: dict[str, Any] | None = None
-    ) -> int | None:
-        """POST one push; the HTTP status, or None when the request failed."""
+    ) -> Delivery:
+        """POST one push and say what Home Assistant made of it."""
         payload: dict[str, Any] = {"title": title, "message": message}
         if data:
             payload["data"] = data
@@ -366,10 +613,10 @@ class NotificationDispatcher:
             ) as resp:
                 if resp.status in (200, 201):
                     _LOGGER.info("Mobile notification sent to %s", self._mobile_target)
-                return resp.status
+                return home_assistant_status(resp.status)
         except (aiohttp.ClientError, OSError) as exc:
             _LOGGER.warning("Mobile notification failed: %s", exc)
-            return None
+            return request_failure(exc)
 
     # ------------------------------------------------------------------
     # Email (SMTP)
@@ -386,7 +633,7 @@ class NotificationDispatcher:
         """
         if not self._smtp_enabled or not self._smtp_host or not self._smtp_recipients:
             return False
-        return await self._send_email_now(subject, body, extras)
+        return (await self._deliver_email(subject, body, extras)).ok
 
     async def send_test_email(self) -> tuple[bool, str]:
         """Send a one-off test email, ignoring smtp_enabled.
@@ -399,18 +646,18 @@ class NotificationDispatcher:
             return False, "SMTP host is not configured."
         if not self._smtp_recipients:
             return False, "No SMTP recipients configured."
-        ok = await self._send_email_now(
+        outcome = await self._deliver_email(
             "Blink Clip Downloader — Test Email",
             "This is a test email from the Blink Clip Downloader add-on. "
             "If you received this, your SMTP settings are working correctly.",
         )
-        if ok:
+        if outcome.ok:
             return True, f"Test email sent to {', '.join(self._smtp_recipients)}."
         return False, "Failed to send test email — check the add-on logs for details."
 
-    async def _send_email_now(
+    async def _deliver_email(
         self, subject: str, body: str, extras: AlertExtras | None = None
-    ) -> bool:
+    ) -> Delivery:
         try:
             import aiosmtplib
 
@@ -437,10 +684,10 @@ class NotificationDispatcher:
             _LOGGER.info(
                 "Email sent to %s via %s", self._smtp_recipients, self._smtp_host
             )
-            return True
+            return DELIVERED
         except Exception as exc:  # noqa: BLE001
             _LOGGER.warning("Email notification failed: %s", exc)
-            return False
+            return smtp_failure(exc)
 
     @staticmethod
     def _email_message(
@@ -508,7 +755,7 @@ class NotificationDispatcher:
         """
         if not self._discord_enabled or not self._discord_url:
             return False
-        return await self._send_discord_now(
+        outcome = await self._deliver_discord(
             title,
             description,
             camera,
@@ -518,6 +765,7 @@ class NotificationDispatcher:
             risk_override,
             extras=extras,
         )
+        return outcome.ok
 
     async def send_test_discord(self) -> tuple[bool, str]:
         """Post a one-off test embed, ignoring discord_enabled.
@@ -527,18 +775,18 @@ class NotificationDispatcher:
         """
         if not self._discord_url:
             return False, "Discord webhook URL is not configured."
-        ok = await self._send_discord_now(
+        outcome = await self._deliver_discord(
             _TEST_NOTIFICATION_TITLE,
             "This is a test message from the Blink Clip Downloader add-on. "
             "If you received this, your Discord webhook is working correctly.",
             camera="Test",
             confidence=0.0,
         )
-        if ok:
+        if outcome.ok:
             return True, "Test message sent to Discord."
         return False, "Failed to send test message — check the add-on logs for details."
 
-    async def _send_discord_now(
+    async def _deliver_discord(
         self,
         title: str,
         description: str,
@@ -549,7 +797,7 @@ class NotificationDispatcher:
         risk_override: bool = False,
         *,
         extras: AlertExtras | None = None,
-    ) -> bool:
+    ) -> Delivery:
         # confidence=None (battery alerts — see dispatch_battery_alert) skips
         # the Confidence field entirely rather than showing a meaningless
         # "Confidence: 0%"/"100%" on an event that isn't a probabilistic AI
@@ -568,18 +816,16 @@ class NotificationDispatcher:
         if extras is not None and extras.open_url:
             embed["url"] = extras.open_url
         image = extras.image if extras is not None else None
-        status = await self._post_discord_embed(embed, image)
-        if status is None:
-            return False
-        if status < 400:
+        outcome = await self._post_discord_embed(embed, image)
+        if outcome.ok:
             _LOGGER.info("Discord notification sent")
-            return True
-        _LOGGER.warning("Discord webhook returned HTTP %d", status)
-        return False
+        elif outcome.status is not None:
+            _LOGGER.warning("Discord webhook returned HTTP %d", outcome.status)
+        return outcome
 
     async def _post_discord_embed(
         self, embed: dict[str, Any], image: bytes | None
-    ) -> int | None:
+    ) -> Delivery:
         """Post *embed*, with *image* as its picture when there is one.
 
         Whatever Discord dislikes about an upload, the alert itself still
@@ -589,20 +835,20 @@ class NotificationDispatcher:
         if image is None:
             return await self._post_discord(payload)
         embed["image"] = {"url": f"attachment://{_KEY_FRAME_FILENAME}"}
-        status = await self._post_discord(payload, image)
-        if status is None or status < 400:
-            return status
+        outcome = await self._post_discord(payload, image)
+        if outcome.ok or outcome.status is None:
+            return outcome
         _LOGGER.warning(
             "Discord rejected the alert's picture (HTTP %d); resending without it",
-            status,
+            outcome.status,
         )
         del embed["image"]
         return await self._post_discord(payload)
 
     async def _post_discord(
         self, payload: dict[str, Any], image: bytes | None = None
-    ) -> int | None:
-        """POST one webhook message; the HTTP status, or None if it failed.
+    ) -> Delivery:
+        """POST one webhook message and say what came of it.
 
         With *image*, the message goes as multipart with the picture as its
         one file, which the embed refers to as ``attachment://``.
@@ -627,10 +873,13 @@ class NotificationDispatcher:
             async with session.post(
                 self._discord_url, timeout=_TIMEOUT, **body
             ) as resp:
-                return resp.status
-        except (aiohttp.ClientError, OSError) as exc:
-            _LOGGER.warning("Discord notification failed: %s", exc)
-            return None
+                return webhook_status(resp.status)
+        # ValueError too: aiohttp raises it for a webhook URL it cannot parse.
+        except (aiohttp.ClientError, OSError, ValueError) as exc:
+            # Not the exception's text, which can hold the webhook URL.
+            outcome = request_failure(exc)
+            _LOGGER.warning("Discord notification failed: %s", outcome.error)
+            return outcome
 
     # ------------------------------------------------------------------
     # Home Assistant persistent notification (suspicious activity only —
@@ -644,7 +893,7 @@ class NotificationDispatcher:
         """Create a persistent notification in Home Assistant."""
         if not self._ha_notify_enabled or not self._token:
             return False
-        return await self._send_ha_notification_now(title, message)
+        return (await self._deliver_ha_notification(title, message)).ok
 
     async def send_test_ha_notification(self) -> tuple[bool, str]:
         """Send a one-off test persistent notification, ignoring ha_notify_enabled.
@@ -654,33 +903,38 @@ class NotificationDispatcher:
         """
         if not self._token:
             return False, "No Supervisor token available."
-        ok = await self._send_ha_notification_now(
+        outcome = await self._deliver_ha_notification(
             _TEST_NOTIFICATION_TITLE,
             "This is a test notification from the Blink Clip Downloader "
             "add-on. If you received this, Home Assistant suspicious-activity "
             "notifications are working correctly.",
         )
-        if ok:
+        if outcome.ok:
             return True, "Test notification sent to Home Assistant."
         return (
             False,
             "Failed to send test notification — check the add-on logs for details.",
         )
 
-    async def _send_ha_notification_now(self, title: str, message: str) -> bool:
+    async def _deliver_ha_notification(
+        self, title: str, message: str, incident_id: str = ""
+    ) -> Delivery:
+        payload = {"title": title, "message": message}
+        if incident_id:
+            payload["notification_id"] = f"blink_incident_{incident_id}"
         try:
             session = self._get_session()
             async with session.post(
                 f"{_HA_API}/services/persistent_notification/create",
-                json={"title": title, "message": message},
+                json=payload,
                 headers={"Authorization": f"Bearer {self._token}"},
                 timeout=_TIMEOUT,
             ) as resp:
                 if resp.status in (200, 201):
                     _LOGGER.info("HA persistent notification sent")
-                    return True
-                _LOGGER.warning("HA notify returned HTTP %d", resp.status)
-                return False
+                else:
+                    _LOGGER.warning("HA notify returned HTTP %d", resp.status)
+                return home_assistant_status(resp.status)
         except (aiohttp.ClientError, OSError) as exc:
             _LOGGER.warning("HA persistent notification failed: %s", exc)
-            return False
+            return request_failure(exc)

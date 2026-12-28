@@ -30,6 +30,7 @@ class FakeAnalyzer:
     provider_name = "openai"
     supports_chat = True
     escalation_analyzer = None
+    frames_per_clip = (5, 10)
 
     def __init__(self) -> None:
         self.models: Any = [

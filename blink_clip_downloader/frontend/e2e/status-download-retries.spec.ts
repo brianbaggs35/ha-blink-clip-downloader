@@ -13,7 +13,7 @@ import type { Page, Route } from '@playwright/test'
 // needed and nothing a test exercised is thrown away with the page.
 
 async function openStatus(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="status"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="status"]')
   await expect(page.locator('#status-page-content')).toBeVisible()

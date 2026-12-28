@@ -7,10 +7,13 @@ import {
   getGDriveConnectStatus,
   getGDriveQueueStatus,
   getGDriveQuota,
+  getGDriveRetention,
   getGDriveSettings,
   getGDriveStatus,
   listGDriveFolders,
+  previewGDriveRetention,
   retryFailedGDriveUploads,
+  saveGDriveRetention,
   saveGDriveSettings,
   selectGDriveFolder,
   setGDriveUploadsPaused,
@@ -207,5 +210,20 @@ describe('gdrive api', () => {
       headers: undefined,
       body: undefined,
     })
+  })
+
+  it('reads, previews and saves the cleanup rules', async () => {
+    const rules = { retention_days: 30, max_size_gb: 5, limit_action: 'delete_oldest' as const }
+    await getGDriveRetention()
+    await previewGDriveRetention(rules)
+    await saveGDriveRetention(rules)
+
+    const calls = vi.mocked(fetch).mock.calls
+    expect(calls.map(([url, opts]) => [url, opts?.method])).toEqual([
+      ['/api/storage/gdrive/retention', undefined],
+      ['/api/storage/gdrive/retention/preview', 'POST'],
+      ['/api/storage/gdrive/retention', 'PUT'],
+    ])
+    expect(calls[2]![1]?.body).toBe(JSON.stringify(rules))
   })
 })

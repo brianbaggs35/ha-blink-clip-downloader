@@ -11,7 +11,7 @@ export const SEVERITY_LABEL: Record<SecuritySeverity, string> = {
   critical: 'Critical',
 }
 
-export const SEVERITY_TAG: Record<SecuritySeverity, string> = {
+const SEVERITY_TAG: Record<SecuritySeverity, string> = {
   routine: 'secondary',
   noteworthy: 'info',
   suspicious: 'warn',
@@ -26,7 +26,7 @@ export const SEVERITY_TAG: Record<SecuritySeverity, string> = {
  *
  *  Used for backgrounds, rails and dots only — never for text on its own,
  *  where amber on white would not carry in the light theme. */
-export const SEVERITY_RGB: Record<SecuritySeverity, string> = {
+const SEVERITY_RGB: Record<SecuritySeverity, string> = {
   routine: '100 116 139',
   noteworthy: '59 130 246',
   suspicious: '245 158 11',

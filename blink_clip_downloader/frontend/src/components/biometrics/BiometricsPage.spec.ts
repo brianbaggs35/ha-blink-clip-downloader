@@ -538,6 +538,28 @@ describe('BiometricsPage', () => {
     expect(loads()).toBe(before + 1)
   })
 
+  it('opens the detection settings and reloads once they are saved', async () => {
+    const fetchMock = stubFetch(() => facesResponse(BRIAN))
+    const wrapper = mount(BiometricsPage, {
+      global: { stubs: { ...STUBS, DetectionSettingsDialog: true } },
+    })
+    await flushPromises()
+    const dialog = wrapper.findComponent({ name: 'DetectionSettingsDialog' })
+    expect(dialog.props('visible')).toBe(false)
+
+    await wrapper.find('button[aria-label="Detection settings"]').trigger('click')
+    expect(dialog.props('visible')).toBe(true)
+    dialog.vm.$emit('update:visible', false)
+    await flushPromises()
+    expect(dialog.props('visible')).toBe(false)
+
+    const loads = () => fetchMock.mock.calls.filter(([u]) => u === '/api/ai/faces').length
+    const before = loads()
+    dialog.vm.$emit('saved')
+    await flushPromises()
+    expect(loads()).toBe(before + 1)
+  })
+
   it('ignores a failure overtaken by a newer list', async () => {
     const slow = deferred<Response>()
     let calls = 0

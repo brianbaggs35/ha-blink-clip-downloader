@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .app import BlinkClipDownloaderApp
 from .config import AppConfig, load_config
+from .removed_options import carry_over_removed_options
 
 
 class _HuggingFaceRequestFilter(logging.Filter):
@@ -123,6 +124,8 @@ def main() -> None:
         # spurious "nosec unused" warning.)
         startup_error = str(exc)
         config = AppConfig(username="", password="", startup_error=startup_error)  # nosec B106
+    else:
+        config = asyncio.run(carry_over_removed_options(config))
 
     app = BlinkClipDownloaderApp(config)
     try:

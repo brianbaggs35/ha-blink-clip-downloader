@@ -827,7 +827,7 @@ def test_car_zone_reference_keeps_the_polygon_beside_its_bounding_box(
     ref = _car_zone_reference(zone, b"frame")
     assert ref is not None
     assert ref.box == (1.0, 0.0, 9.0, 9.0)
-    assert ref.zone.is_polygon is True
+    assert len(ref.zone.points) == 4
     # Inside the bounds, outside the traced shape.
     assert ref.covers((8.2, 0.1, 8.9, 0.6)) is False
     assert ref.covers((3.0, 3.0, 5.0, 5.0)) is True
@@ -3617,7 +3617,9 @@ async def test_every_outcome_agrees_with_what_the_analyzer_counts_as_recognized(
             )
             for people in range(4):
                 hints = VisionHints(
-                    face_recognition=result, detections=_people_at_once(people)
+                    face_recognition=result,
+                    detections=_people_at_once(people),
+                    scan_positions=[0],
                 )
                 recognized = ClipAnalyzer._face_match_is_unambiguous(hints)
                 outcome = ClipAnalyzer._face_stats(hints, recognized)[3]
@@ -3630,7 +3632,7 @@ async def test_every_outcome_agrees_with_what_the_analyzer_counts_as_recognized(
                 elif outcome == FaceOutcome.EXTRA_PEOPLE:
                     # The people count is in the way, and it is all that would
                     # be once the setting set aside every unclear face it can.
-                    assert _unaccounted_people(hints, result) > 0
+                    assert (_unaccounted_people(hints, result) or 0) > 0
                     assert result.tally is not None
                     assert (
                         ClipAnalyzer._faces_all_approved(result)
@@ -3681,8 +3683,12 @@ async def test_what_the_panel_says_the_option_would_do_is_what_it_does() -> None
         on = await recognizer.recognize(list(keyed), ignore_unclear=True)
         for people in range(4):
             detections = _people_at_once(people)
-            off_hints = VisionHints(face_recognition=off, detections=detections)
-            on_hints = VisionHints(face_recognition=on, detections=detections)
+            off_hints = VisionHints(
+                face_recognition=off, detections=detections, scan_positions=[0]
+            )
+            on_hints = VisionHints(
+                face_recognition=on, detections=detections, scan_positions=[0]
+            )
             counted = ClipAnalyzer._face_match_is_unambiguous(off_hints)
             outcome = ClipAnalyzer._face_stats(off_hints, counted)[3]
             would_count = ClipAnalyzer._face_match_is_unambiguous(on_hints)

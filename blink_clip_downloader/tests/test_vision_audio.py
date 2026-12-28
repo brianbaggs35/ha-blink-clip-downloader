@@ -532,6 +532,15 @@ def test_the_prompt_cap_never_drops_a_sound_that_raises_an_event() -> None:
     assert kept == sorted(kept, key=lambda pair: pair[1], reverse=True)
 
 
+def test_a_glass_sound_that_raises_nothing_still_reaches_the_prompt() -> None:
+    """ "Glass" alone is not a break, but it is still worth telling the model."""
+    scored = [("Speech", 0.9), ("Door", 0.8), ("Walk, footsteps", 0.7), ("Glass", 0.5)]
+    assert detect_audio_events(scored) == []
+    hint = build_audio_hint(AudioTags(labels=_cap_labels(scored), heard=scored))
+    assert hint is not None
+    assert "glass (50%)" in hint
+
+
 def test_the_prompt_cap_is_plain_ranking_when_nothing_is_alarming() -> None:
     scored = [("Speech", 0.9), ("Door", 0.8), ("Walk, footsteps", 0.7), ("Dog", 0.6)]
     assert _cap_labels(scored) == scored[:_MAX_LABELS]

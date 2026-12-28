@@ -25,7 +25,7 @@ test('a camera renamed since the page loaded is still the one that gets armed @s
     for (const camera of body[0]!.cameras) if (camera.name === 'Front Door') camera.name = 'Porch'
     await route.fulfill({ response, json: body })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="syncmodule"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="syncmodule"]')
 

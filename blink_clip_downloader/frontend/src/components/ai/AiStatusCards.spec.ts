@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import AiStatusCards from './AiStatusCards.vue'
+import AnalysisFailuresModal from './AnalysisFailuresModal.vue'
 import type { AiStatus } from '../../api/types'
 
 function jsonResponse(body: unknown) {
@@ -30,6 +32,9 @@ function baseStatus(overrides: Partial<AiStatus> = {}): AiStatus {
 }
 
 describe('AiStatusCards', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
   afterEach(() => {
     vi.unstubAllGlobals()
     // AnalysisFailuresModal's Dialog teleports its content to document.body
@@ -203,5 +208,94 @@ describe('AiStatusCards', () => {
     await wrapper.findComponent({ name: 'Dialog' }).vm.$emit('update:visible', false)
     await flushPromises()
     expect(body.text()).not.toContain('Failed Analyses')
+  })
+
+  it('passes a retry in the failures modal up to the page, so the counts reload', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse([]))),
+    )
+    const wrapper = mount(AiStatusCards, {
+      props: {
+        status: baseStatus({
+          queue: {
+            pending: 0,
+            processing: 0,
+            completed: 0,
+            failed: 1,
+            in_schedule: true,
+            min_confidence: 0.5,
+            schedule_start: null,
+            schedule_end: null,
+          },
+        }),
+      },
+    })
+    await wrapper.find('.failed-stat-btn').trigger('click')
+    wrapper.findComponent(AnalysisFailuresModal).vm.$emit('retried')
+    expect(wrapper.emitted('retried')).toHaveLength(1)
+  })
+
+  it.each([
+    [0, null],
+    [1, '1 older clip was not analyzed automatically.'],
+    [7, '7 older clips were not analyzed automatically.'],
+  ])('says how many clips the backlog limit left unanalyzed (%i)', (skipped, text) => {
+    const wrapper = mount(AiStatusCards, {
+      props: {
+        status: baseStatus({
+          queue: {
+            pending: 0,
+            processing: 0,
+            completed: 0,
+            failed: 0,
+            skipped,
+            in_schedule: true,
+            min_confidence: 0.5,
+            schedule_start: null,
+            schedule_end: null,
+          },
+        }),
+      },
+    })
+
+    const note = wrapper.find('.skipped-note')
+    expect(note.exists() ? note.text().replace(/\s+/g, ' ').split(' Open ')[0] : null).toBe(text)
+  })
+
+  it.each([
+    [1, '1 minute'],
+    [45, '45 minutes'],
+    [60, '1 hour'],
+    [47 * 60, '47 hours'],
+    [72 * 60, '3 days'],
+    [-5, '0 minutes'],
+  ])('says how long ago the oldest waiting clip was recorded (%i minutes)', (minutes, age) => {
+    vi.useFakeTimers({ now: new Date('2026-06-10T12:00:00Z') })
+    const wrapper = mount(AiStatusCards, {
+      props: {
+        status: baseStatus({
+          queue: {
+            pending: 3,
+            processing: 0,
+            completed: 0,
+            failed: 0,
+            oldest_pending: new Date(Date.now() - minutes * 60_000).toISOString(),
+            in_schedule: true,
+            min_confidence: 0.5,
+            schedule_start: null,
+            schedule_end: null,
+          },
+        }),
+      },
+    })
+
+    expect(wrapper.find('.oldest-note').text()).toContain(`The oldest waiting clip was recorded ${age} ago.`)
+    vi.useRealTimers()
+  })
+
+  it('leaves the oldest clip note out when nothing is waiting', () => {
+    const wrapper = mount(AiStatusCards, { props: { status: baseStatus() } })
+    expect(wrapper.find('.oldest-note').exists()).toBe(false)
   })
 })

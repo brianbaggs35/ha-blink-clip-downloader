@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import InputNumber from 'primevue/inputnumber'
 import MultiSelect from 'primevue/multiselect'
 import Message from 'primevue/message'
 import Panel from 'primevue/panel'
 import SelectButton from 'primevue/selectbutton'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { getSecurityFeedCameras, getSecurityFeedSettings, saveSecurityFeedSettings } from '../../api/securityFeed'
 import type { SecurityFeedSettings } from '../../api/types'
 import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import SecurityFeedTile from './SecurityFeedTile.vue'
+import PageIntro from '../layout/PageIntro.vue'
 
 // {label, value} pairs, not raw numbers - PrimeVue's SelectButton passes
 // each option through to a ToggleButton whose onLabel/offLabel props
@@ -44,7 +46,6 @@ let loadedDraftSignature = ''
 // asks for whatever camera.image_from_cache already holds (see
 // BlinkDownloader.get_camera_snapshot's docstring).
 const refreshTick = ref(Date.now())
-let refreshTimer: ReturnType<typeof setInterval> | undefined
 let loadSeq = 0
 // Only the first load replaces the page with the loading indicator. Reloads
 // after that (a camera was renamed, the sidebar's Refresh button) run
@@ -57,21 +58,16 @@ const displayedCameras = computed(() => {
   return selected.length ? selected : allCameras.value
 })
 
-function stopRefreshTimer() {
-  clearInterval(refreshTimer)
-  refreshTimer = undefined
-}
-
-function startRefreshTimer() {
-  stopRefreshTimer()
-  refreshTimer = setInterval(() => {
+const refreshPoll = useVisiblePolling(
+  () => {
     refreshTick.value = Date.now()
-  }, settings.value.refresh_seconds * 1000)
-}
+  },
+  () => settings.value.refresh_seconds * 1000,
+)
 
 watch(
   () => settings.value.refresh_seconds,
-  () => startRefreshTimer(),
+  () => refreshPoll.start(),
 )
 
 async function load() {
@@ -116,9 +112,8 @@ async function saveSettings() {
 
 onMounted(async () => {
   await load()
-  startRefreshTimer()
+  refreshPoll.start()
 })
-onUnmounted(stopRefreshTimer)
 watch(
   () => refresh.tick,
   () => {
@@ -135,10 +130,10 @@ watch(
 <template>
   <div class="secfeed-page">
     <h2>Security Feed</h2>
-    <p class="page-intro">
+    <PageIntro>
       A grid of near-live snapshots from your Blink cameras. Each tile shows whatever image the add-on's own poll cycle
       most recently cached — no extra load on Blink's API beyond what this add-on already does.
-    </p>
+    </PageIntro>
 
     <Message severity="info" size="small" :closable="false" class="secfeed-info-banner">
       Tiles only change when Blink itself records new motion on that camera — this isn't a continuous live feed, and
@@ -213,15 +208,10 @@ watch(
 
 <style scoped>
 .secfeed-page {
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   min-width: 0;
   width: 100%;
-}
-
-.page-intro {
-  color: var(--muted);
-  margin-bottom: 1rem;
 }
 
 .secfeed-info-banner {
@@ -274,9 +264,6 @@ watch(
 }
 
 @media (max-width: 600px) {
-  .secfeed-page {
-    padding: 1rem;
-  }
   .secfeed-grid {
     /* Whatever column count is configured for desktop, a phone-width
        screen can't usefully honor it - auto-fill/minmax (the same

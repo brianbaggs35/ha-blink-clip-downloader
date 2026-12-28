@@ -6,11 +6,15 @@ import Button from 'primevue/button'
 import Card from 'primevue/card'
 import InputText from 'primevue/inputtext'
 import Tag from 'primevue/tag'
-import ToggleSwitch from 'primevue/toggleswitch'
 import { faceThumbUrl } from '../../api/faces'
+import StateSwitch from '../layout/StateSwitch.vue'
 import { initials, sourceLabel, type Person } from './people'
 
-const props = defineProps<{ person: Person }>()
+const props = defineProps<{
+  person: Person
+  /** A change to someone on this page is being saved. */
+  busy?: boolean
+}>()
 const emit = defineEmits<{
   'set-approved': [approved: boolean]
   rename: [newName: string]
@@ -120,10 +124,11 @@ function save() {
 
       <div class="person-card-actions">
         <div class="approved-row">
-          <ToggleSwitch
-            :model-value="person.approved"
+          <StateSwitch
+            :checked="person.approved"
+            :busy="busy"
             :input-id="approvedId"
-            @update:model-value="emit('set-approved', $event)"
+            @change="emit('set-approved', $event)"
           />
           <label :for="approvedId" class="field-label">Approved for alert bypass</label>
         </div>

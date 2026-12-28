@@ -59,6 +59,14 @@ async function jsonOf(res) {
 async function checkOpenPaths() {
   const health = await api.get("/health");
   expect("/health is open", health.status() === 200, `HTTP ${health.status()}`);
+  // Anyone on the network can read it, so only these three things are in it.
+  const body = await health.json();
+  expect(
+    "/health reports only status, sign-in state and poll age",
+    Object.keys(body).sort().join() === "last_poll_age_seconds,sign_in,status" &&
+      body.status === "ok",
+    JSON.stringify(body),
+  );
 
   const login = await api.get("/login");
   const html = await login.text();

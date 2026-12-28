@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { getAiStatus } from '../../api/ai'
 import type { AiStatus } from '../../api/types'
 import { useRefreshStore } from '../../stores/refresh'
+import BudgetBanner from '../budget/BudgetBanner.vue'
 import EmptyState from '../layout/EmptyState.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import AdaptiveLearningCard from './AdaptiveLearningCard.vue'
@@ -32,15 +34,14 @@ async function load() {
   }
 }
 
-let pollTimer: ReturnType<typeof setInterval>
+const poll = useVisiblePolling(load, 10_000)
 onMounted(() => {
   void load()
   // Mirrors the pre-Vue UI's 10s auto-refresh while the AI tab is active —
   // here that's simply "while this component is mounted" (see App.vue,
   // which mounts this tab with v-if).
-  pollTimer = setInterval(load, 10_000)
+  poll.start()
 })
-onUnmounted(() => clearInterval(pollTimer))
 
 // AdaptiveLearningCard/SuspiciousFeed each expose reload() for exactly this:
 // feedback submitted from a clip's AI panel (reachable from this tab's
@@ -64,6 +65,7 @@ watch(
       Enable AI analysis in the add-on settings and select a provider (Ollama, Moondream Cloud, or Moondream Local).
     </EmptyState>
     <template v-else>
+      <BudgetBanner />
       <div
         style="
           display: grid;
@@ -73,7 +75,7 @@ watch(
         "
       >
         <AiConnectionCard :status="status" />
-        <AiStatusCards :status="status" />
+        <AiStatusCards :status="status" @retried="load" />
         <EmailAlertsCard :smtp-configured="status.smtp_configured" />
         <AdaptiveLearningCard ref="adaptiveLearningCard" />
         <FineTuneCard v-if="status.provider === 'moondream_cloud'" @activated="load" />

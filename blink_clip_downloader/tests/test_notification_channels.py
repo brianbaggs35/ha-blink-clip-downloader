@@ -10,8 +10,10 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import pytest
 
 from blink_downloader.analyzer import AnalysisResult
+from blink_downloader.delivery import DELIVERED
 from blink_downloader.notification_channels import NotificationDispatcher
 from blink_downloader.rich_alerts import AlertExtras
 
@@ -958,6 +960,29 @@ def _status_response(status: int) -> AsyncMock:
     return resp
 
 
+@pytest.mark.parametrize(
+    ("analyzed_at", "note"),
+    [
+        ("2026-09-25T02:30:00+00:00", ""),
+        ("2026-09-25T03:03:04+00:00", " (analyzed 1 hour later)"),
+        ("2026-09-25T09:30:00+00:00", " (analyzed 7 hours later)"),
+        ("not a time", ""),
+    ],
+)
+def test_a_late_alert_says_how_long_after_recording_it_is(
+    analyzed_at: str, note: str
+) -> None:
+    result = _make_result()
+    result.analyzed_at = analyzed_at
+    extras = AlertExtras(
+        recorded_local="Thu 24 Sep 2026, 21:03:04 CDT",
+        recorded_iso="2026-09-25T02:03:04+00:00",
+    )
+    assert NotificationDispatcher._time_line(result, extras) == (
+        f"Recorded: Thu 24 Sep 2026, 21:03:04 CDT{note}"
+    )
+
+
 def _rich_builder(extras: AlertExtras = _EXTRAS) -> MagicMock:
     builder = MagicMock()
     builder.build = AsyncMock(return_value=extras)
@@ -1306,3 +1331,127 @@ async def test_a_discord_alert_with_a_link_but_no_picture_posts_json() -> None:
     embed = dispatcher._session.post.call_args.kwargs["json"]["embeds"][0]
     assert embed["url"] == "https://ha/x"
     assert "image" not in embed
+
+
+# ------------------------------------------------------------------
+# System alerts (problems with the add-on itself)
+# ------------------------------------------------------------------
+
+
+async def test_system_alert_uses_every_enabled_channel_but_not_ha() -> None:
+    dispatcher = NotificationDispatcher(
+        mobile_app_enabled=True, smtp_enabled=True, discord_enabled=True
+    )
+    mobile, email_, discord, ha = AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock()
+    with (
+        patch.object(dispatcher, "send_mobile", mobile),
+        patch.object(dispatcher, "send_email", email_),
+        patch.object(dispatcher, "send_discord", discord),
+        patch.object(dispatcher, "send_ha_notification", ha),
+    ):
+        await dispatcher.dispatch_system_alert("Title", "Body")
+
+    mobile.assert_awaited_once_with("Title", "Body")
+    email_.assert_awaited_once_with("Title", "Body")
+    discord.assert_awaited_once_with("Title", "Body", confidence=None)
+    ha.assert_not_awaited()
+
+
+async def test_system_alert_with_no_channels_sends_nothing() -> None:
+    dispatcher = NotificationDispatcher()
+    mobile = AsyncMock()
+    with patch.object(dispatcher, "send_mobile", mobile):
+        await dispatcher.dispatch_system_alert("Title", "Body")
+
+    mobile.assert_not_awaited()
+
+
+async def test_system_alert_discord_embed_has_no_empty_field() -> None:
+    """Discord rejects a field with an empty value; a system alert has no
+    camera."""
+    dispatcher = NotificationDispatcher(
+        discord_enabled=True, discord_webhook_url="https://discord.test/hook"
+    )
+    post = AsyncMock(return_value=DELIVERED)
+    with patch.object(dispatcher, "_post_discord", post):
+        await dispatcher.dispatch_system_alert("Title", "Body")
+
+    assert post.await_args is not None
+    assert post.await_args.args[0]["embeds"][0]["fields"] == []
+
+
+# ----------------------------------------------------------------------
+# Alert rules
+# ----------------------------------------------------------------------
+
+
+def _ruled_dispatcher(
+    holds: bool,
+) -> tuple[NotificationDispatcher, AsyncMock, AsyncMock]:
+    dispatcher = NotificationDispatcher(
+        supervisor_token="tok",
+        mobile_app_enabled=True,
+        mobile_app_target="mobile_app_phone",
+    )
+    send = AsyncMock(return_value=True)
+    dispatcher.send_mobile = send
+    rules = MagicMock(holds=AsyncMock(return_value=holds))
+    dispatcher.attach_rules(rules)
+    return dispatcher, rules.holds, send
+
+
+async def test_an_alert_the_rules_hold_is_not_sent_or_prepared() -> None:
+    dispatcher, holds, send = _ruled_dispatcher(True)
+    builder = MagicMock(build=AsyncMock())
+    dispatcher.attach_rich_alerts(builder)
+    result = _make_result()
+    result.severity, result.risk_score = "suspicious", 60
+
+    await dispatcher.dispatch(result, {"id": "c1", "camera": "Front Door"})
+
+    holds.assert_awaited_once_with("Front Door", "suspicious", "c1")
+    send.assert_not_awaited()
+    builder.build.assert_not_awaited()
+
+
+async def test_a_clip_nothing_scored_is_judged_without_a_severity() -> None:
+    dispatcher, holds, send = _ruled_dispatcher(False)
+
+    await dispatcher.dispatch(_make_result(), {})
+
+    holds.assert_awaited_once_with("Front Door", None, "c1")
+    send.assert_awaited_once()
+
+
+async def test_the_rules_are_not_asked_when_no_channel_is_on() -> None:
+    dispatcher = NotificationDispatcher()
+    rules = MagicMock(holds=AsyncMock())
+    dispatcher.attach_rules(rules)
+
+    await dispatcher.dispatch(_make_result(), {"id": "c1"})
+
+    rules.holds.assert_not_awaited()
+    assert dispatcher.enabled_channels == []
+    assert dispatcher.offers_phone_buttons is False
+
+
+def test_the_phone_is_offered_the_mute_button() -> None:
+    dispatcher = NotificationDispatcher(
+        supervisor_token="tok",
+        mobile_app_enabled=True,
+        mobile_app_target="mobile_app_phone",
+    )
+
+    data = dispatcher._companion_app_data(
+        AlertExtras(not_a_threat_action="A", mute_action="M")
+    )
+
+    assert dispatcher.offers_phone_buttons is True
+    assert data["actions"] == [
+        {"action": "A", "title": "Not a threat", "authenticationRequired": True},
+        {
+            "action": "M",
+            "title": "Mute this camera 1 h",
+            "authenticationRequired": True,
+        },
+    ]

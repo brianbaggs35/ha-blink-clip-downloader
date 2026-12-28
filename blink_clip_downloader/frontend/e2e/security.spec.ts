@@ -1,4 +1,5 @@
 import { test, expect } from './coverage-fixtures'
+import { pickCamera } from './camera-filter'
 
 // The Security tab reads from the security_events table, seeded directly by
 // standalone_server.py against existing distribution clips (see _seed) —
@@ -7,7 +8,7 @@ import { test, expect } from './coverage-fixtures'
 // path: real API handlers, real SQL (including the DISTINCT ON collapse to
 // one row per clip), real Vue components.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="security"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="security"]')
 })
@@ -164,8 +165,9 @@ test('stepping to the next clip from a Security-opened modal stays where it was'
   // the clip is in its list and stepping is the correct behaviour — the
   // premise of this test would then be a race against the Library's own
   // load rather than a fact.
-  await page.locator('.app-nav-cam[data-camera="Front Door"]').click()
+  await page.locator('.app-nav-tab[data-tab="library"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
+  await pickCamera(page, 'Front Door')
   const cameras = page.locator('.clip-card .clip-camera')
   await expect(cameras.first()).toBeVisible()
   expect(await cameras.allTextContents()).not.toContain('Garage')

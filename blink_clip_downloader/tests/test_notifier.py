@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
+import pytest
 
 from blink_downloader.notifier import HANotifier
 
@@ -50,6 +52,10 @@ async def test_notify_disabled_returns_false():
     notifier = HANotifier("tok", enabled=False, title="T")
     result = await notifier.notify("msg")
     assert result is False
+
+
+def test_enabled_reports_notify_ha():
+    assert HANotifier("tok", enabled=False, title="T").enabled is False
 
 
 async def test_notify_no_token_returns_false():
@@ -342,3 +348,102 @@ async def test_announce_ignores_notify_ha_and_carries_an_id():
 async def test_announce_without_a_token_returns_false():
     notifier = HANotifier("", enabled=True, title="Test")
     assert await notifier.announce("Body", title="T", notification_id="x") is False
+
+
+# ---------------------------------------------------------------------------
+# dismiss
+# ---------------------------------------------------------------------------
+
+
+async def test_dismiss_takes_down_the_notification_by_id():
+    notifier = HANotifier("tok", enabled=False, title="Test")
+    notifier._session = _make_mock_session(_make_mock_resp(200))
+
+    assert await notifier.dismiss("x_1")
+
+    url = notifier._session.post.call_args[0][0]
+    assert url.endswith("/services/persistent_notification/dismiss")
+    assert notifier._session.post.call_args.kwargs["json"] == {"notification_id": "x_1"}
+
+
+async def test_dismiss_without_a_token_returns_false():
+    notifier = HANotifier("", enabled=True, title="Test")
+    assert await notifier.dismiss("x") is False
+
+
+# ---------------------------------------------------------------------------
+# A webhook URL usually holds a secret: only its server is logged (BCD-172).
+# ---------------------------------------------------------------------------
+
+_SECRET_URL = "https://user:hunter2@hook.test:8443/api/webhook/s3cret?token=t0ken"
+_SECRETS = ("hunter2", "s3cret", "t0ken", "/api/webhook")
+
+
+def _webhook_that(url: str, **post: Any) -> HANotifier:
+    notifier = HANotifier("tok", enabled=True, title="T", webhook_url=url)
+    session = MagicMock()
+    session.post = MagicMock(**post)
+    session.closed = False
+    notifier._session = session
+    return notifier
+
+
+async def test_webhook_error_status_logs_only_the_server(caplog):
+    notifier = _webhook_that(
+        _SECRET_URL, return_value=_make_mock_session(_make_mock_resp(500)).post()
+    )
+
+    assert await notifier.call_webhook({}) is False
+    assert caplog.messages == ["Webhook https://hook.test:8443 returned HTTP 500"]
+    assert not any(secret in caplog.text for secret in _SECRETS)
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            aiohttp.ClientError(f"Cannot connect to {_SECRET_URL}"),
+            "Could not connect (ClientError)",
+        ),
+        (aiohttp.InvalidURL(_SECRET_URL), "The address is not a valid URL"),
+        (ValueError(_SECRET_URL), "The address is not a valid URL"),
+        (TimeoutError(_SECRET_URL), "Timed out waiting for an answer"),
+    ],
+)
+async def test_webhook_failure_logs_no_exception_text(caplog, error, reason):
+    notifier = _webhook_that(_SECRET_URL, side_effect=error)
+
+    assert await notifier.call_webhook({}) is False
+    assert caplog.messages == [
+        f"Webhook request to https://hook.test:8443 failed: {reason}"
+    ]
+    assert not any(secret in caplog.text for secret in _SECRETS)
+
+
+@pytest.mark.parametrize(
+    ("url", "server"),
+    [
+        ("http://[fd00::1]/hook/s3cret", "http://[fd00::1]"),
+        ("http://hook.test/s3cret", "http://hook.test"),
+        ("s3cret-without-a-scheme", "(unreadable address)"),
+        ("http://hook.test:s3cret/", "(unreadable address)"),
+    ],
+)
+async def test_webhook_server_of_any_address(caplog, url, server):
+    notifier = _webhook_that(url, side_effect=aiohttp.ClientError())
+
+    assert await notifier.call_webhook({}) is False
+    assert caplog.messages == [
+        f"Webhook request to {server} failed: Could not connect (ClientError)"
+    ]
+
+
+async def test_webhook_url_aiohttp_cannot_parse_is_reported_not_raised(caplog):
+    notifier = HANotifier(
+        "tok", enabled=True, title="T", webhook_url="http://hook.test:s3cret/path"
+    )
+    try:
+        assert await notifier.call_webhook({}) is False
+    finally:
+        await notifier.close()
+    assert "s3cret" not in caplog.text

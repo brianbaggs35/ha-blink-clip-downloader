@@ -19,6 +19,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ..atomic_write import write_atomic
 from ..protected_assets import normalize_zone
 from .core import _MediaServerBase
 from .support import (
@@ -179,7 +180,7 @@ class CameraConfigsRoutesMixin(_MediaServerBase):
             self._apply_camera_configs_to_analyzer(configs)
 
             try:
-                self._CAMERA_CONFIGS_FILE.write_text(json.dumps(configs, indent=2))
+                write_atomic(self._CAMERA_CONFIGS_FILE, json.dumps(configs, indent=2))
             except OSError as exc:
                 _LOGGER.warning(_CAMERA_CONFIGS_SAVE_ERROR, exc)
                 raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
@@ -370,7 +371,7 @@ class CameraConfigsRoutesMixin(_MediaServerBase):
         if not changed:
             return
         try:
-            self._CAMERA_CONFIGS_FILE.write_text(json.dumps(migrated, indent=2))
+            write_atomic(self._CAMERA_CONFIGS_FILE, json.dumps(migrated, indent=2))
         except OSError as exc:
             _LOGGER.warning(_CAMERA_CONFIGS_SAVE_ERROR, exc)
             raise

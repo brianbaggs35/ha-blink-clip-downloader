@@ -15,7 +15,7 @@ import type { Recipe, RecipeField } from '../src/components/automations/recipes/
 const preview = (page: Page) => page.locator('.code-block')
 
 async function openTab(page: Page, name: string) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="automations"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="automations"]')
   if (name !== 'Automations') await page.getByRole('tab', { name }).click()

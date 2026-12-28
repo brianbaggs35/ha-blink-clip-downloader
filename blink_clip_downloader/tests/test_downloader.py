@@ -23,8 +23,8 @@ from blinkpy.auth import (
     UnauthorizedError,
 )
 from blinkpy.blinkpy import Blink
-from blinkpy.camera import BlinkCamera, BlinkCameraMini
-from blinkpy.sync_module import BlinkOwl, BlinkSyncModule
+from blinkpy.camera import BlinkCamera, BlinkCameraMini, BlinkDoorbell
+from blinkpy.sync_module import BlinkLotus, BlinkOwl, BlinkSyncModule
 from requests.structures import CaseInsensitiveDict
 
 from blink_downloader import clip_list
@@ -45,6 +45,7 @@ from blink_downloader.tracker import (
     RETRY_BACKOFF_MAX,
     ClipTracker,
 )
+from blink_downloader.usb_storage import UsbUsage, _parse
 from tests.snapshot_helpers import cut_short, whole_jpeg
 
 # ---------------------------------------------------------------------------
@@ -1153,6 +1154,8 @@ async def test_download_new_clips_local_storage_does_not_undo_the_hold(
     sync.update_local_storage_manifest = AsyncMock()
     sync._local_storage = {"manifest": {item}}
     dl._blink.sync = {"Network": sync}
+    # The limit counts the cloud clip above too; leave room for this one.
+    dl._config.max_clips_per_poll = 2
 
     await dl.download_local_storage_clips()
 
@@ -1842,9 +1845,11 @@ async def test_download_clip_already_on_disk_marks_downloaded(dl, tmp_path):
         "created_at": "2024-06-01T08:30:00+00:00",
         "deleted": False,
     }
-    dest = tmp_path / "existing.mp4"
+    dest = dl._storage.resolve_path(
+        "Front Door", datetime(2024, 6, 1, 8, 30, tzinfo=UTC), "4"
+    )
+    dest.parent.mkdir(parents=True)
     dest.write_bytes(b"already here")
-    dl._storage.resolve_path = MagicMock(return_value=dest)  # type: ignore[method-assign]
 
     sem = asyncio.Semaphore(1)
     result = await dl._download_clip(clip, sem)
@@ -1995,7 +2000,7 @@ async def test_handle_2fa_sets_auth_state(dl, tmp_path):
     assert dl.auth_state == "needs_2fa"
 
 
-async def test_handle_2fa_sets_error_state_on_timeout(dl, tmp_path):
+async def test_handle_2fa_leaves_the_prompt_on_screen_on_timeout(dl, tmp_path):
     missing_file = tmp_path / "no.txt"
     dl._blink = AsyncMock()
     dl._config.two_fa_timeout = 0.05
@@ -2006,7 +2011,9 @@ async def test_handle_2fa_sets_error_state_on_timeout(dl, tmp_path):
     ):
         await dl._handle_2fa()
 
-    assert dl.auth_state == "error"
+    # The add-on signs in again at once, for a new code.
+    assert dl.auth_state == "needs_2fa"
+    assert dl._new_code_wanted is True
 
 
 # ---------------------------------------------------------------------------
@@ -2077,7 +2084,7 @@ async def test_handle_2fa_wrong_code_does_not_raise_and_keeps_waiting(dl, tmp_pa
     assert dl.two_fa_result_ok is False
     assert dl.two_fa_result_seq == 1
     # … but the loop kept running until the (short) timeout expired.
-    assert dl.auth_state == "error"
+    assert dl.auth_state == "needs_2fa"
 
 
 async def test_handle_2fa_wrong_code_returns_false_does_not_raise(dl, tmp_path):
@@ -2106,7 +2113,7 @@ async def test_handle_2fa_wrong_code_returns_false_does_not_raise(dl, tmp_path):
 
     assert dl.two_fa_result_ok is False
     assert dl.two_fa_result_seq == 1
-    assert dl.auth_state == "error"
+    assert dl.auth_state == "needs_2fa"
 
 
 async def test_handle_2fa_wrong_code_then_correct_code_succeeds(dl, tmp_path):
@@ -2151,7 +2158,7 @@ async def test_connect_sets_auth_state_connected(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
     ):
         await dl.connect()
 
@@ -2175,7 +2182,7 @@ async def test_connect_start_raises_two_fa_required_calls_handle_2fa(dl, tmp_pat
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
     ):
         await dl.connect()
 
@@ -2183,10 +2190,10 @@ async def test_connect_start_raises_two_fa_required_calls_handle_2fa(dl, tmp_pat
     assert dl.auth_state == "connected"
 
 
-async def test_connect_generic_exception_sets_error_and_deletes_cache(dl, tmp_path):
-    """An unexpected exception from blink.start() must set auth_state to
-    'error', delete the (now-possibly-invalid) cached auth file, and re-raise
-    rather than being silently swallowed."""
+async def test_connect_unexpected_exception_keeps_the_cache(dl, tmp_path):
+    """An unexpected exception from blink.start() says nothing about the saved
+    session, so it must set auth_state to 'error', keep the cached auth file
+    and re-raise rather than being silently swallowed."""
     auth_file = tmp_path / "auth.json"
     auth_file.write_text(json.dumps({"token": "cached_token", "host": "rest-us"}))
 
@@ -2196,13 +2203,13 @@ async def test_connect_generic_exception_sets_error_and_deletes_cache(dl, tmp_pa
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         pytest.raises(RuntimeError),
     ):
         await dl.connect()
 
     assert dl.auth_state == "error"
-    assert not auth_file.exists()
+    assert auth_file.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -2224,7 +2231,7 @@ async def test_connect_uses_cached_credentials(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2246,7 +2253,7 @@ async def test_connect_proceeds_without_cached_file(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2270,7 +2277,7 @@ async def test_connect_falls_back_when_auth_file_is_wrong_shape(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2308,7 +2315,7 @@ async def test_connect_cached_credentials_do_not_override_config(dl, tmp_path):
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2322,36 +2329,27 @@ async def test_connect_cached_credentials_do_not_override_config(dl, tmp_path):
 async def test_connect_retries_with_fresh_credentials_when_cached_tokens_invalid(
     dl, tmp_path
 ):
-    """Invalid/expired cached tokens (account_id stays unset after start())
-    trigger one retry with fresh credentials -- and since _get_session()
-    already ran once before this point without ever needing a real session
-    close, self._session is still None here, so there's nothing to close
-    before the retry."""
+    """A refused cached session triggers one retry with fresh credentials --
+    and since _get_session() already ran once before this point without ever
+    needing a real session close, self._session is still None here, so there's
+    nothing to close before the retry."""
     auth_file = tmp_path / "auth.json"
     auth_file.write_text(json.dumps({"token": "stale_token", "host": "rest-us"}))
 
     mock_blink = AsyncMock()
-    mock_blink.auth = MagicMock()
-    mock_blink.auth.login_attributes = {"token": "stale_token"}
-    call_count = {"start": 0}
-
-    async def fake_start() -> bool:
-        call_count["start"] += 1
-        mock_blink.account_id = None if call_count["start"] == 1 else 99
-        return True
-
-    mock_blink.start = fake_start
+    mock_blink.start = AsyncMock(side_effect=[UnauthorizedError, True])
+    mock_blink.account_id = 99
 
     assert dl._session is None
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         patch.object(dl, "_get_session", return_value=MagicMock(closed=False)),
     ):
         await dl.connect()
 
-    assert call_count["start"] == 2
+    assert mock_blink.start.await_count == 2
     assert dl._session is None
 
 
@@ -2377,7 +2375,7 @@ async def test_connect_unauthorized_without_cache_raises_authentication_error(
     with (
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         pytest.raises(AuthenticationError) as excinfo,
     ):
         await dl.connect()
@@ -2386,40 +2384,14 @@ async def test_connect_unauthorized_without_cache_raises_authentication_error(
     assert dl.auth_state == "error"
 
 
-async def test_connect_start_returns_false_without_cache_raises_authentication_error(
-    dl, tmp_path
-):
-    """blinkpy >= 0.25 returns False (no exception) when OAuth login fails.
-
-    A fresh (non-cached) login that fails this way must still raise
-    AuthenticationError with a useful message, just like the old
-    UnauthorizedError path did.
-    """
-    missing_auth = tmp_path / "no_auth.json"
-
-    mock_blink = AsyncMock()
-    mock_blink.start = AsyncMock(return_value=False)
-
-    with (
-        patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
-        patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
-        pytest.raises(AuthenticationError) as excinfo,
-    ):
-        await dl.connect()
-
-    assert str(excinfo.value)
-    assert dl.auth_state == "error"
-
-
-async def test_connect_start_returns_false_with_cache_retries_fresh(dl, tmp_path):
-    """A stale cached token (start() returns False) triggers one retry with
-    fresh credentials, which then succeeds."""
+async def test_connect_refused_cache_retries_fresh(dl, tmp_path):
+    """A refused cached token triggers one retry with fresh credentials, which
+    then succeeds."""
     auth_file = tmp_path / "auth.json"
     auth_file.write_text(json.dumps({"token": "stale_token", "host": "rest-us"}))
 
     mock_blink = AsyncMock()
-    mock_blink.start = AsyncMock(side_effect=[False, True])
+    mock_blink.start = AsyncMock(side_effect=[UnauthorizedError, True])
     mock_blink.account_id = 42
     mock_blink.auth = MagicMock()
     mock_blink.auth.login_attributes = {"token": "fresh_token"}
@@ -2427,7 +2399,7 @@ async def test_connect_start_returns_false_with_cache_retries_fresh(dl, tmp_path
     with (
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth"),
+        patch("blink_downloader.downloader.SignInAuth"),
         patch("blink_downloader.downloader.asyncio.sleep", AsyncMock()),
     ):
         await dl.connect()
@@ -2462,7 +2434,7 @@ async def test_connect_generates_and_persists_hardware_id(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", hw_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2488,7 +2460,7 @@ async def test_connect_reuses_persisted_hardware_id(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", hw_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2516,7 +2488,7 @@ async def test_connect_adopts_hardware_id_from_auth_cache(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", auth_file),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", hw_file),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -2545,7 +2517,7 @@ async def test_connect_passes_through_password_with_symbols(dl, tmp_path):
         patch("blink_downloader.downloader.AUTH_FILE", missing_auth),
         patch("blink_downloader.downloader.HARDWARE_ID_FILE", tmp_path / "hw.txt"),
         patch("blink_downloader.downloader.Blink", return_value=mock_blink),
-        patch("blink_downloader.downloader.Auth") as MockAuth,
+        patch("blink_downloader.downloader.SignInAuth") as MockAuth,
     ):
         await dl.connect()
 
@@ -3082,9 +3054,9 @@ async def test_download_local_storage_already_on_disk_marks_downloaded(dl, tmp_p
     dl._blink.sync = {"Network": mock_sync}
     dl._db = None
 
-    existing = tmp_path / "existing_local.mp4"
+    existing = dl._storage.resolve_path("Patio", mock_item.created_at, "local_4244")
+    existing.parent.mkdir(parents=True)
     existing.write_bytes(b"already here")
-    dl._storage.resolve_path = MagicMock(return_value=existing)  # type: ignore[method-assign]
 
     results = await dl.download_local_storage_clips()
 
@@ -3805,7 +3777,9 @@ def _make_fake_sync_camera(**overrides: object) -> MagicMock:
     camera = MagicMock()
     camera.camera_id = "11"
     camera.arm = True
-    camera.online = True
+    camera.status = "done"
+    camera.camera_type = ""
+    camera.version = "10.0"
     camera.battery_state = "ok"
     camera.battery_level = 3
     camera.wifi_strength = -55
@@ -3852,6 +3826,9 @@ def test_get_sync_module_snapshot_returns_info_and_cameras(
             "armed": True,
             "region_id": "u001",
             "local_storage": False,
+            "local_storage_full": False,
+            "local_storage_nearly_full": False,
+            "usb_storage_used": None,
             "cameras": [
                 {
                     "name": "Front Door",
@@ -4077,6 +4054,75 @@ def _real_mini_blink() -> Blink:
     blink.sync["Mini"] = owl
     blink.cameras = blink.merge_cameras()
     return blink
+
+
+def _sync_less_blink(module_cls: type, camera_cls: type, **config: object) -> Blink:
+    """A real Blink holding one Mini or doorbell with no Sync Module."""
+    blink = Blink(session=MagicMock())
+    blink.urls = MagicMock(base_url="https://rest.example")
+    blink.auth = MagicMock()
+    blink.auth.account_id = 1
+    module = module_cls(
+        blink, "Porch", "300", {"id": 7, "serial": "S1", "enabled": True}
+    )
+    camera = camera_cls(module)
+    camera.extract_config_info(
+        {"name": "Porch", "id": 7, "network_id": "300", "enabled": True, **config}
+    )
+    module.cameras["Porch"] = camera
+    blink.sync["Porch"] = module
+    blink.cameras = blink.merge_cameras()
+    return blink
+
+
+@pytest.mark.parametrize(
+    ("module_cls", "camera_cls"),
+    [(BlinkOwl, BlinkCameraMini), (BlinkLotus, BlinkDoorbell)],
+)
+@pytest.mark.parametrize(
+    ("config", "online", "status"),
+    [
+        ({"status": "online"}, True, "online"),
+        ({"status": "offline", "fw_version": "9.1"}, False, "offline"),
+        ({}, None, "unknown"),
+        # A newer model the older home screen lists as offline while it works.
+        ({"status": "offline"}, None, "unknown"),
+    ],
+)
+def test_sync_less_module_takes_its_online_state_from_the_device(
+    dl: BlinkDownloader,
+    caplog: pytest.LogCaptureFixture,
+    module_cls: type,
+    camera_cls: type,
+    config: dict,
+    online: bool | None,
+    status: str,
+) -> None:
+    """blinkpy gives a sync-less module the device's "enabled" flag as its
+    status, which its own ``online`` reads as Offline and logs an error for."""
+    dl._blink = _sync_less_blink(module_cls, camera_cls, **config)
+
+    with caplog.at_level(logging.ERROR):
+        (module,) = dl.get_sync_module_snapshot()
+
+    assert (module["online"], module["status"]) == (online, status)
+    assert module["cameras"][0]["online"] is online
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("status", [None, "napping"])
+def test_camera_blink_says_nothing_clear_about_is_not_called_offline(
+    dl: BlinkDownloader, status: str | None
+) -> None:
+    camera = _make_fake_sync_camera(status=status)
+    sync = _make_fake_sync_module(cameras=CaseInsensitiveDict({"Yard": camera}))
+    dl._blink = MagicMock(sync=CaseInsensitiveDict({"Home": sync}))
+
+    (module,) = dl.get_sync_module_snapshot()
+
+    assert module["cameras"][0]["online"] is None
+    # A real Sync Module still answers for itself.
+    assert (module["online"], module["status"]) == (True, "online")
 
 
 @pytest.fixture
@@ -5377,3 +5423,578 @@ def test_blinkpys_stale_manifest_error_is_logged_as_info(caplog):
     stale, other = caplog.records
     assert stale.levelno == logging.INFO
     assert other.levelno == logging.ERROR
+
+
+async def test_two_fa_prompt_tells_the_app_before_waiting(
+    base_config, storage, tracker, tmp_path
+):
+    """The person is told while there is still time to enter the code."""
+    code_file = tmp_path / "2fa.txt"
+    told: list[str] = []
+
+    async def _told() -> None:
+        told.append(downloader.auth_state)
+        code_file.write_text("123456")
+
+    base_config.two_fa_timeout = 30.0
+    downloader = BlinkDownloader(
+        base_config, storage, tracker, on_two_fa_required=_told
+    )
+    downloader._blink = AsyncMock()
+
+    with patch("blink_downloader.downloader.TWO_FA_FILE", code_file):
+        await downloader._handle_2fa()
+
+    assert told == ["needs_2fa"]
+
+
+async def test_download_batch_reports_progress_for_each_clip(
+    base_config, storage, tracker, sample_clip
+):
+    """A long batch keeps /health from calling the poll loop stuck."""
+    beats: list[int] = []
+    downloader = BlinkDownloader(
+        base_config, storage, tracker, on_progress=lambda: beats.append(1)
+    )
+    clips = [{**sample_clip, "id": 1}, {**sample_clip, "id": 2}]
+    outcomes = [{"id": "1"}, RuntimeError("download failed")]
+
+    async def _fake_download(_clip, _semaphore):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    with patch.object(downloader, "_download_clip", side_effect=_fake_download):
+        results = await downloader._download_batch(clips)
+
+    assert len(results) == 1
+    assert len(beats) == 2
+
+
+async def test_local_storage_download_reports_progress_for_each_clip(
+    base_config, storage, tracker
+):
+    beats: list[int] = []
+    downloader = BlinkDownloader(
+        base_config, storage, tracker, on_progress=lambda: beats.append(1)
+    )
+    items = {MagicMock(id=1), MagicMock(id=2)}
+
+    with patch.object(
+        downloader, "_download_local_storage_item", AsyncMock(return_value=None)
+    ):
+        await downloader._download_local_storage_manifest(items, [])
+
+    assert len(beats) == 2
+
+
+# ---------------------------------------------------------------------------
+# Clips whose file names render alike (BCD-190)
+# ---------------------------------------------------------------------------
+
+
+def _coarse_downloader(base_config, tracker, tmp_path, db=None):
+    """A downloader whose filename_format names a day's clips alike, with a
+    stand-in network that answers each URL with that URL as the video."""
+    storage = StorageManager(
+        base_path=tmp_path / "clips",
+        max_storage_gb=10,
+        retention_days=30,
+        organize_by_camera=True,
+        organize_by_date=True,
+        filename_format="{camera}_{date}",
+    )
+    dl = BlinkDownloader(base_config, storage, tracker, db)
+
+    async def stream(url: str, dest: Path) -> int:
+        await asyncio.sleep(0)
+        dest.write_bytes(url.encode())
+        return len(url)
+
+    dl._stream_to_file = stream  # type: ignore[method-assign]
+    return dl
+
+
+def _day_clip(clip_id: int, hour: int) -> dict:
+    return {
+        "id": clip_id,
+        "device_name": "Front Door",
+        "media": f"http://blink.test/{clip_id}.mp4",
+        "created_at": f"2024-06-15T{hour:02d}:00:00+00:00",
+        "duration": 5,
+    }
+
+
+async def test_clips_with_one_file_name_are_all_downloaded(
+    base_config, tracker, tmp_path, db
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path, db)
+
+    results = await dl._download_batch(
+        [_day_clip(1, 8), _day_clip(2, 9), _day_clip(3, 10)]
+    )
+
+    # The clips are downloaded side by side, so any one of them may be first
+    # to the plain name; each of the others carries its own ID.
+    plain = "Front_Door_2024-06-15.mp4"
+    names = {r["id"]: Path(r["path"]).name for r in results}
+    assert sorted(names) == ["1", "2", "3"]
+    assert list(names.values()).count(plain) == 1
+    for clip_id, name in names.items():
+        assert name in (plain, f"Front_Door_2024-06-15_id{clip_id}.mp4")
+    for result in results:
+        assert (
+            Path(result["path"]).read_bytes().endswith(f"{result['id']}.mp4".encode())
+        )
+        row = await db.get_clip(result["id"])
+        assert row is not None
+        assert row["file_path"] == result["path"]
+
+
+@pytest.mark.parametrize("keep_library", [True, False])
+async def test_clips_already_on_disk_are_not_kept_twice_after_a_tracker_reset(
+    base_config, tmp_path, db, keep_library
+):
+    """With the library's records no clip is fetched again; without them (a
+    reinstall) a fetched clip that matches the file on disk is dropped."""
+    clips = [_day_clip(1, 8), _day_clip(2, 9)]
+    first = _coarse_downloader(
+        base_config, ClipTracker(tmp_path / "one.json"), tmp_path, db
+    )
+    await first._download_batch(clips)
+
+    again = _coarse_downloader(
+        base_config,
+        ClipTracker(tmp_path / "two.json"),
+        tmp_path,
+        db if keep_library else None,
+    )
+    results = await again._download_batch(clips)
+
+    assert [r.get("skipped") for r in results] == [True, True]
+    assert len(list((tmp_path / "clips").rglob("*.mp4"))) == 2
+    assert again._tracker.is_downloaded("1")
+    assert again._tracker.is_downloaded("2")
+
+
+async def test_local_storage_copy_of_a_cloud_clip_is_not_saved_again(
+    base_config, tracker, tmp_path, db
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path, db)
+    await dl._download_batch([_day_clip(1, 8), _day_clip(2, 9)])
+    item = MagicMock()
+    item.id = 77
+    item.name = "Front Door"
+    item.created_at = datetime(2024, 6, 15, 9, tzinfo=UTC)
+    item.prepare_download = AsyncMock()
+
+    assert await dl._download_local_storage_item("local_77", item) is None
+
+    item.prepare_download.assert_not_awaited()
+    assert tracker.is_downloaded("local_77")
+    assert len(list((tmp_path / "clips").rglob("*.mp4"))) == 2
+
+
+@pytest.mark.parametrize("matches_file_on_disk", [True, False])
+async def test_local_storage_clip_beside_an_unrecorded_file_of_its_name(
+    base_config, tracker, tmp_path, matches_file_on_disk
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path)
+    existing = tmp_path / "clips" / "Front_Door" / "2024-06-15"
+    existing.mkdir(parents=True)
+    (existing / "Front_Door_2024-06-15.mp4").write_bytes(b"video")
+
+    async def download_video(_blink, path: str, **_kwargs) -> bool:
+        Path(path).write_bytes(b"video" if matches_file_on_disk else b"another")
+        return True
+
+    item = MagicMock()
+    item.id = 77
+    item.name = "Front Door"
+    item.size = 5
+    item.created_at = datetime(2024, 6, 15, 9, tzinfo=UTC)
+    item.prepare_download = AsyncMock()
+    item.download_video = download_video
+    dl._blink = MagicMock()
+
+    with patch(
+        "blink_downloader.downloader.probe_clip_duration", AsyncMock(return_value=5)
+    ):
+        result = await dl._download_local_storage_item("local_77", item)
+
+    assert tracker.is_downloaded("local_77")
+    files = sorted(f.name for f in existing.iterdir())
+    if matches_file_on_disk:
+        assert result is None
+        assert files == ["Front_Door_2024-06-15.mp4"]
+    else:
+        assert result is not None
+        assert files == [
+            "Front_Door_2024-06-15.mp4",
+            "Front_Door_2024-06-15_idlocal_77.mp4",
+        ]
+
+
+async def test_a_failed_download_leaves_its_file_name_free(
+    base_config, tracker, tmp_path
+):
+    dl = _coarse_downloader(base_config, tracker, tmp_path)
+    stream = dl._stream_to_file
+    dl._stream_to_file = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    assert await dl._download_clip(_day_clip(1, 8), asyncio.Semaphore(1)) is None
+
+    dl._stream_to_file = stream  # type: ignore[method-assign]
+    result = await dl._download_clip(_day_clip(2, 9), asyncio.Semaphore(1))
+
+    assert result is not None
+    assert Path(result["path"]).name == "Front_Door_2024-06-15.mp4"
+
+
+# ---------------------------------------------------------------------------
+# A full Sync Module USB drive (BCD-209). Real Blink and BlinkSyncModule
+# objects; only Blink's HTTP replies are faked, because what matters is what
+# blinkpy does with the homescreen's status.
+# ---------------------------------------------------------------------------
+
+
+async def _real_usb_blink(status: str) -> Blink:
+    """A real Blink whose one sync module reports *status* for its USB drive."""
+    blink = _real_blink({"Home": [("Front", "11", True)]})
+    blink.homescreen = {
+        "sync_modules": [
+            {
+                "id": 55,
+                "network_id": 100,
+                "local_storage_enabled": True,
+                "local_storage_compatible": True,
+                "local_storage_status": status,
+            }
+        ]
+    }
+    sync = blink.sync["Home"]
+    sync.sync_id = 55
+    sync._names_table = {"Front": "Front"}
+    await sync._init_local_storage(55)
+    return blink
+
+
+@pytest.fixture
+def usb_replies():
+    """Blink's replies to a manifest request for a drive holding one clip."""
+    post = AsyncMock(return_value={"id": 9, "network_id": 100})
+    manifest = {
+        "manifest_id": "m1",
+        "clips": [
+            {
+                "id": "501",
+                "camera_name": "Front",
+                "created_at": "2026-05-01T12:00:00+00:00",
+                "size": "12",
+            }
+        ],
+    }
+    video = MagicMock(status=200)
+    video.read = AsyncMock(return_value=b"V" * 64)
+
+    async def _get(blink, url, json=True, **kwargs):
+        return manifest if json else video
+
+    with (
+        patch("blinkpy.api.http_post", post),
+        patch("blinkpy.api.http_get", _get),
+        patch("blinkpy.api.wait_for_command", AsyncMock(return_value=True)),
+    ):
+        yield post
+
+
+async def test_full_usb_drive_is_reported_and_its_clips_still_downloaded(
+    dl: BlinkDownloader, usb_replies: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """blinkpy calls only "active" usable, so a full drive used to be skipped
+    with nothing but a DEBUG line."""
+    dl._blink = await _real_usb_blink("memory_full")
+    sync = dl._blink.sync["Home"]
+    assert sync.local_storage is False
+
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.downloader"):
+        results = await dl.download_local_storage_clips()
+
+    assert [r["id"] for r in results] == ["local_501"]
+    assert "'Home' is full" in caplog.text
+    # The override is only for the add-on's own manifest request: blinkpy's
+    # flag is left as blinkpy set it.
+    assert sync.local_storage is False
+    row = dl.get_sync_module_snapshot()[0]
+    assert row["local_storage"] is True
+    assert row["local_storage_full"] is True
+
+
+async def test_full_usb_drive_is_warned_about_once_per_episode(
+    dl: BlinkDownloader, usb_replies: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    dl._blink = await _real_usb_blink("memory_full")
+    caplog.set_level(logging.INFO, logger="blink_downloader.downloader")
+
+    def full_warnings() -> int:
+        return sum(
+            r.levelno == logging.WARNING and "is full" in r.getMessage()
+            for r in caplog.records
+        )
+
+    await dl.download_local_storage_clips()
+    await dl.download_local_storage_clips()
+    assert full_warnings() == 1
+
+    # Blink's next homescreen says the drive was cleared.
+    dl._blink.homescreen["sync_modules"][0]["local_storage_status"] = "active"
+    await dl.download_local_storage_clips()
+    assert "no longer reported full" in caplog.text
+
+    dl._blink.homescreen["sync_modules"][0]["local_storage_status"] = "memory_full"
+    await dl.download_local_storage_clips()
+    assert full_warnings() == 2
+
+
+async def test_full_usb_drive_that_refuses_the_manifest_says_so(
+    dl: BlinkDownloader, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whether Blink lists a full drive's clips is not confirmed, so a refusal
+    must still end with the drive reported full and nothing raised."""
+    dl._blink = await _real_usb_blink("memory_full")
+
+    with (
+        patch("blinkpy.api.http_post", AsyncMock(return_value=None)),
+        patch("blinkpy.api.wait_for_command", AsyncMock(return_value=False)),
+        patch("blinkpy.helpers.util.sleep", AsyncMock()),
+        patch("blinkpy.sync_module.asyncio.sleep", AsyncMock()),
+        patch("blink_downloader.downloader.asyncio.sleep", AsyncMock()),
+        caplog.at_level(logging.WARNING),
+    ):
+        assert await dl.download_local_storage_clips() == []
+
+    assert "'Home' is full" in caplog.text
+    assert dl._blink.sync["Home"].local_storage is False
+
+
+@pytest.mark.parametrize("status", ["unavailable", "unplugged", "not_formatted"])
+async def test_other_inactive_usb_statuses_are_still_skipped(
+    dl: BlinkDownloader,
+    usb_replies: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+    status: str,
+) -> None:
+    dl._blink = await _real_usb_blink(status)
+
+    with caplog.at_level(logging.WARNING):
+        assert await dl.download_local_storage_clips() == []
+
+    usb_replies.assert_not_awaited()
+    assert "is full" not in caplog.text
+    row = dl.get_sync_module_snapshot()[0]
+    assert row["local_storage"] is False
+    assert row["local_storage_full"] is False
+
+
+@pytest.mark.parametrize(
+    "homescreen",
+    [None, {}, {"sync_modules": None}, {"sync_modules": ["junk", {"id": 99}]}],
+    ids=["none", "empty", "no-list", "other-module"],
+)
+async def test_usb_drive_is_not_called_full_without_blink_saying_so(
+    dl: BlinkDownloader, homescreen: object
+) -> None:
+    dl._blink = await _real_usb_blink("memory_full")
+    dl._blink.homescreen = homescreen
+
+    assert await dl.download_local_storage_clips() == []
+    assert dl.get_sync_module_snapshot()[0]["local_storage_full"] is False
+
+
+async def test_a_sync_less_device_never_counts_as_a_full_drive(
+    dl: BlinkDownloader,
+) -> None:
+    """A Mini's id is not a sync module id, even when the numbers match."""
+    dl._blink = _real_mini_blink()
+    dl._blink.homescreen = {
+        "sync_modules": [{"id": 7, "local_storage_status": "memory_full"}]
+    }
+    dl._blink.sync["Mini"].sync_id = 7
+
+    assert await dl.download_local_storage_clips() == []
+    assert dl.get_sync_module_snapshot()[0]["local_storage_full"] is False
+
+
+# ---------------------------------------------------------------------------
+# USB drive usage in the Sync Module snapshot (BCD-215)
+# ---------------------------------------------------------------------------
+
+
+async def test_usb_drives_are_not_checked_before_connecting(dl: BlinkDownloader):
+    dl._blink = None
+
+    await dl.check_usb_drives()
+
+    assert dl.usb_drive_usage() == {}
+
+
+@pytest.mark.parametrize(
+    ("percent", "full", "nearly_full"),
+    [(42, False, False), (91, False, True), (99, True, True)],
+)
+async def test_usb_usage_is_in_the_sync_module_snapshot(
+    dl: BlinkDownloader, percent: int, full: bool, nearly_full: bool
+) -> None:
+    dl._blink = await _real_usb_blink("active")
+    body = {"usb_storage_used": percent, "usb_storage_full": full}
+    with patch.object(dl._usb, "_request", AsyncMock(return_value=_parse(body))):
+        await dl.check_usb_drives()
+
+    row = dl.get_sync_module_snapshot()[0]
+
+    assert row["usb_storage_used"] == percent
+    assert row["local_storage_full"] is full
+    assert row["local_storage_nearly_full"] is nearly_full
+    assert dl.usb_drive_usage() == {"Home": UsbUsage(percent, full)}
+    assert [w.sync_id for w in dl.usb_drive_warnings()] == ([55] if nearly_full else [])
+
+
+async def test_usb_drive_notices_are_tracked(dl: BlinkDownloader) -> None:
+    dl._blink = await _real_usb_blink("active")
+    replies = [_parse({"usb_storage_used": 95}), _parse({"usb_storage_used": 5})]
+    with patch.object(dl._usb, "_request", AsyncMock(side_effect=replies)):
+        await dl.check_usb_drives()
+        [warning] = dl.usb_drive_warnings()
+        dl.usb_drive_warning_sent(warning)
+        dl._usb._next_read.clear()
+        await dl.check_usb_drives()
+
+    assert dl.usb_drive_ended_warnings() == {55}
+    dl.usb_drive_warning_dismissed(55)
+    assert dl.usb_drive_ended_warnings() == set()
+
+
+# ---------------------------------------------------------------------------
+# 2FA: an unanswered prompt must not keep sending codes (BCD-194)
+# ---------------------------------------------------------------------------
+
+
+async def _until(condition) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def test_two_fa_prompts_stay_open_longer_each_time_then_stay_open(dl):
+    dl._config.two_fa_timeout = 600.0
+    waits = []
+    for unanswered in range(4):
+        dl._two_fa_unanswered = unanswered
+        waits.append(dl._two_fa_prompt_seconds())
+    assert waits == [600.0, 3600.0, None, None]
+
+
+def test_two_fa_second_prompt_is_never_shorter_than_the_first(dl):
+    dl._config.two_fa_timeout = 7200.0
+    dl._two_fa_unanswered = 1
+    assert dl._two_fa_prompt_seconds() == 7200.0
+
+
+async def test_third_unanswered_prompt_waits_until_a_new_code_is_asked_for(dl):
+    dl._blink = AsyncMock()
+    dl._config.two_fa_timeout = 0.02
+    with patch("blink_downloader.downloader._SECOND_TWO_FA_PROMPT_SECONDS", 0.02):
+        for _ in range(2):
+            with pytest.raises(TwoFARequired):
+                await dl._handle_2fa()
+
+        third = asyncio.create_task(dl._handle_2fa())
+        await asyncio.sleep(0.2)
+        assert not third.done()
+        assert dl.auth_state == "needs_2fa"
+
+        assert dl.request_new_two_fa_code() is True
+        assert dl.request_new_two_fa_code() is False  # one press, one code
+        with pytest.raises(TwoFARequired, match="asked for"):
+            await third
+
+    assert dl.two_fa_prompt == 3
+    assert dl._two_fa_prompt_seconds() == 0.02  # asking starts the waits over
+
+
+async def test_a_code_still_works_on_the_prompt_that_waits(dl):
+    dl._blink = AsyncMock()
+    dl._blink.send_2fa_code = AsyncMock(return_value=True)
+    dl._two_fa_unanswered = 2
+
+    prompt = asyncio.create_task(dl._handle_2fa())
+    await _until(lambda: dl._two_fa_waiting)
+    dl.submit_two_fa_code("123456")
+    await asyncio.wait_for(prompt, 5)
+
+    dl._blink.send_2fa_code.assert_awaited_once_with("123456")
+    assert dl._two_fa_unanswered == 0
+
+
+async def test_a_new_code_asked_for_while_one_is_being_accepted_is_dropped(dl):
+    dl._blink = AsyncMock()
+
+    async def _accept(_code):
+        assert dl.request_new_two_fa_code() is True
+        return True
+
+    dl._blink.send_2fa_code = _accept
+    prompt = asyncio.create_task(dl._handle_2fa())
+    await _until(lambda: dl._two_fa_waiting)
+    dl.submit_two_fa_code("123456")
+    await asyncio.wait_for(prompt, 5)
+
+    assert dl._new_code_wanted is False
+
+
+def test_request_new_two_fa_code_without_a_prompt(dl):
+    assert dl.request_new_two_fa_code() is False
+
+
+async def test_shutting_down_leaves_a_waiting_prompt(dl):
+    dl.cancel_two_fa_wait()  # before any prompt: must not raise
+    dl._blink = AsyncMock()
+    dl._two_fa_unanswered = 2
+    dl._two_fa_wait_cancelled = False
+
+    prompt = asyncio.create_task(dl._handle_2fa())
+    await _until(lambda: dl._two_fa_waiting)
+    dl.cancel_two_fa_wait()
+    with pytest.raises(TwoFARequired):
+        await asyncio.wait_for(prompt, 1)
+
+    assert dl._two_fa_unanswered == 2  # not a code nobody answered
+
+
+async def test_signing_in_for_a_new_code_keeps_the_prompt_on_screen(dl):
+    states = []
+
+    async def _start():
+        states.append(dl.auth_state)
+        raise BlinkTwoFARequiredError
+
+    mock_blink = AsyncMock()
+    mock_blink.start = _start
+    mock_blink.account_id = 7
+    mock_blink.auth = MagicMock()
+    dl._handle_2fa = AsyncMock()
+    dl._two_fa_unanswered = 1
+    dl._new_code_wanted = True
+    dl.auth_state = "needs_2fa"
+
+    with (
+        patch("blink_downloader.downloader.Blink", return_value=mock_blink),
+        patch("blink_downloader.downloader.SignInAuth"),
+    ):
+        await dl.connect()
+        assert states == ["needs_2fa"]
+        assert dl._two_fa_unanswered == 0  # signed in
+        await dl.connect()
+    await dl.disconnect()
+
+    assert states == ["needs_2fa", "authenticating"]

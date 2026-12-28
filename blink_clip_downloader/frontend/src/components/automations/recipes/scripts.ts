@@ -46,7 +46,7 @@ const syncNow: Recipe = {
       label: 'Add-on URL',
       type: 'text',
       default: ADDON_URL_DEFAULT,
-      help: 'The direct-access port from the add-on Configuration tab (default 8099). Home Assistant calls this itself, so a LAN address is fine.',
+      help: 'The direct-access port, shown under Network on the add-on Configuration tab (default 8099). Home Assistant calls this itself, so a LAN address is fine.',
     },
     {
       key: 'confirm',

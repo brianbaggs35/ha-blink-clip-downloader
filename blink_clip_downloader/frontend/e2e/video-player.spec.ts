@@ -20,8 +20,9 @@ test.beforeEach(async ({ page }) => {
     ;(window as unknown as { __csp: string[] }).__csp = seen
     document.addEventListener('securitypolicyviolation', (e) => seen.push(`${e.violatedDirective} ${e.blockedURI}`))
   })
-  await page.goto('/')
-  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
+  await page.goto('/?tab=library')
+  // Attached, not visible: on a phone the tabs are behind the menu button.
+  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]', { state: 'attached' })
 })
 
 // Made once per worker, the first time a test needs it (ffmpeg takes a moment).

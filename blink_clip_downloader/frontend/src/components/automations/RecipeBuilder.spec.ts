@@ -267,6 +267,12 @@ describe('RecipeBuilder', () => {
     })
   })
 
+  it('hands every known camera to the recipe, for the ones that name an entity each', () => {
+    const echo: Recipe = { ...RECIPES[1], build: (v) => `known: ${String(v.all_cameras)}` }
+    const wrapper = mountBuilder([echo], ['Front Door', 'Garage'])
+    expect(wrapper.findComponent({ name: 'CodeBlock' }).props('code')).toBe('known: Front Door,Garage')
+  })
+
   it('hands the access token to the recipe alongside its own fields', () => {
     useAccessStore().accessToken = 'tok'
     const echo: Recipe = { ...RECIPES[1], build: (v) => `token: ${v.access_token}\nname: ${v.name}` }

@@ -2,7 +2,8 @@
 
 Creating an automation, script or scene through Core's own config API, and
 the notification test buttons for each configured channel. Both exist to
-prove the round trip works from inside the add-on's own UI.
+prove the round trip works from inside the add-on's own UI. Beside each
+button the tab also shows how that channel's real alerts have fared.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ class AutomationRoutesMixin(_MediaServerBase):
         """Register this area's routes on *app*."""
 
         app.router.add_post("/api/ha/config/create", self._handle_ha_config_create)
+        app.router.add_get("/api/notifications/status", self._handle_delivery_status)
         app.router.add_post("/api/notifications/test-email", self._handle_test_email)
         app.router.add_post(
             "/api/notifications/test-discord", self._handle_test_discord
@@ -60,6 +62,12 @@ class AutomationRoutesMixin(_MediaServerBase):
         # The name Home Assistant lists it under, not an entity id — see
         # ha_config.created_name for why those are not the same thing.
         return web.json_response({"created": True, "name": name})
+
+    async def _handle_delivery_status(self, _request: web.Request) -> web.Response:
+        """How real alerts have fared on each channel (see alert_outbox.py)."""
+        return web.json_response(
+            {"channels": await self._db.get_alert_delivery_status()}
+        )
 
     async def _handle_test_email(self, _request: web.Request) -> web.Response:
         """Send a one-off test email using the configured SMTP settings."""

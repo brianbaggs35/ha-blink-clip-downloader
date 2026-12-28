@@ -416,8 +416,10 @@ class OpenAIAnalyzer(BaseAnalyzer):
             # any tokens served from the prompt cache, so the total needs no
             # adjustment — the cached count is only broken out for logging, so
             # a real install can confirm caching is actually hitting.
-            self._last_prompt_tokens = int(response.usage.prompt_tokens or 0)
-            self._last_completion_tokens = int(response.usage.completion_tokens or 0)
+            self._add_token_usage(
+                int(response.usage.prompt_tokens or 0),
+                int(response.usage.completion_tokens or 0),
+            )
             details = getattr(response.usage, "prompt_tokens_details", None)
             cached = int(getattr(details, "cached_tokens", 0) or 0)
             # cache_write_tokens only exists on the models that charge for a

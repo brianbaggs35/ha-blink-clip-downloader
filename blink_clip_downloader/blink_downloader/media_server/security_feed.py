@@ -15,6 +15,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ..atomic_write import write_atomic
 from .core import _MediaServerBase
 from .support import (
     _SETTINGS_WRITE_FAILED,
@@ -138,7 +139,9 @@ class SecurityFeedRoutesMixin(_MediaServerBase):
             ),
         }
         try:
-            self._SECURITY_FEED_SETTINGS_FILE.write_text(json.dumps(settings, indent=2))
+            write_atomic(
+                self._SECURITY_FEED_SETTINGS_FILE, json.dumps(settings, indent=2)
+            )
         except OSError as exc:
             _LOGGER.warning("Could not save Security Feed settings: %s", exc)
             raise web.HTTPInternalServerError(text=_SETTINGS_WRITE_FAILED) from exc
@@ -193,7 +196,9 @@ class SecurityFeedRoutesMixin(_MediaServerBase):
             return
         settings["cameras"] = list(dict.fromkeys(renamed_cameras))
         try:
-            self._SECURITY_FEED_SETTINGS_FILE.write_text(json.dumps(settings, indent=2))
+            write_atomic(
+                self._SECURITY_FEED_SETTINGS_FILE, json.dumps(settings, indent=2)
+            )
         except OSError as exc:
             _LOGGER.warning(
                 "Could not save security feed settings after camera rename: %s",

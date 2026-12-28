@@ -55,6 +55,10 @@ _FALLBACK_MODELS: tuple[str, ...] = (
 #: the usage page's cost estimates, and prices move rarely.
 _CATALOG_TTL_SECONDS = 6 * 3600
 
+#: How long the price lookups around each clip leave a catalog alone after it
+#: failed to load.
+_CATALOG_RETRY_SECONDS = 300
+
 _CATALOG_TIMEOUT = aiohttp.ClientTimeout(total=20)
 
 #: How long a *good* health check is reused. It asks the Hub's ``whoami-v2``,
@@ -157,6 +161,7 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
         self._send_response_format = True
         self._catalog: list[dict[str, Any]] | None = None
         self._catalog_fetched_at = 0.0
+        self._catalog_retry_at = 0.0
 
     @property
     def provider_name(self) -> str:
@@ -190,8 +195,11 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
             if isinstance(rows, list):
                 self._catalog = [row for row in rows if isinstance(row, dict)]
                 self._catalog_fetched_at = time.monotonic()
+                self._catalog_retry_at = 0.0
+                return self._catalog
         except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
             _LOGGER.debug("Hugging Face: could not fetch the model catalog: %s", exc)
+        self._catalog_retry_at = time.monotonic() + _CATALOG_RETRY_SECONDS
         return self._catalog or []
 
     async def fetch_models(self) -> list[dict[str, Any]]:
@@ -207,7 +215,13 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
         return [model_entry(name) for name in _FALLBACK_MODELS]
 
     async def refresh_pricing(self) -> None:
-        await self._load_catalog()
+        """Bring the prices up to date, unless the catalog just failed to load.
+
+        This runs around every clip, and an unreachable catalog takes its
+        whole timeout to fail, so a failure is not asked about again at once.
+        """
+        if time.monotonic() >= self._catalog_retry_at:
+            await self._load_catalog()
 
     def price_for_model(self, model: str) -> tuple[float, float] | None:
         """(input, output) $/1M tokens for *model* from the router catalog.
@@ -448,9 +462,9 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
     def _extract_response_text(self, response: Any) -> str:
         usage = getattr(response, "usage", None)
         if usage:
-            self._last_prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
-            self._last_completion_tokens = int(
-                getattr(usage, "completion_tokens", 0) or 0
+            self._add_token_usage(
+                int(getattr(usage, "prompt_tokens", 0) or 0),
+                int(getattr(usage, "completion_tokens", 0) or 0),
             )
         choice = response.choices[0] if response.choices else None
         if not (choice and choice.message and choice.message.content):
@@ -551,7 +565,8 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
             advice = (
                 "this model accepts fewer images per request than "
                 "ai_max_frames sends — set ai_frame_strategy to sequential (one "
-                "frame per request), lower ai_max_frames, or pick another model"
+                "frame per request), lower ai_max_frames (and "
+                "ai_max_frames_long_clips for long clips), or pick another model"
             )
         else:
             advice = "check that the selected model accepts images"

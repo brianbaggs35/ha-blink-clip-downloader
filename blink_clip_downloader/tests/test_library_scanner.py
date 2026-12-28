@@ -345,3 +345,15 @@ async def test_reconcile_with_nothing_flagged_changes_nothing(
     db: ClipDatabase,
 ) -> None:
     assert await reconcile_restored_media(db) == 0
+
+
+@pytest.mark.parametrize("clip_id", ["99001", "local_42"])
+async def test_an_added_clip_id_is_not_read_as_part_of_the_camera_name(
+    tmp_path: Path, db: ClipDatabase, clip_id: str
+) -> None:
+    (tmp_path / f"Front_Door_20240615_083000_id{clip_id}.mp4").write_bytes(b"x")
+
+    await import_existing_clips(db, tmp_path)
+
+    clips = await db.get_clips()
+    assert clips[0]["camera"] == "Front Door"

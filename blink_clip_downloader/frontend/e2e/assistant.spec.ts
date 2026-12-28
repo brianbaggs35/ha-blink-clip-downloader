@@ -17,7 +17,7 @@ import type { Page } from '@playwright/test'
 // throw away the coverage the test collected.
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="assistant"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="assistant"]')
   await expect(page.getByTestId('assistant-model-tag')).toBeVisible()

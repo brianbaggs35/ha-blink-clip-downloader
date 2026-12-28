@@ -15,13 +15,16 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from blink_downloader import model_catalog
 from blink_downloader.app import BlinkClipDownloaderApp
 from blink_downloader.config import AppConfig
 from blink_downloader.model_catalog import (
     YOLO_CURRENT_GENERATIONS,
     YOLO_DEPRECATED_GENERATIONS,
+    YOLO_SIZES,
     yolo_deprecation_notice,
     yolo_generation,
+    yolo_replacement,
 )
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -50,24 +53,85 @@ def test_the_generation_is_read_from_the_file_name(
     assert yolo_generation(model) == generation
 
 
-def test_a_deprecated_checkpoint_is_told_what_to_use_instead() -> None:
+@pytest.mark.parametrize("size", list("nsmlx"))
+@pytest.mark.parametrize("task", ["", "-pose"])
+def test_yolo11_is_replaced_by_yolo26_of_the_same_size_and_task(
+    size: str, task: str
+) -> None:
+    assert yolo_replacement(f"yolo11{size}{task}.pt") == f"yolo26{size}{task}.pt"
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "yolo26n.pt",
+        "yolo27n.pt",
+        "yolo12n.pt",
+        "yolov8n.pt",
+        "custom.pt",
+        "yolo11n-seg.pt",
+        "yolo11n-mine.pt",
+        "/data/yolo11m.pt",
+        "models\\yolo11m.pt",
+        "yolo11n.pt\n",
+        "",
+    ],
+)
+def test_nothing_else_is_replaced(model: str) -> None:
+    assert yolo_replacement(model) is None
+
+
+def _with_yolo27(monkeypatch: pytest.MonkeyPatch, *, deprecated: tuple[int, ...]):
+    """The bookkeeping as it would be once YOLO27 is added, with the sizes its
+    preview lists (no "x")."""
+    current = tuple(g for g in (26, 27) if g not in deprecated)
+    monkeypatch.setattr(model_catalog, "YOLO_CURRENT_GENERATIONS", current)
+    monkeypatch.setattr(model_catalog, "YOLO_DEPRECATED_GENERATIONS", deprecated)
+    monkeypatch.setattr(model_catalog, "YOLO_SIZES", {**YOLO_SIZES, 27: "nsml"})
+
+
+def test_adding_yolo27_does_not_move_anyone_past_yolo26(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with_yolo27(monkeypatch, deprecated=(11,))
+    assert yolo_replacement("yolo11x.pt") == "yolo26x.pt"
+    assert yolo_replacement("yolo26x.pt") is None
+
+
+@pytest.mark.parametrize(
+    ("model", "replacement"),
+    [
+        ("yolo11m.pt", "yolo27m.pt"),
+        ("yolo26n-pose.pt", "yolo27n-pose.pt"),
+        ("yolo26x.pt", "yolo27l.pt"),
+    ],
+)
+def test_a_size_the_newer_generation_lacks_becomes_the_next_one_down(
+    monkeypatch: pytest.MonkeyPatch, model: str, replacement: str
+) -> None:
+    _with_yolo27(monkeypatch, deprecated=(11, 26))
+    assert yolo_replacement(model) == replacement
+
+
+def test_a_size_below_everything_offered_becomes_the_smallest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(model_catalog, "YOLO_SIZES", {**YOLO_SIZES, 26: "ml"})
+    assert yolo_replacement("yolo11s.pt") == "yolo26m.pt"
+
+
+def test_a_deprecated_checkpoint_is_told_what_is_used_instead() -> None:
     notice = yolo_deprecation_notice("ai_object_detection_model", "yolo11s.pt")
     assert notice is not None
-    assert "ai_object_detection_model" in notice
-    assert "YOLO11 is deprecated" in notice
-    assert "'yolo26s.pt'" in notice
+    assert "ai_object_detection_model is 'yolo11s.pt'" in notice
+    assert "YOLO11 is deprecated, so 'yolo26s.pt' is used instead" in notice
 
 
-def test_the_pose_checkpoint_keeps_its_size_and_task() -> None:
-    notice = yolo_deprecation_notice("ai_pose_model", "yolo11x-pose.pt")
-    assert notice is not None
-    assert "'yolo26x-pose.pt'" in notice
-
-
-def test_a_checkpoint_given_as_a_path_is_pointed_at_the_bare_name() -> None:
+def test_a_checkpoint_given_as_a_path_is_said_to_need_changing_by_hand() -> None:
     notice = yolo_deprecation_notice("ai_object_detection_model", "/data/yolo11m.pt")
     assert notice is not None
-    assert "'yolo26m.pt'" in notice
+    assert "Switch to a YOLO26 checkpoint" in notice
+    assert "used instead" not in notice
 
 
 @pytest.mark.parametrize(
@@ -88,6 +152,19 @@ def _schema_generations(option: str) -> set[int]:
     found = {yolo_generation(name) for name in names}
     assert None not in found
     return {g for g in found if g is not None}
+
+
+@pytest.mark.parametrize("option", ["ai_object_detection_model", "ai_pose_model"])
+def test_the_schema_offers_exactly_the_registered_sizes(option: str) -> None:
+    """``YOLO_SIZES`` decides what a deprecated choice is replaced with, so it
+    must say what the schema really offers."""
+    manifest = yaml.safe_load((_ROOT / "config.yaml").read_text())
+    offered: dict[int, set[str]] = {}
+    for generation, size in re.findall(
+        r"yolo(\d+)([nsmlx])[a-z-]*\.pt", manifest["schema"][option]
+    ):
+        offered.setdefault(int(generation), set()).add(size)
+    assert offered == {g: set(sizes) for g, sizes in YOLO_SIZES.items()}
 
 
 @pytest.mark.parametrize("option", ["ai_object_detection_model", "ai_pose_model"])
@@ -188,14 +265,16 @@ def test_pose_is_only_mentioned_when_it_will_run(
     assert "ai_pose_model" not in text
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"ai_enhanced_detection_enabled": False},
-        {"ai_vision_backend": "huggingface"},
-    ],
-)
 def test_nothing_is_said_when_no_local_yolo_will_load(
-    caplog: pytest.LogCaptureFixture, changes: dict[str, object]
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    assert _warnings(caplog, _config(**changes)) == ""
+    config = _config(ai_enhanced_detection_enabled=False)
+    assert _warnings(caplog, config) == ""
+
+
+def test_remote_detection_still_reports_the_local_pose_model(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    text = _warnings(caplog, _config(ai_vision_backend="huggingface"))
+    assert "ai_object_detection_model" not in text
+    assert "ai_pose_model is 'yolo11n-pose.pt'" in text

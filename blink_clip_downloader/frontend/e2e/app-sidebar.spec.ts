@@ -3,13 +3,13 @@ import { test, expect } from './coverage-fixtures'
 // AppSidebar is global chrome — always mounted regardless of the active
 // tab — so unlike every other spec file here, this isn't scoped to one tab.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 })
 
 test('theme toggle switches the dark/light aria-label back and forth', async ({ page }) => {
-  // Defaults to dark (theme.ts: unset localStorage means dark, not a
-  // prefers-color-scheme lookup), so the toggle starts offering light.
+  // With nothing picked the app follows the device, which these specs set to
+  // dark (playwright.config.ts), so the toggle starts offering light.
   await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Switch to light theme' }).click()
@@ -40,7 +40,7 @@ test('the help button opens the keyboard shortcuts overlay', async ({ page }) =>
 
 test('the About dialog shows the repo links', async ({ page }) => {
   await page.getByRole('button', { name: 'About this app' }).click()
-  const dialog = page.getByRole('dialog', { name: 'About Blink Clips 6.2.5' })
+  const dialog = page.getByRole('dialog', { name: 'About Blink Clips 6.3.0' })
   await expect(dialog).toContainText('Built by Brian Baggs.')
   await expect(dialog.getByRole('link', { name: /ha-blink-clip-downloader/ })).toBeVisible()
 })
@@ -86,7 +86,7 @@ test('the connection badge shows Unknown while the first stats poll is still in 
     await new Promise(() => {})
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await expect(page.locator('.app-nav-conn-tag')).toContainText('Unknown')
 })
 
@@ -165,4 +165,39 @@ test('a theme choice survives a reload', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Switch to dark theme' }).click()
   await expect(page.locator('body')).toHaveClass(/dark/)
+})
+
+test('a menu section closes, stays closed after a reload, and reopens', async ({ page }) => {
+  const heading = page.getByRole('button', { name: 'Security', exact: true })
+  const tab = page.locator('.app-nav-tab[data-tab="vehicles"]')
+  await expect(tab).toBeVisible()
+
+  await heading.click()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(tab).toBeHidden()
+
+  await page.reload()
+  await expect(heading).toHaveAttribute('aria-expanded', 'false')
+  await expect(tab).toBeHidden()
+
+  // Icons only: there are no headings, so nothing may stay hidden.
+  await page.getByTestId('nav-collapse-toggle').click()
+  await expect(tab).toBeVisible()
+  await expect(tab).toHaveAttribute('title', 'Vehicles')
+  await page.getByTestId('nav-collapse-toggle').click()
+
+  await heading.click()
+  await expect(tab).toBeVisible()
+})
+
+test('on a tall enough screen the buttons stay in view while the links scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const sync = page.getByRole('button', { name: 'Sync', exact: true })
+  await expect(sync).toBeInViewport({ ratio: 1 })
+
+  const settings = page.locator('.app-nav-tab[data-tab="settings"]')
+  await settings.scrollIntoViewIfNeeded()
+  await settings.click()
+  await expect(settings).toHaveClass(/active/)
+  await expect(sync).toBeInViewport({ ratio: 1 })
 })

@@ -6,6 +6,7 @@ import type {
   AiUsagePeriods,
   AnalysisFailure,
   AnalysisResultDict,
+  AnalysisRetryResult,
   CameraConfig,
   CheckpointsResponse,
   DetectedBoxesResponse,
@@ -14,7 +15,6 @@ import type {
   FeedbackStats,
   FeedbackSubmission,
   FinetuneListResponse,
-  MoondreamFinetune,
   MoondreamInstallStatusResponse,
   SuspiciousClipsResponse,
   SuspiciousPeriod,
@@ -34,6 +34,11 @@ export function getAiUsage(): Promise<AiUsage> {
 
 export function getFailedAnalysisQueue(): Promise<AnalysisFailure[]> {
   return apiGet('/api/ai/queue/failed')
+}
+
+/** Requeue one failed analysis, or with no *clipId* every one of them. */
+export function retryFailedAnalyses(clipId?: string): Promise<AnalysisRetryResult> {
+  return apiPost('/api/ai/queue/retry', clipId ? { clip_id: clipId } : undefined)
 }
 
 export function getAiUsagePeriods(): Promise<AiUsagePeriods> {
@@ -204,10 +209,6 @@ export function listFinetunes(): Promise<FinetuneListResponse> {
 
 export function createFinetune(name: string, rank = 16): Promise<{ finetune_id: string }> {
   return apiPost('/api/ai/finetune', { name, rank })
-}
-
-export function getFinetune(finetuneId: string): Promise<MoondreamFinetune> {
-  return apiGet(`/api/ai/finetune/${finetuneId}`)
 }
 
 export function deleteFinetune(finetuneId: string): Promise<{ deleted: boolean }> {

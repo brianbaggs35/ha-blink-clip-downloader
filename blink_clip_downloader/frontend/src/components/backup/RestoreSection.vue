@@ -12,7 +12,7 @@ import { useConfirm } from '../../composables/useConfirm'
 import { useRefreshStore } from '../../stores/refresh'
 import RestoreReportCard from './RestoreReportCard.vue'
 import RestoreSummaryCard from './RestoreSummaryCard.vue'
-import { clipsAdded, plural, totalAdded } from './words'
+import { clipsAdded, historyNote, plural, totalAdded, totalUpdated } from './words'
 
 // Restoring is four deliberate steps, none of them automatic: choose the
 // file, look at what is in it and what restoring would do, confirm, and read
@@ -90,10 +90,12 @@ function onSelect(event: FileUploadSelectEvent) {
 
 function confirmationText(s: RestoreSummary): string {
   const kept = replaceSettings.value ? ', apart from the settings and pictures you chose to replace.' : '.'
+  const updated = totalUpdated(s.tables)
   return (
     `This adds ${plural(totalAdded(s.tables), 'record')} to this install, ` +
     `${plural(clipsAdded(s.tables), 'clip')} of them. ` +
-    `Nothing that is already here is overwritten or deleted${kept}`
+    (updated > 0 ? `${historyNote(updated)} Nothing else` : 'Nothing') +
+    ` that is already here is overwritten or deleted${kept}`
   )
 }
 
@@ -139,7 +141,8 @@ onBeforeUnmount(() => {
     <template #title>Restore from a backup</template>
     <template #subtitle>
       Choose a backup this add-on made. You will see exactly what it holds and what restoring will do before anything
-      changes. Restoring only adds what is missing — it never overwrites or deletes what you have.
+      changes. Restoring adds what is missing and deletes nothing. Unless you ask for more, the only thing it replaces
+      is learned camera history built from fewer clips than the backup's.
     </template>
     <template #content>
       <Message v-if="error" severity="error" size="small" :closable="false" class="restore-error">{{ error }}</Message>

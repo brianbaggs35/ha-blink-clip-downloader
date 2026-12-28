@@ -5,10 +5,12 @@
 import type { IconName } from '../icons/paths'
 
 export type TabName =
+  | 'dashboard'
   | 'library'
   | 'liveview'
   | 'securityfeed'
   | 'automations'
+  | 'insights'
   | 'syncmodule'
   | 'status'
   | 'ai'
@@ -21,12 +23,15 @@ export type TabName =
   | 'biometrics'
   | 'storage'
   | 'backup'
+  | 'settings'
 
 export const TABS: { name: TabName; label: string; icon: IconName }[] = [
+  { name: 'dashboard', label: 'Dashboard', icon: 'tab-dashboard' },
   { name: 'library', label: 'Library', icon: 'tab-library' },
   { name: 'liveview', label: 'Live View', icon: 'tab-liveview' },
   { name: 'securityfeed', label: 'Security Feed', icon: 'tab-securityfeed' },
   { name: 'automations', label: 'Automations', icon: 'tab-automations' },
+  { name: 'insights', label: 'Insights', icon: 'tab-insights' },
   { name: 'syncmodule', label: 'Sync Module', icon: 'tab-syncmodule' },
   { name: 'status', label: 'Status', icon: 'tab-status' },
   { name: 'ai', label: 'AI', icon: 'tab-ai' },
@@ -39,7 +44,33 @@ export const TABS: { name: TabName; label: string; icon: IconName }[] = [
   { name: 'biometrics', label: 'Biometrics', icon: 'tab-biometrics' },
   { name: 'storage', label: 'Storage', icon: 'tab-storage' },
   { name: 'backup', label: 'Backup & Restore', icon: 'tab-backup' },
+  { name: 'settings', label: 'Settings', icon: 'tab-settings' },
 ]
+
+export interface NavSection {
+  id: string
+  /** The heading the menu shows and collapses. A section without one is
+   * always open. */
+  label?: string
+  tabs: typeof TABS
+}
+
+// The menu, in the order it is shown. TABS above says what each tab is called.
+const MENU: [id: string, label: string, names: TabName[]][] = [
+  ['dashboard', '', ['dashboard']],
+  ['watch', 'Watch', ['library', 'liveview', 'securityfeed']],
+  ['security', 'Security', ['security', 'assistant', 'vehicles', 'assets', 'biometrics']],
+  ['system', 'System', ['status', 'syncmodule', 'automations', 'insights']],
+  ['ai', 'Artificial Intelligence', ['ai', 'usage', 'models']],
+  ['storage', 'Storage', ['storage', 'backup']],
+  ['settings', '', ['settings']],
+]
+
+export const NAV_SECTIONS: NavSection[] = MENU.map(([id, label, names]) => ({
+  id,
+  label: label || undefined,
+  tabs: names.flatMap((name) => TABS.filter((tab) => tab.name === name)),
+}))
 
 /** Every tab id, for validating a `?tab=` parameter without a second
  * copy of the list (see App.vue's kiosk mode). */

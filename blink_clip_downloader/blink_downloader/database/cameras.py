@@ -21,7 +21,7 @@ from typing import Any
 import asyncpg
 from asyncpg.pool import PoolConnectionProxy
 
-from .core import _DatabaseBase
+from .core import _DatabaseBase, relabel_utc_hours
 from .sql import (
     _affected,
     _qm,
@@ -49,6 +49,7 @@ CLIP_HISTORY_TABLES = (
     "gdrive_upload_queue",
     "face_recognition_feedback",
     "security_events",
+    "removed_analysis_usage",
 )
 
 
@@ -182,9 +183,12 @@ class CameraStateMixin(_DatabaseBase):
     async def _migrate_camera_baselines(
         conn: asyncpg.Connection | PoolConnectionProxy, old_name: str, new_name: str
     ) -> bool:
+        # Any row still in UTC hours must not be added to local ones below.
+        await relabel_utc_hours(conn)
         rows = await conn.fetch(
             _qm(
-                "SELECT hour, count FROM camera_baselines "
+                "SELECT hour, count, COALESCE(day_count, count) AS days, last_day "
+                "FROM camera_baselines "
                 "WHERE LOWER(camera) = LOWER(?) OR LOWER(camera) = LOWER(?)"
             ),
             old_name,
@@ -200,19 +204,29 @@ class CameraStateMixin(_DatabaseBase):
             old_name,
             new_name,
         )
-        counts: dict[int, int] = {}
+        # (events, days, last day) per hour. Two spellings may have seen the
+        # same days, so the longer history counts rather than the sum.
+        merged: dict[int, tuple[int, int, str]] = {}
         for row in rows:
             hour = int(row["hour"])
-            counts[hour] = counts.get(hour, 0) + int(row["count"] or 0)
-        for hour, count in counts.items():
+            count, days, last_day = merged.get(hour, (0, 0, ""))
+            merged[hour] = (
+                count + int(row["count"] or 0),
+                max(days, int(row["days"] or 0)),
+                max(last_day, row["last_day"] or ""),
+            )
+        for hour, (count, days, last_day) in merged.items():
             await conn.execute(
                 _qm(
-                    "INSERT INTO camera_baselines (camera, hour, count) "
-                    "VALUES (?, ?, ?)"
+                    "INSERT INTO camera_baselines "
+                    "(camera, hour, count, hour_basis, day_count, last_day) "
+                    "VALUES (?, ?, ?, 'local', ?, ?)"
                 ),
                 new_name,
                 hour,
                 count,
+                days,
+                last_day or None,
             )
         return True
 
@@ -264,7 +278,8 @@ class CameraStateMixin(_DatabaseBase):
                 "SELECT thumbnail, sample_count, updated_at, "
                 "consecutive_deviation_count, night_thumbnail, night_sample_count, "
                 "night_consecutive_deviation_count, candidate_thumbnail, "
-                "night_candidate_thumbnail FROM camera_scene_baselines "
+                "night_candidate_thumbnail, learned_until, night_learned_until "
+                "FROM camera_scene_baselines "
                 "WHERE LOWER(camera) = LOWER(?) OR LOWER(camera) = LOWER(?) "
                 "ORDER BY sample_count DESC LIMIT 1"
             ),
@@ -288,7 +303,8 @@ class CameraStateMixin(_DatabaseBase):
                 "(camera, thumbnail, sample_count, updated_at, "
                 "consecutive_deviation_count, night_thumbnail, night_sample_count, "
                 "night_consecutive_deviation_count, candidate_thumbnail, "
-                "night_candidate_thumbnail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "night_candidate_thumbnail, learned_until, night_learned_until) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ),
             new_name,
             scene["thumbnail"],
@@ -300,6 +316,8 @@ class CameraStateMixin(_DatabaseBase):
             scene["night_consecutive_deviation_count"],
             scene["candidate_thumbnail"],
             scene["night_candidate_thumbnail"],
+            scene["learned_until"],
+            scene["night_learned_until"],
         )
         return True
 
@@ -317,7 +335,7 @@ class CameraStateMixin(_DatabaseBase):
         """
         rows = await conn.fetch(
             _qm(
-                "SELECT box, histogram, sample_count, updated_at "
+                "SELECT box, histogram, sample_count, updated_at, learned_until "
                 "FROM camera_vehicle_signatures "
                 "WHERE LOWER(camera) = LOWER(?) OR LOWER(camera) = LOWER(?) "
                 "ORDER BY sample_count DESC LIMIT 1"
@@ -339,14 +357,15 @@ class CameraStateMixin(_DatabaseBase):
         await conn.execute(
             _qm(
                 "INSERT INTO camera_vehicle_signatures "
-                "(camera, box, histogram, sample_count, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)"
+                "(camera, box, histogram, sample_count, updated_at, learned_until) "
+                "VALUES (?, ?, ?, ?, ?, ?)"
             ),
             new_name,
             signature["box"],
             signature["histogram"],
             signature["sample_count"],
             signature["updated_at"],
+            signature["learned_until"],
         )
         return True
 

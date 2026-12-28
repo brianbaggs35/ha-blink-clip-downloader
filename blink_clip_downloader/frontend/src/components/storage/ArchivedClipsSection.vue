@@ -23,7 +23,8 @@ import LoadingIndicator from '../layout/LoadingIndicator.vue'
 // numbers (see pagedGroups below) and to hand the camera/date filters
 // without needing a dedicated total-count endpoint.
 const GROUPS_PER_PAGE = 10
-const CLIPS_PER_PAGE = 50
+// The server serves at most 200 clips at a time (_MAX_ARCHIVE_CLIPS_PAGE_SIZE).
+const CLIP_PAGE_SIZES = [50, 100, 200]
 
 const toast = useToastStore()
 const confirm = useConfirm()
@@ -37,6 +38,8 @@ const cameraFilter = ref('all')
 const sinceFilter = ref('')
 const untilFilter = ref('')
 const first = ref(0)
+// One choice for every archive, kept while the filters change.
+const clipsPerPage = ref(CLIP_PAGE_SIZES[0])
 
 // Per-archive clip pages are fetched lazily when a panel is expanded. This
 // keeps a large ZIP from sending hundreds or thousands of rows to the browser.
@@ -196,7 +199,7 @@ async function loadArchivePage(path: string, offset: number): Promise<void> {
       archivePath: path,
       camera: cameraFilter.value === 'all' ? undefined : cameraFilter.value,
       ...dates,
-      limit: CLIPS_PER_PAGE,
+      limit: clipsPerPage.value,
       offset,
     })
     if (requestGeneration !== filterGeneration.value) return
@@ -229,8 +232,24 @@ async function toggleArchive(path: string) {
   await loadArchivePage(path, currentArchiveFirst(path))
 }
 
+function setClipsPerPage(size: number): void {
+  clipsPerPage.value = size
+  // Pages fetched at the old size no longer line up, so drop them (and any
+  // still on the way) and move each archive to the new page that holds the
+  // first clip it was showing.
+  filterGeneration.value += 1
+  clipsByArchivePage.value = {}
+  loadingArchive.value = {}
+  archiveLoadError.value = {}
+  archiveFirst.value = Object.fromEntries(
+    Object.entries(archiveFirst.value).map(([path, offset]) => [path, offset - (offset % size)]),
+  )
+  for (const path of expandedArchives.value) void loadArchivePage(path, currentArchiveFirst(path))
+}
+
 function onArchivePage(path: string, event: PageState): void {
-  void loadArchivePage(path, event.first)
+  if (event.rows !== clipsPerPage.value) setClipsPerPage(event.rows)
+  else void loadArchivePage(path, event.first)
 }
 
 async function removeClip(clip: ClipListItem, archivePath: string) {
@@ -264,7 +283,7 @@ async function removeClip(clip: ClipListItem, archivePath: string) {
       [archivePath]: {},
     }
     if (newTotal > 0) {
-      const lastPageOffset = Math.floor((newTotal - 1) / CLIPS_PER_PAGE) * CLIPS_PER_PAGE
+      const lastPageOffset = Math.floor((newTotal - 1) / clipsPerPage.value) * clipsPerPage.value
       await loadArchivePage(archivePath, Math.min(currentFirst, lastPageOffset))
     }
   } catch {
@@ -282,15 +301,25 @@ function driveOutcome(deleted: number): string {
   return ` — ${deleted} Google Drive backup(s) moved to Drive's trash`
 }
 
-async function removeArchive(group: ArchiveGroup) {
+/** A ZIP the library has no clips in is listed with a count of 0. */
+function archiveQuestion(group: ArchiveGroup): string {
+  const name = archiveLabel(group.archive_path)
+  if (!group.clip_count) {
+    return `Delete ${name}? Any videos still inside it are deleted for good. This cannot be undone.`
+  }
   const clipWord = group.clip_count === 1 ? 'clip' : 'clips'
-  const question =
+  return (
     `Delete this entire archive? This permanently removes all ${group.clip_count} ${clipWord} in ` +
-    `${archiveLabel(group.archive_path)}, including any Google Drive backups. This cannot be undone.`
+    `${name}, including any Google Drive backups. This cannot be undone.`
+  )
+}
+
+async function removeArchive(group: ArchiveGroup) {
+  const question = archiveQuestion(group)
   if (!(await confirm(question, 'Delete archive?'))) return
   deletingArchivePath.value = group.archive_path
   try {
-    const result = await deleteArchive(group.archive_path)
+    const result = await deleteArchive(group.archive_path, !group.clip_count)
     // Says what happened in Drive rather than leaving "Archive deleted" to
     // imply something it might not have done: whether the backups actually
     // went is the one part of this a user cannot see from here.
@@ -307,8 +336,9 @@ async function removeArchive(group: ArchiveGroup) {
 <template>
   <div class="archived-clips-section">
     <Message severity="info" :closable="false" class="archived-note">
-      Archived clips are stored in compressed monthly ZIP files and can't be played directly from here — delete them
-      from this list, or back them up to Google Drive below. Grouped below by the ZIP file each clip lives in.
+      Archived clips are grouped into monthly ZIP files, which does not make them smaller. They can't be played directly
+      from here — delete them from this list, or back them up to Google Drive below. Grouped below by the ZIP file each
+      clip lives in.
     </Message>
 
     <div class="archive-filters">
@@ -359,7 +389,7 @@ async function removeArchive(group: ArchiveGroup) {
         v-for="group in pagedGroups"
         :key="group.archive_path"
         class="archive-panel"
-        toggleable
+        :toggleable="group.clip_count > 0"
         :collapsed="!expandedArchives.has(group.archive_path)"
         :toggle-button-props="{ ariaLabel: `Toggle ${archiveLabel(group.archive_path)}` }"
         @update:collapsed="() => toggleArchive(group.archive_path)"
@@ -385,7 +415,13 @@ async function removeArchive(group: ArchiveGroup) {
               accname algorithm), announcing a confusing "...Delete archive"
               on the expand control itself.
             -->
+            <div v-if="!group.clip_count" class="archive-panel-header archive-panel-header-static">
+              <Tag severity="warn" value="ZIP" />
+              <span class="archive-name">{{ archiveLabel(group.archive_path) }}</span>
+              <span class="archive-meta">No clips in the library · {{ fmtSize(group.total_size) }}</span>
+            </div>
             <button
+              v-else
               type="button"
               class="archive-panel-header"
               :aria-expanded="expandedArchives.has(group.archive_path)"
@@ -413,7 +449,11 @@ async function removeArchive(group: ArchiveGroup) {
         </template>
 
         <div class="archive-clips-content">
-          <div v-if="loadingArchive[group.archive_path]" class="archive-clips-state">
+          <Message v-if="!group.clip_count" severity="warn" :closable="false">
+            The library has no clips in this ZIP, so what it holds cannot be listed here. It may still hold videos, for
+            example from before a reinstall. Copy it somewhere else first if you might want them.
+          </Message>
+          <div v-else-if="loadingArchive[group.archive_path]" class="archive-clips-state">
             <LoadingIndicator />
           </div>
           <Message v-else-if="archiveLoadError[group.archive_path]" severity="error" :closable="false">
@@ -475,11 +515,11 @@ async function removeArchive(group: ArchiveGroup) {
               </DataTable>
             </div>
             <Paginator
-              v-if="(archiveTotals[group.archive_path] ?? 0) > CLIPS_PER_PAGE"
+              v-if="(archiveTotals[group.archive_path] ?? 0) > CLIP_PAGE_SIZES[0]"
               :first="currentArchiveFirst(group.archive_path)"
-              :rows="CLIPS_PER_PAGE"
+              :rows="clipsPerPage"
+              :rows-per-page-options="CLIP_PAGE_SIZES"
               :total-records="archiveTotals[group.archive_path]"
-              :always-show="false"
               class="archive-clips-paginator"
               @page="onArchivePage(group.archive_path, $event)"
             />
@@ -601,6 +641,11 @@ async function removeArchive(group: ArchiveGroup) {
 .archive-panel-header:hover,
 .archive-panel-header:focus-visible {
   background: var(--card-hover);
+}
+
+.archive-panel-header.archive-panel-header-static {
+  cursor: default;
+  background: none;
 }
 
 .archive-delete-btn {

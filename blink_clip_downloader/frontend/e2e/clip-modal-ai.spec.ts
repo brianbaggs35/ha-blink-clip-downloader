@@ -45,8 +45,9 @@ async function setup(page: Page, analysis: Record<string, unknown> | null = resu
 }
 
 async function open(page: Page, id = CLIP) {
-  await page.goto('/')
-  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
+  await page.goto('/?tab=library')
+  // Attached, not visible: on a phone the tabs are behind the menu button.
+  await page.waitForSelector('.app-nav-tab.active[data-tab="library"]', { state: 'attached' })
   await page.locator(`.clip-card[data-id="${id}"]`).click()
   const modal = page.locator('.modal-bg.open')
   await expect
@@ -160,7 +161,7 @@ test("Boxes stays on when moving to the next clip, and draws that clip's boxes, 
 test("a clip opened at an event's moment starts playing there, not from the top", async ({ page }) => {
   await page.route('**/api/auth/status', (route) => route.fulfill({ json: { state: 'connected' } }))
   await serveClips(page, (media ??= makeClip(12)))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="security"]').click()
   // Seeded: the impact candidate on e2e-clip-004 is at 0:06.
   const row = page.locator('.security-row', { hasText: 'Impact candidate' })
@@ -367,7 +368,7 @@ test.describe('on a phone', () => {
       }),
     )
     await page.route('**/api/ai/detections/*', (route) => route.fulfill({ json: { objects: [box('person', 0)] } }))
-    await page.goto('/')
+    await page.goto('/?tab=library')
     await page.locator(`.clip-card[data-id="${CLIP}"]`).tap()
     const modal = page.locator('.modal-bg.open')
     await expect

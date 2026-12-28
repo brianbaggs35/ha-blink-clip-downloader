@@ -19,7 +19,7 @@ async function openBiometrics(page: Page, models: Record<string, unknown> | null
     const body = await response.json()
     await route.fulfill({ response, json: { ...body, models } })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="biometrics"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="biometrics"]')
 }

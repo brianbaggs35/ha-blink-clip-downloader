@@ -13,6 +13,10 @@ export const ICONS = {
   brand: {
     paths: ['M3 7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z', 'M15 10.5 21 7v10l-6-3.5z'],
   },
+  'tab-dashboard': {
+    // Four uneven panels, the usual sign for an overview.
+    paths: ['M4 4h7v9H4z', 'M13 4h7v5h-7z', 'M13 11h7v9h-7z', 'M4 15h7v5H4z'],
+  },
   'tab-library': {
     paths: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'],
   },
@@ -141,6 +145,19 @@ export const ICONS = {
     // The familiar "restore" arrow looping back round a clock face: a copy
     // of the past, distinct from tab-storage's box.
     paths: ['M3 12a9 9 0 1 0 3-6.7', 'M3 4v5h5', 'M12 7v5l3 2'],
+  },
+  'tab-settings': {
+    // Three sliders: things that can be adjusted, simpler than a gear at 18px.
+    paths: ['M4 6h9', 'M19 6h1', 'M4 12h3', 'M13 12h7', 'M4 18h11', 'M21 18h-1'],
+    circles: [
+      { cx: 16, cy: 6, r: 2.5 },
+      { cx: 10, cy: 12, r: 2.5 },
+      { cx: 18, cy: 18, r: 2.5 },
+    ],
+  },
+  'tab-insights': {
+    // A light bulb.
+    paths: ['M9 18h6', 'M10 21h4', 'M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z'],
   },
   'empty-box': {
     paths: [

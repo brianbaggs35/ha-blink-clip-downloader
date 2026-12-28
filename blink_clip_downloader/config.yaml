@@ -1,6 +1,6 @@
 ---
 name: Blink Clip Downloader
-version: "v6.2.5"
+version: "v6.3.0"
 slug: blink_clip_downloader
 image: "ghcr.io/brianbaggs35/blink_clip_downloader"
 description: >-
@@ -11,6 +11,19 @@ arch:
   - aarch64
   - amd64
 init: false
+# A Home Assistant backup stops the add-on while it copies /data, so the
+# bundled PostgreSQL is never copied while it is writing. Nothing is missed:
+# clips stay in Blink's cloud and are fetched once the add-on is back.
+backup: cold
+# Downloaded models and unpacked archive copies are fetched or made again
+# when needed. Matched against the path on the host, whose last directory is
+# the add-on's slug behind a repository prefix.
+backup_exclude:
+  - "*_blink_clip_downloader/model_cache"
+  - "*_blink_clip_downloader/archive_cache"
+# Seconds Home Assistant gives a stop before killing the container. The app
+# goes first (20 at most), then PostgreSQL checkpoints and shuts down.
+timeout: 60
 homeassistant_api: true
 # Lets the direct-access port check a Home Assistant username and password
 # through Supervisor's /auth endpoint (see direct_access_login below).
@@ -70,8 +83,16 @@ options:
   # --- Retention & quota ---
   # Delete clips older than this many days (0 = keep forever).
   retention_days: 30
-  # Delete oldest clips when total library exceeds this size in GB.
+  # The size limit in GB of the download folder, monthly archives included
+  # (0 = unlimited). storage_full_action says what happens when it is reached.
   max_storage_gb: 10.0
+  # Starred clips are never deleted by retention_days or to make room. Turn this
+  # on to keep clips flagged as suspicious as well.
+  retention_keep_suspicious: false
+  # At the size limit: "stop" pauses downloading and deletes nothing;
+  # "delete_oldest" deletes the oldest unprotected clips to make room. A clip
+  # deleted this way is gone for good.
+  storage_full_action: stop
 
   # --- Filtering ---
   # Only download clips from these cameras (leave empty for all cameras).
@@ -106,7 +127,8 @@ options:
   # Send a Home Assistant persistent notification each time a clip is downloaded.
   # Off by default: a real, continuously-syncing account can download clips
   # every poll cycle, and a persistent notification per clip quickly becomes
-  # noise rather than a signal — opt in explicitly if you want it.
+  # noise rather than a signal — opt in explicitly if you want it. A failed
+  # sign-in and a pending 2FA code are reported either way.
   notify_ha: false
   # Title shown in the HA notification.
   ha_notification_title: "Blink Clip Downloaded"
@@ -117,6 +139,16 @@ options:
   # Write a JSON manifest file listing all downloaded clips.
   create_clip_manifest: true
 
+  # --- Home Assistant entities ---
+  # Publish entities for each camera (suspicious activity, last verdict and,
+  # with the MQTT integration, the last key frame). Needs AI analysis.
+  ha_camera_entities: true
+  # Minutes a camera's "suspicious" sensor stays on after a suspicious clip.
+  ha_suspicious_minutes: 10
+  # Keep the names of recognized household members in the clip summaries these
+  # entities carry. Off, they are replaced: Home Assistant records the history.
+  ha_entity_names: false
+
   # --- Clip library database ---
   # Enable the PostgreSQL clip library. Required for the web UI and AI analysis.
   enable_library_db: true
@@ -124,10 +156,8 @@ options:
   # --- Media server / web UI ---
   # Enable the built-in web UI for browsing and playing clips.
   enable_media_server: true
-  # TCP port the web UI listens on for direct (non-ingress) access.
-  media_server_port: 8099
   # Ask for a Home Assistant username and password on the direct-access
-  # port above. The Home Assistant sidebar panel (ingress) never asks.
+  # port (8099/tcp). The Home Assistant sidebar panel (ingress) never asks.
   # Home Assistant's own cameras and scripts that call this port use an
   # access token instead, which the Automations tab puts in the YAML it
   # generates. Turn off only if every device that can reach the port is
@@ -167,7 +197,7 @@ options:
   digest_time: "08:00"
 
   # --- ZIP archiving ---
-  # Move old clips into ZIP archives to save space while keeping records.
+  # Group old clips into one ZIP file per month. This does not make them smaller.
   archive_enabled: false
   # Archive clips that are older than this many days. Must stay below
   # retention_days above (default 30) — retention deletes a clip's file (and
@@ -257,16 +287,6 @@ options:
   # anthropic/claude-4.5-sonnet. Community models are not supported. Use "Fetch
   # Models" in the web UI to see the official vision models.
   replicate_model: "openai/gpt-4o-mini"
-  # Deprecated — superseded by ai_escalation_enabled/ai_escalation_provider/
-  # ai_escalation_model below, which work for every provider, not just
-  # OpenAI. Leave blank on any new configuration. Kept in the schema (rather
-  # than removed, as 5.0.0 briefly tried) only so upgrading installs that
-  # already have this set don't permanently trip a Supervisor "unknown
-  # option" warning — a value can still exist in a user's saved options
-  # without a matching schema entry to validate it, and that's exactly what
-  # happened here. Still fully honored: auto-migrated to the fields below on
-  # startup, see config.py's _resolve_ai_escalation().
-  openai_escalation_model: ""
   # Master on/off switch for two-tier escalation. When true, every clip is
   # first analyzed with ai_provider/model above (tier 1); only clips tier 1
   # flags as suspicious are re-analyzed by ai_escalation_provider/model
@@ -355,11 +375,15 @@ options:
   # drives API cost. Not the number extracted: extraction always covers the
   # whole clip (see ai_frame_interval), and these are chosen out of that.
   # Raising this samples the clip more densely, it does not make the analysis
-  # reach further into the clip. Clips longer than 30 seconds get twice this
-  # many, since one budget spread over 60s samples half as densely as the same
-  # budget over 30s. For moondream_cloud, each frame = one API request
-  # (rate-limited to 2 req/s).
+  # reach further into the clip. This is for clips of 30 seconds or less;
+  # ai_max_frames_long_clips below covers longer ones. For moondream_cloud,
+  # each frame = one API request (rate-limited to 2 req/s).
   ai_max_frames: 5
+  # How many frames are sent to the AI for a clip over 30 seconds (0-120;
+  # Blink clips run up to 60). 0, the default, sends twice ai_max_frames, since
+  # one budget spread over 60s samples half as densely as the same budget over
+  # 30s. More frames cost more.
+  ai_max_frames_long_clips: 0
   # The *widest* gap between the frames ffmpeg extracts. This sets how dense
   # the pool of candidates is, not how many reach the AI — enough frames are
   # extracted to cover a full 60-second clip either way (30 of them at this
@@ -394,6 +418,11 @@ options:
   # suspicious verdict, so low-confidence hedges don't spam notifications.
   # Results are always stored regardless of this setting.
   ai_min_confidence: 0.5
+  # Send one notice when AI analysis has not worked for this many minutes (an
+  # expired API key, a provider outage, an empty balance), and another when it
+  # works again. Goes to Home Assistant and to the alert channels that are on.
+  # Time outside the schedule above does not count. 0 turns it off.
+  ai_outage_alert_minutes: 60
   # Per-camera AI prompts. Each entry overrides the global ai_prompt for a specific
   # camera. Cameras not listed here use ai_prompt as the default. The "camera" value
   # must exactly match a camera name as shown in the Blink app (case-sensitive) —
@@ -501,11 +530,12 @@ options:
   # Ultralytics model the object-detection stage above runs. YOLO26
   # (yolo26n/s/m/l/x.pt) is the current generation — end-to-end inference,
   # lighter and more accurate than YOLO11 at every size — and is the
-  # recommended default. yolo11n/s/m/l/x.pt are deprecated: they still work
-  # (and stay in the schema below, so a saved configuration naming one still
-  # starts) but will be removed in a later release, and a warning is logged
-  # at start-up while one is selected. YOLO27 will be added once Ultralytics
-  # publishes weights for it. "n" (nano) is
+  # recommended default. yolo11n/s/m/l/x.pt are deprecated: they stay in the
+  # schema below, so a saved configuration naming one still starts, but the
+  # YOLO26 model of the same size is loaded instead (the downloaded YOLO11
+  # file keeps being used if that one cannot be fetched), and a warning is
+  # logged at start-up. They will be removed in a later release. YOLO27 will
+  # be added once Ultralytics publishes weights for it. "n" (nano) is
   # fastest/lightest and the recommended starting point on CPU-only
   # hardware; "s"/"m"/"l"/"x" trade speed for accuracy, with "x"
   # (extra-large) the most accurate and much slower. Downloaded
@@ -561,8 +591,8 @@ options:
   # Ultralytics pose checkpoint the stage above runs. YOLO26-pose
   # (yolo26n/s/m/l/x-pose.pt) is the current generation and matches the
   # object detector's own default; yolo11n/s/m/l/x-pose.pt are deprecated
-  # in the same way (still work, warned about at start-up, to be removed).
-  # "n" (nano) is
+  # in the same way (the YOLO26 pose model of the same size is loaded
+  # instead). "n" (nano) is
   # fastest/lightest and the recommended starting point on CPU-only
   # hardware; larger sizes are more accurate and much slower. Downloaded
   # automatically on first use.
@@ -674,6 +704,10 @@ options:
   # battery goes low. Independent of notify_ha_suspicious — reuses the same
   # channels, but is its own on/off switch.
   battery_alerts_enabled: false
+  # Alert over the same channels when a camera or Sync Module goes offline, or
+  # a camera has weak Wi-Fi, for this many minutes.
+  camera_health_alerts_enabled: false
+  camera_health_alert_minutes: 15
 
   # --- Logging ---
   # Log verbosity level. Use "debug" to troubleshoot connection issues.
@@ -690,6 +724,8 @@ schema:
   max_clips_per_poll: "int(1,500)"
   retention_days: "int(0,365)"
   max_storage_gb: "float(0,1000)"
+  retention_keep_suspicious: "bool"
+  storage_full_action: "list(stop|delete_oldest)"
   camera_filter:
     - "str?"
   motion_only: "bool"
@@ -704,9 +740,15 @@ schema:
   ha_notification_title: "str"
   webhook_url: "str?"
   create_clip_manifest: "bool"
+  ha_camera_entities: "bool"
+  ha_suspicious_minutes: "int(1,1440)"
+  ha_entity_names: "bool"
   enable_library_db: "bool"
   enable_media_server: "bool"
-  media_server_port: "int(1024,65535)"
+  # Deprecated and ignored: the web UI always listens on 8099, which ingress
+  # and the port mapping point at. Change the host port under Network instead.
+  # Kept so that a saved value does not stop the add-on from starting.
+  media_server_port: "int(1024,65535)?"
   direct_access_login: "bool"
   ssl: "bool"
   certfile: "str"
@@ -741,7 +783,6 @@ schema:
   huggingface_model: "str?"
   replicate_api_key: "password?"
   replicate_model: "str?"
-  openai_escalation_model: "str?"
   ai_escalation_enabled: "bool"
   # yamllint disable rule:line-length
   ai_escalation_provider: "list(ollama|ollama_cloud|moondream_cloud|moondream_local|anthropic|openai|huggingface|replicate)"
@@ -750,6 +791,7 @@ schema:
   ai_prompt: "str?"
   ai_car_description: "str?"
   ai_max_frames: "int(1,100)"
+  ai_max_frames_long_clips: "int(0,120)?"
   ai_frame_interval: "float(0.5,30)"
   ai_suspicious_keywords:
     - "str?"
@@ -758,6 +800,7 @@ schema:
   ai_batch_size: "int(1,50)"
   ai_check_interval: "int(10,3600)"
   ai_min_confidence: "float(0,1)"
+  ai_outage_alert_minutes: "int(0,1440)"
   ai_camera_prompts:
     - camera: "str"
       prompt: "str"
@@ -806,4 +849,6 @@ schema:
   alert_include_image: "bool"
   notify_ha_suspicious: "bool"
   battery_alerts_enabled: "bool"
+  camera_health_alerts_enabled: "bool"
+  camera_health_alert_minutes: "int(5,1440)"
   log_level: "list(debug|info|warning|error)"

@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from blink_downloader.event_watcher import HAEventWatcher
+from blink_downloader.ha_motion_sensors import legacy_camera_name
 
 # ------------------------------------------------------------------
-# extract_blink_camera (pure static, no I/O)
+# The blink_<camera>_motion entity id shape (no registry needed)
 # ------------------------------------------------------------------
 
 
@@ -26,8 +27,8 @@ from blink_downloader.event_watcher import HAEventWatcher
         ("binary_sensor.blink__motion", None),  # empty slug
     ],
 )
-def test_extract_blink_camera(entity_id: str, expected: str | None) -> None:
-    result = HAEventWatcher.extract_blink_camera(entity_id)
+def test_legacy_camera_name(entity_id: str, expected: str | None) -> None:
+    result = legacy_camera_name(entity_id)
     assert result == expected
 
 
@@ -410,7 +411,16 @@ async def test_connect_and_watch_fires_motion_on_event() -> None:
     await w._connect_and_watch()
 
     assert fired == ["front door"]
-    assert fake_ws.send_json.call_count == 2  # auth + subscribe
+    subscribed = [
+        call.args[0].get("event_type")
+        for call in fake_ws.send_json.call_args_list
+        if call.args[0].get("type") == "subscribe_events"
+    ]
+    assert subscribed == [
+        "state_changed",
+        "entity_registry_updated",
+        "device_registry_updated",
+    ]
 
 
 async def test_connect_and_watch_auth_required_wrong_type_raises() -> None:
@@ -616,7 +626,15 @@ def test_has_work_reflects_what_the_watcher_was_asked_to_do() -> None:
 @pytest.mark.parametrize(
     "watch_motion,expected",
     [
-        (True, ["state_changed", "mobile_app_notification_action"]),
+        (
+            True,
+            [
+                "state_changed",
+                "entity_registry_updated",
+                "device_registry_updated",
+                "mobile_app_notification_action",
+            ],
+        ),
         (False, ["mobile_app_notification_action"]),
     ],
 )

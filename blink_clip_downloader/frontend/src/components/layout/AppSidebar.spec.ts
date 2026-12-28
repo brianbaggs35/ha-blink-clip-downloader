@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AppSidebar from './AppSidebar.vue'
-import type { TabName } from './tabs'
+import { NAV_SECTIONS, TAB_NAMES, type TabName } from './tabs'
 import { useThemeStore } from '../../stores/theme'
 import { useConnectionStore } from '../../stores/connection'
 import { useLibraryStore } from '../../stores/library'
@@ -13,6 +13,21 @@ import { useAccessStore } from '../../stores/access'
 
 function jsonResponse(body: unknown, ok = true) {
   return { ok, json: () => Promise.resolve(body), text: () => Promise.resolve('') } as Response
+}
+
+function stubAccess(via: string) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string) =>
+      Promise.resolve(
+        jsonResponse(
+          url === '/api/access'
+            ? { login_enabled: via !== 'open', via, user: 'brian', access_token: 'tok' }
+            : { connected: true, available: true, faces: [] },
+        ),
+      ),
+    ),
+  )
 }
 
 function mountSidebar(modelValue: TabName = 'library') {
@@ -43,7 +58,32 @@ function body() {
 describe('AppSidebar', () => {
   beforeEach(() => {
     localStorage.clear()
+    // Start in the dark look, so what the theme button offers is known.
+    localStorage.setItem('blink_theme', 'dark')
     setActivePinia(createPinia())
+  })
+
+  it('says on every tab that alerts are muted, and opens the settings from there', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        Promise.resolve(
+          jsonResponse(
+            url === '/api/settings/alert-mutes'
+              ? { mutes: [{ camera: 'Porch', until: '2026-12-26T23:00:00+00:00' }] }
+              : { connected: true, available: true, faces: [] },
+          ),
+        ),
+      ),
+    )
+    const wrapper = mountSidebar('library')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="mute-indicator"]').trigger('click')
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['settings'])
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 
   it('marks the active tab via data-tab/.active, matching the e2e smoke test contract', async () => {
@@ -55,6 +95,81 @@ describe('AppSidebar', () => {
     await statusTab.trigger('click')
 
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['status'])
+  })
+
+  it('groups the tabs under headings, with Dashboard on top and Settings at the bottom', () => {
+    const wrapper = mountSidebar()
+
+    const groups = wrapper.findAll('.app-nav-group').map((group) => ({
+      heading: group.find('.app-nav-group-toggle').exists() ? group.find('.app-nav-group-toggle').text() : null,
+      tabs: group.findAll('.app-nav-tab').map((tab) => tab.text()),
+    }))
+
+    expect(groups).toEqual([
+      { heading: null, tabs: ['Dashboard'] },
+      { heading: 'Watch', tabs: ['Library', 'Live View', 'Security Feed'] },
+      { heading: 'Security', tabs: ['Security Events', 'Security Assistant', 'Vehicles', 'Assets', 'Biometrics'] },
+      { heading: 'System', tabs: ['Status', 'Sync Module', 'Automations', 'Insights'] },
+      { heading: 'Artificial Intelligence', tabs: ['AI', 'AI Usage', 'Models'] },
+      { heading: 'Storage', tabs: ['Storage', 'Backup & Restore'] },
+      { heading: null, tabs: ['Settings'] },
+    ])
+  })
+
+  it('puts every tab in exactly one menu section', () => {
+    const inMenu = NAV_SECTIONS.flatMap((section) => section.tabs.map((tab) => tab.name))
+    expect([...inMenu].sort()).toEqual([...TAB_NAMES].sort())
+  })
+
+  it('closes a section from its heading, keeps it closed, and marks where you are', async () => {
+    const wrapper = mountSidebar('library')
+    const watch = wrapper.get('[data-section="watch"]')
+    const heading = watch.get('.app-nav-group-toggle')
+    expect(heading.attributes('aria-expanded')).toBe('true')
+    expect(heading.classes()).not.toContain('current')
+
+    await heading.trigger('click')
+
+    expect(heading.attributes('aria-expanded')).toBe('false')
+    expect(heading.classes()).toContain('current')
+    expect(watch.get('.app-nav-group-tabs').attributes('style')).toContain('display: none')
+    expect(localStorage.getItem('blink_nav_closed_sections')).toBe('watch')
+    wrapper.unmount()
+
+    // A fresh start remembers it.
+    setActivePinia(createPinia())
+    const again = mountSidebar('library')
+    expect(again.get('[data-section="watch"] .app-nav-group-toggle').attributes('aria-expanded')).toBe('false')
+  })
+
+  it('opens a closed section when one of its tabs is opened from elsewhere', async () => {
+    localStorage.setItem('blink_nav_closed_sections', 'security')
+    const wrapper = mountSidebar('library')
+    const heading = wrapper.get('[data-section="security"] .app-nav-group-toggle')
+    expect(heading.attributes('aria-expanded')).toBe('false')
+
+    await wrapper.setProps({ modelValue: 'vehicles' })
+
+    expect(heading.attributes('aria-expanded')).toBe('true')
+    // A name that is in no section changes nothing.
+    await wrapper.setProps({ modelValue: 'nowhere' as TabName })
+    expect(heading.attributes('aria-expanded')).toBe('true')
+  })
+
+  it('shows every tab by icon and name on hover when the sidebar is collapsed', async () => {
+    localStorage.setItem('blink_nav_closed_sections', 'security')
+    const wrapper = mountSidebar()
+
+    await wrapper.get('[data-testid="nav-collapse-toggle"]').trigger('click')
+
+    expect(wrapper.find('.app-nav-group-toggle').exists()).toBe(false)
+    const tab = wrapper.get('[data-tab="vehicles"]')
+    expect(tab.attributes('title')).toBe('Vehicles')
+    expect(tab.attributes('aria-label')).toBe('Vehicles')
+    expect(tab.text()).toBe('')
+    expect(wrapper.get('[data-section="security"] .app-nav-group-tabs').attributes('style') ?? '').not.toContain(
+      'display: none',
+    )
   })
 
   it('has a Security Assistant tab that opens the assistant page', async () => {
@@ -105,57 +220,11 @@ describe('AppSidebar', () => {
     expect(wrapper.emitted('refresh')).toHaveLength(1)
   })
 
-  it('shows the camera list on every tab once cameras have loaded, not just Library', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
+  it('has no camera list of its own: the Library filters by camera', () => {
+    useLibraryStore().setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
     const wrapper = mountSidebar('library')
-    expect(wrapper.find('[data-camera="front"]').exists()).toBe(true)
-    expect(wrapper.find('[data-camera="all"]').exists()).toBe(true)
-
-    // It's a persistent sidebar element (like Sync/Refresh/the connection
-    // badge), not gated to the Library tab — switching away must not hide
-    // it, or the camera activity counts are only ever visible on one tab.
-    await wrapper.setProps({ modelValue: 'status' })
-    expect(wrapper.find('[data-camera="front"]').exists()).toBe(true)
-  })
-
-  it('hides the camera list entirely until cameras have actually loaded', () => {
-    const wrapper = mountSidebar('status')
-    expect(wrapper.find('[data-camera="all"]').exists()).toBe(false)
-  })
-
-  it('shows 0 (not blank) for a camera with no clips yet', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 0, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    const wrapper = mountSidebar('library')
-    expect(wrapper.find('[data-camera="front"]').text()).toContain('0')
-    expect(wrapper.find('[data-camera="all"]').text()).toContain('0')
-  })
-
-  it('selecting a camera updates the shared library store', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    const wrapper = mountSidebar('library')
-    await wrapper.find('[data-camera="front"]').trigger('click')
-    expect(library.currentCamera).toBe('front')
-  })
-
-  it('selecting "All Cameras" switches back from a specific camera', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    library.selectCamera('front')
-    const wrapper = mountSidebar('library')
-    await wrapper.find('[data-camera="all"]').trigger('click')
-    expect(library.currentCamera).toBe('all')
-  })
-
-  it('selecting a camera from a non-Library tab switches to Library too', async () => {
-    const library = useLibraryStore()
-    library.setCameras([{ camera: 'front', total: 3, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
-    const wrapper = mountSidebar('status')
-    await wrapper.find('[data-camera="front"]').trigger('click')
-    expect(library.currentCamera).toBe('front')
-    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['library'])
+    expect(wrapper.find('[data-camera]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Cameras')
   })
 
   describe('connection polling', () => {
@@ -511,14 +580,11 @@ describe('AppSidebar', () => {
       expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['status'])
     })
 
-    it('hides the brand text and the camera list while collapsed', async () => {
-      const library = useLibraryStore()
-      library.setCameras([{ camera: 'Front Door', total: 5, size_bytes: 0, today: 0, this_week: 0, last_seen: '' }])
+    it('hides the brand text while collapsed', async () => {
       const wrapper = mountSidebar()
       await wrapper.find('[data-testid="nav-collapse-toggle"]').trigger('click')
 
       expect(wrapper.find('.app-nav-brand-text').exists()).toBe(false)
-      expect(wrapper.find('.app-nav-cameras').exists()).toBe(false)
     })
 
     it('drops the Refresh/Sync button labels while collapsed, keeping their icons', async () => {
@@ -568,6 +634,133 @@ describe('AppSidebar', () => {
     })
   })
 
+  describe('on a phone', () => {
+    let widthChanged: (event: { matches: boolean }) => void
+    const removeListener = vi.fn()
+
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 600px)',
+        media: query,
+        addListener() {},
+        removeListener() {},
+        addEventListener: (_type: string, listener: typeof widthChanged) => {
+          if (query === '(max-width: 600px)') widthChanged = listener
+        },
+        removeEventListener: removeListener,
+      }))
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      // The About dialog teleports to <body>; don't leave it for the next test.
+      document.body.innerHTML = ''
+    })
+
+    function toggle(wrapper: ReturnType<typeof mountSidebar>) {
+      return wrapper.find('.app-nav-menu-toggle')
+    }
+
+    async function openMenu(wrapper: ReturnType<typeof mountSidebar>) {
+      await toggle(wrapper).trigger('click')
+      expect(wrapper.find('.app-nav').classes()).toContain('menu-open')
+    }
+
+    const isOpen = (wrapper: ReturnType<typeof mountSidebar>) => wrapper.find('.app-nav').classes('menu-open')
+
+    it('names the current tab and opens and closes the menu with one button', async () => {
+      const wrapper = mountSidebar('security')
+      expect(wrapper.find('.app-nav-current').text()).toBe('Security Events')
+      expect(isOpen(wrapper)).toBe(false)
+      expect(toggle(wrapper).attributes('aria-label')).toBe('Menu')
+      expect(toggle(wrapper).attributes('aria-expanded')).toBe('false')
+
+      await openMenu(wrapper)
+      expect(toggle(wrapper).attributes('aria-label')).toBe('Close menu')
+      expect(toggle(wrapper).attributes('aria-expanded')).toBe('true')
+
+      await toggle(wrapper).trigger('click')
+      expect(isOpen(wrapper)).toBe(false)
+    })
+
+    it('closes the menu when a tab, the shortcuts or About is chosen', async () => {
+      const wrapper = mountSidebar()
+
+      for (const selector of ['[data-tab="library"]', '[title="Keyboard shortcuts (?)"]', '[title="About this app"]']) {
+        await openMenu(wrapper)
+        await wrapper.find(selector).trigger('click')
+        expect(isOpen(wrapper), selector).toBe(false)
+      }
+      expect(wrapper.emitted('help')).toHaveLength(1)
+    })
+
+    it('closes on Escape and gives the button the focus back', async () => {
+      const wrapper = mountSidebar()
+      document.body.appendChild(wrapper.element)
+
+      // Escape with nothing open is left alone.
+      await wrapper.find('.app-nav').trigger('keydown', { key: 'Escape' })
+      expect(document.activeElement).not.toBe(toggle(wrapper).element)
+
+      await openMenu(wrapper)
+      await wrapper.find('[data-tab="status"]').trigger('keydown', { key: 'Escape' })
+      expect(isOpen(wrapper)).toBe(false)
+      expect(document.activeElement).toBe(toggle(wrapper).element)
+      wrapper.unmount()
+    })
+
+    it('closes when focus moves out of the menu, not when it moves within it', async () => {
+      const wrapper = mountSidebar()
+      await openMenu(wrapper)
+      const tab = wrapper.find('[data-tab="status"]')
+
+      await tab.trigger('focusout', { relatedTarget: wrapper.find('[data-tab="ai"]').element })
+      expect(isOpen(wrapper)).toBe(true)
+      await tab.trigger('focusout', { relatedTarget: null })
+      expect(isOpen(wrapper)).toBe(true)
+      await tab.trigger('focusout', { relatedTarget: document.body })
+      expect(isOpen(wrapper)).toBe(false)
+    })
+
+    it('names every button in the menu and ignores a collapsed sidebar', () => {
+      localStorage.setItem('blink_nav_collapsed', '1')
+      const wrapper = mountSidebar()
+      expect(wrapper.find('.app-nav').classes()).not.toContain('collapsed')
+      expect(wrapper.find('[data-tab="status"]').text()).toBe('Status')
+      expect(wrapper.find('[title="Toggle dark/light theme"]').text()).toBe('Light theme')
+      expect(wrapper.find('[title="Keyboard shortcuts (?)"]').text()).toBe('Shortcuts')
+      expect(wrapper.find('[title="About this app"]').text()).toBe('About')
+      expect(wrapper.find('.app-nav-conn-dot').exists()).toBe(true)
+    })
+
+    it('labels the theme, notification and sign-out buttons too', async () => {
+      vi.stubGlobal('Notification', { requestPermission: vi.fn() })
+      stubAccess('session')
+      const theme = useThemeStore()
+      theme.toggle()
+      const wrapper = mountSidebar()
+      await flushPromises()
+
+      expect(wrapper.find('[title="Toggle dark/light theme"]').text()).toBe('Dark theme')
+      expect(wrapper.find('[aria-label="Enable browser notifications"]').text()).toBe('Notifications')
+      expect(wrapper.find('[data-testid="sign-out"]').text()).toBe('Sign out')
+      wrapper.unmount()
+    })
+
+    it('goes back to the sidebar when the screen gets wide, and stops listening', async () => {
+      const wrapper = mountSidebar()
+      await openMenu(wrapper)
+
+      widthChanged({ matches: false })
+      await flushPromises()
+
+      expect(isOpen(wrapper)).toBe(false)
+      expect(wrapper.find('[title="About this app"]').text()).toBe('')
+      wrapper.unmount()
+      expect(removeListener).toHaveBeenCalledWith('change', widthChanged)
+    })
+  })
+
   describe('About dialog', () => {
     it('is not shown until the About button is clicked', () => {
       mountSidebar()
@@ -614,21 +807,6 @@ describe('AppSidebar sign-out', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
-
-  function stubAccess(via: string) {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((url: string) =>
-        Promise.resolve(
-          jsonResponse(
-            url === '/api/access'
-              ? { login_enabled: via !== 'open', via, user: 'brian', access_token: 'tok' }
-              : { connected: true, available: true, faces: [] },
-          ),
-        ),
-      ),
-    )
-  }
 
   it('offers Sign out to a browser signed in on the direct port', async () => {
     stubAccess('session')

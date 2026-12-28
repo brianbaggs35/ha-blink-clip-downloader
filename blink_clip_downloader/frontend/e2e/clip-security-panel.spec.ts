@@ -51,7 +51,7 @@ const BASE = {
 }
 
 async function openPanel(page: import('@playwright/test').Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
   const modal = page.locator('.modal-bg.open')

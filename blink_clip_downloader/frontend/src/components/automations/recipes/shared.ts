@@ -6,7 +6,7 @@
  * joinLines() drops it without leaving a gap in the YAML.
  */
 
-import { type RecipeValues, duration, jinjaList, stringValue, yamlString, yamlTemplate } from './types'
+import { type RecipeValues, duration, jinjaList, stringValue, trimChar, yamlString, yamlTemplate } from './types'
 
 /** The add-on's own entities, in one place — these strings are a contract
  * with ha_entities.py, not free text (see that module's docstring). */
@@ -16,6 +16,43 @@ export const CLOUD_STORAGE_SENSOR = 'sensor.blink_cloud_storage'
 export const CLIP_DOWNLOADED_EVENT = 'blink_clip_downloaded'
 export const CLIP_ANALYZED_EVENT = 'blink_clip_analyzed'
 export const BATTERY_LOW_EVENT = 'blink_camera_battery_low'
+
+/** The add-on's own sensors from camera_entities.py, part of the same
+ * contract. The per-camera ids are built by the functions below. */
+export const CONNECTED_SENSOR = 'binary_sensor.blink_downloader_connected'
+export const PENDING_ANALYSES_SENSOR = 'sensor.blink_downloader_pending_analyses'
+export const FAILED_ANALYSES_SENSOR = 'sensor.blink_downloader_failed_analyses'
+
+/** FNV-1a, the same short hash camera_entities.py uses. */
+function fnv1a(text: string): string {
+  let value = 0x811c9dc5
+  for (const byte of new TextEncoder().encode(text)) value = Math.imul(value ^ byte, 0x01000193) >>> 0
+  return value.toString(16).padStart(8, '0')
+}
+
+/** The part of an entity id that stands for a camera — camera_slug() in
+ * camera_entities.py, which names the entities these recipes point at. */
+export function cameraSlug(camera: string): string {
+  const plain = camera.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLowerCase()
+  const slug = trimChar(plain.replaceAll(/[^a-z0-9]+/g, '_'), '_')
+  return slug || `camera_${fnv1a(camera.toLowerCase())}`
+}
+
+export function suspiciousSensor(camera: string): string {
+  return `binary_sensor.blink_${cameraSlug(camera)}_suspicious`
+}
+
+export function lastVerdictSensor(camera: string): string {
+  return `sensor.blink_${cameraSlug(camera)}_last_verdict`
+}
+
+export function lastFrameImage(camera: string): string {
+  return `image.blink_${cameraSlug(camera)}_last_frame`
+}
+
+/** The value key RecipeBuilder adds every known camera under, for a recipe
+ * that has to name each entity even when no camera is picked. */
+export const ALL_CAMERAS_VALUE = 'all_cameras'
 
 /** Where the add-on answers on the LAN, as a starting point for the fields
  * that ask for it.

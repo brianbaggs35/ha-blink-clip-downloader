@@ -8,7 +8,7 @@ import stat
 import time
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import aiohttp
 import pytest
@@ -104,6 +104,9 @@ def test_set_settings_persists_and_updates_in_memory(client: GDriveClient) -> No
         "backup_policy": "all_clips",
         "uploads_paused": False,
         "pause_reason": "",
+        "retention_days": 0,
+        "max_size_gb": 0.0,
+        "limit_action": "stop",
     }
 
 
@@ -923,6 +926,55 @@ async def test_list_folders_network_error_returns_empty(client: GDriveClient) ->
     assert await client.list_folders() == []
 
 
+async def test_list_folders_reads_every_page(client: GDriveClient) -> None:
+    """A date folder past the first page was not found, so a second folder
+    of the same name was made."""
+    _connect(client)
+    session = _mock_session()
+    session.get = MagicMock(
+        side_effect=[
+            _mock_response(
+                200,
+                {
+                    "files": [{"id": "f1", "name": "2025-01-01"}],
+                    "nextPageToken": "page-2",
+                },
+            ),
+            _mock_response(200, {"files": [{"id": "f2", "name": "2026-12-24"}]}),
+        ]
+    )
+    client._session = session
+
+    folders = await client.list_folders("root")
+
+    assert [f.id for f in folders] == ["f1", "f2"]
+    first, second = (c.kwargs["params"] for c in session.get.call_args_list)
+    assert first["orderBy"] == second["orderBy"] == "name"
+    assert "pageToken" not in first
+    assert second["pageToken"] == "page-2"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_mock_response(500, {}), _RaiseOnCall(aiohttp.ClientConnectionError("down"))],
+    ids=["refused", "unreachable"],
+)
+async def test_an_unreadable_listing_never_makes_a_folder(
+    client: GDriveClient, answer: Any
+) -> None:
+    """The folder may well be there: creating one now would duplicate it."""
+    _connect(client)
+    session = _mock_session(get=answer, post=_mock_response(200, {}))
+    client._session = session
+
+    assert (
+        await client.get_or_create_folder_path(["2026-06-05"], root_id="root") is None
+    )
+    session.post.assert_not_called()
+    # Noted, so the upload queue keeps the clip and tries it again.
+    assert client.temporary_failure is True
+
+
 async def test_create_folder_not_connected_returns_none(client: GDriveClient) -> None:
     assert await client.create_folder("New Folder") is None
 
@@ -976,7 +1028,7 @@ def test_select_folder_persists(client: GDriveClient) -> None:
 # ------------------------------------------------------------------
 # get_or_create_folder_path
 #
-# list_folders/create_folder are exercised at the HTTP level above — these
+# _child_folders/create_folder are exercised at the HTTP level above — these
 # tests mock the client's own already-tested methods instead, to isolate
 # what's actually new here: the path-walking/caching orchestration.
 # ------------------------------------------------------------------
@@ -994,7 +1046,7 @@ async def test_get_or_create_folder_path_uses_connected_folder_as_default_root(
     client: GDriveClient,
 ) -> None:
     client.select_folder("connected-root", "Blink Clips")
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         return_value=DriveFolder(id="new-id", name="2026-06-05", modified_time="")
     )
@@ -1002,7 +1054,7 @@ async def test_get_or_create_folder_path_uses_connected_folder_as_default_root(
     result = await client.get_or_create_folder_path(["2026-06-05"])
 
     assert result == "new-id"
-    client.list_folders.assert_awaited_once_with("connected-root")
+    client._child_folders.assert_awaited_once_with("connected-root")
     client.create_folder.assert_awaited_once_with(
         "2026-06-05", parent_id="connected-root"
     )
@@ -1012,14 +1064,14 @@ async def test_get_or_create_folder_path_explicit_root_overrides_connected(
     client: GDriveClient,
 ) -> None:
     client.select_folder("connected-root", "Blink Clips")
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         return_value=DriveFolder(id="new-id", name="2026-06-05", modified_time="")
     )
 
     await client.get_or_create_folder_path(["2026-06-05"], root_id="explicit-root")
 
-    client.list_folders.assert_awaited_once_with("explicit-root")
+    client._child_folders.assert_awaited_once_with("explicit-root")
 
 
 async def test_get_or_create_folder_path_reuses_existing_folder(
@@ -1027,7 +1079,7 @@ async def test_get_or_create_folder_path_reuses_existing_folder(
 ) -> None:
     """A folder with the target name already exists under the parent — must
     not create a duplicate."""
-    client.list_folders = AsyncMock(
+    client._child_folders = AsyncMock(
         return_value=[
             DriveFolder(id="other-id", name="Not It", modified_time=""),
             DriveFolder(id="existing-id", name="Driveway", modified_time=""),
@@ -1046,7 +1098,7 @@ async def test_get_or_create_folder_path_creates_nested_path_in_order(
 ) -> None:
     """A multi-part path (date/camera) walks one level at a time, each new
     folder created under the previous level's freshly-created id."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date-id", name="2026-06-05", modified_time=""),
@@ -1068,7 +1120,7 @@ async def test_get_or_create_folder_path_creates_nested_path_in_order(
 async def test_get_or_create_folder_path_create_failure_returns_none(
     client: GDriveClient,
 ) -> None:
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(return_value=None)
 
     result = await client.get_or_create_folder_path(["2026-06-05"], root_id="root")
@@ -1081,7 +1133,7 @@ async def test_get_or_create_folder_path_create_failure_on_second_level_returns_
 ) -> None:
     """The first level resolves fine; the second (camera) level fails to
     create — the whole call must fail rather than return a partial path."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date-id", name="2026-06-05", modified_time=""),
@@ -1101,7 +1153,7 @@ async def test_get_or_create_folder_path_caches_repeat_lookups(
 ) -> None:
     """The same date/camera pair resolved twice (two clips backed up the
     same day) must hit the cache on the second call, not Drive again."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date-id", name="2026-06-05", modified_time=""),
@@ -1117,7 +1169,7 @@ async def test_get_or_create_folder_path_caches_repeat_lookups(
     )
 
     assert first == second == "camera-id"
-    assert client.list_folders.await_count == 2  # only the first call's two levels
+    assert client._child_folders.await_count == 2  # only the first call's two levels
     assert client.create_folder.await_count == 2
 
 
@@ -1126,7 +1178,7 @@ async def test_get_or_create_folder_path_cache_scoped_per_parent(
 ) -> None:
     """Same camera name under two different dates must not collide in the
     cache — each date's "Driveway" subfolder is a distinct Drive folder."""
-    client.list_folders = AsyncMock(return_value=[])
+    client._child_folders = AsyncMock(return_value=[])
     client.create_folder = AsyncMock(
         side_effect=[
             DriveFolder(id="date1-id", name="2026-06-05", modified_time=""),
@@ -1410,131 +1462,6 @@ async def test_delete_file_refusal_returns_false_and_says_why(
     assert "insufficientFilePermissions" in caplog.text
 
 
-async def test_find_folder_path_never_creates_anything(
-    client: GDriveClient,
-) -> None:
-    """The lookup-only counterpart to get_or_create_folder_path — creating a
-    folder on the way to deleting it would be absurd."""
-    _connect(client)
-    client._folder_id = "root-folder"
-    listing = _mock_response(200, {"files": []})
-    session = _mock_session(get=listing, post=_mock_response(200, {}))
-    client._session = session
-
-    assert await client.find_folder_path(["2026-06-05", "Driveway"]) is None
-    session.post.assert_not_called()
-
-
-async def test_find_folder_path_resolves_an_existing_path(
-    client: GDriveClient,
-) -> None:
-    _connect(client)
-    client._folder_id = "root-folder"
-    client._session = _mock_session(
-        get=_mock_response(
-            200, {"files": [{"id": "child", "name": "2026-06-05", "modifiedTime": ""}]}
-        )
-    )
-
-    assert await client.find_folder_path(["2026-06-05"]) == "child"
-
-
-async def test_find_folder_path_uses_the_memo_instead_of_asking_again(
-    client: GDriveClient,
-) -> None:
-    """The memo is why a batch of uploads sharing one date/camera folder
-    resolves it once rather than per clip."""
-    _connect(client)
-    client._folder_id = "root-folder"
-    client._subfolder_cache = {"root-folder/2026-06-05": "cached-date-folder"}
-    session = _mock_session(get=_mock_response(200, {"files": []}))
-    client._session = session
-
-    assert await client.find_folder_path(["2026-06-05"]) == "cached-date-folder"
-    session.get.assert_not_called()
-
-
-async def test_folder_is_empty_rate_limited_sets_flag(client: GDriveClient) -> None:
-    _connect(client)
-    client._session = _mock_session(get=_mock_response(429, {}))
-
-    assert await client.folder_is_empty("f1") is False
-    assert client.rate_limited is True
-
-
-async def test_find_folder_path_without_a_root_returns_none(
-    client: GDriveClient,
-) -> None:
-    _connect(client)
-    client._folder_id = ""
-    assert await client.find_folder_path(["2026-06-05"]) is None
-
-
-async def test_folder_is_empty_counts_files_not_just_folders(
-    client: GDriveClient,
-) -> None:
-    """This gates deleting the folder, so "no subfolders" is the wrong
-    question — a file the user dropped in there has to keep it alive."""
-    _connect(client)
-    session = _mock_session(get=_mock_response(200, {"files": [{"id": "a-file"}]}))
-    client._session = session
-
-    assert await client.folder_is_empty("f1") is False
-    query = session.get.call_args.kwargs["params"]["q"]
-    assert "mimeType" not in query
-
-
-async def test_folder_is_empty_true_when_nothing_is_left(
-    client: GDriveClient,
-) -> None:
-    _connect(client)
-    client._session = _mock_session(get=_mock_response(200, {"files": []}))
-    assert await client.folder_is_empty("f1") is True
-
-
-async def test_folder_is_empty_is_false_when_it_cannot_tell(
-    client: GDriveClient,
-) -> None:
-    """A failed lookup must never read as "empty" — that would delete a
-    folder on the strength of a network error."""
-    _connect(client)
-    client._session = _mock_session(get=_mock_response(500, {}))
-    assert await client.folder_is_empty("f1") is False
-
-
-async def test_folder_is_empty_not_connected_returns_false(
-    client: GDriveClient,
-) -> None:
-    assert await client.folder_is_empty("f1") is False
-
-
-async def test_folder_is_empty_network_error_returns_false(
-    client: GDriveClient,
-) -> None:
-    _connect(client)
-    client._session = _mock_session(get=_RaiseOnCall(aiohttp.ClientError("boom")))
-    assert await client.folder_is_empty("f1") is False
-
-
-def test_forget_folder_drops_every_path_pointing_at_it(
-    client: GDriveClient,
-) -> None:
-    """The memo exists so a batch of uploads sharing a folder resolves it
-    once; a stale entry would send the next upload into the trash."""
-    client._subfolder_cache = {
-        "root/2026-06-05": "date-folder",
-        "root/2026-06-05/Driveway": "camera-folder",
-        "root/2026-06-06": "other-date",
-    }
-
-    client.forget_folder("camera-folder")
-
-    assert client._subfolder_cache == {
-        "root/2026-06-05": "date-folder",
-        "root/2026-06-06": "other-date",
-    }
-
-
 async def test_delete_file_rate_limited_sets_flag(client: GDriveClient) -> None:
     _connect(client)
     resp = _mock_response(429, {})
@@ -1675,6 +1602,25 @@ def test_write_private_tightens_a_file_that_was_already_wider(
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
+@pytest.mark.parametrize("step", ["fsync", "replace"])
+def test_write_private_keeps_the_old_file_when_saving_fails(
+    tmp_path: Path, step: str
+) -> None:
+    from blink_downloader.gdrive_client import _write_private
+
+    target = tmp_path / "secret.json"
+    target.write_text("old")
+
+    with (
+        patch(f"os.{step}", side_effect=OSError("No space left on device")),
+        pytest.raises(OSError, match="No space left"),
+    ):
+        _write_private(target, "new")
+
+    assert target.read_text() == "old"
+    assert not target.with_suffix(".json.tmp").exists()
+
+
 def test_saved_settings_and_credentials_are_owner_only(client: GDriveClient) -> None:
     from blink_downloader.gdrive_client import CREDENTIALS_FILE, SETTINGS_FILE
 
@@ -1683,3 +1629,116 @@ def test_saved_settings_and_credentials_are_owner_only(client: GDriveClient) -> 
 
     assert stat.S_IMODE(SETTINGS_FILE.stat().st_mode) == 0o600
     assert stat.S_IMODE(CREDENTIALS_FILE.stat().st_mode) == 0o600
+
+
+# ------------------------------------------------------------------
+# What a failed upload was: temporary or not
+# ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "temporary"),
+    [(400, False), (401, True), (404, False), (408, True), (500, True), (503, True)],
+)
+async def test_upload_refused_at_the_start_says_whether_to_retry(
+    client: GDriveClient, tmp_path: Path, status: int, temporary: bool
+) -> None:
+    _connect(client)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"data")
+    client._session = _mock_session(post=_mock_response(status))
+
+    assert await client.upload_file(src, "clip.mp4", folder_id="f1") is None
+
+    assert client.temporary_failure is temporary
+    assert f"HTTP {status}" in client.upload_error
+    # A rejected access token is thrown away, so the retry gets a new one.
+    assert (client._expires_at == 0.0) is (status == 401)
+
+
+@pytest.mark.parametrize(
+    ("status", "temporary"), [(400, False), (404, True), (410, True), (502, True)]
+)
+async def test_upload_refused_while_sending_says_whether_to_retry(
+    client: GDriveClient, tmp_path: Path, status: int, temporary: bool
+) -> None:
+    _connect(client)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"data")
+    client._session = _mock_session(
+        post=_mock_response(200, headers={"Location": "https://upload.example/s"}),
+        put=_mock_response(status),
+    )
+
+    assert await client.upload_file(src, "clip.mp4", folder_id="f1") is None
+
+    assert client.temporary_failure is temporary
+
+
+@pytest.mark.parametrize(
+    ("error", "temporary"),
+    [
+        (aiohttp.ClientConnectionError("down"), True),
+        (TimeoutError(), True),
+        (PermissionError("unreadable"), False),
+    ],
+)
+async def test_upload_exception_says_whether_to_retry(
+    client: GDriveClient, tmp_path: Path, error: Exception, temporary: bool
+) -> None:
+    _connect(client)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"data")
+    client._session = _mock_session(post=_RaiseOnCall(error))
+
+    assert await client.upload_file(src, "clip.mp4", folder_id="f1") is None
+
+    assert client.temporary_failure is temporary
+    assert client.upload_error
+
+
+async def test_a_folder_refused_for_a_rate_limit_is_noted(
+    client: GDriveClient,
+) -> None:
+    _connect(client)
+    body = {"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}
+    client._session = _mock_session(post=_mock_response(403, body))
+
+    assert await client.create_folder("x") is None
+    assert client.rate_limited is True
+
+
+async def test_an_unreadable_403_body_is_a_permanent_refusal(
+    client: GDriveClient,
+) -> None:
+    _connect(client)
+    resp = _mock_response(403)
+    resp.json = AsyncMock(side_effect=json.JSONDecodeError("bad", "", 0))
+    client._session = _mock_session(get=resp)
+
+    assert await client.list_folders() == []
+    assert client.temporary_failure is False
+    assert client.rate_limited is False
+
+
+async def test_network_errors_while_finding_a_folder_are_temporary(
+    client: GDriveClient,
+) -> None:
+    _connect(client)
+    error = _RaiseOnCall(aiohttp.ClientConnectionError("down"))
+    client._session = _mock_session(get=error, post=error)
+
+    assert await client.get_or_create_folder_path(["day"], root_id="r") is None
+    assert client.temporary_failure is True
+
+
+async def test_no_usable_sign_in_is_temporary_until_the_next_attempt(
+    client: GDriveClient,
+) -> None:
+    assert await client.create_folder("x") is None
+    assert client.temporary_failure is True
+
+    client.begin_attempt()
+
+    assert client.temporary_failure is False
+    assert client.upload_error == ""

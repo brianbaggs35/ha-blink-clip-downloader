@@ -26,6 +26,9 @@ const props = defineProps<{
    *  matters. Used once per clip, on the first metadata load, so the viewer
    *  can still scrub freely afterwards. */
   startAt?: number | null
+  /** Turns "Auto-play next clip" on for as long as it is true, to play an
+   *  incident's clips one after another. */
+  playThrough?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -319,6 +322,18 @@ async function removeTag(tag: string) {
   await saveTags(previous)
 }
 
+// Playing through an incident turns auto-play on; the person's own choice comes
+// back afterwards.
+let ownAutoplay = false
+watch(
+  () => props.playThrough,
+  (on, before) => {
+    if (on) ownAutoplay = autoplayNext.value
+    if (on || before) autoplayNext.value = on || ownAutoplay
+  },
+  { immediate: true },
+)
+
 watch(loopClip, (val) => {
   if (player) player.loop = val
 })
@@ -343,25 +358,31 @@ function onEscape(target: HTMLElement, isTextInput: boolean) {
     target.blur()
     return
   }
-  if (overlayOnTop()) return
+  // That Escape closed a dialog on top, which is all it was for.
+  if (escapeClosesOverlay) return
   if (props.clipId) emit('close')
 }
 
 const OWN_KEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'f', 'F', 'm', 'M', 'l', 'L'])
 
 /** Fullscreen for the whole skin, so the controls come with the picture.
- *  The skin's own Fullscreen button decides what "fullscreen" means (it
- *  compares the fullscreen element with its inner container, not the
- *  `<video-skin>` host), so pressing it keeps its label and state right for
- *  both the F key and a click. Without one (a layout that hides it) the host
+ *  Leaving asks the browser, not the skin: the skin only learns it is
+ *  fullscreen from the `fullscreenchange` event, which comes a moment after,
+ *  and a second F in that gap asked to enter again instead of leaving.
+ *  Entering presses the skin's own Fullscreen button, which decides what
+ *  goes fullscreen (its inner container, not the `<video-skin>` host), so its
+ *  label and state stay right. Without one (a layout that hides it) the host
  *  goes fullscreen directly. */
 function toggleFullscreen() {
-  const button = skinEl.value!.shadowRoot?.querySelector<HTMLElement>('media-fullscreen-button')
-  if (button) {
-    button.click()
-    return
+  const leaving = Boolean(document.fullscreenElement)
+  if (!leaving) {
+    const button = skinEl.value!.shadowRoot?.querySelector<HTMLElement>('media-fullscreen-button')
+    if (button) {
+      button.click()
+      return
+    }
   }
-  const action = document.fullscreenElement ? document.exitFullscreen() : skinEl.value!.requestFullscreen()
+  const action = leaving ? document.exitFullscreen() : skinEl.value!.requestFullscreen()
   action.catch(() => toast.show('Fullscreen not available', true))
 }
 
@@ -440,10 +461,17 @@ function dropdownOwnsKey(e: KeyboardEvent): boolean {
  *  rather than being the modal's. By the time Escape reaches the modal on the way
  *  back up the dropdown has closed itself, so it cannot be asked then. */
 let escapeClosesDropdown = false
+/** Likewise, set when a dialog is on top: that Escape is the dialog's, and the
+ *  shell's own handler may have closed it before this component's bubbling
+ *  handler runs (the two register in whichever order they were mounted). */
+let escapeClosesOverlay = false
 
 /** The playback and navigation keys, on the way down (capturing; see OWN_KEYS). */
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') escapeClosesDropdown = focusedDropdown(e)?.getAttribute('aria-expanded') === 'true'
+  if (e.key === 'Escape') {
+    escapeClosesDropdown = focusedDropdown(e)?.getAttribute('aria-expanded') === 'true'
+    escapeClosesOverlay = overlayOnTop()
+  }
   const target = e.target as HTMLElement
   if (target.tagName === 'INPUT') return
   if (overlayOnTop()) return
@@ -634,7 +662,7 @@ onUnmounted(() => {
                 </li>
               </ul>
             </div>
-            <span style="font-size: 0.72rem; color: var(--muted)">
+            <span class="shortcut-hints" style="font-size: 0.72rem; color: var(--muted)">
               <span class="kbd">Space</span> play &nbsp; <span class="kbd">←→</span> ±10s &nbsp;
               <span class="kbd">F</span> full &nbsp; <span class="kbd">M</span> mute &nbsp;
               <span class="kbd">↑↓</span> prev/next

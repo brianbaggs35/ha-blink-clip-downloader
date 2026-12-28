@@ -63,7 +63,7 @@ async function openTimeline(page: Page, first: unknown, over: Partial<Script> = 
     return json(route, reply.body ?? {}, reply.status ?? 200)
   })
   await page.route(/\/api\/clips\/[^/?]+\/thumb/, (route) => route.fulfill({ status: 404, body: '' }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="security"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="security"]')
   return s

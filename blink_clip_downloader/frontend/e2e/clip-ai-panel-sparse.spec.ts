@@ -35,12 +35,17 @@ async function openPanel(page: Page, first: Script['result'], extra: Partial<Scr
     script.reports.push(route.request().postDataJSON() as Record<string, unknown>)
     return script.reportFails ? route.fulfill({ status: 500, body: '' }) : json(route, { saved: true })
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator(`.clip-card[data-id="${CLIP}"]`).click()
   const modal = page.locator('.modal-bg.open')
   await expect(modal).toBeVisible()
+  // The clip's tags are drawn above the panel once its details arrive, pushing
+  // the header down by about its own height. A click made as they land misses
+  // it and leaves the panel closed.
+  await expect(modal.locator('.tag-item', { hasText: 'delivery' })).toBeVisible()
   await modal.locator('.ai-panel-hdr').click()
+  await expect(modal.locator('.ai-panel-hdr')).toHaveClass(/\bopen\b/)
   return { modal, script }
 }
 
@@ -191,6 +196,22 @@ test('with two people enrolled a wrong match asks who, and can be cancelled; one
   await modal.getByRole('button', { name: /Report a missed face match/ }).click()
   await expect(modal.getByText('✓ Reported — thanks')).toBeVisible()
   expect(script.reports.at(-1)).toMatchObject({ report_type: 'false_negative', person_name: '' })
+})
+
+test('a closed panel cannot be tabbed into or pressed, so no report is sent before the names are read', async ({
+  page,
+}) => {
+  const { modal, script } = await openPanel(page, { ...base }, { people: ['Alex', 'Sam'] })
+  const header = modal.locator('.ai-panel-hdr')
+  const wrongMatch = modal.getByRole('button', { name: /Wrong match/ })
+  await expect(wrongMatch).toBeVisible()
+  await header.click()
+
+  await expect(wrongMatch.click({ timeout: 1000 })).rejects.toThrow()
+  await header.focus()
+  await page.keyboard.press('Tab')
+  await expect(modal.locator('.ai-panel-body :focus')).toHaveCount(0)
+  expect(script.reports).toEqual([])
 })
 
 test('a clip nobody analyzed says so and offers to; a failed analysis keeps the prompt', async ({ page }) => {

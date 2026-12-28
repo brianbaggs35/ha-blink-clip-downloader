@@ -44,6 +44,7 @@ describe('NotificationChannelsCard', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
+        if (url.includes('/api/notifications/status')) return Promise.resolve(jsonResponse({ channels: {} }))
         expect(url).toContain('/api/notifications/test-email')
         return Promise.resolve(jsonResponse({ success: true, message: 'Test email sent to you@example.com' }))
       }),
@@ -58,6 +59,7 @@ describe('NotificationChannelsCard', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
+        if (url.includes('/api/notifications/status')) return Promise.resolve(jsonResponse({ channels: {} }))
         expect(url).toContain('/api/notifications/test-discord')
         return Promise.resolve(jsonResponse({ success: true, message: 'Test message sent to Discord.' }))
       }),
@@ -72,6 +74,7 @@ describe('NotificationChannelsCard', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
+        if (url.includes('/api/notifications/status')) return Promise.resolve(jsonResponse({ channels: {} }))
         expect(url).toContain('/api/notifications/test-discord')
         return Promise.resolve(jsonResponse({ success: false, message: 'Discord webhook URL is not configured.' }))
       }),
@@ -86,6 +89,7 @@ describe('NotificationChannelsCard', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
+        if (url.includes('/api/notifications/status')) return Promise.resolve(jsonResponse({ channels: {} }))
         expect(url).toContain('/api/notifications/test-mobile')
         return Promise.resolve(jsonResponse({ success: false, message: 'Mobile app target is not configured.' }))
       }),
@@ -100,6 +104,7 @@ describe('NotificationChannelsCard', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
+        if (url.includes('/api/notifications/status')) return Promise.resolve(jsonResponse({ channels: {} }))
         expect(url).toContain('/api/notifications/test-mobile')
         return Promise.resolve(jsonResponse({ success: true, message: 'Test notification sent to your device.' }))
       }),
@@ -114,6 +119,7 @@ describe('NotificationChannelsCard', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
+        if (url.includes('/api/notifications/status')) return Promise.resolve(jsonResponse({ channels: {} }))
         expect(url).toContain('/api/notifications/test-ha')
         return Promise.resolve(jsonResponse({ success: true, message: 'Test notification sent to Home Assistant.' }))
       }),
@@ -128,6 +134,7 @@ describe('NotificationChannelsCard', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
+        if (url.includes('/api/notifications/status')) return Promise.resolve(jsonResponse({ channels: {} }))
         expect(url).toContain('/api/notifications/test-ha')
         return Promise.resolve(jsonResponse({ success: false, message: 'Home Assistant notify service failed.' }))
       }),
@@ -147,5 +154,47 @@ describe('NotificationChannelsCard', () => {
     await findButtonByText(wrapper, 'Send test email').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('check the add-on logs')
+  })
+
+  it('shows how real alerts have fared on each channel', async () => {
+    const channels = {
+      email: {
+        pending: 1,
+        last_delivered_at: '',
+        last_error: 'The mail server refused the login (535)',
+        last_error_at: '2026-12-22T10:00:00+00:00',
+      },
+      discord: {
+        pending: 2,
+        last_delivered_at: '2026-12-22T11:00:00+00:00',
+        last_error: 'Timed out waiting for an answer',
+        last_error_at: '2026-12-22T10:00:00+00:00',
+      },
+      mobile: { pending: 0, last_delivered_at: '2026-12-22T11:00:00+00:00', last_error: '', last_error_at: '' },
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ channels }))),
+    )
+    const wrapper = mount(NotificationChannelsCard)
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('1 alert is waiting to be sent.')
+    expect(text).toContain('2 alerts are waiting to be sent.')
+    expect(text).toContain('The mail server refused the login (535).')
+    expect(text).toContain('Timed out waiting for an answer.')
+    // Only Discord has delivered since its problem.
+    expect(text.split('Alerts have been delivered since.')).toHaveLength(2)
+    expect(wrapper.findAll('.delivery-status')).toHaveLength(4)
+  })
+
+  it('shows no delivery status when it cannot be loaded', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({}, false))),
+    )
+    const wrapper = mount(NotificationChannelsCard)
+    await flushPromises()
+    expect(wrapper.find('.delivery-status').exists()).toBe(false)
   })
 })

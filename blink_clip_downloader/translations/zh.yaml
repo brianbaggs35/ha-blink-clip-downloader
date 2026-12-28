@@ -31,11 +31,22 @@ configuration:
   retention_days:
     name: 保留天数
     description: >-
-      删除超过此天数的片段。设为 0 表示永久保留所有片段。
+      删除录制时间超过此天数的本加载项片段。文件夹中的其他文件不受影响。
+      设为 0 表示永久保留所有片段。
   max_storage_gb:
     name: 存储配额（GB）
     description: >-
-      当下载文件夹超过此大小时停止下载。设为 0 表示不限制。
+      当下载文件夹超过此大小时停止下载。设为 0 表示不限制。月度归档也计算在内。达到上限后如何处理由“存储已满时”决定。
+  retention_keep_suspicious:
+    name: 保留可疑片段
+    description: >-
+      从不删除被标记为可疑的片段，无论是因为时间过长还是为了腾出空间。这也适用于它们在 Google Drive 中的备份。已加星标的片段始终保留。
+  storage_full_action:
+    name: 存储已满时
+    description: >-
+      达到存储配额时的处理方式。“stop” 暂停下载，不删除任何内容。“delete_oldest” 删除最早的未受保护片段以腾出空间，
+      以这种方式删除的片段无法恢复。已加星标的片段、等待上传到 Google Drive 的片段，以及（如已选择）可疑片段会保留。
+      需要片段库。
   camera_filter:
     name: 摄像头白名单
     description: >-
@@ -69,9 +80,10 @@ configuration:
     name: HA 通知
     description: >-
       每当有新片段到达时发送一条持久化的 Home Assistant 通知，此外每日摘要和系统事件
-      （需要 2FA、身份验证失败、存储已满）也会发送通知。这些通知显示在 HA 的通知面板中，
+      （需要 2FA、身份验证失败）也会发送通知。这些通知显示在 HA 的通知面板中，
       而不是手机推送通知——如果只想针对可疑片段发送提醒（不包含每次下载的噪音通知），
       请改用下方的“启用 Home Assistant 提醒”。
+      登录失败和需要 2FA 这两类问题，即使关闭此项也会通知。
   ha_notification_title:
     name: 通知标题
     description: Home Assistant 持久化通知使用的标题。
@@ -83,6 +95,18 @@ configuration:
     name: 创建片段清单
     description: >-
       在 /data/clip_manifest.json 中维护一份 JSON 清单，记录每个已下载片段的元数据。
+  ha_camera_entities:
+    name: 每个摄像头的 Home Assistant 实体
+    description: >-
+      在 Home Assistant 中为每个摄像头发布实体：可疑活动、最新判定结果，以及（使用 MQTT 集成时）最新关键帧。需要启用 AI 分析。
+  ha_suspicious_minutes:
+    name: 可疑传感器持续时间（分钟）
+    description: >-
+      出现可疑片段后，摄像头的可疑传感器保持开启的分钟数。
+  ha_entity_names:
+    name: 实体中的姓名
+    description: >-
+      在这些实体携带的片段摘要中保留已识别家庭成员的姓名。关闭时姓名会被替换，因为 Home Assistant 会记录历史。
   min_clip_duration:
     name: 最短片段时长（秒）
     description: >-
@@ -94,10 +118,12 @@ configuration:
   enable_media_server:
     name: 启用 Web 片段库界面
     description: >-
-      在配置的端口上启动内置的 Web 服务器，让你可以在任意浏览器中浏览、搜索、标星并播放已保存的片段。
+      在 8099 端口上启动内置的 Web 服务器，让你可以在任意浏览器中浏览、搜索、标星并播放已保存的片段。
   media_server_port:
-    name: Web 界面端口
-    description: 片段库 Web 服务器使用的 TCP 端口（默认 8099）。
+    name: Web 界面端口（已弃用）
+    description: >-
+      已弃用，会被忽略。Web 界面始终监听 8099 端口，侧边栏面板依赖该端口。如需通过其他端口访问，
+      请在本页的“网络”部分修改 8099/tcp 对应的端口，然后删除此选项。
   direct_access_login:
     name: 直接访问登录
     description: >-
@@ -146,6 +172,7 @@ configuration:
     name: 启用每日摘要
     description: >-
       发送一条每日 Home Assistant 通知，总结已下载的片段数量和当前存储使用情况。
+      需要开启 HA 通知。
   digest_time:
     name: 每日摘要时间（HH:MM）
     description: >-
@@ -153,11 +180,11 @@ configuration:
   archive_enabled:
     name: 启用 ZIP 归档
     description: >-
-      将超过归档阈值的片段压缩为按月生成的 ZIP 文件，在保留元数据的同时释放磁盘空间。
+      将超过归档阈值的片段按月归入一个 ZIP 文件。这不会让片段变小，因此不会释放空间；如需释放空间，请在插件的“Storage”页面设置归档保留时限。
   archive_after_days:
     name: 归档时限（天）
     description: >-
-      超过此天数的片段将被压缩为 ZIP 归档文件（仅在启用归档时生效）。
+      超过此天数的片段会移入按月生成的 ZIP 文件（仅在启用归档时生效）。
   gdrive_batch_size:
     name: Google Drive 上传批量大小
     description: 每个检查周期上传到 Google Drive 的最大片段数量。
@@ -262,12 +289,6 @@ configuration:
       google/gemini-2.5-flash。它必须能接收图像和提示词；不支\
       持社区模型。在 Web 界面的 AI 标签页中使用“Fetch Models”可\
       查看官方视觉模型。每次请求只能接收一张图像的模型会对每一帧分别请求一次。"
-  openai_escalation_model:
-    name: OpenAI 升级模型（已弃用）
-    description: >-
-      已弃用——请改用下方的“启用二级升级分析”和“AI 升级提供商/模型”，它们适用于
-      所有提供商，而不仅限于 OpenAI。请将此项留空。系统仍会读取现有值，并在启动
-      时自动迁移到下方的字段中。
   ai_escalation_enabled:
     name: 启用二级升级分析
     description: >-
@@ -307,8 +328,15 @@ configuration:
     description: >-
       每个片段发送给 AI 的帧数（1-100）——决定 API 成本的就是这个数字。它不是
       提取的帧数：提取始终覆盖整个片段，这些帧是从中挑选出来的。调高它会让
-      采样更密集，并不会让分析延伸到片段更靠后的部分。超过 30 秒的片段会获得
-      两倍的帧数。对于 moondream_cloud，每一帧都会占用一次额外的 API 请求。
+      采样更密集，并不会让分析延伸到片段更靠后的部分。此项适用于 30 秒及以内
+      的片段；更长的片段使用“长片段的最大帧数”。对于 moondream_cloud，每一帧
+      都会占用一次额外的 API 请求。
+  ai_max_frames_long_clips:
+    name: 长片段的最大帧数
+    description: >-
+      超过 30 秒的片段发送给 AI 的帧数（0-120）。设为 0 时发送“每个片段的最大
+      帧数”的两倍。帧数越多费用越高：设为 20 时，一个长片段的费用约为设为 10
+      时的两倍。一个片段每秒最多提供两帧。
   ai_frame_interval:
     name: 帧间隔（秒）
     description: >-
@@ -345,6 +373,12 @@ configuration:
     description: >-
       发送可疑片段提醒前所需的最低 AI 置信度分数（0.0–1.0）。无论此设置为何，
       结果都会始终被保存。0.0 = 对所有结果都提醒；0.5 = 仅在 AI 相当确定时提醒。
+  ai_outage_alert_minutes:
+    name: AI 分析停止提醒延迟（分钟）
+    description: >-
+      当 AI 分析持续这么长时间无法运行时（例如 API 密钥过期、服务商故障或余额不足）
+      发送一次提醒，恢复后再发送一次。提醒会发送到 Home Assistant 以及已开启的
+      提醒渠道。分析时间表之外的时间不计算。设为 0 可关闭。
   ai_camera_prompts:
     name: 按摄像头设置的 AI 提示词
     description: >-
@@ -411,15 +445,11 @@ configuration:
       （默认）和 facebook/detr-resnet-101。留空则使用默认值。"
   ai_object_detection_model:
     name: 物体检测模型
-    description: "上方检测阶段所使用的 Ultralytics 模型文件。YOLO26 （\
-      yolo26n/s/m/l/x.pt）是当前代际——端到端推理，在每个尺\
-      寸上都比 YOLO11 更轻量、更精确——是推荐的默认选项；YOLO11\
-      （yolo11n/s/m/l/x.pt）已弃用：它仍可使用，现有配置不受\
-      影响，但将在以后的版本中移除，选中它时启动时会记录一条警告。Ultral\
-      ytics 发布 YOLO27 后将予以支持。\"n\"（nano）最快\
-      /最轻量，推荐作为纯 CPU 硬件的起点；\"s\"/\"m\"/\"l\
-      \"/\"x\" 以速度换取精度，其中\"x\"（extra-large\
-      ）最精确但速度慢得多。首次使用时会自动下载。"
+    description: "上方检测阶段所使用的 Ultralytics 模型文件。YOLO26 （yolo26n/s/m/l/x.pt）是当前代际——端到端推理，在每个尺寸上都比\
+      \ YOLO11 更轻量、更精确——是推荐的默认选项；YOLO11（yolo11n/s/m/l/x.pt）已弃用：如果仍选中它，将改用相同尺寸的\
+      \ YOLO26 模型（仅下载一次；若下载失败，已下载的 YOLO11 文件继续运行），启动时会记录一条警告。这些选项将在以后的版本中移除。Ultralytics\
+      \ 发布 YOLO27 后将予以支持。\"n\"（nano）最快/最轻量，推荐作为纯 CPU 硬件的起点；\"s\"/\"\
+      m\"/\"l\"/\"x\" 以速度换取精度，其中\"x\"（extra-large）最精确但速度慢得多。首次使用时会自动下载。"
   ai_depth_estimation_model:
     name: 深度估计模型
     description: >-
@@ -473,13 +503,11 @@ configuration:
       手臂，以及蹲伏或弯腰的姿态。需要启用增强检测。
   ai_pose_model:
     name: 姿态模型
-    description: "YOLO26-pose（yolo26n/s/m/l/x-pose.pt）\
-      是当前代际，与目标检测器的默认值一致。YOLO11（yolo11n/s/\
-      m/l/x-pose.pt）已弃用：它仍可使用，现有配置不受影响，但将在\
-      以后的版本中移除，选中它时启动时会记录一条警告。Ultralytics \
-      发布 YOLO27 后将予以支持。运行哪个 Ultralytics 姿态\
-      检查点。\"n\"（nano）最快最轻，是纯 CPU 硬件的 推荐起点；\
-      更大的模型更准确但慢得多。"
+    description: "YOLO26-pose（yolo26n/s/m/l/x-pose.pt）是当前代际，与目标检测器的默认值一致。YOLO11（yolo11n/s/m/l/x-pose.pt）\
+      已弃用：如果仍选中它，将改用相同尺寸的\
+      \ YOLO26 模型（仅下载一次；若下载失败，已下载的 YOLO11 文件继续运行），启动时会记录一条警告。这些选项将在以后的版本中移除。Ultralytics\
+      \ 发布 YOLO27 后将予以支持。运行哪个 Ultralytics 姿态检查点。\"n\"（nano）最快最轻，是纯\
+      \ CPU 硬件的 推荐起点；更大的模型更准确但慢得多。"
   ai_audio_analysis_enabled:
     name: 启用音频分析
     description: >-
@@ -585,3 +613,11 @@ configuration:
   battery_alerts_enabled:
     name: 启用电池提醒
     description: 当摄像头电量不足时发送提醒。
+  camera_health_alerts_enabled:
+    name: 启用摄像头状态提醒
+    description: >-
+      当摄像头或 Sync Module 离线，或摄像头 Wi-Fi 信号弱时发送提醒。
+  camera_health_alert_minutes:
+    name: 状态提醒延迟（分钟）
+    description: >-
+      摄像头或 Sync Module 离线，或摄像头 Wi-Fi 信号弱持续多长时间后才发送提醒。

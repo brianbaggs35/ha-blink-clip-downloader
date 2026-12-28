@@ -52,7 +52,9 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      // The app follows the device's theme (and Home Assistant follows it
+      // too), so the specs pin it. follow-theme.spec.ts changes it.
+      use: { ...devices['Desktop Chrome'], colorScheme: 'dark' },
     },
   ],
   webServer: HA_SUPERVISOR

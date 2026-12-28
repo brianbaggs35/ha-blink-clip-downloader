@@ -34,3 +34,11 @@ describe('AppTheme', () => {
     })
   })
 })
+
+describe('AppTheme danger buttons', () => {
+  it('uses a darker red in light mode so the white label is readable', () => {
+    const button = (AppTheme as unknown as { components: { button: { root: { danger: Record<string, string> } } } })
+      .components.button
+    expect(button.root.danger.background).toBe('light-dark({red.600}, {red.400})')
+  })
+})

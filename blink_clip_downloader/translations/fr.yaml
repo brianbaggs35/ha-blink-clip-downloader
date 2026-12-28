@@ -36,13 +36,33 @@ configuration:
   retention_days:
     name: Conservation (jours)
     description: >-
-      Supprime les clips plus anciens que ce nombre de jours. Mettre à 0
-      pour conserver tous les clips indéfiniment.
+      Supprime les clips du module enregistrés il y a plus de ce nombre
+      de jours. Les autres fichiers du dossier ne sont pas touchés. Mettre
+      à 0 pour conserver tous les clips indéfiniment.
   max_storage_gb:
     name: Quota de stockage (Go)
     description: >-
       Arrête le téléchargement lorsque le dossier de destination dépasse
-      cette taille. Mettre à 0 pour un espace illimité.
+      cette taille. Mettre à 0 pour un espace illimité. Les archives
+      mensuelles sont comptées. « Quand le stockage est plein » indique ce
+      qui se passe alors.
+  retention_keep_suspicious:
+    name: Conserver les clips suspects
+    description: >-
+      Ne jamais supprimer les clips signalés comme suspects, ni à cause de
+      leur âge ni pour faire de la place. Cela vaut aussi pour leurs
+      sauvegardes Google Drive. Les clips marqués d'une étoile sont toujours
+      conservés.
+  storage_full_action:
+    name: Quand le stockage est plein
+    description: >-
+      Ce qui se passe quand le quota est atteint. « stop » suspend le
+      téléchargement et ne supprime rien. « delete_oldest » supprime les
+      clips non protégés les plus anciens pour faire de la place ; un clip
+      supprimé ainsi est définitivement perdu. Les clips avec étoile, ceux
+      qui attendent leur envoi vers Google Drive et, si vous le
+      choisissez, les clips suspects sont conservés. Nécessite la
+      bibliothèque de clips.
   camera_filter:
     name: Liste blanche de caméras
     description: >-
@@ -85,12 +105,13 @@ configuration:
     description: >-
       Envoie une notification persistante Home Assistant à chaque
       arrivée de nouveaux clips, ainsi que pour le résumé quotidien et
-      les événements système (2FA requis, échecs d'authentification,
-      stockage plein). Ceci s'affiche dans le panneau de notifications
+      les événements système (2FA requis, échecs d'authentification). Ceci s'affiche dans le panneau de notifications
       de HA, pas comme une notification push sur téléphone — pour les
       alertes de clip suspect spécifiquement (sans le bruit de chaque
       téléchargement), utilisez plutôt « Activer les alertes Home
       Assistant » ci-dessous.
+      Les problèmes de connexion ou de 2FA sont signalés même quand cette
+      option est désactivée.
   ha_notification_title:
     name: Titre de la notification
     description: Titre utilisé pour les notifications persistantes Home Assistant.
@@ -105,6 +126,23 @@ configuration:
     description: >-
       Tient à jour un manifeste JSON dans /data/clip_manifest.json avec
       les métadonnées de chaque clip téléchargé.
+  ha_camera_entities:
+    name: Entités par caméra dans Home Assistant
+    description: >-
+      Publie dans Home Assistant des entités pour chaque caméra : activité
+      suspecte, dernier verdict et, avec l'intégration MQTT, dernière image
+      clé. Nécessite l'analyse par IA.
+  ha_suspicious_minutes:
+    name: Durée du capteur suspect (minutes)
+    description: >-
+      Nombre de minutes pendant lesquelles le capteur d'une caméra reste
+      activé après un clip suspect.
+  ha_entity_names:
+    name: Noms dans les entités
+    description: >-
+      Conserve les noms des membres du foyer reconnus dans les résumés de ces
+      entités. Désactivé, les noms sont remplacés, car Home Assistant
+      enregistre leur historique.
   min_clip_duration:
     name: Durée minimale du clip (secondes)
     description: >-
@@ -119,14 +157,16 @@ configuration:
   enable_media_server:
     name: Activer l'interface Web de la bibliothèque
     description: >-
-      Démarre le serveur Web intégré sur le port configuré afin de
+      Démarre le serveur Web intégré sur le port 8099 afin de
       pouvoir parcourir, rechercher, marquer d'un astérisque et lire les
       clips enregistrés depuis n'importe quel navigateur.
   media_server_port:
-    name: Port de l'interface Web
+    name: Port de l'interface Web (obsolète)
     description: >-
-      Port TCP du serveur Web de la bibliothèque de clips (par défaut
-      8099).
+      Obsolète et ignoré. L'interface Web écoute toujours sur le port 8099,
+      dont le panneau latéral a besoin. Pour l'ouvrir sur un autre port,
+      changez le port de 8099/tcp sous « Réseau » dans ce même onglet, puis
+      supprimez cette option.
   direct_access_login:
     name: Connexion pour l'accès direct
     description: >-
@@ -194,6 +234,7 @@ configuration:
     description: >-
       Envoie une notification Home Assistant quotidienne résumant le
       nombre de clips téléchargés et l'espace de stockage utilisé.
+      Nécessite que les notifications HA soient activées.
   digest_time:
     name: Heure du résumé quotidien (HH:MM)
     description: >-
@@ -202,14 +243,15 @@ configuration:
   archive_enabled:
     name: Activer l'archivage ZIP
     description: >-
-      Compresse les clips plus anciens que le seuil d'archivage dans des
-      fichiers ZIP mensuels afin de récupérer de l'espace disque tout en
-      conservant les métadonnées.
+      Regroupe les clips plus anciens que le seuil d'archivage dans un
+      fichier ZIP par mois. Cela ne les rend pas plus petits et ne libère
+      donc pas d'espace ; utilisez pour cela la limite d'âge des archives, dans
+      l'onglet « Storage » du module.
   archive_after_days:
     name: Archiver après (jours)
     description: >-
-      Les clips plus anciens que ce nombre de jours sont compressés dans
-      une archive ZIP (uniquement lorsque l'archivage est activé).
+      Les clips plus anciens que ce nombre de jours sont déplacés dans un
+      fichier ZIP mensuel (uniquement lorsque l'archivage est activé).
   gdrive_batch_size:
     name: Taille de lot d'envoi Google Drive
     description: >-
@@ -339,14 +381,6 @@ configuration:
       Utilisez « Fetch Models » dans l'onglet IA de l'interface Web pour voir
       les modèles de vision officiels. Les modèles qui n'acceptent qu'une
       image par requête sont interrogés une fois par image.
-  openai_escalation_model:
-    name: Modèle d'escalade OpenAI (obsolète)
-    description: >-
-      Obsolète — utilisez plutôt « Activer l'escalade de niveau 2» et
-      « Fournisseur/Modèle d'escalade IA » ci-dessous, qui fonctionnent
-      pour tous les fournisseurs, pas seulement OpenAI. Laissez ce champ
-      vide. Les valeurs existantes sont toujours lues et migrées
-      automatiquement vers les champs ci-dessous au démarrage.
   ai_escalation_enabled:
     name: Activer l'escalade de niveau 2
     description: >-
@@ -405,9 +439,17 @@ configuration:
       qui détermine le coût d'API. Pas le nombre d'images extraites :
       l'extraction couvre toujours le clip entier et celles-ci y sont
       choisies. Augmenter cette valeur échantillonne le clip plus
-      densément, elle ne fait pas porter l'analyse plus loin. Les clips de
-      plus de 30 secondes en reçoivent le double. Avec moondream_cloud
-      chaque image consomme une requête d'API supplémentaire.
+      densément, elle ne fait pas porter l'analyse plus loin. Vaut pour
+      les clips de 30 secondes au plus ; les plus longs utilisent « Images
+      max. par clip long ». Avec moondream_cloud chaque image consomme une
+      requête d'API supplémentaire.
+  ai_max_frames_long_clips:
+    name: Images max. par clip long
+    description: >-
+      Combien d'images sont envoyées à l'IA pour un clip de plus de 30
+      secondes (0-120). 0 envoie le double d'« Images max. par clip ». Plus
+      d'images coûtent plus cher : à 20, un clip long coûte environ deux
+      fois plus qu'à 10. Un clip fournit au plus deux images par seconde.
   ai_frame_interval:
     name: Intervalle entre les images (secondes)
     description: >-
@@ -457,6 +499,14 @@ configuration:
       stockés quel que soit ce paramètre. 0,0 = alerte sur tous les
       résultats ; 0,5 = uniquement lorsque l'IA est raisonnablement
       certaine.
+  ai_outage_alert_minutes:
+    name: Délai d’alerte d’arrêt de l’analyse IA (minutes)
+    description: >-
+      Envoyer un avis lorsque l’analyse IA ne fonctionne plus depuis cette
+      durée, par exemple à cause d’une clé API expirée, d’une panne du
+      fournisseur ou d’un solde épuisé, puis un autre quand elle fonctionne de
+      nouveau. Il est envoyé à Home Assistant et aux canaux d’alerte activés. Le
+      temps hors de la plage horaire d’analyse ne compte pas. 0 le désactive.
   ai_camera_prompts:
     name: Invites IA par caméra
     description: >-
@@ -559,12 +609,13 @@ configuration:
     description: >-
       Fichier de modèle Ultralytics utilisé par l'étape de détection
       ci-dessus. YOLO26 (yolo26n/s/m/l/x.pt) est la génération actuelle —
-      inférence de bout en bout, plus léger et plus précis que YOLO11 à
-      toutes les tailles — et constitue la valeur par défaut recommandée ;
-      YOLO11 (yolo11n/s/m/l/x.pt) est obsolète : il fonctionne toujours,
-      donc les configurations existantes continuent de tourner, mais il sera
-      retiré dans une prochaine version et un avertissement est consigné au
-      démarrage tant qu'il est sélectionné. YOLO27 sera ajouté dès
+      inférence de bout en bout, plus léger et plus précis que YOLO11 à toutes
+      les tailles — et constitue la valeur par défaut recommandée ; YOLO11
+      (yolo11n/s/m/l/x.pt) est obsolète : s'il est encore sélectionné, le
+      modèle YOLO26 de même taille est utilisé à sa place (téléchargé une
+      seule fois ; en cas d'échec, un fichier YOLO11 déjà présent continue de
+      tourner) et un avertissement est consigné au démarrage. Ces choix seront
+      retirés dans une prochaine version. YOLO27 sera ajouté dès
       qu'Ultralytics le publiera. "n" (nano) est le plus rapide/léger,
       recommandé sur du matériel sans GPU ; "s"/"m"/"l"/"x" échangent la
       vitesse contre la précision, "x" (très grand) étant le plus précis et
@@ -653,14 +704,15 @@ configuration:
     description: >-
       YOLO26-pose (yolo26n/s/m/l/x-pose.pt) est la génération actuelle et
       correspond à la valeur par défaut du détecteur d'objets. YOLO11
-      (yolo11n/s/m/l/x-pose.pt) est obsolète : il fonctionne toujours, donc
-      les configurations existantes continuent de tourner, mais il sera
-      retiré dans une prochaine version et un avertissement est consigné au
-      démarrage tant qu'il est sélectionné. YOLO27 sera ajouté dès
+      (yolo11n/s/m/l/x-pose.pt) est obsolète : s'il est encore sélectionné, le
+      modèle YOLO26 de même taille est utilisé à sa place (téléchargé une
+      seule fois ; en cas d'échec, un fichier YOLO11 déjà présent continue de
+      tourner) et un avertissement est consigné au démarrage. Ces choix seront
+      retirés dans une prochaine version. YOLO27 sera ajouté dès
       qu'Ultralytics le publiera. Quel point de contrôle de pose Ultralytics
       exécuter. « n » (nano) est le plus rapide et le plus léger, recommandé
-      sur du matériel sans GPU ; les tailles supérieures sont plus précises
-      et bien plus lentes.
+      sur du matériel sans GPU ; les tailles supérieures sont plus précises et
+      bien plus lentes.
   ai_audio_analysis_enabled:
     name: Activer l'analyse audio
     description: >-
@@ -816,3 +868,12 @@ configuration:
   battery_alerts_enabled:
     name: Activer les alertes de batterie
     description: Envoie une alerte lorsque la batterie d'une caméra est faible.
+  camera_health_alerts_enabled:
+    name: Activer les alertes d'état des caméras
+    description: >-
+      Envoie une alerte lorsqu'une caméra ou un Sync Module est hors ligne, ou qu'une caméra a un Wi-Fi faible.
+  camera_health_alert_minutes:
+    name: Délai de l'alerte d'état (minutes)
+    description: >-
+      Durée pendant laquelle une caméra ou un Sync Module doit être hors ligne, ou le Wi-Fi d'une caméra
+      faible, avant l'envoi de l'alerte.

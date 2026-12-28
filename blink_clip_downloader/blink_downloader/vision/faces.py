@@ -163,6 +163,10 @@ class FaceRecognitionResult:
     #: ``None`` when nothing was examined: nobody is enrolled, or the lookup
     #: failed and the result above is the empty fail-safe one.
     tally: FaceTally | None = None
+    #: The names matched in each frame, in frame order, approved or not.
+    #: Used only here on the device, to check who was recognized at the moment
+    #: each person was seen (``analyzer/people_check.py``).
+    frame_names: list[frozenset[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -634,6 +638,10 @@ def _account_for(
         other_names=sorted(other),
         unrecognized_present=unrecognized,
         unclear_faces=set_aside if ignore_unclear and not unrecognized else 0,
+        frame_names=[
+            frozenset() if s is None else frozenset(name for name, _ in s.matches)
+            for s in sightings
+        ],
         tally=FaceTally(
             seen=len(matches) + len(unmatched),
             matched=len(matches),

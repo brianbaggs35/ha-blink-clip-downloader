@@ -28,7 +28,7 @@ async function gotoTab(page: Page, tab: string) {
 
 test('the Library grid falls back to a placeholder rather than a broken image', async ({ page }) => {
   await breakThumbnails(page)
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
 
   await expect(page.locator('.clip-card').first()).toBeVisible()
@@ -39,7 +39,7 @@ test('the Library grid falls back to a placeholder rather than a broken image', 
 
 test("the Vehicles zone picker's clip strip falls back per clip", async ({ page }) => {
   await breakThumbnails(page)
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await gotoTab(page, 'vehicles')
 
   const card = page.locator('.camera-card', { hasText: 'Test Scratch' })
@@ -54,7 +54,7 @@ test("the Vehicles zone picker's clip strip falls back per clip", async ({ page 
 
 test('the Biometrics clip list falls back per clip, and a clip can still be scanned @standalone', async ({ page }) => {
   await breakThumbnails(page)
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await gotoTab(page, 'biometrics')
 
   await page.locator('#biometrics-camera-select').click()
@@ -69,7 +69,7 @@ test('the Biometrics clip list falls back per clip, and a clip can still be scan
 
 test('the Security timeline drops the thumbnail button rather than showing an empty one', async ({ page }) => {
   await breakThumbnails(page)
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await gotoTab(page, 'security')
 
   const rows = page.locator('.security-card')

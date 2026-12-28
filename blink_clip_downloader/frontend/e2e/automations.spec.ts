@@ -9,7 +9,7 @@ import { test, expect } from './coverage-fixtures'
 // standalone server, so each one fails gracefully rather than sending
 // anything anywhere.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="automations"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="automations"]')
 })
@@ -155,4 +155,30 @@ test('a generated automation downloads as a .yaml file', async ({ page }) => {
   const download = page.waitForEvent('download')
   await page.locator('.code-block').first().getByRole('button', { name: 'Download' }).click()
   expect((await download).suggestedFilename()).toBe('blink-suspicious-clip-alert.yaml')
+})
+
+test('shows how real alerts have fared under their channels', async ({ page }) => {
+  const card = page.locator('.notification-channels-card')
+  // Seeded (scripts/standalone_server.py): Discord's alert never arrived...
+  await expect(card.getByText('The server answered HTTP 404')).toBeVisible()
+  // ...and email's got through on a retry. The other channels say nothing.
+  await expect(card.locator('.delivery-status').filter({ hasText: 'Alerts have been delivered since.' })).toContainText(
+    'Timed out waiting for an answer',
+  )
+  await expect(card.locator('.delivery-status')).toHaveCount(2)
+})
+
+test('shows alerts waiting to be sent again', async ({ page }) => {
+  // A waiting alert needs a running add-on to clear, so this one is answered
+  // here rather than seeded.
+  await page.route('**/api/notifications/status', (route) =>
+    route.fulfill({
+      json: {
+        channels: { mobile: { pending: 2, last_delivered_at: '', last_error: '', last_error_at: '' } },
+      },
+    }),
+  )
+  await page.reload()
+  await page.locator('.app-nav-tab[data-tab="automations"]').click()
+  await expect(page.locator('.notification-channels-card')).toContainText('2 alerts are waiting to be sent.')
 })

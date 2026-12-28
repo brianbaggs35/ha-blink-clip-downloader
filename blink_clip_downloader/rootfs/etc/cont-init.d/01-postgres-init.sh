@@ -3,11 +3,11 @@
 # ==============================================================================
 # One-shot PostgreSQL 17 data directory bootstrap.
 #
-# cont-init.d scripts run once, sequentially, before any services.d service
-# starts (see just-containers/s6-overlay's legacy compat layer) — this is
-# what makes it safe to leave the data directory ready and the "blink" role
-# + "blink_clips" database created by the time services.d/postgresql/run
-# (the actual long-running, s6-supervised server process) starts.
+# cont-init.d scripts run once, sequentially, before any s6-rc service that
+# depends on "base" starts, so the data directory is ready by the time
+# s6-rc.d/postgresql (the actual long-running, s6-supervised server process)
+# starts. The "blink" role and "blink_clips" database are made later, by
+# /usr/bin/blink-db-ensure, against the running server and on every start.
 #
 # The data directory lives under /data so it survives add-on
 # updates/restarts the same way clip files and the old SQLite file always
@@ -29,7 +29,7 @@ chown postgres:postgres /data/postgresql "${SOCKET_DIR}"
 # image is pinned by tag rather than digest, so an upstream rebuild that
 # adds a system user can shift it. postgres refuses outright to start on a
 # data directory it does not own ("data directory has wrong ownership"), and
-# because services.d/blink-downloader/run waits on pg_isready forever, the
+# because s6-rc.d/blink-downloader/run waits on pg_isready forever, the
 # add-on would hang with no web UI at all to diagnose it through — the worst
 # possible failure mode for someone who just pressed Update. Repairing the
 # ownership here costs one stat on every start and removes the whole class.
@@ -40,26 +40,33 @@ fi
 
 if [ ! -s "${PGDATA}/PG_VERSION" ]; then
   bashio::log.info "Initializing PostgreSQL 17 data directory at ${PGDATA}..."
-  mkdir -p "${PGDATA}"
-  chown postgres:postgres "${PGDATA}"
+  # Built next to its final place and renamed into it only once complete, so
+  # a first start that is interrupted leaves nothing that looks like a
+  # database: the next one discards the leftover and starts over.
+  STAGING="${PGDATA}.initializing"
+  rm -rf "${STAGING}"
+  mkdir -p "${STAGING}"
+  chown postgres:postgres "${STAGING}"
 
-  su -s /bin/bash postgres -c "${PG_BIN}/initdb -D ${PGDATA} --auth-local=trust --auth-host=reject --no-instructions"
+  su -s /bin/bash postgres -c "${PG_BIN}/initdb -D ${STAGING} --auth-local=trust --auth-host=reject --no-instructions"
 
   # Local Unix-socket-only, trust-authenticated — the only thing that can
-  # ever reach this server is another process inside this same container
-  # (no TCP listener at all). This is the same trust boundary the previous
-  # SQLite file relied on (filesystem permissions, no in-band auth), not a
-  # weaker one.
-  echo "local all all trust" > "${PGDATA}/pg_hba.conf"
+  # ever reach this server is another process inside this same container.
+  # This is the same trust boundary the previous SQLite file relied on
+  # (filesystem permissions, no in-band auth), not a weaker one.
+  echo "local all all trust" > "${STAGING}/pg_hba.conf"
+  sync
+  # -T: replaces an empty directory in the way, and fails on a non-empty one
+  # rather than moving the new cluster inside it.
+  mv -T "${STAGING}" "${PGDATA}"
+  bashio::log.info "PostgreSQL data directory ready."
+fi
+
+# No TCP listener. Checked on every start rather than written once, so a
+# cluster whose first start was cut short before this was written gets it.
+if ! grep -q "^listen_addresses = ''" "${PGDATA}/postgresql.conf"; then
   {
     echo "listen_addresses = ''"
     echo "unix_socket_directories = '${SOCKET_DIR}'"
   } >> "${PGDATA}/postgresql.conf"
-
-  bashio::log.info "Creating blink role and blink_clips database..."
-  su -s /bin/bash postgres -c "${PG_BIN}/pg_ctl -D ${PGDATA} -l /tmp/postgres-init.log -w start"
-  su -s /bin/bash postgres -c "${PG_BIN}/createuser blink"
-  su -s /bin/bash postgres -c "${PG_BIN}/createdb -O blink blink_clips"
-  su -s /bin/bash postgres -c "${PG_BIN}/pg_ctl -D ${PGDATA} -w stop"
-  bashio::log.info "PostgreSQL data directory ready."
 fi

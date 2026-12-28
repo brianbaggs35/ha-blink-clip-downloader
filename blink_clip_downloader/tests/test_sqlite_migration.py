@@ -222,6 +222,45 @@ async def test_imports_clips_and_analysis_results(
     assert legacy_path.with_name(legacy_path.name + ".migrated").exists()
 
 
+async def test_an_imported_no_frames_verdict_does_not_read_as_clear(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    legacy_path = tmp_path / "clip_library.db"
+    conn = _make_sqlite_db(legacy_path, _MODERN_SCHEMA)
+    conn.execute(
+        "INSERT INTO clips (id, camera, file_path, timestamp, downloaded_at) "
+        "VALUES (?,?,?,?,?)",
+        (
+            "c1",
+            "Driveway",
+            "/share/blink-clips/c1.mp4",
+            "2026-01-01T00:00:00+00:00",
+            "2026-01-01T00:00:05+00:00",
+        ),
+    )
+    conn.execute(
+        "INSERT INTO analysis_results "
+        "(clip_id, camera, model, response_text, summary, frame_count, analyzed_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (
+            "c1",
+            "Driveway",
+            "llava:7b",
+            "",
+            "No frames could be extracted",
+            0,
+            "2026-01-01T00:00:10+00:00",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    assert await migrate_legacy_sqlite(db, legacy_path) == 1
+
+    assert await db.get_analysis_for_clip("c1") is None
+    assert [r["clip_id"] for r in await db.get_failed_analysis_queue()] == ["c1"]
+
+
 async def test_legacy_402_schema_defaults_missing_columns(
     db: ClipDatabase, tmp_path: Path
 ) -> None:

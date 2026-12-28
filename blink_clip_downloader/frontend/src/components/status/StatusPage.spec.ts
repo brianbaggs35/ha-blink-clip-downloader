@@ -91,6 +91,12 @@ const AI_STATUS = {
   },
 }
 
+const CAMERA_HEALTH = {
+  alerts_enabled: false,
+  wait_minutes: 15,
+  devices: [{ kind: 'camera', name: 'Porch', status: 'offline', since: null, wifi: null }],
+}
+
 function mockFetch(statsOverride: Record<string, unknown> = {}) {
   vi.stubGlobal(
     'fetch',
@@ -104,6 +110,8 @@ function mockFetch(statsOverride: Record<string, unknown> = {}) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(BATTERY_HISTORY) })
       if (url.startsWith('/api/battery/status'))
         return Promise.resolve({ ok: true, json: () => Promise.resolve(BATTERY_STATUS) })
+      if (url.startsWith('/api/camera-health'))
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMERA_HEALTH) })
       return Promise.reject(new Error(`unexpected fetch ${url}`))
     }),
   )
@@ -116,6 +124,14 @@ describe('StatusPage', () => {
   })
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('shows the camera health card with the other cards', async () => {
+    mockFetch()
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="camera-health"]').text()).toContain('Porch')
+    wrapper.unmount()
   })
 
   it('shows a loading state, then renders all cards once data resolves', async () => {

@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from blink_downloader.config import (
+    MEDIA_SERVER_PORT,
     AppConfig,
     _bounded_int,
     _parse_config,
@@ -253,11 +254,81 @@ def test_fast_poll_duration_floor_still_applies():
     assert cfg.fast_poll_duration == 10
 
 
+@pytest.mark.parametrize("saved", [None, 8099, "8099"])
+def test_media_server_port_is_8099_without_a_warning(caplog, saved):
+    extra = {} if saved is None else {"media_server_port": saved}
+    with caplog.at_level(logging.WARNING):
+        cfg = _parse_config({"username": "u", "password": "p", **extra})
+
+    assert cfg.media_server_port == MEDIA_SERVER_PORT == 8099
+    assert "media_server_port" not in caplog.text
+
+
+@pytest.mark.parametrize("saved", [9000, 80, "not a port\nFORGED"])
+def test_a_saved_media_server_port_is_ignored_with_a_warning(caplog, saved):
+    """Any other port left the sidebar panel with nothing behind it."""
+    with caplog.at_level(logging.WARNING):
+        cfg = _parse_config(
+            {"username": "u", "password": "p", "media_server_port": saved}
+        )
+
+    assert cfg.media_server_port == 8099
+    [record] = [r for r in caplog.records if "media_server_port" in r.getMessage()]
+    message = record.getMessage()
+    assert "deprecated and ignored" in message
+    assert "under Network" in message
+    assert "\n" not in message
+
+
+def test_the_listening_port_is_the_one_supervisor_forwards_to():
+    """Ingress uses ingress_port (8099 when unset) and the port mapping names
+    the same container port; the web server has to be on it."""
+    manifest = yaml.safe_load(
+        (Path(__file__).parent.parent / "config.yaml").read_text(encoding="utf-8")
+    )
+
+    assert manifest.get("ingress_port", 8099) == MEDIA_SERVER_PORT
+    assert f"{MEDIA_SERVER_PORT}/tcp" in manifest["ports"]
+    assert "media_server_port" not in manifest["options"]
+    assert manifest["schema"]["media_server_port"].endswith("?")
+
+
 def test_download_path_as_path_object(tmp_path):
     cfg = _parse_config(
         {"username": "u", "password": "p", "download_path": str(tmp_path)}
     )
     assert isinstance(cfg.download_path, Path)
+
+
+def _download_path(value: str) -> Path:
+    data = {"username": "u", "password": "p", "download_path": value}
+    return _parse_config(data).download_path
+
+
+@pytest.mark.parametrize(
+    "value", ["/share", "/share/", "/media", "/config", "//share", "/share/x/.."]
+)
+def test_download_path_that_is_a_share_root_warns(value, caplog):
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.config"):
+        assert _download_path(value) == Path(value)
+    assert "is the whole" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "clips", "/", "//", "/data", "/etc", "/usr/share/x", "/share/../etc", "/ssl"],
+)
+def test_download_path_refuses_system_folders(value, caplog):
+    with caplog.at_level(logging.ERROR, logger="blink_downloader.config"):
+        assert _download_path(value) == Path("/share/blink-clips")
+    assert "using /share/blink-clips instead" in caplog.text
+
+
+@pytest.mark.parametrize("value", ["/share/blink-clips", "/media/blink", "/etcetera"])
+def test_download_path_ordinary_folder_is_used_quietly(value, caplog):
+    with caplog.at_level(logging.WARNING, logger="blink_downloader.config"):
+        assert _download_path(value) == Path(value)
+    assert "download_path" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -448,28 +519,8 @@ def test_gdrive_check_interval_clamped_to_range():
     assert high.gdrive_check_interval == 3600
 
 
-def test_openai_escalation_model_defaults_empty():
-    """Empty means escalation is disabled — unlike openai_model, there is no
-    fallback default."""
-    cfg = _parse_config({"username": "u", "password": "p"})
-    assert cfg.openai_escalation_model == ""
-
-
-def test_openai_escalation_model_parsed_and_stripped():
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "openai_model": "gpt-4o-mini",
-            "openai_escalation_model": "  gpt-4o  ",
-        }
-    )
-    assert cfg.openai_model == "gpt-4o-mini"
-    assert cfg.openai_escalation_model == "gpt-4o"
-
-
 # ---------------------------------------------------------------------------
-# Cross-provider escalation (v4.0.0) + legacy openai_escalation_model migration
+# Cross-provider escalation (v4.0.0)
 # ---------------------------------------------------------------------------
 
 
@@ -534,59 +585,6 @@ def test_ai_escalation_enabled_with_different_provider_than_tier_one():
     assert cfg.ai_provider == "openai"
     assert cfg.openai_model == "gpt-5.4-nano"
     assert cfg.ai_escalation_enabled is True
-    assert cfg.ai_escalation_provider == "anthropic"
-    assert cfg.ai_escalation_model == "claude-opus-4-5"
-
-
-def test_legacy_openai_escalation_model_migrates_when_provider_is_openai():
-    """Upgrading an existing install with openai_escalation_model set (and no
-    new ai_escalation_provider/model) must keep working without editing YAML."""
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "ai_provider": "openai",
-            "openai_escalation_model": "gpt-4o",
-        }
-    )
-    assert cfg.ai_escalation_provider == "openai"
-    assert cfg.ai_escalation_model == "gpt-4o"
-    assert cfg.openai_escalation_model == "gpt-4o"
-
-
-def test_legacy_openai_escalation_model_not_migrated_for_other_providers():
-    """The legacy field only ever meant something for ai_provider='openai' —
-    migrating it for a different provider would silently enable escalation
-    to a provider the user never configured."""
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "ai_provider": "anthropic",
-            "anthropic_api_key": "key",
-            "openai_escalation_model": "gpt-4o",
-        }
-    )
-    assert cfg.ai_escalation_provider == ""
-    assert cfg.ai_escalation_model == ""
-    assert cfg.openai_escalation_model == "gpt-4o"
-
-
-def test_explicit_escalation_provider_takes_precedence_over_legacy():
-    """With ai_escalation_enabled explicitly on, the legacy migration path
-    (keyed off "not enabled") must not fire and clobber an explicit
-    provider/model choice with the stale legacy field."""
-    cfg = _parse_config(
-        {
-            "username": "u",
-            "password": "p",
-            "ai_provider": "openai",
-            "openai_escalation_model": "gpt-4o",
-            "ai_escalation_enabled": True,
-            "ai_escalation_provider": "anthropic",
-            "ai_escalation_model": "claude-opus-4-5",
-        }
-    )
     assert cfg.ai_escalation_provider == "anthropic"
     assert cfg.ai_escalation_model == "claude-opus-4-5"
 
@@ -808,6 +806,17 @@ def test_ai_depth_estimation_model_blank_falls_back_to_default():
     assert cfg.ai_depth_estimation_model == "depth-anything/Depth-Anything-V2-Small-hf"
 
 
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(None, 0), (0, 0), (12, 12), ("8", 8), (500, 120), (-3, 0), ("many", 0)],
+)
+def test_ai_max_frames_long_clips_parsed_and_clamped(stored, expected):
+    options = {"username": "u", "password": "p"}
+    if stored is not None:
+        options["ai_max_frames_long_clips"] = stored
+    assert _parse_config(options).ai_max_frames_long_clips == expected
+
+
 def test_ai_max_frames_clamped():
     cfg = _parse_config({"username": "u", "password": "p", "ai_max_frames": 150})
     assert cfg.ai_max_frames == 100
@@ -885,6 +894,30 @@ def test_notify_ha_suspicious_enabled():
 def test_battery_alerts_disabled_by_default():
     cfg = _parse_config({"username": "u", "password": "p"})
     assert cfg.battery_alerts_enabled is False
+
+
+def test_camera_health_alert_options():
+    base = {"username": "u", "password": "p"}
+    cfg = _parse_config(base)
+    assert cfg.camera_health_alerts_enabled is False
+    assert cfg.camera_health_alert_minutes == 15
+    cfg = _parse_config(
+        base | {"camera_health_alerts_enabled": True, "camera_health_alert_minutes": 30}
+    )
+    assert cfg.camera_health_alerts_enabled is True
+    assert cfg.camera_health_alert_minutes == 30
+    assert (
+        _parse_config(
+            base | {"camera_health_alert_minutes": 1}
+        ).camera_health_alert_minutes
+        == 5
+    )
+    assert (
+        _parse_config(
+            base | {"camera_health_alert_minutes": 9999}
+        ).camera_health_alert_minutes
+        == 1440
+    )
 
 
 def test_battery_alerts_enabled():
@@ -1229,3 +1262,50 @@ def test_ai_remote_detection_model_is_trimmed_and_defaulted():
         {"username": "u", "password": "p", "ai_remote_detection_model": ""}
     )
     assert blank.ai_remote_detection_model == "facebook/detr-resnet-50"
+
+
+@pytest.mark.parametrize(
+    ("raw", "action"),
+    [
+        (None, "stop"),
+        ("", "stop"),
+        ("stop", "stop"),
+        (" Delete_Oldest ", "delete_oldest"),
+        ("delete everything", "stop"),
+    ],
+)
+def test_storage_full_action_only_deletes_when_clearly_asked(raw, action):
+    data = {"username": "u", "password": "p"}
+    if raw is not None:
+        data["storage_full_action"] = raw
+
+    assert _parse_config(data).storage_full_action == action
+
+
+def test_an_unknown_storage_full_action_is_warned_about(caplog):
+    _parse_config({"username": "u", "password": "p", "storage_full_action": "wipe"})
+
+    assert "Unknown storage_full_action 'wipe'" in caplog.text
+
+
+def test_cleanup_protection_ships_cautious():
+    """Nothing is deleted at the limit unless someone turns it on."""
+    base = {"username": "u", "password": "p"}
+    assert _parse_config(base).retention_keep_suspicious is False
+    on = _parse_config({**base, "retention_keep_suspicious": True})
+    assert on.retention_keep_suspicious is True
+    manifest = yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / "config.yaml").read_text()
+    )
+    assert manifest["options"]["storage_full_action"] == "stop"
+    assert manifest["options"]["retention_keep_suspicious"] is False
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"), [(None, 60), (0, 0), (15, 15), (-5, 0), (99999, 1440)]
+)
+def test_ai_outage_alert_minutes(given: int | None, expected: int) -> None:
+    data: dict = {"username": "u", "password": "p"}
+    if given is not None:
+        data["ai_outage_alert_minutes"] = given
+    assert _parse_config(data).ai_outage_alert_minutes == expected

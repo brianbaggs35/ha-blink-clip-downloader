@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Select from 'primevue/select'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
+import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
 import {
   fetchAiModels,
   fetchEscalationModels,
@@ -10,6 +12,7 @@ import {
   startMoondreamInstall,
   analyzeClipNow,
 } from '../../api/ai'
+import { describeApiError } from '../../api/client'
 import { listClips } from '../../api/clips'
 import { PROVIDER_LABELS, providerLabel } from '../../api/constants'
 import { capitalize, failedStages, retryWording } from '../../api/stageHealth'
@@ -167,9 +170,10 @@ async function copyEscalationModelId() {
 // ── Moondream local install ───────────────────────────────
 const archSupported = ref(true)
 const installState = ref<{ status: MoondreamInstallStatus; log?: string }>({ status: 'idle' })
-let pollTimer: ReturnType<typeof setTimeout> | undefined
+const installPoll = useVisiblePolling(() => pollMoondreamStatus(), 2500)
 
 async function pollMoondreamStatus() {
+  installPoll.stop()
   try {
     const s = await getMoondreamInstallStatus()
     archSupported.value = s.arch_supported !== false
@@ -183,7 +187,7 @@ async function pollMoondreamStatus() {
     // still mid-install.
   }
   if (installState.value.status === 'installing') {
-    pollTimer = setTimeout(pollMoondreamStatus, 2500)
+    installPoll.start()
   }
 }
 
@@ -211,27 +215,20 @@ watch(
       archSupported.value = props.status.moondream_arch_supported !== false
       installState.value = props.status.moondream_installed ? { status: 'installed' } : { status: 'idle' }
       void pollMoondreamStatus()
-    } else if (pollTimer) {
-      clearTimeout(pollTimer)
+    } else {
+      installPoll.stop()
     }
   },
   { immediate: true },
 )
 
-// The AI tab is v-if-gated (see App.vue) — fully destroyed on tab switch —
-// so a poll started mid-install must be cleared here too, not just on the
-// provider watch above (which only fires on a provider *change*, never on
-// unmount). Without this, switching tabs during an install leaks the timer
-// (and everything it closes over) forever.
-onUnmounted(() => {
-  if (pollTimer) clearTimeout(pollTimer)
-})
-
 // ── Test analysis ──────────────────────────────────────────
 const testing = ref(false)
+const confirmOverBudget = useBudgetConfirm()
 const testResult = ref<{ ok: boolean; message: string; detail?: AnalysisResultDict & { camera?: string } } | null>(null)
 
 async function runTest() {
+  if (!(await confirmOverBudget())) return
   testing.value = true
   testResult.value = null
   try {
@@ -247,8 +244,12 @@ async function runTest() {
     const r = await analyzeClipNow(clip.id)
     testResult.value = { ok: true, message: '', detail: { ...r, camera: r.camera || clip.camera } }
     toast.show('Test complete — AI is working')
-  } catch {
-    testResult.value = { ok: false, message: 'Test failed — check AI provider settings and connection' }
+  } catch (error) {
+    const reason = describeApiError(error, '')
+    testResult.value = {
+      ok: false,
+      message: reason ? `Test failed: ${reason}` : 'Test failed — check AI provider settings and connection',
+    }
     toast.show('AI test failed', true)
   } finally {
     testing.value = false

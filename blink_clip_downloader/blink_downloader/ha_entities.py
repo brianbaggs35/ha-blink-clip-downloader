@@ -9,8 +9,9 @@ a template trigger nobody wants to write by hand.
 
 This module publishes the two things users actually want thresholds on as
 sensors in their own right — local clip storage and cloud-backup storage,
-both as a plain 0-100 percentage in the state itself — plus two events that
-had no HA-visible counterpart at all (a finished AI analysis, and a camera
+both as a plain 0-100 percentage in the state itself — plus, where Blink
+reports it, how full the Sync Module's USB drive is, and two events that had
+no HA-visible counterpart at all (a finished AI analysis, and a camera
 dropping to low battery).
 
 ``sensor.blink_cloud_storage`` is deliberately named for the *role*, not the
@@ -25,19 +26,26 @@ they are a user-facing contract, so renaming one is a breaking change.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .notifier import HANotifier
+from .usb_storage import UsbUsage
 
 #: Percentage of the local clip library's quota (or of the disk, when no
 #: quota is set) currently in use.
 LOCAL_STORAGE_SENSOR = "sensor.blink_local_storage"
 #: Percentage of the connected cloud-backup account's storage in use.
 CLOUD_STORAGE_SENSOR = "sensor.blink_cloud_storage"
+#: Percentage of the Sync Module's USB drive in use. Only published once a
+#: module has reported it; with several, the fullest drive.
+USB_STORAGE_SENSOR = "sensor.blink_usb_storage"
 #: Fired once per completed AI analysis, suspicious or not.
 CLIP_ANALYZED_EVENT = "blink_clip_analyzed"
 #: Fired when a camera transitions into a low-battery state.
 BATTERY_LOW_EVENT = "blink_camera_battery_low"
+#: How many cameras and Sync Modules have a problem (see camera_health.py).
+CAMERA_HEALTH_SENSOR = "sensor.blink_camera_health"
 
 #: HA's own string for "this sensor has no value right now". Used rather
 #: than a misleading 0 when a percentage genuinely cannot be computed — a
@@ -170,6 +178,30 @@ def cloud_storage_state(
     return str(percent), attributes
 
 
+def usb_storage_state(
+    drives: Mapping[str, UsbUsage],
+) -> tuple[str, dict[str, Any]]:
+    """Build the state/attributes for :data:`USB_STORAGE_SENSOR`.
+
+    *drives* maps a sync module name to its reading. The state is the fullest
+    drive's percentage, so one threshold covers every drive; it is unknown
+    when no drive has a current reading.
+    """
+    attributes: dict[str, Any] = {
+        "friendly_name": "Blink USB Storage",
+        "icon": "mdi:usb-flash-drive",
+        "unit_of_measurement": "%",
+        "state_class": "measurement",
+        "drives": {name: usage.percent for name, usage in drives.items()},
+        "full": any(usage.full for usage in drives.values()),
+    }
+    if not drives:
+        return _UNKNOWN, attributes
+    percent = max(usage.percent for usage in drives.values())
+    attributes["percent_used"] = percent
+    return str(percent), attributes
+
+
 def _marked_asset_names(result: Any) -> list[str]:
     """The assets marked on the Assets tab that *result*'s security events
     were about, by the names the user gave them, once each and in the order
@@ -211,7 +243,9 @@ def clip_analyzed_event_data(
         "face_recognized": bool(getattr(result, "approved_faces_seen", False)),
         "assets": _marked_asset_names(result),
         "model": str(getattr(result, "model", "") or ""),
-        "path": str(clip.get("path", "") or ""),
+        # The queue passes the library's row, which calls this "file_path";
+        # a freshly downloaded clip's dict calls it "path".
+        "path": str(clip.get("file_path") or clip.get("path") or ""),
     }
 
 
@@ -227,6 +261,7 @@ class HAEntityPublisher:
 
     def __init__(self, notifier: HANotifier) -> None:
         self._notifier = notifier
+        self._usb_published = False
 
     async def publish_local_storage(self, disk: dict[str, Any]) -> bool:
         state, attributes = local_storage_state(disk)
@@ -249,6 +284,20 @@ class HAEntityPublisher:
             CLOUD_STORAGE_SENSOR, state, attributes
         )
 
+    async def publish_usb_storage(self, drives: Mapping[str, UsbUsage]) -> bool:
+        """Write the USB drive sensor, only for an account that reports one.
+
+        An account whose Sync Modules never report usage never gets the
+        sensor. Once published it is set to unknown, not left at its last
+        figure, when there stops being a reading.
+        """
+        if not drives and not self._usb_published:
+            return False
+        state, attributes = usb_storage_state(drives)
+        sent = await self._notifier.update_sensor(USB_STORAGE_SENSOR, state, attributes)
+        self._usb_published = True
+        return sent
+
     async def fire_clip_analyzed(
         self, result: Any, clip: dict[str, Any] | None = None
     ) -> bool:
@@ -265,4 +314,11 @@ class HAEntityPublisher:
                 "battery_level": reading.get("battery_level"),
                 "battery_voltage": reading.get("battery_voltage"),
             },
+        )
+
+    async def publish_camera_health(
+        self, state: str, attributes: dict[str, Any]
+    ) -> bool:
+        return await self._notifier.update_sensor(
+            CAMERA_HEALTH_SENSOR, state, attributes
         )

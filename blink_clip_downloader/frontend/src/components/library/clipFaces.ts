@@ -27,13 +27,16 @@ const OUTCOME_TEXT = new Map<string, string>([
     'A face was too small to identify — a higher Face Recognition Resolution (add-on Configuration) captures faces larger.',
   ],
   ['not_approved', 'Someone enrolled but not approved for clearing alerts was in this clip.'],
-  ['unexamined', "A frame couldn't be checked for faces; the add-on log says why."],
+  ['unexamined', "Part of this clip couldn't be checked for faces or people; the add-on log says why."],
   ['unclear', 'Faces too blurred, cut off or small to tell, with no household member seen nearby for them to be.'],
   [
     'unclear_ignorable',
-    'Faces too blurred, cut off or small to tell. Ignore Unclear Faces (add-on Configuration) would have counted this clip as recognized.',
+    "Faces too blurred, cut off or small to tell. Ignore Unclear Faces (Biometrics tab's settings) would have counted this clip as recognized.",
   ],
-  ['extra_people', "More people were in view at once than household members recognized — someone's face never showed."],
+  [
+    'extra_people',
+    "More people were in view than household members recognized at that moment — someone's face never showed.",
+  ],
 ])
 
 type ClipFaces = Pick<AnalysisResultDict, 'face_outcome' | 'faces_seen' | 'faces_matched'>

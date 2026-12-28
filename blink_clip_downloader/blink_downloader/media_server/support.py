@@ -20,6 +20,7 @@ from aiohttp import web
 # these messages, limits and paths.
 __all__ = [
     "_AI_FEEDBACK_ROUTE",
+    "_AI_NOT_CONFIGURED",
     "_ARCHIVE_CLIPS_PAGE_SIZE",
     "_ARCHIVE_NOT_FOUND",
     "_CAMERA_CONFIGS_SAVE_ERROR",
@@ -83,6 +84,9 @@ _CAMERA_CONFIGS_SAVE_ERROR = "Could not save camera configs: %s"
 
 
 _AI_FEEDBACK_ROUTE = "/api/ai/feedback/{clip_id}"
+
+#: Returned by every AI route that needs a configured analyzer and has none.
+_AI_NOT_CONFIGURED = "AI analysis not configured"
 
 
 # Surfaced to the caller (not just logged) wherever a settings/state write to
@@ -243,7 +247,7 @@ async def _optional_clip_id(request: web.Request) -> str | None:
 
     Shared by the retry and clear handlers, whose bodies are entirely
     optional (unlike most POST handlers here): no body, an empty body and
-    invalid JSON all mean "every failed upload", not a 400.
+    invalid JSON all mean "every failed item" (upload or analysis), not a 400.
     """
     try:
         body = await request.json()

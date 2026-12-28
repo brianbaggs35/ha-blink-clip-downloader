@@ -12,6 +12,7 @@ import DashboardBuilderCard from './DashboardBuilderCard.vue'
 import EntityReferenceCard from './EntityReferenceCard.vue'
 import NotificationChannelsCard from './NotificationChannelsCard.vue'
 import RecipeBuilder from './RecipeBuilder.vue'
+import PageIntro from '../layout/PageIntro.vue'
 import { AUTOMATION_RECIPES } from './recipes/automations'
 import { SCRIPT_RECIPES } from './recipes/scripts'
 import { listAssets } from '../../api/assets'
@@ -72,10 +73,10 @@ onMounted(() => {
 <template>
   <div class="auto-content">
     <h2>Home Assistant</h2>
-    <p>
+    <PageIntro>
       The add-on publishes sensors and fires events every poll cycle. Pick what you want below, set it up the way you
       want it, and copy the YAML straight into Home Assistant — no hand-editing of someone else's thresholds.
-    </p>
+    </PageIntro>
 
     <AccessTokenCard />
 

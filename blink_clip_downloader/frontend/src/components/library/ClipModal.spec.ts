@@ -819,6 +819,25 @@ describe('ClipModal', () => {
     wrapper.unmount()
   })
 
+  it('keyboard: Escape stays with a dialog that an earlier listener already closed', async () => {
+    // The player is mounted on the first clip opened, after the app's own
+    // shortcuts, so their listener runs first and has closed the dialog by
+    // the time the player's hears the same key.
+    const confirm = useConfirmStore()
+    const shell = () => confirm.settle(false)
+    document.addEventListener('keydown', shell)
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    void confirm.ask('Delete?', 'Delete clip?')
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(confirm.open).toBe(false)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    document.removeEventListener('keydown', shell)
+    wrapper.unmount()
+  })
+
   it('keyboard: ignores keydowns while an input is focused', async () => {
     const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
     await flushPromises()
@@ -1004,12 +1023,14 @@ describe('ClipModal', () => {
     fakePlayer.exitFullscreen.mockClear()
     wrapper.find('.modal-title').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))
     expect(pressed).toHaveBeenCalledTimes(1)
-    // It also leaves fullscreen the same way, rather than calling exitFullscreen itself.
+    expect(fakePlayer.exitFullscreen).not.toHaveBeenCalled()
+    // Leaving asks the browser: the skin may not know it is fullscreen yet, and
+    // pressing its button then would ask to enter again.
     fullscreenElement = skin
     wrapper.find('.modal-title').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', bubbles: true }))
-    expect(pressed).toHaveBeenCalledTimes(2)
+    expect(fakePlayer.exitFullscreen).toHaveBeenCalled()
+    expect(pressed).toHaveBeenCalledTimes(1)
     expect(fakePlayer.requestFullscreen).not.toHaveBeenCalled()
-    expect(fakePlayer.exitFullscreen).not.toHaveBeenCalled()
     fullscreenElement = null
     wrapper.unmount()
   })
@@ -1320,6 +1341,36 @@ describe('ClipModal', () => {
     await wrapper.find('input[type="checkbox"]').setValue(true)
     video(wrapper).dispatchEvent(new Event('ended'))
     expect(wrapper.emitted('nav')).toEqual([[1]])
+    wrapper.unmount()
+  })
+
+  it('turns auto-play on while it plays through an incident, and off after', async () => {
+    const wrapper = mount(ClipModal, {
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false, playThrough: true },
+    })
+    await flushPromises()
+    video(wrapper).dispatchEvent(new Event('ended'))
+    expect(wrapper.emitted('nav')).toEqual([[1]])
+
+    await wrapper.setProps({ playThrough: false })
+    video(wrapper).dispatchEvent(new Event('ended'))
+    expect(wrapper.emitted('nav')).toEqual([[1]])
+    wrapper.unmount()
+  })
+
+  it('gives auto-play back the way it was after an incident', async () => {
+    const wrapper = mount(ClipModal, { props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false } })
+    await flushPromises()
+    const box = () =>
+      wrapper
+        .findAll('label')
+        .find((l) => l.text().includes('Auto-play next clip'))!
+        .get('input')
+    await box().setValue(true)
+
+    await wrapper.setProps({ playThrough: true })
+    await wrapper.setProps({ playThrough: false })
+    expect((box().element as HTMLInputElement).checked).toBe(true)
     wrapper.unmount()
   })
 

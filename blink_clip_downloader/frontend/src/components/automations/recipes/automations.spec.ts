@@ -441,3 +441,57 @@ describe('activity at a marked asset', () => {
     expect(data.message).toContain('{{ trigger.event.data.summary }}')
   })
 })
+
+describe('lights while a camera is flagged', () => {
+  interface Parsed {
+    triggers: { entity_id: string[]; to: string }[]
+    conditions: Record<string, unknown>[]
+    actions: { action?: string; wait_template?: string; target?: { entity_id: string[] } }[]
+  }
+  const parse = (values: RecipeValues = {}) => load(build('lights-while-flagged', values)) as Parsed
+
+  it('follows the chosen cameras and waits for all of them to clear', () => {
+    const parsed = parse({ cameras: ['Front Door', 'Back Yard'], lights: 'light.a, switch.b' })
+
+    expect(parsed.triggers[0]).toMatchObject({
+      entity_id: ['binary_sensor.blink_front_door_suspicious', 'binary_sensor.blink_back_yard_suspicious'],
+      to: 'on',
+    })
+    expect(parsed.actions.map((a) => a.action)).toEqual(['homeassistant.turn_on', undefined, 'homeassistant.turn_off'])
+    expect(parsed.actions[1]?.wait_template).toContain('binary_sensor.blink_back_yard_suspicious')
+    expect(parsed.actions[2]?.target?.entity_id).toEqual(['light.a', 'switch.b'])
+  })
+
+  it('names every camera when none is picked, and an example before any is known', () => {
+    expect(parse({ all_cameras: ['Garage'] }).triggers[0]?.entity_id).toEqual(['binary_sensor.blink_garage_suspicious'])
+    expect(parse().triggers[0]?.entity_id).toEqual(['binary_sensor.blink_front_door_suspicious'])
+  })
+
+  it('can be limited to the dark hours', () => {
+    expect(parse().conditions).toEqual([])
+    expect(parse({ after_dark: true }).conditions).toEqual([{ condition: 'sun', after: 'sunset', before: 'sunrise' }])
+  })
+})
+
+describe('connection and analysis alerts', () => {
+  interface Parsed {
+    triggers: { entity_id: string; to?: string[]; for?: string; above?: number }[]
+  }
+
+  it('waits out a short outage before reporting it', () => {
+    const [trigger] = (load(build('blink-disconnected', { sustained: 20 })) as Parsed).triggers
+
+    expect(trigger).toMatchObject({
+      entity_id: 'binary_sensor.blink_downloader_connected',
+      to: ['off', 'unavailable'],
+      for: '00:20:00',
+    })
+    expect(build('blink-disconnected', { sustained: 0 })).not.toContain('for:')
+  })
+
+  it('watches the failed analyses count', () => {
+    const [trigger] = (load(build('analysis-failures', { above: 3 })) as Parsed).triggers
+
+    expect(trigger).toMatchObject({ entity_id: 'sensor.blink_downloader_failed_analyses', above: 3 })
+  })
+})

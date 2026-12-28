@@ -21,8 +21,8 @@ test('navigation already on ingress and direct add-on URLs are unchanged', () =>
   )
 })
 
-test('page.goto("/") loads the app through Home Assistant ingress', async ({ page }) => {
-  await page.goto('/')
+test('page.goto("/?tab=library") loads the app through Home Assistant ingress', async ({ page }) => {
+  await page.goto('/?tab=library')
 
   if (process.env.BLINK_E2E_HA === '1' && process.env.HA_E2E_INGRESS_URL) {
     const ingressPath = new URL(process.env.HA_E2E_INGRESS_URL).pathname

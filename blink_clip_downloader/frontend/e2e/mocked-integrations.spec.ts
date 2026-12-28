@@ -223,7 +223,7 @@ test('covers AI configuration, feedback, email alerts, and model-picker success 
     fulfillJson(route, { models: [{ name: 'llava:escalation', size: 3_000_000_000 }] }),
   )
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -327,7 +327,7 @@ test('the AI panel prompt-debug button shows the real prompt text sent to the mo
     }),
   )
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
   const modal = page.locator('.modal-bg.open')
@@ -383,7 +383,7 @@ test('explains when prompt debug was enabled after a clip was analyzed', async (
     }),
   )
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.waitForSelector('.app-nav-tab.active[data-tab="library"]')
   await page.locator('.clip-card[data-id="e2e-clip-000"]').click()
   const modal = page.locator('.modal-bg.open')
@@ -402,7 +402,7 @@ test('shows a successful mocked email alert result', async ({ page }) => {
     fulfillJson(route, { success: true, message: 'Mock SMTP accepted the test message' }),
   )
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await page.getByRole('button', { name: '✉️ Send Test Email' }).click()
@@ -418,7 +418,7 @@ test('shows the unsupported-architecture state for mocked local Moondream', asyn
       install_state: { status: 'unsupported' },
     }),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('moondream_local is not available on this architecture.')).toBeVisible()
@@ -451,7 +451,7 @@ test('completes a mocked Moondream local install through installing and installe
     await fulfillJson(route, { installed: false, arch_supported: true, install_state: { status: 'idle' } })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('⚠ moondream package not installed')).toBeVisible()
@@ -490,7 +490,7 @@ test('shows the failed state for a mocked local Moondream install, and Retry re-
     await fulfillJson(route, { installed: false, arch_supported: true, install_state: { status: 'idle' } })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -512,7 +512,7 @@ test('AI tab Schedule card shows Active/Waiting for a configured schedule window
   await patchAiStatus(page, {
     queue: { ...queueBase, schedule_start: '08:00', schedule_end: '22:00', in_schedule: true },
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('08:00 – 22:00')).toBeVisible()
@@ -543,7 +543,7 @@ test("AI tab model picker marks OpenAI's recommended model as Best, not just the
     }),
   )
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('Provider:')).toContainText('OpenAI')
@@ -562,13 +562,13 @@ test('shows the escalation model as online, and a failed Test Analysis attempt',
   })
   await page.route('**/api/ai/analyze/*', (route) => fulfillJson(route, { error: 'mocked analysis failure' }, 500))
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('🟢 online')).toBeVisible()
 
   await page.getByRole('button', { name: 'Test Analysis' }).click()
-  await expect(page.getByText('Test failed — check AI provider settings and connection')).toBeVisible()
+  await expect(page.getByText('Test failed: mocked analysis failure')).toBeVisible()
 })
 
 test('shows "(escalated)" next to a mocked escalated model row in the AI Usage breakdown', async ({ page }) => {
@@ -599,10 +599,11 @@ test('shows "(escalated)" next to a mocked escalated model row in the AI Usage b
     }),
   )
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="usage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="usage"]')
-  await expect(page.getByText('(escalated)')).toBeVisible()
+  // The models ring's legend names it too, so look in the table.
+  await expect(page.locator('.usage-table').getByText('(escalated)')).toBeVisible()
 })
 
 test('covers AI analysis configuration load-error, retry, and empty states', async ({ page }) => {
@@ -616,7 +617,7 @@ test('covers AI analysis configuration load-error, retry, and empty states', asy
     await fulfillJson(route, [])
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('Unable to load camera settings.')).toBeVisible()
@@ -671,7 +672,7 @@ test('exercises mocked Moondream fine-tuning controls without cloud credentials'
   })
   await page.route('**/api/ai/feedback/untrained-count', (route) => fulfillJson(route, { count: 2 }))
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -703,7 +704,7 @@ test('pauses and resumes Drive uploads without disconnecting the account', async
   // Disconnect was the only way to stop uploading, and it throws away the
   // OAuth tokens and the chosen backup folder to achieve it.
   await mockGDriveApi(page)
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -727,7 +728,7 @@ test('says Google stopped accepting the saved sign-in, and reconnecting keeps th
   // The sign-in used to be thrown away, folder and all, the moment Google
   // rejected it, with no word to the person that backups had stopped.
   await mockGDriveApi(page, { needsReauthorization: true })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -752,7 +753,7 @@ test('says why the queue paused itself when Drive is full, and resuming clears i
     uploadsPaused: true,
     pauseReason: 'Google Drive storage quota exceeded',
   })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -769,7 +770,7 @@ test('pages through a long failed-upload list, and clears it', async ({ page }) 
   // The list used to render every failed clip in one unbounded column with
   // no pagination and no way to make any of them go away.
   await mockGDriveApi(page, { failedCount: 25 })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -810,11 +811,11 @@ test('deleting an archive says how many Google Drive backups went with it @stand
     route.request().method() === 'DELETE'
       ? route.fulfill({
           contentType: 'application/json',
-          body: JSON.stringify({ deleted_clips: 2, gdrive_deleted: 2, gdrive_folders_removed: 1 }),
+          body: JSON.stringify({ deleted_clips: 2, gdrive_deleted: 2 }),
         })
       : route.continue(),
   )
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -834,7 +835,7 @@ test('deleting an archive says how many Google Drive backups went with it @stand
 
 test('covers connected Google Drive, folder management, retries, and library upload with stubs', async ({ page }) => {
   await mockGDriveApi(page)
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -865,7 +866,7 @@ test('covers connected Google Drive, folder management, retries, and library upl
   await folderDialog.getByRole('button', { name: 'Use This Folder' }).click()
   await expect(page.getByText('Backup folder: New E2E Folder')).toBeVisible()
 
-  // An in-SPA tab click, not page.goto('/') -- a full navigation here would
+  // An in-SPA tab click, not page.goto('/?tab=library') -- a full navigation here would
   // reset the page's JS module state (and with it, this run's coverage
   // instrumentation counters) losing credit for everything exercised above,
   // for no behavioral difference (Library is the default tab either way).
@@ -890,7 +891,7 @@ test('covers connected Google Drive, folder management, retries, and library upl
 
 test('Refresh shows a folder made in another tab, without reloading the page', async ({ page }) => {
   await mockGDriveApi(page, { folderSelected: false })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -919,7 +920,7 @@ test('Refresh shows a folder made in another tab, without reloading the page', a
 
 test('completes a mocked Google Drive device-code connection', async ({ page }) => {
   await mockGDriveApi(page, { connected: false })
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 
@@ -935,7 +936,7 @@ test('shows the vehicle settings load failure from mocked API errors', async ({ 
   await page.route('**/api/vehicle/settings', (route) => fulfillJson(route, { error: 'mocked unavailable' }, 500))
   await page.route('**/api/ai/camera-configs', (route) => fulfillJson(route, { error: 'mocked unavailable' }, 500))
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="vehicles"]')
   await expect(page.getByText('Failed to load vehicle settings')).toBeVisible()
@@ -945,7 +946,7 @@ test('shows the vehicle empty state when mocked APIs return no cameras', async (
   await page.route('**/api/vehicle/settings', (route) => fulfillJson(route, { car_description: '' }))
   await page.route('**/api/ai/camera-configs', (route) => fulfillJson(route, []))
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="vehicles"]')
   await expect(page.getByText('No cameras found. Download at least one clip first.')).toBeVisible()
@@ -970,7 +971,7 @@ test('shows a failure toast when saving Camera Configs fails', async ({ page }) 
     await fulfillJson(route, { error: 'mocked unavailable' }, 500)
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect(page.getByText('Camera Configurations')).toBeVisible()
@@ -990,7 +991,7 @@ test('shows a failure toast when saving the protected vehicle description fails'
     await fulfillJson(route, { error: 'mocked unavailable' }, 500)
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="vehicles"]')
 
@@ -1008,7 +1009,7 @@ test('shows a failure toast when saving Vehicles camera settings fails', async (
     await fulfillJson(route, { error: 'mocked unavailable' }, 500)
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="vehicles"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="vehicles"]')
 
@@ -1025,7 +1026,7 @@ test('shows a failure toast when saving Security Feed settings fails', async ({ 
     await fulfillJson(route, { error: 'mocked unavailable' }, 500)
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="securityfeed"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="securityfeed"]')
 
@@ -1061,7 +1062,7 @@ test('suspicious activity feed renders a mocked item and opens the real clip mod
     })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -1092,7 +1093,7 @@ test('quick feedback on a suspicious item shows a thanks message and hides the b
     await fulfillJson(route, { saved: true })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
 
@@ -1111,7 +1112,7 @@ test('changing the suspicious feed period re-fetches with the selected period', 
     await fulfillJson(route, { items: [], total: 0 })
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
   await expect.poll(() => requestedPeriods.length).toBeGreaterThan(0)
@@ -1165,7 +1166,7 @@ test('face-bypass activity card renders bypass totals, by-name tags, and reporte
     ])
   })
 
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="biometrics"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="biometrics"]')
 

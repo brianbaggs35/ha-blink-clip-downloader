@@ -24,26 +24,30 @@ from ..security.routine import is_visit_only
 from .core import _DatabaseBase
 from .sql import (
     _affected,
+    _learning_time,
     _qm,
 )
 
 # Columns holding each of a camera's two scene baselines — daylight colour
 # (False) and infrared night (True): (thumbnail, sample count, agreeing-clip
-# streak, candidate new view). Fixed names, never user input, which is what
-# makes interpolating them into the SQL below safe. How a baseline follows a
-# changed view lives in ``scene_baseline``.
-_SCENE_COLUMNS: dict[bool, tuple[str, str, str, str]] = {
+# streak, candidate new view, recording time of the latest clip that taught it).
+# Fixed names, never user input, which is what makes interpolating them into the
+# SQL below safe. How a baseline follows a changed view lives in
+# ``scene_baseline``.
+_SCENE_COLUMNS: dict[bool, tuple[str, str, str, str, str]] = {
     False: (
         "thumbnail",
         "sample_count",
         "consecutive_deviation_count",
         "candidate_thumbnail",
+        "learned_until",
     ),
     True: (
         "night_thumbnail",
         "night_sample_count",
         "night_consecutive_deviation_count",
         "night_candidate_thumbnail",
+        "night_learned_until",
     ),
 }
 
@@ -75,6 +79,15 @@ _FEEDBACK_THRESHOLD_CEILING = 0.95
 # Recent corrections folded into the prompt (see get_prompt_corrections) are
 # capped at this many, matching analyzer._build_prompt's own cap.
 _FEEDBACK_PROMPT_CORRECTIONS_LIMIT = 3
+
+#: How many earlier events a camera needs before a clip is scored against them.
+_MIN_HISTORY = 30
+
+#: How many different days a camera must have seen an hour on before the number
+#: of clips in it may call that hour ordinary. One visit is several clips, so
+#: clips alone let a first night at 3am vouch for itself. Judgement, not a
+#: measurement.
+_HABIT_DAYS = 3
 
 
 class AdaptiveLearningMixin(_DatabaseBase):
@@ -355,27 +368,59 @@ class AdaptiveLearningMixin(_DatabaseBase):
         return [dict(r) for r in rows]
 
     async def record_clip_baseline(
-        self, camera: str, hour: int, duration: float
+        self,
+        camera: str,
+        hour: int,
+        duration: float,
+        clip_id: str = "",
+        *,
+        day: str = "",
     ) -> None:
         """Record a clip event to build the per-camera behavioral baseline.
 
         Call this every time a clip is downloaded regardless of whether AI
         analysis is enabled.  The baseline is used later to compute anomaly
-        scores for new events.
+        scores for new events. *hour* is the local hour of day and *day* the
+        local date (``YYYY-MM-DD``), today's when not given. An hour counts one
+        more day only for a date later than the last one it counted.
+
+        With a *clip_id*, the clip's own anomaly score is first worked out
+        against what came before it and kept on its row, so that neither the
+        clip itself nor anything downloaded after it can make its hour look
+        familiar by the time it is analyzed. Nothing is kept while the camera
+        has too little history to score against.
         """
         if self._pool is None:
             return
         camera = self.current_camera_name(camera)
+        if clip_id and await self._total_camera_events(camera) >= _MIN_HISTORY:
+            await self._pool.execute(
+                _qm(
+                    "UPDATE clips SET arrival_anomaly_score=? "
+                    "WHERE id=? AND arrival_anomaly_score IS NULL"
+                ),
+                await self.get_anomaly_score(camera, hour, duration),
+                clip_id,
+            )
         await self._pool.execute(
             _qm(
                 """
-                INSERT INTO camera_baselines (camera, hour, count)
-                VALUES (?, ?, 1)
-                ON CONFLICT(camera, hour) DO UPDATE SET count = camera_baselines.count + 1
+                INSERT INTO camera_baselines
+                    (camera, hour, count, hour_basis, day_count, last_day)
+                VALUES (?, ?, 1, 'local', 1, ?)
+                ON CONFLICT(camera, hour) DO UPDATE SET
+                    count = camera_baselines.count + 1,
+                    day_count =
+                        COALESCE(camera_baselines.day_count, camera_baselines.count)
+                        + CASE WHEN excluded.last_day
+                                    > COALESCE(camera_baselines.last_day, '')
+                               THEN 1 ELSE 0 END,
+                    last_day = GREATEST(camera_baselines.last_day, excluded.last_day)
                 """
             ),
             camera,
             hour,
+            day or datetime.now().astimezone().date().isoformat(),
         )
         if duration > 0:
             await self._pool.execute(
@@ -395,10 +440,20 @@ class AdaptiveLearningMixin(_DatabaseBase):
                 duration,
             )
 
-    async def get_anomaly_score(self, camera: str, hour: int, duration: float) -> float:
+    async def get_anomaly_score(
+        self, camera: str, hour: int, duration: float, *, counted: bool = False
+    ) -> float:
         """Return an anomaly score 0.0–1.0 for a clip at *hour* with *duration*.
 
-        Requires at least 30 historical events for the camera before scoring
+        *hour* is the local hour of day. *counted* says the clip being scored
+        is already in the baseline (:meth:`record_clip_baseline` adds it at
+        download), so it is taken out again first: a clip is not evidence that
+        its own hour or length is normal.
+
+        An hour seen on fewer than :data:`_HABIT_DAYS` different days is never
+        better than very rare, however many clips it holds.
+
+        Requires at least 30 other events for the camera before scoring
         activates; returns 0.0 until enough history exists so that early
         installs don't produce false positives.
         """
@@ -406,15 +461,18 @@ class AdaptiveLearningMixin(_DatabaseBase):
             return 0.0
 
         camera = self.current_camera_name(camera)
-        total = await self._total_camera_events(camera)
-        if total < 30:
+        own = 1 if counted else 0
+        total = await self._total_camera_events(camera) - own
+        if total < _MIN_HISTORY:
             return 0.0
 
-        score = 0.0
-        hour_count = await self._hour_event_count(camera, hour)
-        score += self._score_hour_rarity(hour_count, total / 24.0)
+        count, days = await self._hour_history(camera, hour)
+        # Which day the clip itself fell on is not kept, so take one off.
+        score = self._score_hour_rarity(max(0, count - own), days - own, total / 24.0)
         if duration > 0:
-            score += await self._score_duration_anomaly(camera, duration)
+            score += await self._score_duration_anomaly(
+                camera, duration, counted=counted
+            )
 
         return min(1.0, score)
 
@@ -428,32 +486,43 @@ class AdaptiveLearningMixin(_DatabaseBase):
         )
         return total or 0
 
-    async def _hour_event_count(self, camera: str, hour: int) -> int:
-        """Historical event count for *camera* at a specific *hour*."""
+    async def _hour_history(self, camera: str, hour: int) -> tuple[int, int]:
+        """How many events, on how many days, *camera* has seen at *hour*.
+
+        A row from before days were counted is taken to have seen one for each
+        event.
+        """
         if self._pool is None:
-            return 0
-        count = await self._pool.fetchval(
+            return 0, 0
+        row = await self._pool.fetchrow(
             _qm(
-                "SELECT COALESCE(count, 0) FROM camera_baselines WHERE camera=? AND hour=?"
+                "SELECT COALESCE(count, 0) AS events, "
+                "COALESCE(day_count, count, 0) AS days "
+                "FROM camera_baselines WHERE camera=? AND hour=?"
             ),
             camera,
             hour,
         )
-        return count or 0
+        return (row["events"], row["days"]) if row else (0, 0)
 
     @staticmethod
-    def _score_hour_rarity(hour_count: int, expected_per_hour: float) -> float:
+    def _score_hour_rarity(
+        hour_count: int, hour_days: int, expected_per_hour: float
+    ) -> float:
         """Score how unusual it is for *camera* to see activity at this hour."""
         if hour_count == 0:
             return 0.5  # Never seen activity at this hour
-        if hour_count < expected_per_hour * 0.15:
+        if hour_days < _HABIT_DAYS or hour_count < expected_per_hour * 0.15:
             return 0.35  # Very rare hour
         if hour_count < expected_per_hour * 0.35:
             return 0.15  # Uncommon hour
         return 0.0
 
-    async def _score_duration_anomaly(self, camera: str, duration: float) -> float:
-        """Score how unusual *duration* is relative to this camera's history."""
+    async def _score_duration_anomaly(
+        self, camera: str, duration: float, *, counted: bool = False
+    ) -> float:
+        """Score how unusual *duration* is relative to this camera's history,
+        leaving the clip's own length out of the average when *counted*."""
         if self._pool is None:
             return 0.0
         row = await self._pool.fetchrow(
@@ -465,6 +534,13 @@ class AdaptiveLearningMixin(_DatabaseBase):
         if not row or int(row["sample_count"]) < 10:
             return 0.0
         avg = float(row["avg_duration"])
+        if counted:
+            samples = int(row["sample_count"])
+            others = avg * samples - duration
+            # Not positive means the length was never in the average (it was
+            # unknown at download and filled in later): leave the average be.
+            if others > 0:
+                avg = others / (samples - 1)
         if avg <= 0:
             return 0.0
         ratio = duration / avg
@@ -475,7 +551,12 @@ class AdaptiveLearningMixin(_DatabaseBase):
         return 0.0
 
     async def record_scene_baseline(
-        self, camera: str, thumbnail: list[float], night: bool = False
+        self,
+        camera: str,
+        thumbnail: list[float],
+        night: bool = False,
+        *,
+        recorded_at: str = "",
     ) -> scene_baseline.SceneChange:
         """Fold a clip's opening-frame thumbnail into this camera's learned scene.
 
@@ -508,27 +589,36 @@ class AdaptiveLearningMixin(_DatabaseBase):
         slightly differently after a battery change, or something added to or
         removed from the scene. See ``scene_baseline`` for the rules. Returns
         what happened to the baseline, so the caller can say so.
+
+        Clips are not always analyzed in the order they were recorded (the
+        queue takes the newest first). Once the baseline is established, a clip
+        recorded before one that already taught it (*recorded_at*) is left out,
+        so a backlog cannot bring back a view the camera no longer has.
         """
         if self._pool is None:
             return scene_baseline.SceneChange.NONE
-        image_col, count_col, streak_col, candidate_col = _SCENE_COLUMNS[night]
+        image_col, count_col, streak_col, candidate_col, until_col = _SCENE_COLUMNS[
+            night
+        ]
         row = await self._pool.fetchrow(
             _qm(
                 f"SELECT {image_col} AS image, {count_col} AS count, "
-                f"{streak_col} AS streak, {candidate_col} AS candidate "
+                f"{streak_col} AS streak, {candidate_col} AS candidate, "
+                f"{until_col} AS until "
                 "FROM camera_scene_baselines WHERE camera=?"
             ),
             camera,
         )
 
+        taught = _learning_time(recorded_at)
         now = datetime.now(UTC).isoformat()
         if row is None:
             # The daylight thumbnail column is NOT NULL, so a camera whose
             # first recorded clip is at night starts with an empty daylight
             # baseline, which scene_baseline.update_baseline then reads as
             # "nothing learned yet".
-            columns = [image_col, count_col, streak_col]
-            values: list[Any] = [json.dumps(thumbnail), 1, 0]
+            columns = [image_col, count_col, streak_col, until_col]
+            values: list[Any] = [json.dumps(thumbnail), 1, 0, taught]
             if night:
                 columns.append("thumbnail")
                 values.append("")
@@ -544,6 +634,11 @@ class AdaptiveLearningMixin(_DatabaseBase):
             )
             return scene_baseline.SceneChange.NONE
 
+        until = row["until"] or ""
+        established = int(row["count"] or 0) >= scene_baseline.MIN_SAMPLES
+        if established and taught and taught < until:
+            return scene_baseline.SceneChange.NONE
+
         update = scene_baseline.update_baseline(
             row["image"], row["count"], row["streak"], row["candidate"], thumbnail
         )
@@ -553,7 +648,7 @@ class AdaptiveLearningMixin(_DatabaseBase):
                 f"""
                 UPDATE camera_scene_baselines
                 SET {image_col} = ?, {count_col} = ?, updated_at = ?, {streak_col} = ?,
-                    {candidate_col} = ?
+                    {candidate_col} = ?, {until_col} = ?
                 WHERE camera = ?
                 """
             ),
@@ -562,6 +657,7 @@ class AdaptiveLearningMixin(_DatabaseBase):
             now,
             update.streak,
             json.dumps(update.candidate) if update.candidate else "",
+            max(until, taught),
             camera,
         )
         return update.change
@@ -580,7 +676,7 @@ class AdaptiveLearningMixin(_DatabaseBase):
         """
         if self._pool is None:
             return None
-        image_col, count_col, _streak_col, _candidate_col = _SCENE_COLUMNS[night]
+        image_col, count_col, *_ = _SCENE_COLUMNS[night]
         row = await self._pool.fetchrow(
             _qm(
                 f"SELECT {image_col} AS image, {count_col} AS count "

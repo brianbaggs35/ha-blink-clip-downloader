@@ -13,8 +13,10 @@ import { useRefreshStore } from '../../stores/refresh'
 import { useToastStore } from '../../stores/toast'
 import AppIcon from '../icons/AppIcon.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
+import IncidentList from './IncidentList.vue'
 import SecurityEventDetail from './SecurityEventDetail.vue'
 import SecurityStatsBar from './SecurityStatsBar.vue'
+import PageIntro from '../layout/PageIntro.vue'
 import { assetOf, formatEventType, formatOffset, severityColor, severityTag } from './severity'
 
 const PAGE_SIZE = 25
@@ -32,6 +34,9 @@ const stats = ref<SecurityStats | null>(null)
 const cameras = ref<string[]>([])
 const expanded = ref<string | null>(null)
 
+/** Every clip's events, or suspicious clips grouped into incidents. */
+const view = ref<'events' | 'incidents'>('events')
+
 const camera = ref<string | null>(null)
 const severity = ref<string | null>(null)
 const period = ref<string | null>(null)
@@ -41,6 +46,11 @@ const SEVERITY_OPTIONS = [
   { label: 'Noteworthy and up', value: 'noteworthy' },
   { label: 'Suspicious and up', value: 'suspicious' },
   { label: 'Critical only', value: 'critical' },
+]
+
+const VIEW_OPTIONS = [
+  { label: 'Events', value: 'events' },
+  { label: 'Incidents', value: 'incidents' },
 ]
 
 const PERIOD_OPTIONS = [
@@ -278,14 +288,27 @@ const days = computed(() => {
 <template>
   <div class="security-page">
     <h2>Security Events</h2>
-    <p class="page-intro">
+    <PageIntro v-if="view === 'events'">
       What object detection and tracking observed across your cameras, most recent first. This is code-computed evidence
       — the AI model's own verdict on each clip is shown in the Library.
-    </p>
+    </PageIntro>
+    <PageIntro v-else>
+      Clips the AI flagged, grouped when they were recorded close together. Grouping is by time only: it does not say
+      the same person or vehicle is in them. How close is set on the Settings tab.
+    </PageIntro>
 
     <SecurityStatsBar :stats="stats" />
 
     <div class="security-toolbar">
+      <SelectButton
+        v-model="view"
+        :options="VIEW_OPTIONS"
+        option-label="label"
+        option-value="value"
+        :allow-empty="false"
+        size="small"
+        aria-label="Show events or incidents"
+      />
       <Select
         v-model="camera"
         :options="cameraOptions"
@@ -313,10 +336,13 @@ const days = computed(() => {
         size="small"
         aria-label="Filter by period"
       />
-      <span v-if="rows.length" class="security-toolbar-count">Showing {{ rows.length }} of {{ total }}</span>
+      <span v-if="view === 'events' && rows.length" class="security-toolbar-count"
+        >Showing {{ rows.length }} of {{ total }}</span
+      >
     </div>
 
-    <LoadingIndicator v-if="loading" />
+    <IncidentList v-if="view === 'incidents'" :camera="camera" :severity="severity" :period="period" />
+    <LoadingIndicator v-else-if="loading" />
     <Message v-else-if="failed" severity="error" :closable="false"> Failed to load the security timeline. </Message>
     <div v-else-if="!rows.length" class="security-empty">
       <AppIcon name="tab-security" class="security-empty-icon" />
@@ -417,7 +443,7 @@ const days = computed(() => {
       </section>
     </div>
 
-    <div v-if="hasMore && !loading" class="security-more">
+    <div v-if="view === 'events' && hasMore && !loading" class="security-more">
       <Button label="Load more" severity="secondary" outlined :loading="loadingMore" @click="loadMore" />
     </div>
   </div>
@@ -428,7 +454,7 @@ const days = computed(() => {
   /* The same gutter every other tab uses (Storage, Vehicles, Live View,
      Security Feed, Biometrics) — without it the heading sat against the
      very top of the viewport and the timeline rail against the sidebar. */
-  padding: 1.75rem;
+  padding: var(--page-gutter);
   padding-bottom: 3rem;
   /* Wider than the 900px those pages settle on: a row here is a thumbnail,
      a heading, two lines of prose and a risk pill on one line, and 900px
@@ -439,19 +465,7 @@ const days = computed(() => {
      page wider than the screen instead of wrapping its text. */
   min-width: 0;
   width: 100%;
-}
-.security-page h2 {
-  font-size: 1.35rem;
-  margin-bottom: 0.25rem;
-}
-.page-intro {
-  color: var(--muted);
-  font-size: 0.85rem;
-  max-width: 78ch;
-  margin-bottom: 1rem;
-}
-
-/* ── Filter bar ─────────────────────────────────────────── */
+} /* ── Filter bar ─────────────────────────────────────────── */
 .security-toolbar {
   display: flex;
   flex-wrap: wrap;

@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { RestoreFileStatus } from '../../api/types'
 import { breakdown, row } from './testing'
-import { clipNotes, clipsAdded, fileStatusSeverity, fileStatusText, nonEmpty, plural, totalAdded } from './words'
+import {
+  clipNotes,
+  clipsAdded,
+  fileStatusSeverity,
+  fileStatusText,
+  historyNote,
+  nonEmpty,
+  plural,
+  totalAdded,
+  totalUpdated,
+} from './words'
 
 describe('backup wording', () => {
   it('counts in words, with thousands separators and the right plural', () => {
@@ -19,6 +29,15 @@ describe('backup wording', () => {
     const tables = [row('clips', 10, 4), row('analysis_results', 8, 3)]
     expect(totalAdded(tables)).toBe(7)
     expect(clipsAdded(tables)).toBe(4)
+  })
+
+  it('adds up the learned history that is replaced, and says what becomes of it', () => {
+    const tables = [{ ...row('camera_baselines', 4, 0), updated: 3 }, row('clips', 2, 2)]
+    expect(totalUpdated(tables)).toBe(3)
+    expect(historyNote(3)).toBe(
+      "3 records of learned camera history here built from fewer clips than the backup's — replaced by the backup's.",
+    )
+    expect(historyNote(1)).toContain('1 record of')
   })
 
   it('counts no clips when the backup has no clips table', () => {

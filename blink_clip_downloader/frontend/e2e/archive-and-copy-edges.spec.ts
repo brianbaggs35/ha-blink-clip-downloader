@@ -5,7 +5,7 @@ import { test, expect } from './coverage-fixtures'
 // a single-clip archive, and the camera list is real — so these exercise
 // the same code path a user would, and neither deletes anything.
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="storage"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="storage"]')
 })

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
+
+from .atomic_write import write_atomic
+from .log_text import loggable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +40,9 @@ RETRY_BACKOFF_MAX = timedelta(hours=1)
 # or not, so the file cannot grow without bound. It is also the window the
 # Status tab's "given up" count covers.
 FAILURE_RECORD_TTL = timedelta(days=7)
+# Most downloaded clips held for hand-over at once (see HeldClip). Only a
+# fault that lasts through this many downloads reaches it; the oldest go first.
+MAX_HELD_CLIPS = 1000
 
 
 @dataclass
@@ -55,12 +61,30 @@ class FailedDownload:
         return self.last_failed + min(delay, RETRY_BACKOFF_MAX)
 
 
+@dataclass
+class HeldClip:
+    """A downloaded clip that has not been fully handed over yet.
+
+    Handing over is announcing it, adding it to the library and queueing it
+    for analysis and backup. The clip counts as downloaded from the moment
+    its file is written, so nothing would ask for it again: it stays here
+    until every step has worked. ``announced`` keeps a later try from
+    announcing it twice, and ``analyze`` keeps the choice made when it was
+    announced (see the backlog limit in app.py).
+    """
+
+    clip: dict[str, Any]
+    analyze: bool = True
+    announced: bool = False
+
+
 class ClipTracker:
     """Stores downloaded clip IDs in a JSON file so restarts don't re-download.
 
     Also holds the clip-list cursor (the ``since`` of the next request for
     Blink's clip list) and the clips that failed to download, which the
-    downloader keeps asking for until they succeed or are given up on.
+    downloader keeps asking for until they succeed or are given up on, and
+    the downloaded clips still to be handed over (see HeldClip).
     """
 
     def __init__(self, tracker_file: Path | None = None) -> None:
@@ -73,6 +97,7 @@ class ClipTracker:
         self._downloaded: dict[str, None] = {}
         self._list_cursor: datetime | None = None
         self._failures: dict[str, FailedDownload] = {}
+        self._held: dict[str, HeldClip] = {}
         self._stats: dict = {
             "total_downloaded": 0,
             "total_bytes": 0,
@@ -108,6 +133,15 @@ class ClipTracker:
         self._stats["total_downloaded"] += 1
         self._stats["total_bytes"] += size_bytes
 
+    def never_fetch(self, clip_id: str) -> None:
+        """Do not ask for *clip_id* again, though nothing of it is kept.
+
+        For a clip that had to be downloaded to find that the filters do not
+        want it. It is not counted as a download.
+        """
+        self._downloaded[clip_id] = None
+        self._failures.pop(clip_id, None)
+
     def merge_downloaded(self, clip_ids: Iterable[str]) -> int:
         """Record clips an earlier install already downloaded, and persist them.
 
@@ -126,6 +160,42 @@ class ClipTracker:
         if added:
             self.save()
         return added
+
+    def hold_for_handover(self, clip: dict[str, Any]) -> None:
+        """Keep a downloaded *clip* until release_held says it is handed over.
+
+        Holding a clip again replaces what is kept about it.
+        """
+        held = self._held.setdefault(str(clip.get("id") or ""), HeldClip({}))
+        held.clip = dict(clip)
+        while len(self._held) > MAX_HELD_CLIPS:
+            oldest = next(iter(self._held))
+            del self._held[oldest]
+            _LOGGER.warning(
+                "Too many clips are waiting to be processed; dropping the "
+                "oldest (%s). Its video stays on disk",
+                loggable(oldest),
+            )
+
+    def mark_announced(self, clip_id: str, analyze: bool) -> bool:
+        """Note that a held clip is being announced, before it is.
+
+        Returns False when the clip is not held.
+        """
+        held = self._held.get(clip_id)
+        if held is None:
+            return False
+        held.announced = True
+        held.analyze = analyze
+        return True
+
+    def release_held(self, clip_id: str) -> None:
+        """Forget a held clip: nothing is left to do for it."""
+        self._held.pop(clip_id, None)
+
+    def held_clips(self) -> list[HeldClip]:
+        """The clips still to be handed over, oldest download first."""
+        return list(self._held.values())
 
     def increment_session_count(self) -> None:
         self._stats["session_count"] += 1
@@ -194,14 +264,10 @@ class ClipTracker:
                 }
                 for clip_id, record in self._failures.items()
             },
+            "held_clips": [asdict(held) for held in self._held.values()],
             "stats": self._stats,
         }
-        # Write to a temp file and rename over the target so a crash mid-write
-        # (or a concurrent read) never observes a truncated/corrupt JSON file
-        # — os.replace() is atomic on the same filesystem.
-        tmp_path = self._file.with_suffix(self._file.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        os.replace(tmp_path, self._file)
+        write_atomic(self._file, json.dumps(payload, indent=2))
 
     # ------------------------------------------------------------------
     # Properties
@@ -251,6 +317,22 @@ class ClipTracker:
             )
             return
         self._load_failures(data.get("failed_downloads"))
+        self._load_held(data.get("held_clips"))
+
+    def _load_held(self, raw: object) -> None:
+        """Read the clips still to be handed over, skipping malformed ones."""
+        if not isinstance(raw, list):
+            return
+        for entry in raw:
+            try:
+                clip = dict(entry["clip"])
+                self._held[str(clip["id"])] = HeldClip(
+                    clip=clip,
+                    analyze=bool(entry.get("analyze", True)),
+                    announced=bool(entry.get("announced", False)),
+                )
+            except (KeyError, TypeError, ValueError, AttributeError):
+                _LOGGER.debug("Ignoring a malformed held clip record")
 
     def _load_failures(self, raw: object) -> None:
         """Read the failure records, skipping any that are malformed.

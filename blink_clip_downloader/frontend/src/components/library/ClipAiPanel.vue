@@ -5,7 +5,9 @@ import Chip from 'primevue/chip'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
+import { useBudgetConfirm } from '../../composables/useBudgetConfirm'
 import { analyzeClipNow, deleteFeedback, getClipAiResult, getFeedbackForClip, submitFeedback } from '../../api/ai'
+import { describeApiError } from '../../api/client'
 import { listFaces, submitFaceRecognitionFeedback } from '../../api/faces'
 import type {
   AnalysisResultDict,
@@ -31,6 +33,7 @@ import { useToastStore } from '../../stores/toast'
 const props = defineProps<{ clipId: string; promptDebugEnabled?: boolean }>()
 
 const toast = useToastStore()
+const confirmOverBudget = useBudgetConfirm()
 const promptOverlay = usePromptOverlayStore()
 const refresh = useRefreshStore()
 
@@ -119,21 +122,24 @@ function toggle() {
 }
 
 async function analyzeNow() {
+  if (!(await confirmOverBudget())) return
   analyzing.value = true
   try {
     await analyzeClipNow(props.clipId)
     loaded.value = false
     await load()
     toast.show('AI analysis complete')
-  } catch {
-    // Deliberately not setting loadError here: the analyze request itself
-    // never reached the server, so whatever was already on screen (the
-    // previous result, or the "Not analyzed yet" prompt) is still accurate
-    // and still lets the user retry. Setting loadError would replace that
+  } catch (error) {
+    // Deliberately not setting loadError here: no new result was stored, so
+    // whatever was already on screen (the previous result, or the "Not
+    // analyzed yet" prompt) is still accurate and still lets the user retry.
+    // Setting loadError would replace that
     // with a dead-end "Failed to load analysis" message — loaded stays
     // true from the earlier successful load, so toggle() never calls
     // load() again, and the panel would be stuck until fully remounted.
-    toast.show('Analysis failed', true)
+    const reason = describeApiError(error, '')
+    // Long enough to read why, when the server says why.
+    toast.show(reason ? `Analysis failed: ${reason}` : 'Analysis failed', true, reason ? 8000 : undefined)
   } finally {
     analyzing.value = false
   }
@@ -365,7 +371,11 @@ const faceReportNameOptions = computed(() => [
       </span>
       <span class="chevron">▶</span>
     </button>
-    <div class="ai-panel-body" :class="{ open: expanded }">
+    <!-- A closed panel is only clipped from view: without `inert` its buttons can
+         still be reached by Tab or a screen reader, and one pressed there acts
+         before load() has read the enrolled names, so a face report goes out
+         with nobody's name on it. -->
+    <div class="ai-panel-body" :class="{ open: expanded }" :inert="!expanded || undefined">
       <div class="ai-panel-inner">
         <span v-if="loading" class="ai-panel-status">Loading…</span>
         <span v-else-if="loadError" class="ai-panel-status is-error">Failed to load analysis</span>

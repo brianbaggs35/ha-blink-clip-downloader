@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from ..atomic_write import write_atomic
 from .core import _MediaServerBase
 from .support import (
     _FINETUNE_REQUIRES_MOONDREAM_CLOUD,
@@ -40,7 +41,6 @@ class FineTuneRoutesMixin(_MediaServerBase):
         # Moondream Cloud fine-tuning endpoints
         app.router.add_get("/api/ai/finetune", self._handle_finetune_list)
         app.router.add_post("/api/ai/finetune", self._handle_finetune_create)
-        app.router.add_get("/api/ai/finetune/{finetune_id}", self._handle_finetune_get)
         app.router.add_delete(
             "/api/ai/finetune/{finetune_id}", self._handle_finetune_delete
         )
@@ -119,21 +119,6 @@ class FineTuneRoutesMixin(_MediaServerBase):
         finally:
             await manager.close()
 
-    async def _handle_finetune_get(self, request: web.Request) -> web.Response:
-        manager = self._get_finetune_manager()
-        if manager is None:
-            return web.json_response(
-                {"error": "Fine-tuning not configured"}, status=400
-            )
-        finetune_id = request.match_info["finetune_id"]
-        try:
-            finetune = await manager.get_finetune(finetune_id)
-            if finetune is None:
-                raise web.HTTPNotFound(text="Fine-tune not found")
-            return web.json_response(finetune)
-        finally:
-            await manager.close()
-
     async def _handle_finetune_delete(self, request: web.Request) -> web.Response:
         manager = self._get_finetune_manager()
         if manager is None:
@@ -192,8 +177,9 @@ class FineTuneRoutesMixin(_MediaServerBase):
         model_id = MoondreamFineTuneManager.get_model_id(finetune_id, step)
         self._analyzer.set_finetune_model(model_id)
         try:
-            self._FINETUNE_STATE_FILE.write_text(
-                json.dumps({"active_model_id": model_id}, indent=2)
+            write_atomic(
+                self._FINETUNE_STATE_FILE,
+                json.dumps({"active_model_id": model_id}, indent=2),
             )
         except OSError as exc:
             # The hot-swap above already took effect for this running

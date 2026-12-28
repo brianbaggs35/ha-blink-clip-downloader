@@ -2,8 +2,8 @@
 name: Claude Code
 
 on:
-  # `@claude review` on a pull request belongs to claude-code-review.yml, and `@claude assemble the
-  # changelog` to assemble-changelog.yaml, not to this workflow.
+  # `@claude assemble the changelog` belongs to assemble-changelog.yaml, not to this workflow, and
+  # `@claude review` on a pull request starts nothing: reviews are not run from GitHub (BCD-271).
   # Every job below runs only for an owner, member or collaborator (author_association),
   # and the action itself refuses actors without write access.
   issue_comment:  # zizmor: ignore[dangerous-triggers] gated by author_association

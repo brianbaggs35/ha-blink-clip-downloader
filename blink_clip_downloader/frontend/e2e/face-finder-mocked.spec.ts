@@ -110,7 +110,7 @@ async function openFinder(page: Page, over: Partial<Script> = {}) {
     return json(route, s.clips.slice(offset, offset + limit))
   })
   await page.route(/\/api\/clips\/[^/?]+\/thumb/, (route) => route.fulfill({ status: 404, body: '' }))
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="biometrics"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="biometrics"]')
   await expect(page.locator('.clip-face-scanner')).toBeVisible()

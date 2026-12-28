@@ -105,7 +105,7 @@ let madeHls: HlsFiles | undefined
 const hlsStream = () => (madeHls ??= makeHls(10))
 
 async function openLiveView(page: Page) {
-  await page.goto('/')
+  await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="liveview"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="liveview"]')
 }

@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   cameraCondition,
+  cameraSlug,
   castViewActions,
   conditionsBlock,
   eventNumberCondition,
   forDuration,
+  lastFrameImage,
+  lastVerdictSensor,
   notifyAction,
   pauseSwitchCondition,
   sourceCondition,
+  suspiciousSensor,
   timeWindowCondition,
 } from './shared'
 
@@ -121,5 +125,26 @@ describe('castViewActions', () => {
     expect(timed).toContain('- delay: "00:07:00"')
     // The same display it cast to, not a second field that could disagree.
     expect(timed.match(/media_player\.hub/g)).toHaveLength(2)
+  })
+})
+
+describe('the entity ids of a camera', () => {
+  // The same cases camera_slug() in camera_entities.py gives, since that is
+  // what names the entities these ids point at.
+  it.each([
+    ['Front Door', 'front_door'],
+    ['  Back-Yard #2 ', 'back_yard_2'],
+    ['Café Überdach', 'cafe_uberdach'],
+    ['Straße', 'stra_e'],
+    ['дверь', 'camera_a6c12588'],
+    ['🚪', 'camera_55a748bc'],
+  ])('spells %o as %o', (name, slug) => {
+    expect(cameraSlug(name)).toBe(slug)
+  })
+
+  it('builds the three ids', () => {
+    expect(suspiciousSensor('Front Door')).toBe('binary_sensor.blink_front_door_suspicious')
+    expect(lastVerdictSensor('Front Door')).toBe('sensor.blink_front_door_last_verdict')
+    expect(lastFrameImage('Front Door')).toBe('image.blink_front_door_last_frame')
   })
 })

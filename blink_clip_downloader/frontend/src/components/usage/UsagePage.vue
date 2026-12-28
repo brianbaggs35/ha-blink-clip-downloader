@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import SelectButton from 'primevue/selectbutton'
+import { useVisiblePolling } from '../../composables/useVisiblePolling'
 import { clearAiUsage, getAiUsage, getAiUsagePeriods } from '../../api/ai'
 import { fmtCost, fmtNum, providerLabel } from '../../api/constants'
 import type { AiUsage, AiUsagePeriods, PeriodUsageWire } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
 import { useToastStore } from '../../stores/toast'
+import BudgetCard from './BudgetCard.vue'
+import UsageCharts from './UsageCharts.vue'
+import { dailySeries } from './usageSeries'
+import ChartView from '../charts/ChartView.vue'
+import { SPARK_OPTIONS } from '../charts/options'
+import { SERIES_COLORS } from '../charts/palette'
 import EmptyState from '../layout/EmptyState.vue'
 import LoadingIndicator from '../layout/LoadingIndicator.vue'
 import ProviderNote from './ProviderNote.vue'
@@ -145,6 +152,21 @@ function formatPeriod(key: string): string {
 }
 const modelsUsedCount = computed(() => new Set(byModel.value.map((m) => m.model).filter(Boolean)).size)
 
+/** A tile's small trend line over the days the charts cover, or nothing when
+ *  there was nothing on them. */
+function spark(field: 'analyses' | 'tokens_total' | 'cost') {
+  // Only the tiles read this, and they are drawn once there is usage to show.
+  const data = dailySeries(usage.value as AiUsage, field)
+  if (!data.some((value) => value > 0)) return null
+  return {
+    labels: data.map((_, i) => i),
+    datasets: [
+      { data, borderColor: SERIES_COLORS[0], backgroundColor: `${SERIES_COLORS[0]}2e`, fill: true, borderWidth: 2 },
+    ],
+  }
+}
+const sparks = computed(() => ({ analyses: spark('analyses'), tokens: spark('tokens_total'), cost: spark('cost') }))
+
 // A 10s poll runs alongside Clear Stats' own reload, so an in-flight poll
 // started before the clear can resolve after it and paint the pre-clear
 // numbers straight back over the cleared ones. Same monotonic token
@@ -198,12 +220,11 @@ async function refresh() {
   if (granularity.value !== 'day') await loadPeriods()
 }
 
-let pollTimer: ReturnType<typeof setInterval>
+const poll = useVisiblePolling(refresh, 10_000)
 onMounted(() => {
   void load()
-  pollTimer = setInterval(refresh, 10_000)
+  poll.start()
 })
-onUnmounted(() => clearInterval(pollTimer))
 
 async function clearUsage() {
   if (
@@ -234,6 +255,8 @@ async function clearUsage() {
       <Button size="small" severity="danger" @click="clearUsage">🗑 Clear Stats</Button>
     </h2>
 
+    <BudgetCard />
+
     <div v-if="loading" style="padding: 2rem"><LoadingIndicator /></div>
     <template v-else-if="usage">
       <EmptyState v-if="showDisabledMsg" title="📊 No AI Usage Data">
@@ -244,14 +267,38 @@ async function clearUsage() {
           <div class="usage-stat">
             <div class="num">{{ fmtNum(usage.total_analyses) }}</div>
             <div class="lbl">Clips Analyzed</div>
+            <div v-if="sparks.analyses" class="usage-spark">
+              <ChartView
+                type="line"
+                :data="sparks.analyses"
+                :options="SPARK_OPTIONS"
+                description="Trend of analyses over the last 14 days"
+              />
+            </div>
           </div>
           <div v-if="showTokens" class="usage-stat">
             <div class="num">{{ fmtNum(usage.total_tokens) }}</div>
             <div class="lbl">Total Tokens</div>
+            <div v-if="sparks.tokens" class="usage-spark">
+              <ChartView
+                type="line"
+                :data="sparks.tokens"
+                :options="SPARK_OPTIONS"
+                description="Trend of tokens over the last 14 days"
+              />
+            </div>
           </div>
           <div v-if="showCost" class="usage-stat">
             <div class="num">{{ fmtCost(usage.total_estimated_cost) }}</div>
             <div class="lbl">Estimated Cost</div>
+            <div v-if="sparks.cost" class="usage-spark">
+              <ChartView
+                type="line"
+                :data="sparks.cost"
+                :options="SPARK_OPTIONS"
+                description="Trend of cost over the last 14 days"
+              />
+            </div>
           </div>
           <div v-if="showTokens" class="usage-stat">
             <div class="num">{{ fmtNum(usage.total_tokens_completion) }}</div>
@@ -291,6 +338,8 @@ async function clearUsage() {
           </div>
         </div>
 
+        <UsageCharts :usage="usage" :show-tokens="showTokens" :show-cost="showCost" />
+
         <Card style="margin-bottom: 1.2rem">
           <template #title><h3 style="margin: 0; font: inherit; color: inherit">Current Provider</h3></template>
           <template #content>
@@ -299,6 +348,12 @@ async function clearUsage() {
             </div>
             <div class="status-row">
               <span class="lbl">Model</span><span class="val">{{ usage.model || '—' }}</span>
+            </div>
+            <div v-if="usage.frames_per_clip" class="status-row" data-testid="usage-frames-per-clip">
+              <span class="lbl">Frames per clip</span>
+              <span class="val"
+                >{{ usage.frames_per_clip.short }} up to 30 s, {{ usage.frames_per_clip.long }} over 30 s</span
+              >
             </div>
             <ProviderNote :provider="usage.provider" :show-escalation-note="showEscalationNote" />
           </template>
@@ -322,7 +377,8 @@ async function clearUsage() {
                 <td>
                   {{ m.model || '—'
                   }}<span v-if="m.escalated" style="color: var(--muted); font-size: 0.75em"> (escalated)</span
-                  ><span v-if="m.assistant" style="color: var(--muted); font-size: 0.75em"> (assistant questions)</span>
+                  ><span v-if="m.assistant" style="color: var(--muted); font-size: 0.75em"> (assistant questions)</span
+                  ><span v-if="m.failed" style="color: var(--muted); font-size: 0.75em"> (failed attempts)</span>
                 </td>
                 <td style="text-align: right">{{ fmtNum(m.analyses || 0) }}</td>
                 <template v-if="showTokens">
@@ -401,3 +457,10 @@ async function clearUsage() {
     </template>
   </div>
 </template>
+
+<style scoped>
+.usage-spark {
+  height: 34px;
+  margin-top: 0.5rem;
+}
+</style>

@@ -18,6 +18,9 @@ more often than bounding boxes are. Three rules keep that honest:
   produces daily, and an event that fires daily is noise wearing a
   security label. Breaking glass, gunfire and an alarm going off are not
   daily.
+* **A general sound needs a second one.** "Glass" is every glass sound and
+  "Smash, crash" anything smashing, so neither means breaking glass without
+  another breaking sound in the same clip.
 * **The bar to raise an event is far higher than the bar to mention one.**
   ``vision.audio`` reports anything over 15% because the AI weighs it
   against the frames. An event here moves a risk score and can raise an
@@ -64,9 +67,26 @@ def matches_any(label: str, keywords: frozenset[str]) -> bool:
     )
 
 
-#: Glass being broken. "Breaking" on its own is deliberately absent — it
-#: is a class in its own right and matches far too much.
+#: Sounds that can mean glass being broken. "Breaking" on its own is
+#: deliberately absent — it is a class in its own right and matches far too
+#: much. It only backs one of these up (see :data:`_BREAKING_WORDS`).
 GLASS_KEYWORDS: frozenset[str] = frozenset({"glass", "shatter", "smash"})
+
+#: The words that say something broke, each mapped to the idea it names, so
+#: that "Break" and "Breaking" do not count as two.
+_BREAKING_WORDS: dict[str, str] = {
+    "glass": "glass",
+    "shatter": "shatter",
+    "smash": "smash",
+    "break": "break",
+    "breaking": "break",
+}
+
+#: Confidence the second breaking sound needs before it backs up "Glass" or
+#: "Smash, crash". The same 15% ``vision.audio`` needs to mention a sound at
+#: all. A judgement call, not a measurement: it is low on purpose, because a
+#: missed glass break costs more than a false one.
+_CORROBORATION_CONFIDENCE = 0.15
 
 #: Gunfire and explosions. Rare enough at a home that a false positive
 #: costs one notification, and severe enough that a miss costs everything.
@@ -77,6 +97,14 @@ GUNSHOT_KEYWORDS: frozenset[str] = frozenset({"gunshot", "gunfire", "explosion"}
 #: positive here, which is why this one scores well below the other two
 #: and cannot force an alert on its own.
 ALARM_KEYWORDS: frozenset[str] = frozenset({"alarm", "siren", "smoke detector"})
+
+#: AudioSet's one alarm class that an ordinary household produces daily. It
+#: stays a hint and raises nothing.
+_ALARM_CLOCK: frozenset[str] = frozenset({"alarm clock"})
+
+#: The class AudioSet files an alarm clock under, so a ringing clock is
+#: normally heard as both.
+_GENERAL_ALARM_LABEL = "alarm"
 
 _RULES: tuple[tuple[frozenset[str], SecurityEventType, Severity, str], ...] = (
     (
@@ -100,18 +128,101 @@ _RULES: tuple[tuple[frozenset[str], SecurityEventType, Severity, str], ...] = (
 )
 
 
-def raises_event(label: str, score: float) -> bool:
-    """True when a sound at *score* is one :func:`detect_audio_events` would
-    raise an event for.
+def is_alarming(label: str, score: float) -> bool:
+    """True when a sound at *score* is one an event can be raised from.
 
-    The one definition of "alarming enough to act on", so a caller deciding
-    which classified sounds must not be dropped (``vision.audio`` ranking
-    what reaches the prompt) cannot drift from the rules the events come
-    from.
+    What ``vision.audio`` uses to decide which classified sounds must not be
+    dropped from the prompt, so that the two cannot drift. It includes a
+    general sound such as "Glass", which raises nothing without a second
+    breaking sound but is still worth telling the model about.
     """
-    return score >= _EVENT_CONFIDENCE and any(
-        matches_any(label, rule[0]) for rule in _RULES
+    return (
+        score >= _EVENT_CONFIDENCE
+        and not _is_alarm_clock(label)
+        and any(matches_any(label, rule[0]) for rule in _RULES)
     )
+
+
+def _is_alarm_clock(label: str) -> bool:
+    """True for an alarm clock, however the checkpoint spells it."""
+    return matches_any(label.replace("_", " "), _ALARM_CLOCK)
+
+
+def _sounds_like_an_alarm_clock(label: str, labels: list[tuple[str, float]]) -> bool:
+    """Whether *label*, an alarm sound, is only an alarm clock.
+
+    An alarm clock is one, and so is the general "Alarm" when *labels* also
+    hold an alarm clock at :data:`_EVENT_CONFIDENCE`: the model is naming the
+    same sound twice. The confidence is a judgement call, not a measurement.
+    A car alarm, fire alarm, smoke detector or siren is never explained away.
+    """
+    if _is_alarm_clock(label):
+        return True
+    return label.lower() == _GENERAL_ALARM_LABEL and any(
+        score >= _EVENT_CONFIDENCE and _is_alarm_clock(other) for other, score in labels
+    )
+
+
+def _breaking_words(label: str) -> set[str]:
+    """What *label* says about something breaking."""
+    return {
+        meaning
+        for word, meaning in _BREAKING_WORDS.items()
+        if matches_any(label, frozenset({word}))
+    }
+
+
+def _sounds_like_breaking_glass(
+    label: str, labels: list[tuple[str, float]]
+) -> tuple[bool, str | None]:
+    """Whether *label*, a glass sound, means glass actually broke.
+
+    "Shatter" does on its own, as does a single class that already says both
+    things ("Breaking glass"). "Glass" and "Smash, crash" do only when another
+    sound in *labels* adds something they do not say: "Shatter", "Breaking",
+    or the other of the two. Returns the verdict and that other sound, if it
+    was the reason.
+    """
+    said = _breaking_words(label)
+    if "shatter" in said or len(said) > 1:
+        return True, None
+    for other, score in labels:
+        if score >= _CORROBORATION_CONFIDENCE and _breaking_words(other) - said:
+            return True, other
+    return False, None
+
+
+def _event_for(
+    label: str, score: float, labels: list[tuple[str, float]]
+) -> SecurityEvent | None:
+    """The event *label* raises under the first rule that accepts it, if any."""
+    for keywords, event_type, severity, detail in _RULES:
+        if not matches_any(label, keywords):
+            continue
+        if event_type is SecurityEventType.ALARM_HEARD and _sounds_like_an_alarm_clock(
+            label, labels
+        ):
+            continue
+        alongside = ""
+        if event_type is SecurityEventType.GLASS_BREAK_HEARD:
+            broke, other = _sounds_like_breaking_glass(label, labels)
+            if not broke:
+                continue
+            if other is not None:
+                alongside = f", and also heard '{other}'"
+        return SecurityEvent(
+            event_type=event_type,
+            severity=severity,
+            confidence=min(1.0, max(0.0, score)),
+            detail=(
+                f"{detail} — a sound classifier matched this clip's audio "
+                f"to '{label}' with {score:.0%} confidence{alongside}. "
+                "Audio only: nothing was seen, and the sound may come from "
+                "outside the camera's view."
+            ),
+            evidence={"sound": label, "sound_confidence": round(score, 4)},
+        )
+    return None
 
 
 def detect_audio_events(
@@ -121,7 +232,8 @@ def detect_audio_events(
 
     *labels* are ``(class name, confidence)`` pairs as a sound classifier
     produced them — already filtered for relevance, in no particular
-    order. Everything that is merely informative produces nothing here.
+    order, and all of them, since one can back up another. Everything that
+    is merely informative produces nothing here.
 
     Offsets are zero because there is nothing truthful to put there: the
     classifier reports *what* it heard across the whole window it was
@@ -132,26 +244,10 @@ def detect_audio_events(
     the API and two components for a cosmetic gain; the event's own detail
     text says "Audio only" instead, everywhere the offset is shown.
     """
-    events: list[SecurityEvent] = []
-    for label, score in labels or []:
-        if score < _EVENT_CONFIDENCE:
-            continue
-        for keywords, event_type, severity, detail in _RULES:
-            if not matches_any(label, keywords):
-                continue
-            events.append(
-                SecurityEvent(
-                    event_type=event_type,
-                    severity=severity,
-                    confidence=min(1.0, max(0.0, score)),
-                    detail=(
-                        f"{detail} — a sound classifier matched this clip's audio "
-                        f"to '{label}' with {score:.0%} confidence. Audio only: "
-                        "nothing was seen, and the sound may come from outside "
-                        "the camera's view."
-                    ),
-                    evidence={"sound": label, "sound_confidence": round(score, 4)},
-                )
-            )
-            break
-    return events
+    heard = labels or []
+    raised = (
+        _event_for(label, score, heard)
+        for label, score in heard
+        if score >= _EVENT_CONFIDENCE
+    )
+    return [event for event in raised if event is not None]

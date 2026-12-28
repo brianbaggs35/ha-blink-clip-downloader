@@ -78,7 +78,7 @@ describe('RestoreSection', () => {
     const wrapper = mountSection()
     expect(wrapper.find('.restore-choose').isVisible()).toBe(true)
     expect(wrapper.findComponent(FileUpload).props('chooseLabel')).toBe('Choose backup file…')
-    expect(wrapper.text()).toContain('never overwrites or deletes what you have')
+    expect(wrapper.text()).toContain('adds what is missing and deletes nothing')
   })
 
   it('refuses a file that is not a zip before sending it anywhere', async () => {
@@ -157,6 +157,20 @@ describe('RestoreSection', () => {
       expect(confirm.message).toBe(
         'This adds 180 records to this install, 100 clips of them. ' +
           'Nothing that is already here is overwritten or deleted.',
+      )
+      confirm.settle(false)
+      await clicked
+    })
+
+    it('says so when learned camera history here will be replaced', async () => {
+      const wrapper = await inReview(summary({ tables: [{ ...row('camera_baselines', 3, 0), updated: 2 }] }))
+      const confirm = useConfirmStore()
+      const clicked = button(wrapper, 'Restore this backup').trigger('click')
+      await flushPromises()
+      expect(confirm.message).toBe(
+        'This adds 0 records to this install, 0 clips of them. ' +
+          "2 records of learned camera history here built from fewer clips than the backup's — replaced by the " +
+          "backup's. Nothing else that is already here is overwritten or deleted.",
       )
       confirm.settle(false)
       await clicked

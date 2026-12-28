@@ -3,7 +3,16 @@ import { computed } from 'vue'
 import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import type { RestoreReport } from '../../api/types'
-import { clipNotes, fileStatusSeverity, fileStatusText, nonEmpty, plural, totalAdded } from './words'
+import {
+  clipNotes,
+  fileStatusSeverity,
+  fileStatusText,
+  historyNote,
+  nonEmpty,
+  plural,
+  totalAdded,
+  totalUpdated,
+} from './words'
 
 // What a restore did, and the checks run on the result afterwards. The
 // checks are the verification: that every record in the backup was either
@@ -15,6 +24,7 @@ const props = defineProps<{ report: RestoreReport; clipFolder: string }>()
 const tables = computed(() => nonEmpty(props.report.tables))
 const notes = computed(() => clipNotes(props.report.clips, props.clipFolder))
 const added = computed(() => totalAdded(props.report.tables))
+const updated = computed(() => totalUpdated(props.report.tables))
 </script>
 
 <template>
@@ -51,13 +61,14 @@ const added = computed(() => totalAdded(props.report.tables))
         <tr v-for="table in tables" :key="table.name" :data-table="table.name">
           <th scope="row">{{ table.label }}</th>
           <td data-label="Added" class="added">{{ table.added.toLocaleString() }}</td>
-          <td data-label="Already here">{{ table.skipped.toLocaleString() }}</td>
+          <td data-label="Already here">{{ (table.skipped + table.updated).toLocaleString() }}</td>
         </tr>
       </tbody>
     </table>
     <ul v-if="notes.length" class="clip-notes">
       <li v-for="note in notes" :key="note">{{ note }}</li>
     </ul>
+    <p v-if="updated > 0" class="history-note">{{ historyNote(updated) }}</p>
 
     <template v-if="report.files.length">
       <h4 class="report-heading">Settings and files</h4>
@@ -168,6 +179,10 @@ const added = computed(() => totalAdded(props.report.tables))
     color: var(--muted);
     font-size: 0.82rem;
   }
+}
+.history-note {
+  margin: 0;
+  font-size: 0.88rem;
 }
 .clip-notes {
   margin: 0;

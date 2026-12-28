@@ -10,7 +10,7 @@ import type {
 // only collects *.spec.ts — and never imported by the app.
 
 export function row(name: string, rows: number, added: number, label = name): RestoreTableRow {
-  return { name, label, rows, added, skipped: rows - added }
+  return { name, label, rows, added, skipped: rows - added, updated: 0 }
 }
 
 export function breakdown(overrides: Partial<RestoreClipBreakdown> = {}): RestoreClipBreakdown {

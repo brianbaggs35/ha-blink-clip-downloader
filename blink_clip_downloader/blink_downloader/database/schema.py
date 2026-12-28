@@ -99,7 +99,11 @@ CREATE TABLE IF NOT EXISTS analysis_results (
     -- Set when ai_routine_door_use_enabled cleared the model's suspicious flag
     -- because the clip was one person's brief trip through a marked door
     -- (see security/routine.py). False on every row written before it existed.
-    routine_visit_applied        BOOLEAN DEFAULT FALSE
+    routine_visit_applied        BOOLEAN DEFAULT FALSE,
+    -- The names written into summary, so that they can be taken out of it
+    -- after those people are no longer enrolled. NULL means not worked out
+    -- yet (see _MIGRATIONS).
+    summary_names                TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_analysis_clip   ON analysis_results (clip_id);
 CREATE INDEX IF NOT EXISTS idx_analysis_suspicious ON analysis_results (is_suspicious);
@@ -187,7 +191,8 @@ CREATE TABLE IF NOT EXISTS camera_vehicle_signatures (
     histogram          TEXT NOT NULL DEFAULT '[]',
     histogram_pipeline TEXT NOT NULL DEFAULT 'raw',
     sample_count       INTEGER DEFAULT 0,
-    updated_at         TEXT NOT NULL
+    updated_at         TEXT NOT NULL,
+    learned_until      TEXT NOT NULL DEFAULT ''
 );
 
 -- Single-row marker for the AI Usage tab's "Clear Stats" button: usage
@@ -198,6 +203,55 @@ CREATE TABLE IF NOT EXISTS ai_usage_reset (
     id       INTEGER PRIMARY KEY CHECK (id = 1),
     reset_at TEXT NOT NULL DEFAULT ''
 );
+
+-- The token counts of analyses whose clip has since been deleted, so the AI
+-- Usage tab still shows what was spent on them. Filled by the trigger in
+-- _MIGRATIONS and read through the analysis_usage view. No foreign key: it
+-- outlives the clip. The camera's name is kept for the chart of analyses per
+-- camera.
+CREATE TABLE IF NOT EXISTS removed_analysis_usage (
+    id                           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    clip_id                      TEXT    NOT NULL,
+    analyzed_at                  TEXT    NOT NULL,
+    model                        TEXT    NOT NULL,
+    tokens_prompt                INTEGER NOT NULL DEFAULT 0,
+    tokens_completion            INTEGER NOT NULL DEFAULT 0,
+    escalation_model             TEXT    NOT NULL DEFAULT '',
+    escalation_provider          TEXT    NOT NULL DEFAULT '',
+    escalation_tokens_prompt     INTEGER NOT NULL DEFAULT 0,
+    escalation_tokens_completion INTEGER NOT NULL DEFAULT 0,
+    camera                       TEXT    NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_removed_analysis_usage_run
+    ON removed_analysis_usage (clip_id, analyzed_at, model);
+
+-- What has been paid to AI providers, for the monthly budget (see spend.py).
+-- No foreign key and no camera: it outlives the clips it was spent on.
+CREATE TABLE IF NOT EXISTS ai_spend (
+    id                INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    recorded_at       TEXT NOT NULL,
+    provider          TEXT NOT NULL DEFAULT '',
+    model             TEXT NOT NULL,
+    tokens_prompt     BIGINT NOT NULL DEFAULT 0,
+    tokens_completion BIGINT NOT NULL DEFAULT 0,
+    cost_usd          DOUBLE PRECISION
+);
+CREATE INDEX IF NOT EXISTS idx_ai_spend_recorded ON ai_spend (recorded_at);
+
+-- Tokens a provider billed for an analysis that then failed, so no
+-- analysis_results row holds them. Read by the AI Usage tab. One row per model
+-- asked: ``escalated`` marks the second one.
+CREATE TABLE IF NOT EXISTS failed_analysis_usage (
+    id                INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    provider          TEXT    NOT NULL DEFAULT '',
+    model             TEXT    NOT NULL,
+    tokens_prompt     BIGINT  NOT NULL DEFAULT 0,
+    tokens_completion BIGINT  NOT NULL DEFAULT 0,
+    escalated         BOOLEAN NOT NULL DEFAULT FALSE,
+    recorded_at       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_failed_analysis_usage_recorded
+    ON failed_analysis_usage (recorded_at);
 
 -- The Security Assistant tab's saved chats (see blink_downloader/assistant.py).
 -- One row per chat; ``messages`` is a JSON array of {role, content, at, ...}
@@ -228,6 +282,27 @@ CREATE TABLE IF NOT EXISTS assistant_usage (
 );
 CREATE INDEX IF NOT EXISTS idx_assistant_usage_recorded
     ON assistant_usage (recorded_at);
+
+-- Suspicious-activity alerts until each channel has delivered them (see
+-- blink_downloader/alert_outbox.py). No camera column and no foreign key: the
+-- alert's text is what happened when it was written, and it is still worth
+-- sending if retention has since removed the clip.
+CREATE TABLE IF NOT EXISTS alert_deliveries (
+    id              INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    clip_id         TEXT    NOT NULL DEFAULT '',
+    channel         TEXT    NOT NULL,
+    payload         TEXT    NOT NULL DEFAULT '',
+    image           BYTEA,
+    status          TEXT    NOT NULL,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT    NOT NULL,
+    next_attempt_at TEXT    NOT NULL,
+    finished_at     TEXT    NOT NULL DEFAULT '',
+    last_error      TEXT    NOT NULL DEFAULT '',
+    last_error_at   TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_alert_deliveries_due
+    ON alert_deliveries (status, channel, next_attempt_at);
 
 CREATE TABLE IF NOT EXISTS analysis_queue (
     id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -268,10 +343,19 @@ CREATE TABLE IF NOT EXISTS gdrive_upload_queue (
 );
 CREATE INDEX IF NOT EXISTS idx_gdrive_queue_status ON gdrive_upload_queue (status);
 
+-- hour is the local hour of day. hour_basis stays 'utc' by default on purpose:
+-- a row restored from a backup made before 6.3.0 carries no value, and those
+-- hours are UTC ones (see learning.py's relabel_utc_hours). Every insert here
+-- names 'local' itself.
+-- day_count is how many different days the hour has been seen on and last_day
+-- the latest of them; both NULL on a row from before they were kept.
 CREATE TABLE IF NOT EXISTS camera_baselines (
-    camera TEXT    NOT NULL,
-    hour   INTEGER NOT NULL,
-    count  INTEGER DEFAULT 0,
+    camera     TEXT    NOT NULL,
+    hour       INTEGER NOT NULL,
+    count      INTEGER DEFAULT 0,
+    hour_basis TEXT    NOT NULL DEFAULT 'utc',
+    day_count  INTEGER,
+    last_day   TEXT,
     PRIMARY KEY (camera, hour)
 );
 CREATE TABLE IF NOT EXISTS camera_duration_stats (
@@ -293,7 +377,11 @@ CREATE TABLE IF NOT EXISTS camera_scene_baselines (
     night_sample_count INTEGER DEFAULT 0,
     night_consecutive_deviation_count INTEGER DEFAULT 0,
     candidate_thumbnail TEXT DEFAULT '',
-    night_candidate_thumbnail TEXT DEFAULT ''
+    night_candidate_thumbnail TEXT DEFAULT '',
+    -- Recording time of the latest clip that taught each background, so that a
+    -- clip analyzed late (the queue takes the newest first) cannot undo it.
+    learned_until TEXT NOT NULL DEFAULT '',
+    night_learned_until TEXT NOT NULL DEFAULT ''
 );
 
 -- Human feedback on stored AI verdicts (adaptive learning — "smart brain").
@@ -470,6 +558,9 @@ ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_consecutive_de
 -- has moved (see scene_baseline.py); empty when nothing differs.
 ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS candidate_thumbnail TEXT DEFAULT '';
 ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_candidate_thumbnail TEXT DEFAULT '';
+ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS learned_until TEXT NOT NULL DEFAULT '';
+ALTER TABLE camera_scene_baselines ADD COLUMN IF NOT EXISTS night_learned_until TEXT NOT NULL DEFAULT '';
+ALTER TABLE camera_vehicle_signatures ADD COLUMN IF NOT EXISTS learned_until TEXT NOT NULL DEFAULT '';
 -- 6.1.1: what face recognition counted in each clip, for the Biometrics tab's
 -- Recognition results panel. A row from before this has no outcome (''), which
 -- the panel leaves out rather than counting as "no faces".
@@ -478,6 +569,86 @@ ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS faces_matched INTEGER DEFA
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS faces_unclear INTEGER DEFAULT 0;
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS face_outcome TEXT DEFAULT '';
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS routine_visit_applied BOOLEAN DEFAULT FALSE;
+-- 6.3.0: which names each stored summary holds. For a row from before the
+-- column (or restored from an older backup) that is whoever is enrolled now
+-- and appears in it; anything matched by accident only hides a name too many.
+ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS summary_names TEXT;
+UPDATE analysis_results AS a SET summary_names = COALESCE((
+    SELECT string_agg(DISTINCT e.name, ', ') FROM face_enrollments e
+    WHERE e.name <> '' AND strpos(lower(a.summary), lower(e.name)) > 0
+), '') WHERE a.summary_names IS NULL;
 -- 6.1.3: a clip restored from a backup without its video is kept, not pruned.
 ALTER TABLE clips ADD COLUMN IF NOT EXISTS media_missing BOOLEAN NOT NULL DEFAULT FALSE;
+-- 6.3.0: the anomaly score a clip had against what came before it, NULL when
+-- there was nothing to score against; and activity baselines in local hours.
+ALTER TABLE clips ADD COLUMN IF NOT EXISTS arrival_anomaly_score DOUBLE PRECISION;
+ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS hour_basis TEXT NOT NULL DEFAULT 'utc';
+ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS day_count INTEGER;
+ALTER TABLE camera_baselines ADD COLUMN IF NOT EXISTS last_day TEXT;
+-- 6.3.0: fill an empty spending ledger from the last month's usage, so a
+-- budget set just after upgrading counts what was already spent. The first
+-- tier's provider was never stored, so those rows are priced by model name.
+INSERT INTO ai_spend
+    (recorded_at, provider, model, tokens_prompt, tokens_completion)
+SELECT used.recorded_at, used.provider, used.model,
+       used.tokens_prompt, used.tokens_completion
+FROM (
+    SELECT analyzed_at AS recorded_at, '' AS provider, model,
+           tokens_prompt, tokens_completion
+    FROM analysis_results
+    UNION ALL
+    SELECT analyzed_at, escalation_provider, escalation_model,
+           escalation_tokens_prompt, escalation_tokens_completion
+    FROM analysis_results
+    UNION ALL
+    SELECT recorded_at, provider, model, tokens_prompt, tokens_completion
+    FROM assistant_usage
+) AS used
+WHERE (used.tokens_prompt > 0 OR used.tokens_completion > 0)
+  AND used.recorded_at >= to_char(now() - interval '32 days', 'YYYY-MM-DD')
+  AND NOT EXISTS (SELECT 1 FROM ai_spend);
+-- 6.3.0: keep a deleted analysis's token counts for the AI Usage tab. A
+-- trigger, so that every way a clip can go is covered. These come last because
+-- they name columns added above.
+ALTER TABLE removed_analysis_usage
+    ADD COLUMN IF NOT EXISTS camera TEXT NOT NULL DEFAULT '';
+CREATE OR REPLACE FUNCTION keep_removed_analysis_usage() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO removed_analysis_usage
+        (clip_id, analyzed_at, model, tokens_prompt, tokens_completion,
+         escalation_model, escalation_provider,
+         escalation_tokens_prompt, escalation_tokens_completion, camera)
+    SELECT clip_id, analyzed_at, model,
+           COALESCE(tokens_prompt, 0), COALESCE(tokens_completion, 0),
+           COALESCE(escalation_model, ''), COALESCE(escalation_provider, ''),
+           COALESCE(escalation_tokens_prompt, 0),
+           COALESCE(escalation_tokens_completion, 0),
+           COALESCE(camera, '')
+    FROM gone
+    ON CONFLICT (clip_id, analyzed_at, model) DO NOTHING;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER keep_removed_analysis_usage
+    AFTER DELETE ON analysis_results REFERENCING OLD TABLE AS gone
+    FOR EACH STATEMENT EXECUTE FUNCTION keep_removed_analysis_usage();
+-- Every analysis ever paid for: those still in the library, and those removed
+-- with their clip. A restore can bring a removed one back, which is then
+-- counted once.
+CREATE OR REPLACE VIEW analysis_usage AS
+    SELECT analyzed_at, model, tokens_prompt, tokens_completion,
+           escalation_model, escalation_provider,
+           escalation_tokens_prompt, escalation_tokens_completion, camera
+    FROM analysis_results
+    UNION ALL
+    SELECT analyzed_at, model, tokens_prompt, tokens_completion,
+           escalation_model, escalation_provider,
+           escalation_tokens_prompt, escalation_tokens_completion, camera
+    FROM removed_analysis_usage AS removed
+    WHERE NOT EXISTS (
+        SELECT 1 FROM analysis_results AS kept
+        WHERE kept.clip_id = removed.clip_id
+          AND kept.analyzed_at = removed.analyzed_at
+          AND kept.model = removed.model
+    );
 """

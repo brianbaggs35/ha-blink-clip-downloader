@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** What the add-on actually publishes to Home Assistant.
  *
- * Every row here is something ha_entities.py or app.py really writes — the
+ * Every row here is something ha_entities.py, camera_entities.py or app.py
+ * really writes — the
  * builders on the other tabs generate YAML against exactly these names, so
  * this table doubles as the reference for anyone writing their own.
  */
@@ -21,6 +22,46 @@ const SENSORS = [
     state: 'Percent of the cloud backup account in use — unknown when it is not connected or is unlimited',
     attributes:
       'provider, configured, connected, unlimited, percent_used, used_gb, drive_files_gb, total_gb, free_gb, pending_uploads, failed_uploads, uploaded_clips, uploads_paused, pause_reason',
+  },
+  {
+    entity: 'sensor.blink_usb_storage',
+    state: 'Percent of the Sync Module USB drive in use (only where the Sync Module reports it)',
+    attributes: 'percent_used, full, drives',
+  },
+  {
+    entity: 'binary_sensor.blink_downloader_connected',
+    state: 'On while the add-on is signed in and Blink answers',
+    attributes: '—',
+  },
+  {
+    entity: 'sensor.blink_downloader_pending_analyses',
+    state: 'Clips waiting for AI analysis',
+    attributes: '—',
+  },
+  {
+    entity: 'sensor.blink_downloader_failed_analyses',
+    state: 'Clips whose AI analysis failed',
+    attributes: '—',
+  },
+  {
+    entity: 'binary_sensor.blink_<camera>_suspicious',
+    state: 'On for a set time after a suspicious clip from that camera',
+    attributes: 'camera, until, clip_id, severity, risk_score, confidence, event_type, summary, recorded_at',
+  },
+  {
+    entity: 'sensor.blink_<camera>_last_verdict',
+    state: 'When that camera’s latest verdict was reached',
+    attributes: 'camera, clip_id, suspicious, severity, risk_score, confidence, event_type, summary, recorded_at',
+  },
+  {
+    entity: 'image.blink_<camera>_last_frame',
+    state: 'The key frame of that camera’s latest analyzed clip (only with MQTT set up in Home Assistant)',
+    attributes: '—',
+  },
+  {
+    entity: 'sensor.blink_camera_health',
+    state: 'Cameras and Sync Modules that are offline or have weak Wi-Fi, once that has lasted',
+    attributes: 'offline, weak_wifi, sync_modules_offline',
   },
 ]
 
@@ -91,8 +132,9 @@ const EVENTS = [
 
     <p class="ref-note">
       The two storage sensors are written once per poll cycle and once at startup, so a threshold automation is current
-      within a poll interval of a restart. Nothing here needs the AI features turned on except
-      <code>blink_clip_analyzed</code>.
+      within a poll interval of a restart. The AI features are only needed for <code>blink_clip_analyzed</code>, the two
+      analysis counts and the sensors of each camera. <code>&lt;camera&gt;</code> is the camera's name in lower case
+      with underscores, such as <code>front_door</code>.
     </p>
   </div>
 </template>
