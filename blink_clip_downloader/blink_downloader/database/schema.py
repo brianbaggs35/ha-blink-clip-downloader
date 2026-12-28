@@ -318,7 +318,11 @@ CREATE TABLE IF NOT EXISTS analysis_queue (
     -- it 'failed' outright — see AnalysisQueue._process_one and
     -- BaseAnalyzer.transient_error in analyzer/base.py. Left at 0 for a clip
     -- that has never been retried.
-    retry_count   INTEGER NOT NULL DEFAULT 0
+    retry_count   INTEGER NOT NULL DEFAULT 0,
+    -- Times in a row the add-on stopped while this clip was being analyzed.
+    -- A clip that brings it down (out of memory, say) would otherwise be
+    -- picked up again at every start: see _reset_stale_processing.
+    interrupted_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_queue_status ON analysis_queue (status);
 
@@ -517,6 +521,8 @@ ALTER TABLE gdrive_upload_queue ADD COLUMN IF NOT EXISTS folder_id TEXT DEFAULT 
 DROP INDEX IF EXISTS idx_battery_history_camera;
 CREATE INDEX IF NOT EXISTS idx_battery_history_camera ON battery_history (camera, id DESC);
 ALTER TABLE analysis_queue ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0;
+-- 6.3.1: a clip that keeps stopping the add-on is given up on.
+ALTER TABLE analysis_queue ADD COLUMN IF NOT EXISTS interrupted_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS risk_score DOUBLE PRECISION DEFAULT 0.0;
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS severity TEXT DEFAULT 'routine';
 ALTER TABLE analysis_results ADD COLUMN IF NOT EXISTS event_type TEXT DEFAULT '';

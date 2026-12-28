@@ -129,6 +129,19 @@ _TOPOLOGY_REFRESH_INTERVAL = 300
 # ceiling: a completed refresh ends it much sooner.
 _ARMED_OVERRIDE_TTL = 600.0
 
+# Times a video's thumbnail is tried before the backfill passes it over. More
+# than one, since ffmpeg can time out on a busy machine.
+_THUMBNAIL_ATTEMPTS = 3
+
+
+def _file_version(path: str) -> tuple[int, int]:
+    """What changes when the file at *path* is written again."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return (0, 0)
+    return (info.st_mtime_ns, info.st_size)
+
 
 async def probe_clip_duration(video_path: Path) -> int:
     """Best-effort clip duration in whole seconds, via ffprobe.
@@ -377,6 +390,9 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self.two_fa_prompt: int = 0
         # Codes in a row that nobody answered -- see _two_fa_prompt_seconds().
         self._two_fa_unanswered = 0
+        # Videos the thumbnail backfill failed on: the file as it then was,
+        # and how many times in a row.
+        self._thumbnail_failures: dict[str, tuple[tuple[int, int], int]] = {}
         self._two_fa_waiting = False
         self._new_code_wanted = False
         self._two_fa_wait_cancelled = False
@@ -2624,6 +2640,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         paths = await self._db.get_all_file_paths()
         if self.leave_alone is not None:
             paths -= await self.leave_alone()
+        # A video ffmpeg cannot read would otherwise be tried on every poll,
+        # and enough of them would fill the batch for good.
+        paths -= {
+            path
+            for path, (version, failures) in self._thumbnail_failures.items()
+            if failures >= _THUMBNAIL_ATTEMPTS and version == _file_version(path)
+        }
         pending = await asyncio.to_thread(
             self._storage.missing_thumbnails, sorted(paths), limit
         )
@@ -2634,7 +2657,25 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
                 video_path, video_path.with_suffix(".jpg")
             ):
                 generated += 1
+                self._thumbnail_failures.pop(str(video_path), None)
+            else:
+                self._note_thumbnail_failure(str(video_path))
         return generated
+
+    def _note_thumbnail_failure(self, path: str) -> None:
+        """Count a failed thumbnail against the file as it is now, so one that
+        is downloaded again gets fresh attempts."""
+        version = _file_version(path)
+        previous, failures = self._thumbnail_failures.get(path, (version, 0))
+        failures = failures + 1 if previous == version else 1
+        self._thumbnail_failures[path] = (version, failures)
+        if failures == _THUMBNAIL_ATTEMPTS:
+            _LOGGER.warning(
+                "No thumbnail could be made for %s in %d tries; leaving it "
+                "until the add-on restarts",
+                loggable(path),
+                failures,
+            )
 
     # ------------------------------------------------------------------
     # Internal: auth helpers
