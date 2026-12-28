@@ -82,16 +82,27 @@ def _local_day_bounds(days_ago: int = 0) -> tuple[str, str]:
     (see ``init()``'s ``server_settings`` comment), so "today" must be
     resolved via local midnight and converted back to UTC here rather than
     compared as a bare UTC calendar-date string — otherwise evenings in any
-    timezone behind UTC roll over into "tomorrow" hours early.
+    timezone behind UTC roll over into "tomorrow" hours early. Each midnight
+    takes the UTC offset in force on its own date (see
+    :func:`local_date_bounds`), so a clock change does not shift past days.
     """
-    local_midnight = (
-        datetime.now(UTC)
-        .astimezone()
-        .replace(hour=0, minute=0, second=0, microsecond=0)
-    )
-    start = local_midnight - timedelta(days=days_ago)
-    end = start + timedelta(days=1)
-    return start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat()
+    day = datetime.now(UTC).astimezone().date() - timedelta(days=days_ago)
+    return _local_midnight(day), _local_midnight(day + timedelta(days=1))
+
+
+def _local_midnight(day: date) -> str:
+    """The UTC instant at which the local calendar *day* begins."""
+    return datetime.combine(day, time.min).astimezone(UTC).isoformat()
+
+
+def _local_days(days: int) -> tuple[list[str], list[str]]:
+    """The last *days* local calendar days, oldest first, and the UTC instant
+    each begins at. The two lists are what a query needs to group rows by local
+    day with ``width_bucket``, whatever the clocks did in between.
+    """
+    today = datetime.now(UTC).astimezone().date()
+    wanted = [today - timedelta(days=n) for n in reversed(range(max(days, 1)))]
+    return [day.isoformat() for day in wanted], [_local_midnight(d) for d in wanted]
 
 
 def local_date_bounds(day: date) -> tuple[str, str]:
@@ -213,26 +224,3 @@ def _suspicious_clips_where(period: str | None) -> tuple[str, list[str]]:
         where += " AND c.timestamp < ?"
         params.append(end)
     return where, params
-
-
-def _local_utc_offset_sql() -> str:
-    """SQL ``INTERVAL`` literal (e.g. ``"-03:00"``) for the system's current
-    UTC offset — see :func:`_local_day_bounds`. For GROUP BY queries that
-    need ``to_char()``/``EXTRACT()`` to read local calendar fields instead
-    of the UTC ones the pinned-UTC session (see ``init()``) would otherwise
-    produce.
-
-    Always interpolated directly into query text, never bound as a ``?``
-    parameter: asyncpg encodes a bound interval from a Python ``timedelta``
-    with a nonzero ``days`` field whenever the offset is negative (that's
-    just how a negative ``timedelta`` under 24h normalizes), and Postgres's
-    ``AT TIME ZONE interval`` rejects that outright ("time zone interval
-    must not contain months or days") — a literal ``HH:MM`` string
-    sidesteps the whole problem. Always machine-computed from the system
-    clock, never user input, so interpolating it directly is safe.
-    """
-    offset = datetime.now().astimezone().utcoffset() or timedelta(0)
-    total_minutes = int(offset.total_seconds() // 60)
-    sign = "-" if total_minutes < 0 else "+"
-    total_minutes = abs(total_minutes)
-    return f"{sign}{total_minutes // 60:02d}:{total_minutes % 60:02d}"

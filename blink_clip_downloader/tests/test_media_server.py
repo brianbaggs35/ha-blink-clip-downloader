@@ -1827,7 +1827,7 @@ async def test_ai_usage_daily_totals_for_today(
 
     assert len(data["daily"]) == 1
     row = data["daily"][0]
-    # Bucketed by local calendar day (see database._local_utc_offset_sql),
+    # Bucketed by local calendar day (see database._local_days),
     # not the UTC date — this host's real UTC offset makes the two diverge
     # for part of each day, which is exactly the bug this asserts against.
     assert row["day"] == datetime.now(UTC).astimezone().date().isoformat()
