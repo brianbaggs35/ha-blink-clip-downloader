@@ -15,10 +15,20 @@ from datetime import UTC, datetime, timedelta
 import asyncpg
 from asyncpg.pool import PoolConnectionProxy
 
+from ..log_text import loggable
 from .schema import _MIGRATIONS, _SCHEMA
 from .search import SEARCH_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Times in a row an analysis may be cut off by the add-on stopping before the
+#: clip is listed as failed instead. A judgement call: a restart or an update
+#: can cut one off once or twice without the clip being to blame.
+_MAX_INTERRUPTIONS = 3
+_INTERRUPTED_ERROR = (
+    "The add-on stopped three times in a row while analyzing this clip, so it "
+    "was not tried again. Retry it here."
+)
 
 # What a release before 6.3.0 saved as "not suspicious" for a clip no frame
 # could be read from. Today's analyzer raises instead (NoFramesError).
@@ -214,30 +224,61 @@ class ConnectionMixin(_DatabaseBase):
 
         Items land in 'processing' when the app crashes or is restarted
         mid-analysis/mid-upload. They are never retried otherwise because
-        each queue only fetches status='pending'. Covers both background
-        queue tables (analysis_queue, gdrive_upload_queue) — table names
-        are hardcoded literals from this tuple, not user input, so an
-        f-string is safe here (asyncpg placeholders can't parameterize
-        identifiers).
+        each queue only fetches status='pending'. An analysis is counted each
+        time, see :meth:`_reset_interrupted_analyses`.
         """
         assert self._pool is not None
-        for table in ("analysis_queue", "gdrive_upload_queue"):
-            count = await self._pool.fetchval(
-                f"SELECT COUNT(*) FROM {table} WHERE status='processing'"
+        await self._reset_interrupted_analyses()
+        count = await self._pool.fetchval(
+            "SELECT COUNT(*) FROM gdrive_upload_queue WHERE status='processing'"
+        )
+        if count:
+            await self._pool.execute(
+                "UPDATE gdrive_upload_queue SET status='pending', completed_at='', "
+                "error_message='' WHERE status='processing'"
             )
-            if count:
-                await self._pool.execute(
-                    f"UPDATE {table} SET status='pending', completed_at='', "
-                    "error_message='' WHERE status='processing'"
-                )
-                _LOGGER.info(
-                    "Reset %d stale processing item(s) to pending in %s", count, table
-                )
+            _LOGGER.info("Reset %d stale Google Drive upload(s) to pending", count)
         # An alert still marked as being sent was cut off with the add-on:
         # sending it again is better than losing it.
         await self._pool.execute(
             "UPDATE alert_deliveries SET status='pending' WHERE status='sending'"
         )
+
+    async def _reset_interrupted_analyses(self) -> None:
+        """Put analyses that were running when the add-on stopped back in the
+        queue, and give up on one that has been cut off
+        :data:`_MAX_INTERRUPTIONS` times in a row: it may be what stops it.
+        """
+        assert self._pool is not None
+        rows = await self._pool.fetch(
+            """
+            UPDATE analysis_queue SET
+                interrupted_count = interrupted_count + 1,
+                status = CASE WHEN interrupted_count + 1 < $1
+                    THEN 'pending' ELSE 'failed' END,
+                completed_at = CASE WHEN interrupted_count + 1 < $1
+                    THEN '' ELSE $2 END,
+                error_message = CASE WHEN interrupted_count + 1 < $1
+                    THEN '' ELSE $3 END
+            WHERE status='processing'
+            RETURNING clip_id, status
+            """,
+            _MAX_INTERRUPTIONS,
+            datetime.now(UTC).isoformat(),
+            _INTERRUPTED_ERROR,
+        )
+        for row in rows:
+            if row["status"] == "failed":
+                _LOGGER.warning(
+                    "Gave up analyzing clip %s: %s",
+                    loggable(row["clip_id"]),
+                    _INTERRUPTED_ERROR,
+                )
+            else:
+                _LOGGER.info(
+                    "Reset interrupted analysis of clip %s to pending",
+                    loggable(row["clip_id"]),
+                )
 
     async def close(self) -> None:
         if self._pool:
