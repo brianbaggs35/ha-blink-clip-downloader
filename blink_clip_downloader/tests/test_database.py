@@ -67,7 +67,7 @@ _EAST_OF_UTC_TZ = "Asia/Tokyo"
 def _local_timezone(tz_name: str):
     """Force the process's local timezone for the duration of the block.
 
-    database._local_day_bounds and _local_utc_offset_sql both derive
+    database._local_day_bounds and _local_days both derive
     "local" purely from ``datetime.now().astimezone()``, which reads this
     process's TZ — the same mechanism HA Supervisor uses to set the
     container's zone. Forcing it here exercises the real local/UTC
@@ -1188,6 +1188,42 @@ async def test_day_and_week_counts_across_month_and_year_boundaries(
         )
         listed = await db.get_clips(ClipFilters(since=since))
         assert {c["id"] for c in listed} == {"today", "yesterday", "week_edge"}
+
+
+async def test_days_before_a_clock_change_keep_their_own_offset(
+    db: ClipDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression test: counts and daily usage for days before a clock change
+    were bounded with today's UTC offset, an hour out (BCD-202)."""
+    # New York is back on standard time (UTC-5); the week began on 29 October,
+    # still on daylight time (UTC-4).
+    monkeypatch.setattr(
+        _FrozenClock, "frozen", datetime(2026, 11, 5, 17, 0, tzinfo=UTC)
+    )
+    with (
+        _local_timezone("America/New_York"),
+        mock.patch("blink_downloader.database.sql.datetime", _FrozenClock),
+    ):
+        # 00:30 on 29 October, local: inside the week.
+        await db.add_clip(_make_clip("edge", timestamp="2026-10-29T04:30:00+00:00"))
+        # 23:30 on 28 October, local: before it.
+        await db.add_clip(_make_clip("old", timestamp="2026-10-29T03:30:00+00:00"))
+        # Either side of the change: 00:30 local on 31 October and 2 November.
+        for clip_id, analyzed_at in (
+            ("edge", "2026-10-31T04:30:00+00:00"),
+            ("old", "2026-11-02T05:30:00+00:00"),
+        ):
+            row = _make_analysis_tokens(clip_id, "llava:7b", 100, 20)
+            row["analyzed_at"] = analyzed_at
+            await db.add_analysis_result(row)
+
+        stats = await db.get_stats()
+        daily = await db.get_daily_usage_stats()
+        cameras = await db.get_daily_camera_analyses()
+
+    assert stats["week_count"] == 1
+    assert [row["day"] for row in daily] == ["2026-11-02", "2026-10-31"]
+    assert [row["day"] for row in cameras] == ["2026-10-31", "2026-11-02"]
 
 
 async def test_get_stats_recognized_count(db: ClipDatabase) -> None:
@@ -3737,7 +3773,7 @@ async def test_get_daily_usage_stats_separates_different_days(
     daily = await db.get_daily_usage_stats()
     assert len(daily) == 2
     days = {row["day"] for row in daily}
-    # Bucketed by local calendar day (see database._local_utc_offset_sql),
+    # Bucketed by local calendar day (see database._local_days),
     # not the UTC date these fixtures happen to be built from.
     today_local = today.astimezone().date().isoformat()
     yesterday_local = (today - timedelta(days=1)).astimezone().date().isoformat()

@@ -10,16 +10,23 @@ domain and :mod:`.detections` and so lives on the composed class.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from .core import _DatabaseBase
 from .sql import (
     _local_day_bounds,
-    _local_utc_offset_sql,
+    _local_days,
     _qm,
     _suspicious_clips_where,
 )
+
+
+def _local_day_sql(column: str) -> str:
+    """SQL for the local day of the stored time in *column*. Takes the two
+    parameters :func:`_local_days` returns, in that order.
+    """
+    return f"(?::text[])[width_bucket({column}::timestamptz, ?::text[]::timestamptz[])]"
 
 
 class AnalysisResultsMixin(_DatabaseBase):
@@ -450,7 +457,7 @@ class AnalysisResultsMixin(_DatabaseBase):
         """Return per-day, per-model token totals for the AI Usage tab's daily history.
 
         Buckets ``analysis_usage`` by local calendar day (see
-        :func:`_local_utc_offset_sql`), from ``analyzed_at``, over the
+        :func:`_local_days`), from ``analyzed_at``, over the
         trailing *days* days, respecting the same "Clear Stats" cutoff as
         :meth:`get_token_usage_stats`. One row per ``(day, model)`` pair —
         tier-1 and escalation usage are kept as separate rows (tagged via
@@ -465,21 +472,11 @@ class AnalysisResultsMixin(_DatabaseBase):
             return []
 
         reset_at = await self._get_ai_usage_reset_at()
-        tz = _local_utc_offset_sql()
-        cutoff = (
-            (datetime.now(UTC).astimezone() - timedelta(days=days - 1))
-            .date()
-            .isoformat()
-        )
+        day_names, day_starts = _local_days(days)
+        in_window = (day_names, day_starts, day_starts[0])
 
-        # Compared as text (to_char output), not cast to ::date — casting the
-        # column to a typed date makes PostgreSQL's parameter-type inference
-        # expect a native `date` object for `?` too, rejecting the plain ISO
-        # date *string* `cutoff` actually passed in.
-        conditions = [
-            f"to_char(analyzed_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') >= ?"
-        ]
-        params: list[str] = [cutoff]
+        conditions = ["analyzed_at >= ?"]
+        params: list[str] = []
         if reset_at:
             conditions.append("analyzed_at > ?")
             params.append(reset_at)
@@ -488,7 +485,7 @@ class AnalysisResultsMixin(_DatabaseBase):
         primary_rows = await self._pool.fetch(
             _qm(
                 f"""
-                SELECT to_char(analyzed_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day, model,
+                SELECT {_local_day_sql("analyzed_at")} AS day, model,
                        COUNT(*)                            AS analyses,
                        COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
                        COALESCE(SUM(tokens_completion), 0)  AS tokens_completion
@@ -497,13 +494,14 @@ class AnalysisResultsMixin(_DatabaseBase):
                 GROUP BY day, model
                 """
             ),
+            *in_window,
             *params,
         )
 
         escalation_rows = await self._pool.fetch(
             _qm(
                 f"""
-                SELECT to_char(analyzed_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day,
+                SELECT {_local_day_sql("analyzed_at")} AS day,
                        escalation_model AS model,
                        COUNT(*)                                       AS analyses,
                        COALESCE(SUM(escalation_tokens_prompt), 0)     AS tokens_prompt,
@@ -513,20 +511,19 @@ class AnalysisResultsMixin(_DatabaseBase):
                 GROUP BY day, escalation_model
                 """
             ),
+            *in_window,
             *params,
         )
 
-        recorded_conditions = [
-            f"to_char(recorded_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') >= ?"
-        ]
-        recorded_params: list[str] = [cutoff]
+        recorded_conditions = ["recorded_at >= ?"]
+        recorded_params: list[str] = []
         if reset_at:
             recorded_conditions.append("recorded_at > ?")
             recorded_params.append(reset_at)
         assistant_rows = await self._pool.fetch(
             _qm(
                 f"""
-                SELECT to_char(recorded_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day,
+                SELECT {_local_day_sql("recorded_at")} AS day,
                        model,
                        COUNT(*)                             AS analyses,
                        COALESCE(SUM(tokens_prompt), 0)      AS tokens_prompt,
@@ -536,13 +533,14 @@ class AnalysisResultsMixin(_DatabaseBase):
                 GROUP BY day, model
                 """
             ),
+            *in_window,
             *recorded_params,
         )
 
         failed_rows = await self._pool.fetch(
             _qm(
                 f"""
-                SELECT to_char(recorded_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day,
+                SELECT {_local_day_sql("recorded_at")} AS day,
                        model,
                        escalated,
                        COUNT(*)                             AS analyses,
@@ -553,6 +551,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                 GROUP BY day, model, escalated
                 """
             ),
+            *in_window,
             *recorded_params,
         )
 
@@ -592,16 +591,9 @@ class AnalysisResultsMixin(_DatabaseBase):
             return []
 
         reset_at = await self._get_ai_usage_reset_at()
-        tz = _local_utc_offset_sql()
-        cutoff = (
-            (datetime.now(UTC).astimezone() - timedelta(days=days - 1))
-            .date()
-            .isoformat()
-        )
-        conditions = [
-            f"to_char(analyzed_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') >= ?"
-        ]
-        params: list[str] = [cutoff]
+        day_names, day_starts = _local_days(days)
+        conditions = ["analyzed_at >= ?"]
+        params: list[str] = [day_starts[0]]
         if reset_at:
             conditions.append("analyzed_at > ?")
             params.append(reset_at)
@@ -609,7 +601,7 @@ class AnalysisResultsMixin(_DatabaseBase):
         rows = await self._pool.fetch(
             _qm(
                 f"""
-                SELECT to_char(analyzed_at::timestamptz AT TIME ZONE INTERVAL '{tz}', 'YYYY-MM-DD') AS day,
+                SELECT {_local_day_sql("analyzed_at")} AS day,
                        camera,
                        COUNT(*) AS analyses
                 FROM analysis_usage
@@ -618,6 +610,8 @@ class AnalysisResultsMixin(_DatabaseBase):
                 ORDER BY day, camera
                 """
             ),
+            day_names,
+            day_starts,
             *params,
         )
         return [dict(r) for r in rows]
