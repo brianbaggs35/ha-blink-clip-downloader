@@ -8,9 +8,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .atomic_write import write_atomic
+
 _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_MANIFEST_FILE = Path("/data/clip_manifest.json")
+
+
+def _entry(line: bytes) -> dict[str, Any]:
+    """The record on *line*; empty for a damaged one."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
 class ClipManifest:
@@ -35,6 +46,54 @@ class ClipManifest:
                 fh.write(json.dumps(record) + "\n")
         except OSError as exc:
             _LOGGER.warning("Could not write to manifest %s: %s", self._file, exc)
+
+    def _lines(self) -> list[bytes]:
+        try:
+            return self._file.read_bytes().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def find_gone(
+        self, known_ids: set[str] | None, known_paths: set[str]
+    ) -> set[bytes]:
+        """The entries of clips that are gone: no library record and no video.
+
+        *known_ids* and *known_paths* are what the library holds, ``None`` and
+        empty without one. Without a library the videos are all there is to go
+        by, so when not one listed video is there, nothing is called gone: that
+        is also what storage that is not mounted looks like. Only reads, so it
+        is safe to run in a thread.
+        """
+        gone: set[bytes] = set()
+        any_video = False
+        for line in self._lines():
+            record = _entry(line)
+            clip_id, path = record.get("id"), record.get("path")
+            if not isinstance(clip_id, str) or not isinstance(path, str):
+                continue
+            if known_ids is not None and (clip_id in known_ids or path in known_paths):
+                continue
+            if Path(path).exists():
+                any_video = True
+            else:
+                gone.add(line)
+        if known_ids is None and not any_video:
+            return set()
+        return gone
+
+    def remove(self, gone: set[bytes]) -> int:
+        """Drop the *gone* entries; returns how many lines went.
+
+        The file is read again here, so an entry added since :meth:`find_gone`
+        looked is kept.
+        """
+        if not gone:
+            return 0
+        lines = self._lines()
+        kept = [line for line in lines if line not in gone]
+        if len(kept) < len(lines):
+            write_atomic(self._file, b"".join(line + b"\n" for line in kept))
+        return len(lines) - len(kept)
 
     def read_all(self) -> list[dict[str, Any]]:
         """Return all manifest records as a list (for inspection / testing)."""

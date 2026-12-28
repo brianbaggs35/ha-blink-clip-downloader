@@ -10108,6 +10108,9 @@ async def test_gdrive_pause_and_resume(db: ClipDatabase) -> None:
 
         resp = await tc.post("/api/storage/gdrive/pause", json={"paused": False})
         assert (await resp.json())["paused"] is False
+        for body in ({}, {"paused": "no"}):
+            resp = await tc.post("/api/storage/gdrive/pause", json=body)
+            assert resp.status == 400
         gdrive_client.set_uploads_paused.assert_called_with(False)
         # Someone pressing Resume has usually just fixed whatever caused
         # the queue to hold off, so it should not sit out the rest of it.
@@ -12284,3 +12287,78 @@ async def test_dashboard_figures_are_served(client):
     assert set(data) == {"days", "today", "hours", "attention", "detection"}
     assert len(data["days"]) == 7
     assert len(data["hours"]) == 24
+
+
+# ---------------------------------------------------------------------------
+# true/false in a request body must be a real JSON boolean
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["false", 0, 1, None, [], {}])
+async def test_star_clip_refuses_what_is_not_a_boolean(
+    client: TestClient, db: ClipDatabase, value: object
+) -> None:
+    await db.add_clip(_make_clip("sb1"))
+    resp = await client.put("/api/clips/sb1/star", json={"starred": value})
+    assert resp.status == 400
+    assert await resp.text() == "starred must be true or false"
+    clip = await db.get_clip("sb1")
+    assert clip is not None and clip["starred"] is False
+
+
+async def test_star_clip_without_a_value_stars(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    await db.add_clip(_make_clip("sb2"))
+    resp = await client.put("/api/clips/sb2/star", json={})
+    assert (await resp.json())["starred"] is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"correct": 1},
+        {"correct": "false"},
+        {"correct": False, "corrected_suspicious": "no"},
+    ],
+)
+async def test_feedback_refuses_what_is_not_a_boolean(
+    client: TestClient, db: ClipDatabase, body: dict
+) -> None:
+    resp = await client.post("/api/ai/feedback/c1", json=body)
+    assert resp.status == 400
+    assert "must be true or false" in await resp.text()
+
+
+@pytest.mark.parametrize("switch", ["is_car_camera", "auto_analyze"])
+async def test_camera_configs_refuse_a_switch_that_is_text(
+    client: TestClient, switch: str
+) -> None:
+    resp = await client.put(
+        "/api/ai/camera-configs", json=[{"camera": "Front Door", switch: "false"}]
+    )
+    assert resp.status == 400
+    assert await resp.text() == f"{switch} must be true or false"
+
+
+async def test_camera_configs_store_a_null_text_as_empty(client: TestClient) -> None:
+    resp = await client.put(
+        "/api/ai/camera-configs",
+        json=[{"camera": "Front Door", "description": None, "custom_prompt": None}],
+    )
+    assert resp.status == 200
+    saved = await (await client.get("/api/ai/camera-configs")).json()
+    assert saved[0]["description"] == ""
+    assert saved[0]["custom_prompt"] == ""
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"car_description": {"a": 1}}, {"car_description": None}]
+)
+async def test_vehicle_settings_refuse_what_is_not_text(
+    client: TestClient, body: dict
+) -> None:
+    resp = await client.put("/api/vehicle/settings", json=body)
+    assert resp.status == 400
+    assert await resp.text() == "car_description must be text"

@@ -4375,3 +4375,60 @@ def test_severity_is_available_only_with_the_security_layer(
         setattr(base_config, name, value)
 
     assert BlinkClipDownloaderApp._severity_available(base_config) is expected
+
+
+def _manifest_clips(app, tmp_path: Path, *ids: str) -> None:
+    for clip_id in ids:
+        app._manifest.append({"id": clip_id, "path": str(tmp_path / f"{clip_id}.mp4")})
+
+
+async def test_a_poll_clears_deleted_clips_from_the_manifest_once_an_hour(
+    app, tmp_path, monkeypatch
+):
+    app._config.create_clip_manifest = True
+    app._config.enable_library_db = True
+    monkeypatch.setattr(type(app._db), "is_open", True)
+    app._db.get_all_clip_ids = AsyncMock(return_value={"kept"})
+    app._db.get_all_file_paths = AsyncMock(return_value=set())
+    _manifest_clips(app, tmp_path, "kept", "deleted")
+
+    await app._prune_manifest()
+    assert [r["id"] for r in app._manifest.read_all()] == ["kept"]
+
+    _manifest_clips(app, tmp_path, "deleted-later")
+    await app._prune_manifest()
+    assert app._manifest.count() == 2
+
+    app._manifest_pruned_at -= 3600
+    await app._prune_manifest()
+    assert app._manifest.count() == 1
+
+
+async def test_the_manifest_is_cleared_by_files_alone_without_a_library(app, tmp_path):
+    app._config.create_clip_manifest = True
+    app._config.enable_library_db = False
+    app._db.get_all_clip_ids = AsyncMock()
+    (tmp_path / "kept.mp4").write_bytes(b"video")
+    _manifest_clips(app, tmp_path, "kept", "deleted")
+
+    await app._prune_manifest()
+
+    assert [r["id"] for r in app._manifest.read_all()] == ["kept"]
+    app._db.get_all_clip_ids.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("manifest", "library_open"), [(False, True), (True, False)])
+async def test_the_manifest_is_left_alone(
+    app, tmp_path, monkeypatch, manifest, library_open
+):
+    """Switched off, or with a library that cannot say which clips it has."""
+    app._config.create_clip_manifest = manifest
+    app._config.enable_library_db = True
+    monkeypatch.setattr(type(app._db), "is_open", library_open)
+    app._db.get_all_clip_ids = AsyncMock(return_value=set())
+    _manifest_clips(app, tmp_path, "deleted")
+
+    await app._prune_manifest()
+
+    assert app._manifest.count() == 1
+    app._db.get_all_clip_ids.assert_not_awaited()

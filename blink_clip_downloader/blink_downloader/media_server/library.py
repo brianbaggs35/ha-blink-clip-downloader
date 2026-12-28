@@ -33,6 +33,7 @@ from .support import (
     _INVALID_REQUEST_BODY,
     _json_object,
     _paging,
+    _require_bool,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -243,11 +244,8 @@ class LibraryRoutesMixin(StorageRoutesMixin):
 
     async def _handle_star_clip(self, request: web.Request) -> web.Response:
         clip_id = request.match_info["id"]
-        try:
-            body = await request.json()
-            starred = bool(body.get("starred", True))
-        except Exception:  # noqa: BLE001
-            raise web.HTTPBadRequest(text=_INVALID_JSON_BODY)
+        body = await _json_object(request)
+        starred = _require_bool(body, "starred", True)
         found = await self._db.star_clip(clip_id, starred)
         if not found:
             raise web.HTTPNotFound(text=_CLIP_NOT_FOUND)

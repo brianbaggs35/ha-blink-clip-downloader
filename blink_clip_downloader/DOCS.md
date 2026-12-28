@@ -665,7 +665,7 @@ answer 200, so they never cause a restart loop. With the web UI turned off, port
 | Option | Default | Description |
 |--------|---------|-------------|
 | `webhook_url` | `""` | POST clip metadata to this URL after each download. A failed call logs only the server's address, never the path or query, which often hold a secret |
-| `create_clip_manifest` | `true` | Append metadata to `/data/clip_manifest.json` |
+| `create_clip_manifest` | `true` | Append metadata to `/data/clip_manifest.json`; clips that have been deleted are cleared out of it within an hour |
 
 ### Home Assistant Entities
 
@@ -4300,7 +4300,7 @@ Downloaded clips are saved under the `share` folder, accessible via:
 | `/data/auth_credentials.json` | Cached Blink auth tokens (do not edit) |
 | `/data/blink_hardware_id.txt` | Stable device ID presented to Blink during login (do not edit) |
 | `/data/downloaded_clips.json` | Tracker of downloaded clip IDs, the bookmark the next poll asks Blink for clips from, and the clips that are failing to download (kept 7 days) |
-| `/data/clip_manifest.json` | Newline-delimited JSON log of all downloads |
+| `/data/clip_manifest.json` | Newline-delimited JSON log of the downloaded clips that still exist |
 | `/data/postgresql/17/main/` | Bundled PostgreSQL data directory powering the web UI and AI analysis |
 | `/data/stats.json` | Latest statistics snapshot |
 | `/data/last_digest.json` | Timestamp of the last daily digest |
