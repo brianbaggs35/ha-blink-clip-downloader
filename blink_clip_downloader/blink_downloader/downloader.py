@@ -310,6 +310,29 @@ def _fahrenheit_to_celsius(temperature_f: float | None) -> float | None:
     return round((temperature_f - 32) / 9.0 * 5.0, 1)
 
 
+class _Listing:
+    """Stands in for blinkpy's manifest set while a manifest is read, keeping
+    what that manifest lists. Its length counts the clips already known too, so
+    blinkpy's "new clip(s)" message stays about new ones.
+    """
+
+    def __init__(self, known: Any) -> None:
+        self.items: dict[Any, Any] = {}
+        self._set_type: Any = type(known)
+        self._known_ids = {item.id for item in known}
+        self._known = len(known)
+
+    def __len__(self) -> int:
+        return self._known + len(self.items.keys() - self._known_ids)
+
+    def add(self, item: Any) -> None:
+        self.items[item.id] = item
+
+    def listed(self) -> Any:
+        """What was listed, as a set of blinkpy's own kind."""
+        return self._set_type(self.items.values())
+
+
 class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
     """Handles Blink authentication and streaming clip downloads."""
 
@@ -1845,17 +1868,29 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         """Ask *sync* for its local-storage manifest, also when its drive is full.
 
         blinkpy asks nothing unless the drive is "active", so for a full one
-        its flag is set for this request only and then put back.
+        its flag is set for this request only and then put back. Its set of
+        clips is also only ever added to, keeping removed clips and the manifest
+        id each was first seen under, so it is replaced by what a fresh
+        manifest lists.
         """
-        if not full:
-            await sync.update_local_storage_manifest()
-            return
-        previous = sync._local_storage["status"]
-        sync._local_storage["status"] = True
+        storage: Any = getattr(sync, "_local_storage", {})
+        known = storage.get("manifest")
+        listing = None if known is None else _Listing(known)
+        if listing is not None:
+            storage["manifest"] = listing
+        previous = storage.get("status")
+        if full:
+            storage["status"] = True
+        fresh = False
         try:
             await sync.update_local_storage_manifest()
+            # Only a manifest that was read through says what is gone.
+            fresh = storage.get("manifest_stale") is False
         finally:
-            sync._local_storage["status"] = previous
+            if full:
+                storage["status"] = previous
+            if listing is not None:
+                storage["manifest"] = listing.listed() if fresh else known
 
     async def _refresh_local_storage_manifest(
         self, sync_name: str, sync: Any
@@ -2070,10 +2105,10 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._local_slots -= 1
         try:
             _LOGGER.info(
-                "Preparing local-storage clip %s from %r (~%.1f KB)",
+                "Preparing local-storage clip %s from %r (~%d KB)",
                 item.id,
                 camera_name,
-                int(item.size or 0) / 1024,
+                int(item.size or 0),  # blinkpy reports KiB
             )
             await item.prepare_download(self._blink)
             success = await item.download_video(

@@ -980,7 +980,7 @@ differences that come from the drive's clip list saying little about each clip:
 A drive clip that fails to download is retried with the same growing delay as a cloud clip
 (see [How a clip is never skipped](#how-a-clip-is-never-skipped)) and does not hold up the
 others. After it is given up on, it is tried again a week after its first failure, since it
-is still on the drive.
+is still on the drive. A clip you remove from the drive is no longer tried.
 
 **A full USB drive:** when Blink reports a Sync Module's drive as full, the **Sync Module**
 tab shows **Local Storage full** with a warning. Blink may not save new clips to a full
