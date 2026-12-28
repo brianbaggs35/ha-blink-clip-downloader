@@ -10,6 +10,7 @@ import os
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -5425,6 +5426,15 @@ async def test_a_failed_manifest_request_keeps_what_was_known():
 
     assert _listed(sync) == [(1, "101")]
     assert sync._local_storage["status"] is True
+
+
+async def test_a_module_with_no_set_of_clips_is_still_asked():
+    sync = SimpleNamespace(update_local_storage_manifest=AsyncMock())
+
+    await _ask(sync)
+
+    sync.update_local_storage_manifest.assert_awaited_once_with()
+    assert not hasattr(sync, "_local_storage")
 
 
 def _stale_sync(first_stale, results):
