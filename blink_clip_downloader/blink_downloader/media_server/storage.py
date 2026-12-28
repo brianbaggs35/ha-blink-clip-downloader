@@ -10,6 +10,7 @@ has a "not configured" answer as well as a real one.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from pathlib import Path
@@ -223,9 +224,34 @@ class StorageRoutesMixin(_MediaServerBase):
         if request.rel_url.query.get("unrecorded") == "true":
             return await self._delete_unrecorded_archive(archive_path)
 
-        clips = await self._db.get_clips_by_archive_path(archive_path)
-        if not clips:
-            raise web.HTTPNotFound(text=_ARCHIVE_NOT_FOUND)
+        # A clip archived between reading the records and removing the ZIP
+        # would go with it, so archiving waits. Drive comes afterwards: it can
+        # take long, and needs nothing but the records already read.
+        held = (
+            self._archiver.hold_zips()
+            if self._archiver is not None
+            else contextlib.nullcontext()
+        )
+        async with held:
+            clips = await self._db.get_clips_by_archive_path(archive_path)
+            if not clips:
+                raise web.HTTPNotFound(text=_ARCHIVE_NOT_FOUND)
+
+            # The path the library itself recorded for these clips (equal to
+            # the one asked for, since that is what the lookup matched on),
+            # never the query-string text.
+            zip_path = Path(str(clips[0]["archive_path"]))
+            if zip_path.exists():
+                try:
+                    zip_path.unlink()
+                    self._files_changed(zip_path)
+                except OSError as exc:
+                    _LOGGER.warning(
+                        "Could not delete archive file %s: %s",
+                        loggable(zip_path),
+                        loggable(exc),
+                    )
+            deleted_clips = await self._db.delete_clips_by_archive_path(archive_path)
 
         gdrive_deleted = 0
         if self._gdrive_client:
@@ -234,22 +260,6 @@ class StorageRoutesMixin(_MediaServerBase):
             )
             gdrive_deleted = sum(1 for result in results if result)
 
-        # The path the library itself recorded for these clips (equal to the
-        # one asked for, since that is what the lookup matched on), never the
-        # query-string text.
-        zip_path = Path(str(clips[0]["archive_path"]))
-        if zip_path.exists():
-            try:
-                zip_path.unlink()
-                self._files_changed(zip_path)
-            except OSError as exc:
-                _LOGGER.warning(
-                    "Could not delete archive file %s: %s",
-                    loggable(zip_path),
-                    loggable(exc),
-                )
-
-        deleted_clips = await self._db.delete_clips_by_archive_path(archive_path)
         for clip in clips:
             archive_cache.remove_copy(clip)
         # Off the loop: an archive can hold a month of clips on a network share.
