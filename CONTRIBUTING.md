@@ -39,7 +39,10 @@ documentation (Markdown files, `.claude/` or `docs/`) ends in `-no-ci`
 
 Every pull request that changes more than CI files adds a **changelog
 fragment**: one small file under `changelog.d/`, named `<TICKET>.<type>.md`
-(for example `changelog.d/BCD-82.bug.md`), holding the text of the entry. Do not
+(for example `changelog.d/BCD-82.bug.md`). `<type>` is `feature`, `notice` (something
+to know before updating), `improvement`, `bug`, `dependency` or `release`, and the file
+holds one line of at most 220 characters in plain words; the detail belongs in the pull
+request. Do not
 edit `blink_clip_downloader/CHANGELOG.md` yourself: the fragments are assembled
 into it at release time, which is what stops every pull request from conflicting
 with the one merged before it. The `Changelog` check fails a pull request into a

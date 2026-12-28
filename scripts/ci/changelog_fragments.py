@@ -8,9 +8,15 @@ time.
 
 A fragment is named ``<KEY>.<type>.md`` (``BCD-82.bug.md``), or
 ``<KEY>.<type>.<n>.md`` for a second entry of the same type for one ticket. The
-type is ``bug`` (Bug fixes), ``dependency`` (Dependency Updates) or ``release``
-(Release Workflow). The file holds the text of the entry, without the leading
-``- `` and without the ticket key; the key comes from the file name.
+type is ``feature`` (New features), ``notice`` (Before you update), ``improvement``
+(Improvements), ``bug`` (Bug fixes), ``dependency`` (Dependency Updates) or
+``release`` (Release Workflow). The file holds the text of the entry, without the
+leading ``- `` and without the ticket key; the key comes from the file name.
+
+The changelog is what users read before updating, so an entry is one line of at most
+``MAX_ENTRY_LENGTH`` characters (the detail belongs in the pull request). It may start
+with what it is about in bold, ``**Live View**: ...``, which keeps entries about the
+same thing together; a new feature must.
 
 Commands (standard library only, so CI needs no install)::
 
@@ -61,8 +67,11 @@ CONFIG_YAML = REPO_ROOT / "blink_clip_downloader" / "config.yaml"
 ADDON_DIR = "blink_clip_downloader"
 
 # Fragment type -> the CHANGELOG subsection it is written under, in the order the
-# subsections appear in a release.
+# subsections appear in a release: what is new comes first, internal work last.
 SECTIONS = {
+    "feature": "New features",
+    "notice": "Before you update",
+    "improvement": "Improvements",
     "bug": "Bug fixes",
     "dependency": "Dependency Updates",
     "release": "Release Workflow",
@@ -73,11 +82,18 @@ RELEASE_BRANCH_PREFIX = "feature-version-"
 SKIP_LABEL = "skip-changelog"
 
 _NAME = re.compile(
-    r"^(?P<key>[A-Z][A-Z0-9]*-(?P<number>\d+))\.(?P<kind>bug|dependency|release)(?:\.(?P<index>\d+))?\.md$"
+    rf"^(?P<key>[A-Z][A-Z0-9]*-(?P<number>\d+))\.(?P<kind>{'|'.join(SECTIONS)})(?:\.(?P<index>\d+))?\.md$"
 )
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 _CONFIG_VERSION = re.compile(r'^version:\s*"?v?(\d+\.\d+\.\d+)"?\s*$', re.MULTILINE)
 _HEADING = re.compile(r"^#{1,3} ")
+# What an entry is about, in bold at its start ('**Live View**: ...'), with or without '- '.
+_AREA = re.compile(r"^(?:- )?\*\*(?P<area>[^*]+)\*\*: ")
+# Before the 'feature' type existed, a new feature was a 'bug' fragment starting like this.
+_OLD_FEATURE_PREFIX = "New: "
+# An entry longer than this is one nobody reads in the update dialog.
+MAX_ENTRY_LENGTH = 220
+_TYPES = "|".join(SECTIONS)
 # Not a fragment: the directory's own readme.
 _IGNORED = {"README.md"}
 
@@ -98,25 +114,40 @@ class Fragment:
         """Order inside a subsection: ticket number, then key, then the entry's index."""
         return (self.number, self.key, self.index, 0)
 
-    def render(self) -> list[str]:
-        """The entry as CHANGELOG lines: ``- KEY: text``, later lines indented two spaces."""
-        first, *rest = self.text.split("\n")
-        lines = [f"- {self.key}: {first}"]
-        lines.extend(f"  {line}" if line else "" for line in rest)
-        return lines
+    def render(self) -> str:
+        """The entry as its CHANGELOG line: ``- text (KEY)``, the words first."""
+        return f"- {self.text.removesuffix('.')} ({self.key})"
 
 
-def _problem_with(name: str, text: str, key: str) -> str | None:
+def _area_of(line: str) -> str | None:
+    """What a CHANGELOG bullet or a fragment's text is about, lower-cased, or ``None``."""
+    match = _AREA.match(line)
+    return match["area"].lower() if match else None
+
+
+def _problem_with(name: str, text: str, key: str, kind: str) -> str | None:
     """Why a fragment's content is unusable, or ``None``."""
     if not text:
         return f"{name}: the file is empty"
     if text.startswith(("- ", "* ")):
         return f"{name}: write the entry without a leading '- ' (the script adds it)"
-    if text.startswith((f"{key}:", f"{key} ")):
-        return f"{name}: leave the ticket key out of the text (the script adds '{key}:' from the file name)"
-    for line in text.split("\n"):
-        if _HEADING.match(line):
-            return f"{name}: a line starting with '#' would become a heading in CHANGELOG.md"
+    if text.startswith((f"{key}:", f"{key} ")) or text.removesuffix(".").endswith(
+        f"({key})"
+    ):
+        return f"{name}: leave the ticket key out of the text (the script adds '({key})' from the file name)"
+    if _HEADING.match(text):
+        return (
+            f"{name}: a line starting with '#' would become a heading in CHANGELOG.md"
+        )
+    if "\n" in text:
+        return f"{name}: write one line; the detail belongs in the pull request"
+    if len(text) > MAX_ENTRY_LENGTH:
+        return (
+            f"{name}: {len(text)} characters is too long for the changelog; say what a user "
+            f"notices in at most {MAX_ENTRY_LENGTH} and leave the detail to the pull request"
+        )
+    if kind == "feature" and _area_of(text) is None:
+        return f"{name}: start a new feature with its name in bold, for example '**Dashboard**: ...'"
     return None
 
 
@@ -133,14 +164,14 @@ def load_fragments(directory: Path) -> tuple[list[Fragment], list[str]]:
         match = _NAME.match(path.name)
         if match is None:
             problems.append(
-                f"{path.name}: the name must be <KEY>.<bug|dependency|release>.md, for example BCD-82.bug.md "
+                f"{path.name}: the name must be <KEY>.<{_TYPES}>.md, for example BCD-82.bug.md "
                 "(or BCD-82.bug.2.md for a second entry)"
             )
             continue
-        text = path.read_text(encoding="utf-8").strip().replace("\r\n", "\n")
+        text = path.read_text(encoding="utf-8").strip()
         index = int(match["index"] or 1)
         identity = (match["key"], match["kind"], index)
-        problem = _problem_with(path.name, text, match["key"])
+        problem = _problem_with(path.name, text, match["key"], match["kind"])
         if problem is None and identity in seen:
             problem = (
                 f"{path.name}: another fragment already has this ticket, type and index"
@@ -149,10 +180,12 @@ def load_fragments(directory: Path) -> tuple[list[Fragment], list[str]]:
             problems.append(problem)
             continue
         seen.add(identity)
+        kind = match["kind"]
+        if kind == "bug" and text.startswith(_OLD_FEATURE_PREFIX):
+            kind, text = "feature", text.removeprefix(_OLD_FEATURE_PREFIX)
+            text = text[:1].upper() + text[1:]
         fragments.append(
-            Fragment(
-                path, match["key"], int(match["number"]), match["kind"], index, text
-            )
+            Fragment(path, match["key"], int(match["number"]), kind, index, text)
         )
     fragments.sort(key=lambda fragment: fragment.sort_key)
     return fragments, problems
@@ -163,14 +196,15 @@ def already_written(changelog: str, fragments: list[Fragment]) -> list[str]:
 
     Building such a fragment would write the entry a second time, which is what
     happens when a pull request moves its entry to a fragment but leaves the
-    original bullet behind. Only the first line is compared (``- KEY: text``).
+    original bullet behind. Releases up to 6.3.0 wrote ``- KEY: text``, so that form
+    counts too.
     """
     lines = {line.rstrip() for line in changelog.split("\n")}
     return [
-        f"{fragment.path.name}: CHANGELOG.md already has this entry ({fragment.render()[0][:60]!r}...); "
+        f"{fragment.path.name}: CHANGELOG.md already has this entry ({fragment.render()[:60]!r}...); "
         "remove the bullet from CHANGELOG.md or delete this fragment"
         for fragment in fragments
-        if fragment.render()[0].rstrip() in lines
+        if {fragment.render(), f"- {fragment.key}: {fragment.text}"} & lines
     ]
 
 
@@ -208,15 +242,25 @@ def _canonical_position(title: str, titles: list[str]) -> int:
     return len(titles)
 
 
+def _insert_entry(body: list[str], entry: str) -> None:
+    """Add ``entry`` to a subsection: after the last one about the same thing, else at the end."""
+    area = _area_of(entry)
+    position = len(body)
+    if area is not None:
+        for index, line in enumerate(body):
+            if _area_of(line) == area:
+                position = index + 1
+                # Past the indented lines of an older, longer bullet.
+                while position < len(body) and body[position].startswith("  "):
+                    position += 1
+    body.insert(position, entry)
+
+
 def merge_section(section: list[str], fragments: list[Fragment]) -> list[str]:
     """Add ``fragments`` to a version section (its heading line first) and return the new lines."""
     head, subsections = _split_section(section)
     for kind, title in SECTIONS.items():
-        # Bullets are separated by a blank line, as in every section already written.
-        entries: list[str] = []
-        for fragment in fragments:
-            if fragment.kind == kind:
-                entries += ([""] if entries else []) + fragment.render()
+        entries = [fragment.render() for fragment in fragments if fragment.kind == kind]
         if not entries:
             continue
         titles = [existing for existing, _ in subsections]
@@ -224,8 +268,10 @@ def merge_section(section: list[str], fragments: list[Fragment]) -> list[str]:
             subsections.insert(_canonical_position(title, titles), (title, []))
             titles = [existing for existing, _ in subsections]
         index = titles.index(title)
-        existing = _trim(subsections[index][1])
-        subsections[index] = (title, existing + ([""] if existing else []) + entries)
+        body = _trim(subsections[index][1])
+        for entry in entries:
+            _insert_entry(body, entry)
+        subsections[index] = (title, body)
     out = _trim(head) + [""]
     for title, body in subsections:
         out += [f"### {title}", ""]
@@ -288,7 +334,7 @@ def requirement_problem(
             return None
     return (
         f"This pull request changes more than CI files but adds no changelog fragment. Add "
-        f"{fragment_dir}<TICKET>.<bug|dependency|release>.md (for example {fragment_dir}BCD-82.bug.md) "
+        f"{fragment_dir}<TICKET>.<{_TYPES}>.md (for example {fragment_dir}BCD-82.bug.md) "
         "holding the entry's text, and do not edit CHANGELOG.md. A pull request that needs no entry "
         f"can carry the '{SKIP_LABEL}' label."
     )

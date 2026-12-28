@@ -284,7 +284,7 @@ The full rules are in `CLAUDE.md` ("Tickets, commits and pull requests"). In sho
 * A commit message is ONE line that starts with the ticket key. No body, no paragraphs, no trailers.
 * The user states whether PRs are grouped or stacked. Whatever they say, each PR is based on and targets the release branch `feature-version-X-Y-Z`, never `main` and never another PR's branch, and each must merge cleanly on its own.
 * History is linear: no merge commits, and no commits copied from another ticket's PR.
-* Add a changelog fragment `changelog.d/<KEY>.<bug|dependency|release>.md` so users can see what changed. Do not edit `CHANGELOG.md`.
+* Add a changelog fragment `changelog.d/<KEY>.<feature|notice|improvement|bug|dependency|release>.md` so users can see what changed: one line, at most 220 characters. Do not edit `CHANGELOG.md`.
 * If a review or the work turns up another issue, create a Jira ticket for it before fixing it, and fix it in its own PR.
 * A ticket is done only when the PR is up, all CI checks are green and all code-scanning comments are resolved.
 

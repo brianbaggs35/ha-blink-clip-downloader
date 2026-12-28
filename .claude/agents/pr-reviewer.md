@@ -45,7 +45,8 @@ root, because it holds the architecture and the rules below are on top of it.
 
 - Version: a user-facing change bumps the version in all seven places in `CLAUDE.md` "Versioning" only when it
   is the first change of a release; later PRs into the release branch must NOT bump again.
-- Changelog: the PR adds `changelog.d/<KEY>.<bug|dependency|release>.md` and never edits `CHANGELOG.md`.
+- Changelog: the PR adds `changelog.d/<KEY>.<feature|notice|improvement|bug|dependency|release>.md` and never edits `CHANGELOG.md`.
+  It is one short line saying what a user notices; a new feature uses `feature`, not `bug` or `release`.
   Exempt: label `skip-changelog` and `.github`-only changes. If the base branch has no `changelog.d/`
   yet, do not invent a fallback: flag it and ask Brian.
 - README and `DOCS.md` are updated to match user-visible behaviour.
