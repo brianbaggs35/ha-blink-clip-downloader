@@ -1680,8 +1680,8 @@ class BaseAnalyzer(abc.ABC):
                 _LOGGER.info(
                     "Face-recognition bypass cleared suspicious flag for "
                     "clip=%r camera=%r: matched approved member(s) %s%s",
-                    clip_id,
-                    camera,
+                    loggable(clip_id),
+                    loggable(camera),
                     face_bypass_names,
                     f" ({set_aside} unclear face(s) set aside)" if set_aside else "",
                 )
@@ -1708,8 +1708,8 @@ class BaseAnalyzer(abc.ABC):
             _LOGGER.info(
                 "Risk override flagged clip=%r camera=%r: score %.0f/100 (%s) "
                 "despite the model reporting nothing unusual",
-                clip_id,
-                camera,
+                loggable(clip_id),
+                loggable(camera),
                 security.risk_score,
                 security.severity,
             )
@@ -1773,8 +1773,8 @@ class BaseAnalyzer(abc.ABC):
                 "Routine door use not applied to clip=%r camera=%r: the model "
                 "gave no confidence of its own, so there is no telling how "
                 "sure it was",
-                clip_id,
-                camera,
+                loggable(clip_id),
+                loggable(camera),
             )
             return False
         confirmed = self._identity_confirmed(
@@ -1786,15 +1786,15 @@ class BaseAnalyzer(abc.ABC):
             _LOGGER.info(
                 "Routine door use not applied to clip=%r camera=%r: the model "
                 "was too sure (confidence %.2f) for a flag to be cleared",
-                clip_id,
-                camera,
+                loggable(clip_id),
+                loggable(camera),
                 confidence,
             )
             return False
         _LOGGER.info(
             "Routine door use cleared suspicious flag for clip=%r camera=%r: %s",
-            clip_id,
-            camera,
+            loggable(clip_id),
+            loggable(camera),
             visit.detail,
         )
         return True
@@ -1891,8 +1891,8 @@ class BaseAnalyzer(abc.ABC):
             "Analyzed clip=%r camera=%r provider=%s frames=%d suspicious=%s "
             "detections=%d tracks=%d scan_frames=%d vehicle=%s assets=%d "
             "missing=%s n/a=%s %s%s",
-            clip_id,
-            camera,
+            loggable(clip_id),
+            loggable(camera),
             self.provider_name,
             len(frames),
             is_suspicious,
