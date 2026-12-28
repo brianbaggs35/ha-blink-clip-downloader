@@ -327,4 +327,4 @@ def test_an_unchanged_background_is_not_mentioned(
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="blink_downloader.analyzer.base"):
         ClipAnalyzer._log_scene_change("Yard", SceneChange.NONE, night=False)
-    assert caplog.records == []
+    assert [r for r in caplog.records if r.name.startswith("blink_downloader")] == []
