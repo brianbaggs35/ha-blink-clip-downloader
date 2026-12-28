@@ -73,8 +73,8 @@ const EVENTS = [
   },
   {
     event: 'blink_clip_analyzed',
-    when: 'Each finished AI analysis, suspicious or not',
-    data: 'clip_id, camera, is_suspicious, confidence, summary, risk_score, severity, event_type, evidence_quality, face_recognized, model, path',
+    when: 'Each finished automatic AI analysis, suspicious or not (not Analyze now or Test Analysis)',
+    data: 'clip_id, camera, is_suspicious, confidence, summary, risk_score, severity, event_type, evidence_quality, face_recognized, assets, model, path',
   },
   {
     event: 'blink_camera_battery_low',

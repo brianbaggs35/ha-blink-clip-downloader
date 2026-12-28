@@ -28,4 +28,14 @@ describe('EntityReferenceCard', () => {
   it('says how often the storage sensors are written', () => {
     expect(mount(EntityReferenceCard).text()).toContain('once per poll cycle')
   })
+
+  it('lists the assets of an analyzed clip and says only automatic analyses fire the event', () => {
+    const row = mount(EntityReferenceCard)
+      .findAll('tr')
+      .find((tr) => tr.text().startsWith('blink_clip_analyzed'))!
+
+    expect(row.text()).toContain('face_recognized, assets, model, path')
+    expect(row.text()).toContain('automatic AI analysis')
+    expect(row.text()).toContain('not Analyze now or Test Analysis')
+  })
 })
