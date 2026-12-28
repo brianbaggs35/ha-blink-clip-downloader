@@ -4417,6 +4417,18 @@ async def test_the_manifest_is_cleared_by_files_alone_without_a_library(app, tmp
     app._db.get_all_clip_ids.assert_not_awaited()
 
 
+async def test_a_manifest_with_nothing_deleted_is_not_rewritten(app, tmp_path):
+    app._config.create_clip_manifest = True
+    app._config.enable_library_db = False
+    (tmp_path / "kept.mp4").write_bytes(b"video")
+    _manifest_clips(app, tmp_path, "kept")
+    written = app._manifest._file.stat()
+
+    await app._prune_manifest()
+
+    assert app._manifest._file.stat().st_ino == written.st_ino
+
+
 @pytest.mark.parametrize(("manifest", "library_open"), [(False, True), (True, False)])
 async def test_the_manifest_is_left_alone(
     app, tmp_path, monkeypatch, manifest, library_open
