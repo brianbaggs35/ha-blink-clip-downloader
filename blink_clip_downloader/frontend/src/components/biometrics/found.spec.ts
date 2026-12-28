@@ -26,6 +26,7 @@ function clip(id: string, camera: string, timestamp: string, source = 'pir'): Cl
     network_id: 0,
     starred: false,
     tags: [],
+    note: '',
     downloaded_at: '',
     archived: false,
     archive_path: '',

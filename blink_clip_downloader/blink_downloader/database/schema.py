@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS clips (
     -- next archive run or startup would erase a restored record and its
     -- analysis along with it. Cleared at startup once the file turns up
     -- (see library_scanner.reconcile_restored_media).
-    media_missing      BOOLEAN NOT NULL DEFAULT FALSE
+    media_missing      BOOLEAN NOT NULL DEFAULT FALSE,
+    -- A short note the user wrote on the clip in the Library; '' for none.
+    note               TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_clips_camera    ON clips (camera);
 CREATE INDEX IF NOT EXISTS idx_clips_timestamp ON clips (timestamp);
@@ -579,6 +581,8 @@ UPDATE analysis_results AS a SET summary_names = COALESCE((
 ), '') WHERE a.summary_names IS NULL;
 -- 6.1.3: a clip restored from a backup without its video is kept, not pruned.
 ALTER TABLE clips ADD COLUMN IF NOT EXISTS media_missing BOOLEAN NOT NULL DEFAULT FALSE;
+-- 6.3.1: the note a user can leave on a clip.
+ALTER TABLE clips ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
 -- 6.3.0: the anomaly score a clip had against what came before it, NULL when
 -- there was nothing to score against; and activity baselines in local hours.
 ALTER TABLE clips ADD COLUMN IF NOT EXISTS arrival_anomaly_score DOUBLE PRECISION;

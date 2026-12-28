@@ -709,6 +709,61 @@ async def test_set_tags(client: TestClient, db: ClipDatabase) -> None:
     assert set(clip["tags"]) == {"cat", "dog"}
 
 
+async def test_set_note(client: TestClient, db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip("nt1"))
+    resp = await client.put(
+        "/api/clips/nt1/note", json={"note": "  Courier\r\nat the door\u0000  "}
+    )
+    assert resp.status == 200
+    assert await resp.json() == {"id": "nt1", "note": "Courier\nat the door"}
+    listed = await (await client.get("/api/clips")).json()
+    assert listed[0]["note"] == "Courier\nat the door"
+
+    resp = await client.put("/api/clips/nt1/note", json={"note": "   "})
+    assert (await resp.json())["note"] == ""
+    fetched = await (await client.get("/api/clips/nt1")).json()
+    assert fetched["note"] == ""
+
+
+async def test_set_note_stores_half_a_surrogate_pair_as_a_question_mark(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    await db.add_clip(_make_clip("nt2"))
+    resp = await client.put(
+        "/api/clips/nt2/note",
+        data=b'{"note": "a\\ud800b"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status == 200
+    assert (await resp.json())["note"] == "a?b"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"note": 5}, {"note": None}, {"note": ["a"]}, {"note": "x" * 501}],
+)
+async def test_set_note_refuses_what_is_not_a_short_text(
+    client: TestClient, db: ClipDatabase, body: dict[str, object]
+) -> None:
+    await db.add_clip(_make_clip("nt3"))
+    await db.set_note("nt3", "kept")
+    resp = await client.put("/api/clips/nt3/note", json=body)
+    assert resp.status == 400
+    clip = await db.get_clip("nt3")
+    assert clip is not None and clip["note"] == "kept"
+
+
+async def test_set_note_bad_json_and_unknown_clip(client: TestClient) -> None:
+    resp = await client.put(
+        "/api/clips/nt4/note",
+        data=b"not json",
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status == 400
+    resp = await client.put("/api/clips/nt4/note", json={"note": "hello"})
+    assert resp.status == 404
+
+
 async def test_set_tags_bad_json(client: TestClient) -> None:
     resp = await client.put(
         "/api/clips/tg1/tags",

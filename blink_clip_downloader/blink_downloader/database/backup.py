@@ -249,7 +249,7 @@ class ClipAtPath(NamedTuple):
 
     ids: list[str]
     #: True when every one is a stand-in the library scan made for the file
-    #: and carries nothing of its own: no analysis, no star, no tags.
+    #: and carries nothing of its own: no analysis, star, tags or note.
     replaceable: bool
 
 
@@ -292,8 +292,8 @@ class RestoreSession:
 
         A record is ``replaceable`` only if its id starts with
         *placeholder_prefix* (the library scan's stand-ins) and it has no
-        analysis, is not starred and has no tags — nothing a person or the
-        AI added that replacing it would lose.
+        analysis, is not starred and has no tags or note — nothing a person
+        or the AI added that replacing it would lose.
         """
         rows = await self._conn.fetch(
             """
@@ -303,6 +303,7 @@ class RestoreSession:
                        starts_with(c.id, $2)
                        AND NOT COALESCE(c.starred, FALSE)
                        AND COALESCE(c.tags, '') IN ('', '[]')
+                       AND c.note = ''
                        AND NOT EXISTS (
                            SELECT 1 FROM analysis_results a WHERE a.clip_id = c.id
                        )

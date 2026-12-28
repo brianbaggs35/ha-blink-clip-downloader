@@ -1636,4 +1636,156 @@ describe('ClipModal', () => {
       .trigger('click')
     expect(wrapper.find('[data-testid="detection-overlay"]').exists()).toBe(false)
   })
+
+  /** The mocked server, with a note on c1 and c2 and a record of what was saved. */
+  function mockNotes({ fail = false, hold }: { fail?: boolean; hold?: Promise<void> } = {}) {
+    const saved: { url: string; note: string }[] = []
+    const fallback = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (input, opts) => {
+      const url = String(input)
+      if (url === '/api/clips/c1') return jsonResponse({ ...CLIP, note: 'the courier' })
+      if (url === '/api/clips/c2') return jsonResponse({ ...CLIP, id: 'c2', note: '' })
+      if (url.endsWith('/note')) {
+        const { note } = JSON.parse(opts!.body as string) as { note: string }
+        saved.push({ url, note })
+        await hold
+        return jsonResponse({ id: 'c1', note: note.trim() }, !fail)
+      }
+      return fallback(input, opts)
+    })
+    return saved
+  }
+
+  async function openWithNote() {
+    const wrapper = mount(ClipModal, {
+      attachTo: document.body,
+      props: { clipId: 'c1', aiEnabled: false, promptDebugEnabled: false },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  const noteBox = (wrapper: VueWrapper) => wrapper.find<HTMLTextAreaElement>('#clip-note-input')
+
+  it('shows the note on a clip and saves a changed one', async () => {
+    const saved = mockNotes()
+    const wrapper = await openWithNote()
+    const button = () => wrapper.find<HTMLButtonElement>('.clip-note button[type="submit"]').element
+    expect(noteBox(wrapper).element.value).toBe('the courier')
+    expect(button().disabled).toBe(true)
+
+    await noteBox(wrapper).setValue('  left a parcel  ')
+    expect(button().disabled).toBe(false)
+    await wrapper.find('.clip-note').trigger('submit')
+    await flushPromises()
+
+    expect(saved).toEqual([{ url: '/api/clips/c1/note', note: '  left a parcel  ' }])
+    expect(noteBox(wrapper).element.value).toBe('left a parcel')
+    expect(button().disabled).toBe(true)
+    expect(wrapper.emitted('noted')).toEqual([['c1', 'left a parcel']])
+  })
+
+  it('saves with Ctrl+Enter and Cmd+Enter', async () => {
+    const saved = mockNotes()
+    const wrapper = await openWithNote()
+    await noteBox(wrapper).setValue('one')
+    await noteBox(wrapper).trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    await noteBox(wrapper).setValue('two')
+    await noteBox(wrapper).trigger('keydown', { key: 'Enter', metaKey: true })
+    await flushPromises()
+    expect(saved.map((s) => s.note)).toEqual(['one', 'two'])
+  })
+
+  it('keeps the unsaved text and says so when a note cannot be saved', async () => {
+    mockNotes({ fail: true })
+    const wrapper = await openWithNote()
+    await noteBox(wrapper).setValue('half a thought')
+    await wrapper.find('.clip-note').trigger('submit')
+    await flushPromises()
+    expect(noteBox(wrapper).element.value).toBe('half a thought')
+    expect(useToastStore().message).toBe('Could not save the note')
+    expect(wrapper.emitted('noted')).toBeUndefined()
+  })
+
+  it('saves an unsaved note to its own clip when the viewer moves to another', async () => {
+    const saved = mockNotes()
+    const wrapper = await openWithNote()
+    await noteBox(wrapper).setValue('for the first clip')
+    await wrapper.setProps({ clipId: 'c2' })
+    await flushPromises()
+    expect(saved).toEqual([{ url: '/api/clips/c1/note', note: 'for the first clip' }])
+    expect(noteBox(wrapper).element.value).toBe('')
+    expect(wrapper.emitted('noted')).toEqual([['c1', 'for the first clip']])
+  })
+
+  it('saves an unsaved note when the player closes or is taken off the page', async () => {
+    const saved = mockNotes()
+    const wrapper = await openWithNote()
+    await noteBox(wrapper).setValue('closing')
+    await wrapper.setProps({ clipId: null })
+    await flushPromises()
+    expect(saved.map((s) => s.note)).toEqual(['closing'])
+
+    await wrapper.setProps({ clipId: 'c1' })
+    await flushPromises()
+    await noteBox(wrapper).setValue('leaving the page')
+    wrapper.unmount()
+    await flushPromises()
+    expect(saved.map((s) => s.note)).toEqual(['closing', 'leaving the page'])
+  })
+
+  it('does not save a note on a clip that is being deleted', async () => {
+    const saved = mockNotes()
+    const wrapper = await openWithNote()
+    await noteBox(wrapper).setValue('never mind')
+    const confirm = useConfirmStore()
+    const click = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Delete'))!
+      .trigger('click')
+    await flushPromises()
+    confirm.settle(true)
+    await click
+    await flushPromises()
+    await wrapper.setProps({ clipId: null })
+    await flushPromises()
+    expect(saved).toEqual([])
+  })
+
+  it('keeps text typed while a save was on its way', async () => {
+    let release = () => {}
+    mockNotes({ hold: new Promise<void>((resolve) => (release = resolve)) })
+    const wrapper = await openWithNote()
+    await noteBox(wrapper).setValue('first')
+    await wrapper.find('.clip-note').trigger('submit')
+    await noteBox(wrapper).setValue('first and more')
+    release()
+    await flushPromises()
+    expect(noteBox(wrapper).element.value).toBe('first and more')
+    expect(wrapper.find<HTMLButtonElement>('.clip-note button[type="submit"]').element.disabled).toBe(false)
+  })
+
+  it('leaves the keys to the note box while it is being typed in', async () => {
+    mockNotes()
+    const wrapper = await openWithNote()
+    const box = noteBox(wrapper).element
+    box.focus()
+    for (const key of [' ', 'ArrowUp', 'ArrowDown', 'l']) {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    }
+    expect(wrapper.emitted('nav')).toBeUndefined()
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(document.activeElement).not.toBe(box)
+  })
+
+  it('counts the characters as a note nears the limit', async () => {
+    mockNotes()
+    const wrapper = await openWithNote()
+    expect(wrapper.find('.clip-note-count').exists()).toBe(false)
+    await noteBox(wrapper).setValue('x'.repeat(460))
+    expect(wrapper.find('.clip-note-count').text()).toBe('460 / 500')
+    expect(noteBox(wrapper).attributes('maxlength')).toBe('500')
+  })
 })

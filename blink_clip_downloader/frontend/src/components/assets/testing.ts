@@ -39,6 +39,7 @@ export function clip(id: string, camera = 'Porch'): ClipListItem {
     network_id: 1,
     starred: false,
     tags: [],
+    note: '',
     downloaded_at: '2026-09-24T10:01:00Z',
     archived: false,
     archive_path: '',

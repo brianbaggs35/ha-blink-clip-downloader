@@ -17,6 +17,7 @@ const CLIP: ClipListItem = {
   network_id: 1,
   starred: false,
   tags: [],
+  note: '',
   downloaded_at: '2026-01-05T10:01:00Z',
   archived: false,
   archive_path: '',

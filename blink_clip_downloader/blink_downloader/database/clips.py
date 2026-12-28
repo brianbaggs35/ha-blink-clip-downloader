@@ -126,6 +126,15 @@ class ClipLibraryMixin(_DatabaseBase):
         )
         return _affected(status) > 0
 
+    async def set_note(self, clip_id: str, note: str) -> bool:
+        """Replace a clip's note ('' removes it). False if there is no such clip."""
+        if self._pool is None:
+            return False
+        status = await self._pool.execute(
+            _qm("UPDATE clips SET note=? WHERE id=?"), note, clip_id
+        )
+        return _affected(status) > 0
+
     async def mark_archived(self, clip_id: str, archive_path: str) -> None:
         if self._pool is None:
             return
@@ -253,7 +262,7 @@ class ClipLibraryMixin(_DatabaseBase):
         "relevance" (the best match of the search first; newest first when
         there is no search)
 
-        A search matches the camera name, tags, the latest analysis summary,
+        A search matches the camera name, tags, note, the latest analysis summary,
         detected objects and security events (see ``search.py``), and each
         result then carries a ``search_snippet`` of ``{"text", "hit"}``
         pieces saying what matched.

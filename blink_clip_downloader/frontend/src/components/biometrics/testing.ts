@@ -34,6 +34,7 @@ export function clip(id: string, overrides: Partial<ClipListItem> = {}): ClipLis
     network_id: 1,
     starred: false,
     tags: [],
+    note: '',
     downloaded_at: '',
     archived: false,
     archive_path: '',

@@ -4,7 +4,16 @@ import '@videojs/html/video/player'
 import '@videojs/html/video/skin'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
-import { clipStreamUrl, clipThumbUrl, getClip, setClipTags, starClip } from '../../api/clips'
+import Textarea from 'primevue/textarea'
+import {
+  CLIP_NOTE_MAX,
+  clipStreamUrl,
+  clipThumbUrl,
+  getClip,
+  setClipNote,
+  setClipTags,
+  starClip,
+} from '../../api/clips'
 import { fmtDur, fmtRelative, fmtSize, fmtTs } from '../../api/constants'
 import type { ClipDetail } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
@@ -35,6 +44,7 @@ const emit = defineEmits<{
   nav: [dir: number]
   deleted: [id: string]
   starred: [id: string, starred: boolean]
+  noted: [id: string, note: string]
 }>()
 
 const toast = useToastStore()
@@ -55,6 +65,12 @@ let player: HTMLVideoElement | null = null
 const clip = ref<ClipDetail | null>(null)
 const starred = ref(false)
 const currentTags = ref<string[]>([])
+// The note box and what the server holds. A difference is unsaved text, which
+// is saved when the viewer moves off the clip, so it cannot be lost by closing
+// the player or pressing next.
+const noteDraft = ref('')
+const savedNote = ref('')
+const noteChanged = computed(() => noteDraft.value.trim() !== savedNote.value)
 const tagInput = ref('')
 const tagInputFocused = ref(false)
 // Typeahead suggestions for the "Add tag" box: existing tags from other
@@ -174,12 +190,16 @@ async function load(id: string) {
   clip.value = null
   currentTags.value = []
   starred.value = false
+  noteDraft.value = ''
+  savedNote.value = ''
   try {
     const c = await getClip(id)
     if (seq !== requestSeq) return
     clip.value = c
     currentTags.value = [...(c.tags || [])]
     starred.value = c.starred
+    noteDraft.value = c.note || ''
+    savedNote.value = c.note || ''
     const p = ensurePlayer()
     p.src = clipStreamUrl(id)
     // Seeking before the source reports a duration is silently ignored, so
@@ -205,7 +225,9 @@ async function load(id: string) {
 
 watch(
   () => props.clipId,
-  (id) => {
+  (id, previous) => {
+    // Before load() clears the box for the next clip.
+    if (previous) saveNoteIfChanged(previous)
     if (id) {
       void load(id)
     } else if (player) {
@@ -219,6 +241,27 @@ watch(
 function downloadName(): string {
   if (!clip.value) return 'clip.mp4'
   return `${clip.value.camera}_${(clip.value.timestamp || '').replace(/[:.]/g, '-')}.mp4`
+}
+
+/** Save the note of *id*, which may no longer be the clip on screen. */
+async function saveNote(id: string, note: string) {
+  let saved: string
+  try {
+    saved = (await setClipNote(id, note)).note
+  } catch {
+    // The text stays in the box if the clip is still open, to try again.
+    toast.show('Could not save the note', true)
+    return
+  }
+  emit('noted', id, saved)
+  if (props.clipId !== id) return
+  savedNote.value = saved
+  // Leave anything typed while the request was away.
+  if (noteDraft.value.trim() === note.trim()) noteDraft.value = saved
+}
+
+function saveNoteIfChanged(id: string) {
+  if (noteChanged.value) void saveNote(id, noteDraft.value)
 }
 
 async function toggleStar() {
@@ -246,6 +289,8 @@ async function handleDelete() {
   if (!id) return
   if (!(await confirm('Delete this clip permanently?'))) return
   if (props.clipId !== id) return
+  // Nothing to save on a clip that is going away.
+  noteDraft.value = savedNote.value
   emit('deleted', id)
 }
 
@@ -350,8 +395,13 @@ function overlayOnTop(): boolean {
   return promptOverlay.open || confirmStore.open
 }
 
+/** A text box has focus, so the keys are text, not the player's. */
+function isTyping(target: HTMLElement): boolean {
+  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+}
+
 function onEscape(target: HTMLElement, isTextInput: boolean) {
-  // Escape blurs a focused input (the tag/feedback-note fields) rather
+  // Escape blurs a focused input (the tag/note/feedback-note fields) rather
   // than being silently swallowed, matching the typical "Escape blurs the
   // input" convention instead of doing nothing.
   if (isTextInput) {
@@ -395,7 +445,7 @@ function onEscapeKey(e: KeyboardEvent) {
   // That Escape closed an open dropdown, which is all it was for.
   if (escapeClosesDropdown) return
   const target = e.target as HTMLElement
-  onEscape(target, target.tagName === 'INPUT')
+  onEscape(target, isTyping(target))
 }
 
 // What a person activates with Space. A control in this list that has focus
@@ -473,7 +523,7 @@ function onKeydown(e: KeyboardEvent) {
     escapeClosesOverlay = overlayOnTop()
   }
   const target = e.target as HTMLElement
-  if (target.tagName === 'INPUT') return
+  if (isTyping(target)) return
   if (overlayOnTop()) return
   if (!props.clipId || !player) return
   if (e.key === ' ' && spaceActivatesFocusedControl(e)) return
@@ -533,6 +583,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown, true)
   document.removeEventListener('keydown', onEscapeKey)
+  if (props.clipId) saveNoteIfChanged(props.clipId)
   if (player) {
     for (const [name, handler] of PLAYER_EVENTS) player.removeEventListener(name, handler)
     player.pause()
@@ -676,6 +727,26 @@ onUnmounted(() => {
               </button></span
             >
           </div>
+          <form v-if="clip" class="clip-note" @submit.prevent="saveNoteIfChanged(clip.id)">
+            <label for="clip-note-input">Note</label>
+            <Textarea
+              id="clip-note-input"
+              v-model="noteDraft"
+              rows="2"
+              auto-resize
+              fluid
+              :maxlength="CLIP_NOTE_MAX"
+              placeholder="Add a short note about this clip"
+              @keydown.ctrl.enter.prevent="saveNoteIfChanged(clip.id)"
+              @keydown.meta.enter.prevent="saveNoteIfChanged(clip.id)"
+            />
+            <div class="clip-note-actions">
+              <span v-if="noteDraft.length >= CLIP_NOTE_MAX - 50" class="clip-note-count">
+                {{ noteDraft.length }} / {{ CLIP_NOTE_MAX }}
+              </span>
+              <Button type="submit" size="small" outlined :disabled="!noteChanged">Save note</Button>
+            </div>
+          </form>
           <div class="modal-options">
             <label><input v-model="autoplayNext" type="checkbox" /> Auto-play next clip</label>
             <label><input v-model="loopClip" type="checkbox" /> Loop</label>

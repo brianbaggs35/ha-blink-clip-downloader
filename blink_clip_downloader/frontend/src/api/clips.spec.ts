@@ -13,6 +13,7 @@ import {
   getStats,
   getTags,
   listClips,
+  setClipNote,
   setClipTags,
   starClip,
 } from './clips'
@@ -110,6 +111,15 @@ describe('clips api', () => {
     expect(url).toContain('search=box')
     expect(url).toContain('recognized=1')
     expect(url).toContain(`archive_path=${encodeURIComponent('/data/archives/2026-01.zip')}`)
+  })
+
+  it('setClipNote() puts the note', async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ id: 'c1', note: 'hi' }))
+    await expect(setClipNote('c1', 'hi')).resolves.toEqual({ id: 'c1', note: 'hi' })
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/clips/c1/note',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ note: 'hi' }) }),
+    )
   })
 
   it('getClip() / deleteClip() / starClip() / setClipTags()', async () => {

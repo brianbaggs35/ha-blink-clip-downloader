@@ -124,7 +124,9 @@ async def seed_library(db: Any, media_dir: Path) -> dict[str, Any]:
     Returns the pieces a test wants to look at again. Every video named here
     is missing from *media_dir* until the test writes it.
     """
-    c1 = await add_clip(db, "c1", media_dir, starred=True, tags='["porch"]')
+    c1 = await add_clip(
+        db, "c1", media_dir, starred=True, tags='["porch"]', note="The courier"
+    )
     await add_clip(db, "c2", media_dir, camera="Driveway")
     await add_clip(
         db,

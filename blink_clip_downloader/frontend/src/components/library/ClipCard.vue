@@ -14,6 +14,7 @@ defineEmits<{ click: []; check: [] }>()
 // The button's label replaces its content for a screen reader, so what a
 // search matched is attached to it as its description.
 const snippetId = useId()
+const noteId = useId()
 
 const thumbFailed = ref(false)
 </script>
@@ -36,7 +37,9 @@ const thumbFailed = ref(false)
       type="button"
       class="clip-open"
       :aria-label="`Open the clip from ${clip.camera}`"
-      :aria-describedby="clip.search_snippet?.length ? snippetId : undefined"
+      :aria-describedby="
+        [clip.note ? noteId : '', clip.search_snippet?.length ? snippetId : ''].join(' ').trim() || undefined
+      "
       @click="$emit('click')"
     >
       <div class="thumb-wrap">
@@ -45,6 +48,10 @@ const thumbFailed = ref(false)
           <AppIcon name="no-thumb" />
         </div>
         <div v-if="clip.starred" class="star-badge">★</div>
+        <!-- The note itself is the tooltip and the card's description. -->
+        <div v-if="clip.note" class="note-badge" :class="{ 'after-star': clip.starred }" :title="clip.note">
+          📝<span :id="noteId" class="sr-only">Note: {{ clip.note }}</span>
+        </div>
         <div v-if="clip.notified" class="notified-badge">🔔</div>
         <div v-if="clip.face_recognized" class="face-badge" title="An enrolled household member was recognized">👤</div>
       </div>

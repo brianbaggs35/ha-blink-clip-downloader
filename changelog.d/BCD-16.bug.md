@@ -1,0 +1,1 @@
+New: you can leave a short note on a clip. Type it under the video in the player; a clip with a note is marked 📝 in the Library, and the search box finds clips by the words in their notes. Notes are part of backups and are never sent to an AI provider.

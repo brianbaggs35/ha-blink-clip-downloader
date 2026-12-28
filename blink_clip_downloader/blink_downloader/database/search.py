@@ -1,13 +1,13 @@
 """The Library's search over what was stored about each clip.
 
-``clip_search`` holds one row of text per clip: the camera name and tags, the
-summary of the clip's **latest** analysis, the labels of the objects detected
+``clip_search`` holds one row of text per clip: the camera name, tags and note,
+the summary of the clip's **latest** analysis, the labels of the objects detected
 in it and the types of its security events. PostgreSQL keeps it as a
 ``tsvector`` under a GIN index, so a search costs no AI request and stays fast
 on a large library.
 
 Database triggers keep the table in step, not the code that writes the other
-tables: a download, an analysis, a tag edit, a camera rename, a deletion and a
+tables: a download, an analysis, a tag or note edit, a camera rename, a deletion and a
 backup restore all reach it without having to remember to. It holds nothing
 that cannot be rebuilt, so a backup leaves it out.
 
@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS clip_search (
 );
 
 -- The camera name and tags. Tags are stored as a JSON list; text that is not
--- one is indexed as it is rather than stopping the write.
+-- one is indexed as it is rather than stopping the write. The clip's note is
+-- added to what this returns.
 CREATE OR REPLACE FUNCTION clip_search_heading(camera TEXT, tags TEXT)
 RETURNS TEXT LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
@@ -73,7 +74,8 @@ END $$;
 CREATE OR REPLACE FUNCTION clip_search_clip() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO clip_search (clip_id, heading)
-    VALUES (NEW.id, clip_search_heading(NEW.camera, NEW.tags))
+    VALUES (NEW.id, concat_ws(', ',
+        clip_search_heading(NEW.camera, NEW.tags), NULLIF(NEW.note, '')))
     ON CONFLICT (clip_id) DO UPDATE SET heading = EXCLUDED.heading;
     RETURN NULL;
 END $$;
@@ -132,7 +134,7 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE TRIGGER clip_search_clip
-    AFTER INSERT OR UPDATE OF camera, tags ON clips
+    AFTER INSERT OR UPDATE OF camera, tags, note ON clips
     FOR EACH ROW EXECUTE FUNCTION clip_search_clip();
 CREATE OR REPLACE TRIGGER clip_search_summary
     AFTER INSERT OR DELETE OR UPDATE OF clip_id, summary, analyzed_at ON analysis_results
@@ -153,7 +155,8 @@ CREATE OR REPLACE TRIGGER clip_search_drop_events
 -- Clips stored before the table existed. The index is made after, so that an
 -- upgrade builds it once rather than row by row.
 INSERT INTO clip_search (clip_id, heading, summary, objects, events)
-SELECT c.id, clip_search_heading(c.camera, c.tags),
+SELECT c.id, concat_ws(', ',
+        clip_search_heading(c.camera, c.tags), NULLIF(c.note, '')),
     COALESCE((SELECT a.summary FROM analysis_results a WHERE a.clip_id = c.id
               ORDER BY a.analyzed_at DESC, a.id DESC LIMIT 1), ''),
     COALESCE((SELECT string_agg(DISTINCT d.label, ', ') FROM detected_objects d
@@ -230,8 +233,10 @@ SELECT s.clip_id,
         translate(left(s.summary, {_MAX_INDEXED_CHARS}), $3, ''), q.words, $4) AS summary,
     ts_headline('english',
         translate(concat_ws(', ', NULLIF(s.objects, ''), NULLIF(s.events, '')), $3, ''),
-        q.words, $5) AS seen
-FROM clip_search s,
+        q.words, $5) AS seen,
+    ts_headline('english', translate(c.note, $3, ''), q.words, $5) AS note
+FROM clip_search s
+    JOIN clips c ON c.id = s.clip_id,
     (SELECT replace(websearch_to_tsquery('english', $1)::text, ' & ', ' | ')::tsquery
         AS words) q
 WHERE s.clip_id = ANY($2::text[])
@@ -285,14 +290,17 @@ def mark_cuts(headline: str, source: str) -> str:
     return f"{before}{headline}{after}"
 
 
-def choose_snippet(summary: str, seen: str) -> list[dict[str, Any]]:
+def choose_snippet(summary: str, seen: str, note: str) -> list[dict[str, Any]]:
     """What a result card says about why the clip was found.
 
-    The part of the AI's description with the words in it; else what was
-    detected, when a word is there; else how the description starts.
+    The part of the AI's description with the words in it; else the user's
+    note, or what was detected, when a word is there; else how the
+    description starts.
     """
     if _HIT_START in summary:
         return split_hits(summary)
+    if _HIT_START in note:
+        return [{"text": "Note: ", "hit": False}, *split_hits(note)]
     if _HIT_START in seen:
         return [{"text": "Detected: ", "hit": False}, *split_hits(seen)]
     return split_hits(summary)
@@ -317,7 +325,9 @@ async def add_snippets(
         _SEEN_OPTIONS,
     )
     snippets = {
-        r["clip_id"]: choose_snippet(mark_cuts(r["summary"], r["source"]), r["seen"])
+        r["clip_id"]: choose_snippet(
+            mark_cuts(r["summary"], r["source"]), r["seen"], r["note"]
+        )
         for r in rows
     }
     for clip in clips:

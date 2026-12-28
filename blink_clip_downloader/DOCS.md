@@ -3011,7 +3011,7 @@ Good to know:
 
 ## Web Library UI
 
-The built-in web interface lets you browse, search, play, star, tag, and delete clips
+The built-in web interface lets you browse, search, play, star, tag, annotate, and delete clips
 from any browser without leaving Home Assistant.
 
 Clips that tie on the chosen sort keep one fixed order, so loading more pages
@@ -3028,6 +3028,7 @@ The search box finds clips by what was stored about them, such as `white van` or
 | Objects detected in the clip (with Enhanced Detection) | `dog`, `truck` |
 | Security events (with the security layer) | `glass break`, `loitering` |
 | Tags | `delivery` |
+| [Your notes](#notes-on-clips) | `courier`, `ask Sam` |
 | Camera names and clip ids, or any part of one | `drive`, `front door` |
 
 - **Every word must match**, though not all in the same place: `driveway van`
@@ -3097,6 +3098,22 @@ ZIP. A clip whose video cannot be read is listed in the report under **Selected 
 not included**, and the Library says how many were left out; if none can be read,
 no ZIP is made. Exporting needs the clip library (`enable_library_db`). The access
 token used by automations cannot reach it.
+
+### Notes on clips
+
+Leave a short note on a clip so you can find it again or remember why you kept it. Open
+the clip, type in **Note** under the video and press **Save note** (or Ctrl+Enter, ⌘+Enter
+on a Mac). A note can be up to 500 characters and can have line breaks.
+
+- A clip with a note shows 📝 on its thumbnail; hold the pointer over it to read the note.
+- The [search box](#searching-your-clips) finds clips by the words in their notes.
+- To remove a note, clear the box and save.
+- A note that is typed but not saved is saved when you move to another clip or close the
+  player.
+- A note does not stop [retention](#protected-clips) deleting a clip. **Star** the clip to
+  keep it.
+- Notes are part of a [backup](#backup--restore). They are never sent to an AI provider and
+  are not put in an [evidence export](#evidence-export).
 
 ### Features
 
@@ -3243,6 +3260,7 @@ token used by automations cannot reach it.
 - **Readable in both themes** — status colours, labels and buttons keep a contrast
   of at least 4.5:1 against their background in the light and the dark theme.
 - **Tag management** — add/remove freeform tags per clip; filter the library by tag.
+- **Notes** — [write a short note on a clip](#notes-on-clips); clips with one are marked.
 - **Browser notifications** — opt-in desktop notifications when new clips arrive.
 - **Dark/Light theme** — inside Home Assistant the add-on takes the light or dark
   look Home Assistant is showing and changes with it; on the direct port (and in a
@@ -3965,12 +3983,12 @@ one thing it replaces without being asked (see below). Running it twice changes
 nothing the second time.
 
 - A clip whose id is already in the library is left exactly as it is — analysis,
-  stars and tags included — and so is everything in the backup that belongs to it,
+  stars, tags and notes included — and so is everything in the backup that belongs to it,
   so an analysis is never added twice.
 - A clip whose video file another record already tracks is skipped rather than
   doubled. The one exception is the stand-in the library scan creates when it
   finds a video with no record (after a reinstall, for everything still in
-  `download_path`): if that record has no analysis, star or tag, the real record
+  `download_path`): if that record has no analysis, star, tag or note, the real record
   replaces it. The scan takes a clip's time from its file name, read in your
   Home Assistant time zone (names dated before 12 August 2026 are read as UTC,
   which is how they were written then). Clips that 6.2.5 or earlier imported
@@ -4006,7 +4024,7 @@ If you swapped a camera for a new one after the backup was made, the old camera'
 history can win this way. It is relearned as the new camera records.
 
 **Clips restored without their video.** If the video is not on the device, the clip
-comes back as a record only: analysis, stars and tags intact, nothing to play. The
+comes back as a record only: analysis, stars, tags and notes intact, nothing to play. The
 add-on's archiver normally deletes the record of any clip whose video has gone, so
 these clips are flagged to be left alone; the flag clears at start-up once the video
 is back in `download_path`. If you restore your videos too, restore them **before**

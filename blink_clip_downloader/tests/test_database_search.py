@@ -7,9 +7,10 @@ from typing import Any
 
 import pytest
 
-from blink_downloader.database import ClipDatabase, ClipFilters
+from blink_downloader.database import _MIGRATIONS, ClipDatabase, ClipFilters
 from blink_downloader.database.search import (
     MAX_SEARCH_CHARS,
+    SEARCH_SCHEMA,
     choose_snippet,
     clean_search,
     mark_cuts,
@@ -65,6 +66,72 @@ async def _found(db: ClipDatabase, text: str, **kwargs: Any) -> list[str]:
 async def _execute(db: ClipDatabase, sql: str, *args: Any) -> None:
     assert db._pool is not None
     await db._pool.execute(sql, *args)
+
+
+# ---------------------------------------------------------------------------
+# The user's own note
+# ---------------------------------------------------------------------------
+
+
+async def test_a_note_is_searched_and_quoted(db: ClipDatabase) -> None:
+    await _clip(db, "noted")
+    await _analyze(db, "noted", "A person walks past the gate.")
+    assert await db.set_note("noted", "The neighbour returning our ladder")
+
+    clips = await db.get_clips(ClipFilters(search="ladders"))
+    assert [c["id"] for c in clips] == ["noted"]
+    assert clips[0]["note"] == "The neighbour returning our ladder"
+    snippet = clips[0]["search_snippet"]
+    assert "".join(p["text"] for p in snippet).startswith("Note: The neighbour")
+    assert [p["text"] for p in snippet if p["hit"]] == ["ladder"]
+
+    # A word of the description still quotes the description.
+    by_summary = await db.get_clips(ClipFilters(search="gate"), sort="relevance")
+    assert "".join(p["text"] for p in by_summary[0]["search_snippet"]).startswith(
+        "A person"
+    )
+
+
+async def test_a_changed_or_removed_note_is_no_longer_found(db: ClipDatabase) -> None:
+    await _clip(db, "noted")
+    await db.set_note("noted", "ladder")
+    await db.set_note("noted", "wheelbarrow")
+    assert await _found(db, "ladder") == []
+    assert await _found(db, "wheelbarrow") == ["noted"]
+    await db.set_note("noted", "")
+    assert await _found(db, "wheelbarrow") == []
+    assert not await db.set_note("no-such-clip", "hello")
+
+
+async def test_a_note_cannot_be_set_without_a_database() -> None:
+    assert not await ClipDatabase("postgresql://unused").set_note("c1", "hi")
+
+
+async def test_a_tag_change_keeps_the_note_searchable(db: ClipDatabase) -> None:
+    await _clip(db, "noted")
+    await db.set_note("noted", "ladder")
+    await db.set_tags("noted", ["porch"])
+    assert await _found(db, "ladder porch") == ["noted"]
+
+
+async def test_a_note_is_added_to_a_row_rebuilt_at_start(db: ClipDatabase) -> None:
+    await _clip(db, "noted")
+    await db.set_note("noted", "ladder")
+    await _execute(db, "DELETE FROM clip_search")
+    await _execute(db, SEARCH_SCHEMA)
+    assert await _found(db, "ladder") == ["noted"]
+
+
+async def test_the_note_column_is_added_to_an_older_library(db: ClipDatabase) -> None:
+    await _clip(db, "old")
+    await _execute(db, "DROP TRIGGER clip_search_clip ON clips")
+    await _execute(db, "ALTER TABLE clips DROP COLUMN note")
+    await _execute(db, _MIGRATIONS)
+    await _execute(db, SEARCH_SCHEMA)
+    clip = await db.get_clip("old")
+    assert clip is not None and clip["note"] == ""
+    await db.set_note("old", "ladder")
+    assert await _found(db, "ladder") == ["old"]
 
 
 # ---------------------------------------------------------------------------
@@ -401,7 +468,7 @@ def test_split_hits_keeps_the_spaces_between_pieces() -> None:
         {"text": " c", "hit": False},
     ]
     assert split_hits("") == []
-    assert choose_snippet("", "") == []
+    assert choose_snippet("", "", "") == []
 
 
 def test_mark_cuts_leaves_a_whole_sentence_alone() -> None:

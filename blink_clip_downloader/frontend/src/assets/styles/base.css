@@ -857,6 +857,36 @@ body.nav-collapsed {
   color: var(--starred);
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
 }
+.note-badge {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  font-size: 0.9rem;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+.note-badge.after-star {
+  left: 1.6rem;
+}
+.clip-note {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.75rem;
+}
+.clip-note label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.clip-note-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.6rem;
+}
+.clip-note-count {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
 .notified-badge {
   position: absolute;
   bottom: 0.4rem;

@@ -735,6 +735,11 @@ async function onDeleted(id: string) {
   /* v8 ignore stop */
   else closeModal()
 }
+function onNoted(id: string, note: string) {
+  const clip = clips.value.find((c) => c.id === id)
+  if (clip) clip.note = note
+}
+
 function onStarred(id: string, starred: boolean) {
   const clip = clips.value.find((c) => c.id === id)
   // Only adjust the count if this clip's starred state is actually
@@ -1035,6 +1040,7 @@ onUnmounted(() => {
       @nav="onNav"
       @deleted="onDeleted"
       @starred="onStarred"
+      @noted="onNoted"
     />
   </Teleport>
 </template>

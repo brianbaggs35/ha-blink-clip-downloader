@@ -74,6 +74,14 @@ export function setClipTags(id: string, tags: string[]): Promise<{ id: string; t
   return apiPut(`/api/clips/${id}/tags`, { tags })
 }
 
+/** Longest note a clip takes (media_server/library.py's MAX_NOTE_CHARS). */
+export const CLIP_NOTE_MAX = 500
+
+/** Save the note on a clip; an empty note removes it. */
+export function setClipNote(id: string, note: string): Promise<{ id: string; note: string }> {
+  return apiPut(`/api/clips/${id}/note`, { note })
+}
+
 export function clipStreamUrl(id: string): string {
   return `${INGRESS_ROOT}/api/clips/${id}/stream`
 }

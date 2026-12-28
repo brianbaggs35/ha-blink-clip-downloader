@@ -65,6 +65,7 @@ function clip(overrides: Partial<Record<string, unknown>> = {}) {
     network_id: 1,
     starred: false,
     tags: [],
+    note: '',
     downloaded_at: '2026-01-05T10:01:00Z',
     archived: false,
     archive_path: '',
@@ -1062,6 +1063,27 @@ describe('LibraryPage', () => {
     await flushPromises()
     expect(wrapper.find('.clip-card').exists()).toBe(false)
     expect(body().find('.modal-bg').classes()).not.toContain('open')
+    wrapper.unmount()
+  })
+
+  it('saving a note in the modal marks the grid card in place', async () => {
+    mockFetch()
+    const fallback = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, opts) =>
+      String(input).endsWith('/note')
+        ? Promise.resolve(jsonResponse({ id: 'c1', note: 'the courier' }))
+        : fallback(input, opts),
+    )
+    const wrapper = mountLibrary()
+    await flushPromises()
+    expect(wrapper.find('.clip-card .note-badge').exists()).toBe(false)
+    await wrapper.find('.clip-open').trigger('click')
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    await body().find('#clip-note-input').setValue('the courier')
+    await body().find('.clip-note').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.clip-card .note-badge').attributes('title')).toBe('the courier')
     wrapper.unmount()
   })
 

@@ -311,6 +311,7 @@ async def test_what_belongs_to_a_skipped_clip_is_not_added(
         pytest.param(
             "import-abc", {"tags": '["porch"]'}, "skipped", id="a tagged stand-in"
         ),
+        pytest.param("import-abc", {"note": "mine"}, "skipped", id="a noted stand-in"),
     ],
 )
 async def test_a_clip_whose_video_is_already_tracked_is_not_doubled(

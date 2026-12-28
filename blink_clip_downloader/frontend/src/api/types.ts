@@ -30,6 +30,8 @@ export interface ClipListItem {
   network_id: number
   starred: boolean
   tags: string[]
+  /** What the user wrote on this clip; '' for none. */
+  note: string
   downloaded_at: string
   archived: boolean
   archive_path: string

@@ -14,6 +14,7 @@ const CLIP: ClipListItem = {
   network_id: 1,
   starred: true,
   tags: ['delivery'],
+  note: '',
   downloaded_at: '2026-01-05T10:01:00Z',
   archived: false,
   archive_path: '',
@@ -42,6 +43,25 @@ describe('ClipCard', () => {
 
     const withoutFace = mount(ClipCard, { props: { clip: CLIP, selected: false } })
     expect(withoutFace.find('.face-badge').exists()).toBe(false)
+  })
+
+  it('marks a clip that has a note, with the note as its tooltip and description', () => {
+    const noted = mount(ClipCard, { props: { clip: { ...CLIP, note: 'the courier' }, selected: false } })
+    const badge = noted.find('.note-badge')
+    expect(badge.attributes('title')).toBe('the courier')
+    expect(badge.classes()).toContain('after-star')
+    const described = noted.find('.clip-open').attributes('aria-describedby')!
+    expect(noted.find(`[id="${described}"]`).text()).toBe('Note: the courier')
+
+    const unstarred = mount(ClipCard, {
+      props: { clip: { ...CLIP, note: 'the courier', starred: false }, selected: false },
+    })
+    expect(unstarred.find('.note-badge').classes()).not.toContain('after-star')
+    expect(
+      mount(ClipCard, { props: { clip: CLIP, selected: false } })
+        .find('.note-badge')
+        .exists(),
+    ).toBe(false)
   })
 
   it('shows a checked checkbox and the selected class when selected', () => {

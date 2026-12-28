@@ -41,6 +41,7 @@ function makeClip(overrides: Partial<ClipListItem> = {}): ClipListItem {
     network_id: 1,
     starred: false,
     tags: [],
+    note: '',
     downloaded_at: '2026-06-05T10:01:00Z',
     archived: true,
     archive_path: '/data/archives/2026-06.zip',

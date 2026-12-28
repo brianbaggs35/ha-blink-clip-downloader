@@ -118,7 +118,7 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     clip's own name. `_handle_camera_renamed` updates the alias map *before*
     moving any row so nothing running meanwhile files under the old name.
   - `database/search.py` (BCD-180) — the Library search. `clip_search` holds one row
-    of text per clip (camera and tags, the **latest** analysis summary, object labels,
+    of text per clip (camera, tags and the user's note, the **latest** analysis summary, object labels,
     event types) with a generated `english` tsvector under a GIN index, kept in step
     by **database triggers**, so no writer has to remember it. It is rebuilt from the
     other tables, so it is `TRANSIENT` for backups. The start-up statement only adds

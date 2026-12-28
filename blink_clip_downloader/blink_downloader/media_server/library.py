@@ -49,6 +49,24 @@ _ARCHIVE_CACHE_KEEP = 20
 _CLIP_CACHE_CONTROL = "private, max-age=3600"
 
 
+# A note is a line or two, shown on the clip and in the search results.
+MAX_NOTE_CHARS = 500
+
+
+def _clean_note(value: Any) -> str:
+    """The note to store for *value*, or a 400 saying why it can't be."""
+    if not isinstance(value, str):
+        raise web.HTTPBadRequest(text="The note must be text")
+    # PostgreSQL text holds neither NULs nor unpaired surrogates.
+    note = value.encode("utf-8", "replace").decode("utf-8").replace("\x00", "")
+    note = note.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if len(note) > MAX_NOTE_CHARS:
+        raise web.HTTPBadRequest(
+            text=f"A note can be at most {MAX_NOTE_CHARS} characters"
+        )
+    return note
+
+
 class _FileNotRemoved(Exception):
     """A clip's video is still on disk, so its record was left in place."""
 
@@ -104,6 +122,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         app.router.add_delete("/api/clips/{id}", self._handle_delete_clip)
         app.router.add_put("/api/clips/{id}/star", self._handle_star_clip)
         app.router.add_put("/api/clips/{id}/tags", self._handle_set_tags)
+        app.router.add_put("/api/clips/{id}/note", self._handle_set_note)
         app.router.add_get("/api/clips/{id}/stream", self._handle_stream)
         app.router.add_get("/api/clips/{id}/thumb", self._handle_thumbnail)
         app.router.add_post("/api/clips/export-zip", self._handle_export_zip)
@@ -264,6 +283,16 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         if not found:
             raise web.HTTPNotFound(text=_CLIP_NOT_FOUND)
         return web.json_response({"id": clip_id, "tags": tags})
+
+    async def _handle_set_note(self, request: web.Request) -> web.Response:
+        """Save the user's note on a clip; an empty note removes it."""
+        clip_id = request.match_info["id"]
+        body = await _json_object(request)
+        note = _clean_note(body.get("note"))
+        found = await self._db.set_note(clip_id, note)
+        if not found:
+            raise web.HTTPNotFound(text=_CLIP_NOT_FOUND)
+        return web.json_response({"id": clip_id, "note": note})
 
     async def _handle_stream(self, request: web.Request) -> web.StreamResponse:
         clip_id = request.match_info["id"]
