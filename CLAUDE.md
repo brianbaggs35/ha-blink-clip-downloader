@@ -1887,7 +1887,7 @@ These rules are the same for people, Claude sessions and every agent in `.claude
 - **History is linear.** No merge commits: rebase the ticket branch onto the release branch before
   the first push. Never copy a commit from another ticket's PR. Force-push only with the user's explicit yes.
 - **Every user-facing change adds a changelog entry** so users can see what changed: a fragment
-  `changelog.d/<KEY>.<bug|dependency|release>.md` (see **Changelog fragments** below). Never edit
+  `changelog.d/<KEY>.<feature|notice|improvement|bug|dependency|release>.md` (see **Changelog fragments** below). Never edit
   `CHANGELOG.md` in a pull request. Only a pull request that changes nothing but `.github/` files, or one
   labelled `skip-changelog`, is exempt.
 - **An issue found during a review or while working gets a Jira ticket before it is fixed.** Create the
@@ -2235,12 +2235,17 @@ Every pull request used to add its bullet under the same `## X.Y.Z` heading in
 branch" ignore them.) Now **a pull request adds one small file under
 `changelog.d/` and does not touch `CHANGELOG.md`**:
 
-- Name: `<TICKET>.<type>.md`, e.g. `changelog.d/BCD-82.bug.md`; `<type>` is
-  `bug` (Bug fixes), `dependency` (Dependency Updates) or `release` (Release
-  Workflow). A second entry of the same type for one ticket is
-  `BCD-82.bug.2.md`. Content: the entry's text only, without the leading `- `
-  and without the ticket key (both come from the file name), written in the
-  style of the existing entries. No line may start with `#`.
+- Name: `<TICKET>.<type>.md`, e.g. `changelog.d/BCD-82.bug.md`; `<type>` is, in
+  the order the sections appear, `feature` (New features), `notice` (Before you
+  update), `improvement` (Improvements), `bug` (Bug fixes), `dependency`
+  (Dependency Updates) or `release` (Release Workflow). A second entry of the
+  same type for one ticket is `BCD-82.bug.2.md`.
+- **One line, at most 220 characters, saying what a user notices** (BCD-211: the
+  6.3.0 section was 127 paragraph-long bullets with the new features lost among
+  the fixes). The detail belongs in the pull request. Leave out the leading `- `
+  and the ticket key: `build` writes `- text (KEY)`. Start with `**Area**: ` so
+  entries about one thing sit together; a `feature` must. At release time, merge
+  lines about the same area by hand where the section is long, as 6.3.0's were.
 - `scripts/ci/changelog_fragments.py` (standard library only; tested by
   `tests/test_changelog_fragments.py`) has `check` (validate), `require` (the
   pull-request gate) and `build [--version X.Y.Z]`. **`build` runs once, at

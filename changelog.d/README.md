@@ -8,30 +8,43 @@ version moves, below).
 
 ## The file
 
-Name it `<TICKET>.<type>.md`, for example `BCD-82.bug.md`:
+Name it `<TICKET>.<type>.md`, for example `BCD-82.bug.md`. The type decides where it goes in
+`CHANGELOG.md`, and the sections appear in this order, so what is new comes first:
 
-| Type         | Written under in CHANGELOG.md |
-| ------------ | ----------------------------- |
-| `bug`        | Bug fixes                     |
-| `dependency` | Dependency Updates            |
-| `release`    | Release Workflow              |
+| Type          | Section             | Use it for                                               |
+| ------------- | ------------------- | -------------------------------------------------------- |
+| `feature`     | New features        | something a user can do now that they could not before   |
+| `notice`      | Before you update   | a change a user may have to act on, or would be surprised by |
+| `improvement` | Improvements        | something that already existed and now works better      |
+| `bug`         | Bug fixes           | a fix                                                    |
+| `dependency`  | Dependency Updates  | updated packages, images and tools                       |
+| `release`     | Release Workflow    | tests, CI, build and other internal work                 |
 
 A second entry of the same type for one ticket is `BCD-82.bug.2.md`.
 
-The file holds the text of the entry. Leave out the leading `- ` and the ticket
-key; both are added from the file name. Write it as you would have written the
-bullet, in the style of the entries already in `CHANGELOG.md`. It may run to
-several lines or paragraphs, but no line may start with `#`.
+### Keep it short
+
+People read the changelog in Home Assistant's update window, so it has to be skimmable. The file
+holds **one line of at most 220 characters** saying what a user notices; how it was done, and the
+rest of the detail, go in the pull request. Leave out the leading `- ` and the ticket key, which the
+script adds. Start with what it is about in bold, so entries about the same thing are kept together
+(a `feature` must):
 
 ```text
-fixed the Library's clip player on phones, where Fullscreen could not be tapped. ...
+**Live View**: switching to a camera that fails to start no longer leaves a black player
 ```
 
 becomes
 
 ```text
-- BCD-75: fixed the Library's clip player on phones, where Fullscreen could not be tapped. ...
+- **Live View**: switching to a camera that fails to start no longer leaves a black player (BCD-207)
 ```
+
+The check fails a longer entry, one with several lines, or a feature without its bold name. A
+`bug` entry starting `New: ` (how features were written before the `feature` type) is listed
+under New features.
+At release time, read the built section once: a release with many small fixes to one area reads
+better with those lines merged into one by hand, as 6.3.0's were.
 
 ## What CI checks
 

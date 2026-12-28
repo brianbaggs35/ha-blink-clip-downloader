@@ -185,8 +185,8 @@ def summary(fragments: list[cf.Fragment], version: str) -> str:
             continue
         lines.append(f"  {title} ({len(chosen)})")
         for fragment in chosen:
-            first = fragment.text.split("\n", 1)[0]
-            preview = first if len(first) <= 70 else first[:67].rstrip() + "..."
+            text = fragment.text
+            preview = text if len(text) <= 70 else text[:67].rstrip() + "..."
             lines.append(f"    {fragment.key:<9} {preview}")
     return "\n".join(lines)
 
