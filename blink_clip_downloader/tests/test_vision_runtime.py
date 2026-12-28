@@ -279,8 +279,9 @@ def test_a_rejected_hugging_face_token_is_permanent_and_an_error(
     assert health is not None
     assert health.permanent is True
     assert "token" in health.detail
-    assert caplog.records[0].levelname == "ERROR"
-    assert "depth-estimation model" in caplog.records[0].getMessage()
+    first = next(r for r in caplog.records if r.name == _LOG.name)
+    assert first.levelname == "ERROR"
+    assert "depth-estimation model" in first.getMessage()
 
 
 def test_an_auth_looking_failure_is_transient_for_a_stage_that_does_not_use_the_hub(
