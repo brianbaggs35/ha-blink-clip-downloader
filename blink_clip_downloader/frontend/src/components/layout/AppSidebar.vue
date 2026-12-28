@@ -431,7 +431,7 @@ onUnmounted(() => {
       v-model:visible="showAbout"
       modal
       dismissable-mask
-      header="About Blink Clips 6.3.0"
+      header="About Blink Clips 6.3.1"
       :style="{ width: '26rem' }"
       :draggable="false"
     >
