@@ -8920,6 +8920,54 @@ async def test_delete_archive_removes_the_thumbnails(
     ]
 
 
+async def test_a_clip_archived_while_an_archive_is_deleted_is_kept(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """The run waits for the delete, then starts the month's ZIP again (BCD-248)."""
+    import zipfile
+
+    archive_dir = tmp_path / "archives"
+    archive_dir.mkdir()
+    zip_path = archive_dir / "blink_archive_2024-06.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/old.mp4", b"old")
+    await db.add_clip(_make_clip("old", path=str(tmp_path / "old.mp4")))
+    await db.mark_archived("old", str(zip_path))
+    late = tmp_path / "late.mp4"
+    late.write_bytes(b"late")
+    await db.add_clip(_make_clip("late", path=str(late)))
+    archiver = ClipArchiver(db, archive_dir, archive_after_days=1, enabled=True)
+    server = MediaServer(db=db, port=0, archiver=archiver)
+
+    read = db.get_clips_by_archive_path
+    runs: list[asyncio.Task[Any]] = []
+
+    async def read_then_archive(archive_path: str) -> list[dict[str, Any]]:
+        clips = await read(archive_path)
+        runs.append(asyncio.create_task(archiver.run()))
+        # Long enough for the run to archive the clip, were it not waiting.
+        await asyncio.wait(runs, timeout=0.5)
+        return clips
+
+    tc = await _start_server(server)
+    try:
+        with patch.object(db, "get_clips_by_archive_path", read_then_archive):
+            resp = await tc.delete(
+                "/api/storage/archive", params={"archive_path": str(zip_path)}
+            )
+        assert resp.status == 200
+        await runs[0]
+    finally:
+        await tc.close()
+
+    assert await db.get_clip("old") is None
+    kept = await db.get_clip("late")
+    assert kept is not None
+    assert kept["archive_path"] == str(zip_path)
+    with zipfile.ZipFile(zip_path) as zf:
+        assert zf.namelist() == ["Front Door/late.mp4"]
+
+
 async def test_delete_archive_missing_zip_file_still_deletes_clips(
     client: TestClient, db: ClipDatabase, tmp_path: Path
 ) -> None:
