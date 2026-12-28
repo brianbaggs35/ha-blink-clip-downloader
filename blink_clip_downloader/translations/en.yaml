@@ -107,7 +107,7 @@ configuration:
     name: Create Clip Manifest
     description: >-
       Maintain a JSON manifest at /data/clip_manifest.json with metadata for
-      every downloaded clip.
+      every downloaded clip. Deleted clips are removed from it.
   ha_camera_entities:
     name: Per-Camera Home Assistant Entities
     description: >-

@@ -215,6 +215,18 @@ async def _json_object(
     raise web.HTTPBadRequest(text=message)
 
 
+def _require_bool(body: dict[str, Any], key: str, default: bool | None = None) -> bool:
+    """``body[key]``, which must be a real JSON boolean.
+
+    Anything else is a 400: ``bool("false")`` is true. *default* stands in for
+    a key that is not there at all.
+    """
+    value = body.get(key, default)
+    if not isinstance(value, bool):
+        raise web.HTTPBadRequest(text=f"{key} must be true or false")
+    return value
+
+
 #: Ceiling on any ``offset`` query parameter. int() happily parses a number
 #: far larger than PostgreSQL's bigint, which then fails inside asyncpg as a
 #: bare 500 rather than an empty page — and no real library is a million

@@ -26,6 +26,7 @@ from .support import (
     _CAMERA_CONFIGS_SAVE_ERROR,
     _INVALID_JSON_BODY,
     _SETTINGS_WRITE_FAILED,
+    _require_bool,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -134,9 +135,9 @@ class CameraConfigsRoutesMixin(_MediaServerBase):
         entry = entry or {}
         return {
             "camera": camera,
-            "description": str(entry.get("description", "")),
-            "custom_prompt": str(entry.get("custom_prompt", "")),
-            "is_car_camera": bool(entry.get("is_car_camera", False)),
+            "description": str(entry.get("description") or ""),
+            "custom_prompt": str(entry.get("custom_prompt") or ""),
+            "is_car_camera": entry.get("is_car_camera") is True,
             "car_zone": cls._normalize_car_zone(entry.get("car_zone")),
             "auto_analyze": entry.get("auto_analyze", True) is not False,
         }
@@ -152,11 +153,11 @@ class CameraConfigsRoutesMixin(_MediaServerBase):
                 # would write an empty array over camera_configs.json,
                 # wiping every camera's settings with no error surfaced.
                 raise web.HTTPBadRequest(text=_INVALID_JSON_BODY)
-            configs = [
-                self._camera_config_view(str(c["camera"]), c)
-                for c in body
-                if isinstance(c, dict) and c.get("camera")
-            ]
+            entries = [c for c in body if isinstance(c, dict) and c.get("camera")]
+            for entry in entries:
+                for switch in ("is_car_camera", "auto_analyze"):
+                    _require_bool(entry, switch, False)
+            configs = [self._camera_config_view(str(c["camera"]), c) for c in entries]
             configs = self._canonicalize_camera_configs(configs)
         except web.HTTPBadRequest:
             raise

@@ -119,7 +119,7 @@ configuration:
     name: Crear manifiesto de clips
     description: >-
       Mantiene un manifiesto JSON en /data/clip_manifest.json con los
-      metadatos de cada clip descargado.
+      metadatos de cada clip descargado. Los clips eliminados se quitan de él.
   ha_camera_entities:
     name: Entidades por cámara en Home Assistant
     description: >-

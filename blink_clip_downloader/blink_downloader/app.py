@@ -122,6 +122,10 @@ FINETUNE_STATE_FILE = Path("/data/finetune_state.json")
 # which read as "thumbnails aren't working" rather than "still catching up".
 _THUMBNAIL_BACKFILL_BATCH = 15
 
+# How often deleted clips are cleared out of the download manifest. It is read
+# whole each time, so not on every poll.
+_MANIFEST_PRUNE_SECONDS = 3600.0
+
 # Which downloaded clips are auto-queued for (paid) AI analysis. Every clip
 # recorded within _ANALYZE_ALL_WITHIN (plus one poll interval) is, however
 # many arrive together: a busy few minutes is what the analysis is for. Older
@@ -195,6 +199,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         self._archive_dir = config.download_path / "archives"
         self._tracker = ClipTracker()
         self._manifest = ClipManifest()
+        # When the manifest was last cleared of deleted clips.
+        self._manifest_pruned_at: float | None = None
         self._db = ClipDatabase()
         # A clip keeps the camera name it was recorded under; what a camera
         # learns is kept under its current one, so the database asks which
@@ -1680,6 +1686,8 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             await step("retention", self._remove_expired_clips)
         # After the Drive queueing above: a waiting upload keeps its month.
         await step("archive expiry", self._expire_archives)
+        # After both, so what they just removed leaves the manifest too.
+        await step("clip manifest", self._prune_manifest)
 
         # A full library pauses downloading and nothing else: the rest of the
         # cycle, the digest and the sensors included, carries on.
@@ -1732,6 +1740,31 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         )
         await step("USB drive check", self._check_usb_drives)
         _LOGGER.debug("Poll cycle finished (%d new clip(s))", len(downloaded))
+
+    async def _prune_manifest(self) -> None:
+        """Once an hour, drop the manifest's entries of clips that are gone."""
+        if not self._config.create_clip_manifest:
+            return
+        # A library that failed to open cannot say which clips it has.
+        if self._config.enable_library_db and not self._db.is_open:
+            return
+        now = time.monotonic()
+        if (
+            self._manifest_pruned_at is not None
+            and now - self._manifest_pruned_at < _MANIFEST_PRUNE_SECONDS
+        ):
+            return
+        self._manifest_pruned_at = now
+        known_ids: set[str] | None = None
+        known_paths: set[str] = set()
+        if self._config.enable_library_db:
+            known_ids = await self._db.get_all_clip_ids()
+            known_paths = await self._db.get_all_file_paths()
+        gone = await asyncio.to_thread(self._manifest.find_gone, known_ids, known_paths)
+        # Back on the event loop, where clips are appended, for the rewrite.
+        removed = self._manifest.remove(gone)
+        if removed:
+            _LOGGER.info("Removed %d deleted clip(s) from the clip manifest", removed)
 
     async def _refresh_disk_stats(self) -> None:
         """Keep the web UI's Storage card current, new clips or not."""

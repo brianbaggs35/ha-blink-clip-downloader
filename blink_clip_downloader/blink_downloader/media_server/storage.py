@@ -31,6 +31,7 @@ from .support import (
     _json_object,
     _optional_clip_id,
     _paging,
+    _require_bool,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -578,7 +579,7 @@ class StorageRoutesMixin(_MediaServerBase):
         if self._gdrive_client is None:
             raise web.HTTPServiceUnavailable(text=_GDRIVE_NOT_AVAILABLE)
         body = await _json_object(request)
-        paused = bool(body.get("paused"))
+        paused = _require_bool(body, "paused")
         try:
             self._gdrive_client.set_uploads_paused(paused)
         except OSError as exc:

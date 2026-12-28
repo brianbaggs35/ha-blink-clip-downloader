@@ -17,7 +17,8 @@ from ..verdict_feedback import record_verdict_feedback
 from .core import _MediaServerBase
 from .support import (
     _AI_FEEDBACK_ROUTE,
-    _INVALID_JSON_BODY,
+    _json_object,
+    _require_bool,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,15 +57,15 @@ class FeedbackRoutesMixin(_MediaServerBase):
         an existing verdict, not a substitute for one.
         """
         clip_id = request.match_info["clip_id"]
-        try:
-            body = await request.json()
-            correct = bool(body.get("correct"))
-            correction_note = str(body.get("correction_note", "") or "")
-            corrected_suspicious = body.get("corrected_suspicious")
-            if corrected_suspicious is not None:
-                corrected_suspicious = bool(corrected_suspicious)
-        except Exception:  # noqa: BLE001
-            raise web.HTTPBadRequest(text=_INVALID_JSON_BODY)
+        body = await _json_object(request)
+        correct = _require_bool(body, "correct")
+        correction_note = str(body.get("correction_note", "") or "")
+        # null and a missing key both mean "no corrected label given".
+        corrected_suspicious = (
+            None
+            if body.get("corrected_suspicious") is None
+            else _require_bool(body, "corrected_suspicious")
+        )
 
         # The derivations (the corrected label, the synthesized note) live in
         # verdict_feedback.py, shared with the "Not a threat" button on
