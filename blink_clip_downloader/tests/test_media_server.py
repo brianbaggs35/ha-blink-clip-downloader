@@ -12303,7 +12303,8 @@ async def test_star_clip_refuses_what_is_not_a_boolean(
     assert resp.status == 400
     assert await resp.text() == "starred must be true or false"
     clip = await db.get_clip("sb1")
-    assert clip is not None and clip["starred"] is False
+    assert clip is not None
+    assert clip["starred"] is False
 
 
 async def test_star_clip_without_a_value_stars(
