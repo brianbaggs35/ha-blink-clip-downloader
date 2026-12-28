@@ -161,10 +161,9 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
                 self._VEHICLE_ZONE_SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
                 # SonarCloud flags this path as built from user-controlled data
                 # (camera comes straight off the URL) — but
-                # _vehicle_zone_snapshot_path slugifies it through
-                # re.sub(r"[^a-z0-9]+", "-", ...) first, so the result can only
-                # ever contain [a-z0-9-]: no "/" or ".." can reach the
-                # filesystem here regardless of what camera actually is.
+                # _vehicle_zone_snapshot_path slugifies it first, so the result can only ever contain [a-z0-9-]:
+                # no "/" or ".." can reach the filesystem here regardless of
+                # what camera actually is.
                 write_atomic(  # NOSONAR
                     self._vehicle_zone_snapshot_path(camera),
                     thumb.read_bytes(),
@@ -280,13 +279,13 @@ class VehicleRoutesMixin(CameraConfigsRoutesMixin):
 
     @classmethod
     def _vehicle_zone_snapshot_path(cls, camera: str) -> Path:
-        slug = re.sub(r"[^a-z0-9]+", "-", camera.lower()).strip("-") or "camera"
+        slug = re.sub(r"[^a-z0-9]+", "-", camera.lower()).strip("-")[:100] or "camera"
         suffix = hashlib.sha256(camera.encode("utf-8")).hexdigest()[:10]
         return cls._confined_vehicle_zone_snapshot_path(f"{slug}-{suffix}.jpg")
 
     @classmethod
     def _legacy_vehicle_zone_snapshot_path(cls, camera: str) -> Path:
-        slug = re.sub(r"[^a-z0-9]+", "-", camera.lower()).strip("-") or "camera"
+        slug = re.sub(r"[^a-z0-9]+", "-", camera.lower()).strip("-")[:100] or "camera"
         return cls._confined_vehicle_zone_snapshot_path(f"{slug}.jpg")
 
     @classmethod

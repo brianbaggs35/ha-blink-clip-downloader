@@ -326,7 +326,7 @@ class AssetsRoutesMixin(_MediaServerBase):
 
     @classmethod
     def _asset_snapshot_path(cls, camera: str) -> Path:
-        slug = re.sub(r"[^a-z0-9]+", "-", camera.lower()).strip("-") or "camera"
+        slug = re.sub(r"[^a-z0-9]+", "-", camera.lower()).strip("-")[:100] or "camera"
         suffix = hashlib.sha256(camera.lower().encode("utf-8")).hexdigest()[:10]
         return confined_path(
             cls._ASSET_SNAPSHOTS_DIR, f"{slug}-{suffix}.jpg", "Asset snapshot"

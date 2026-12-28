@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 from aiohttp import web
 
 # Private by convention, shared with sibling modules: every route mixin shares
@@ -276,7 +277,11 @@ async def _security_middleware(
     url = request.rel_url
     if "\x00" in url.path or any("\x00" in v for v in url.query.values()):
         raise web.HTTPBadRequest(text="Request contains an invalid null byte")
-    response = await handler(request)
+    try:
+        response = await handler(request)
+    except asyncpg.CharacterNotInRepertoireError:
+        # The same NUL byte, sent in a request body.
+        raise web.HTTPBadRequest(text="Request contains an invalid null byte") from None
     if not response.prepared:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         if not _is_direct_port_kiosk(request):

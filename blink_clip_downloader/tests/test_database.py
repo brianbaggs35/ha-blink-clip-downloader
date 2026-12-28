@@ -3241,6 +3241,53 @@ async def test_get_clips_pending_gdrive_backup_excludes_already_backed_up(
     assert pending == []
 
 
+async def test_an_analysis_cut_off_again_and_again_is_given_up_on(db):
+    """A clip that brings the add-on down must not be first in line for ever."""
+    await db.add_clip(
+        {"id": "boom", "camera": "c", "path": "/x/b.mp4", "timestamp": "2026-01-01"}
+    )
+    await db.enqueue_for_analysis("boom", "c", "/x/b.mp4")
+
+    for _ in range(2):
+        await db.update_queue_status("boom", "processing")
+        await db._reset_stale_processing()
+        assert (await db.get_queue_counts())["pending"] == 1
+
+    await db.update_queue_status("boom", "processing")
+    await db._reset_stale_processing()
+    assert (await db.get_queue_counts())["failed"] == 1
+    (row,) = await db.get_failed_analysis_queue()
+    assert "stopped three times in a row" in row["error_message"]
+    assert row["completed_at"]
+
+    # Retried by hand, it gets its attempts back.
+    assert await db.requeue_failed_analyses(["boom"]) == 1
+    await db.update_queue_status("boom", "processing")
+    await db._reset_stale_processing()
+    assert (await db.get_queue_counts())["pending"] == 1
+
+
+@pytest.mark.parametrize("survived", ["completed", "failed", "retry"])
+async def test_an_analysis_that_ran_to_its_end_starts_the_count_again(db, survived):
+    await db.add_clip(
+        {"id": "ok", "camera": "c", "path": "/x/o.mp4", "timestamp": "2026-01-01"}
+    )
+    await db.enqueue_for_analysis("ok", "c", "/x/o.mp4")
+    for _ in range(2):
+        await db.update_queue_status("ok", "processing")
+        await db._reset_stale_processing()
+
+    await db.update_queue_status("ok", "processing")
+    if survived == "retry":
+        await db.requeue_for_retry("ok", 1)
+    else:
+        await db.update_queue_status("ok", survived)
+
+    await db.update_queue_status("ok", "processing")
+    await db._reset_stale_processing()
+    assert (await db.get_queue_counts())["pending"] == 1
+
+
 async def test_reset_stale_processing_resets_both_queue_tables(
     db: ClipDatabase,
 ) -> None:

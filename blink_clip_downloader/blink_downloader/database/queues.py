@@ -122,13 +122,17 @@ class QueuesMixin(_DatabaseBase):
             _qm(
                 """
                 UPDATE analysis_queue
-                SET status=?, completed_at=?, error_message=?
+                SET status=?, completed_at=?, error_message=?,
+                    interrupted_count = CASE WHEN ?::boolean
+                        THEN 0 ELSE interrupted_count END
                 WHERE clip_id=?
                 """
             ),
             status,
             completed,
             error,
+            # The attempt came to an end, so the add-on survived it.
+            bool(completed),
             clip_id,
         )
 
@@ -148,7 +152,8 @@ class QueuesMixin(_DatabaseBase):
             _qm(
                 """
                 UPDATE analysis_queue
-                SET status='pending', retry_count=?, error_message=?
+                SET status='pending', retry_count=?, error_message=?,
+                    interrupted_count=0
                 WHERE clip_id=?
                 """
             ),
@@ -217,7 +222,7 @@ class QueuesMixin(_DatabaseBase):
         status = await self._pool.execute(
             """
             UPDATE analysis_queue q
-            SET status='pending', retry_count=0, queued_at=$1,
+            SET status='pending', retry_count=0, interrupted_count=0, queued_at=$1,
                 completed_at='', error_message='', clip_path=c.file_path
             FROM clips c
             WHERE c.id = q.clip_id AND q.status='failed'

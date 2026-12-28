@@ -33,6 +33,7 @@ from blink_downloader.downloader import (
     AuthenticationError,
     BlinkDownloader,
     TwoFARequired,
+    _file_version,
     _parse_clip_time,
     _QuotaReachedError,
     probe_clip_duration,
@@ -5998,3 +5999,53 @@ async def test_signing_in_for_a_new_code_keeps_the_prompt_on_screen(dl):
     await dl.disconnect()
 
     assert states == ["needs_2fa", "authenticating"]
+
+
+async def test_backfill_gives_up_on_a_video_that_cannot_be_thumbnailed(dl, tmp_path):
+    """Broken videos that sort first must not fill every batch for good."""
+    dl._config.download_thumbnails = True
+    broken = tmp_path / "a-broken.mp4"
+    broken.write_bytes(b"junk")
+    good = tmp_path / "b-good.mp4"
+    good.write_bytes(b"video")
+    dl._db = AsyncMock()
+    # A new set each time, as the library gives.
+    dl._db.get_all_file_paths.side_effect = lambda: {str(broken), str(good)}
+
+    async def fake_thumbnail(video: Path, thumb: Path) -> bool:
+        if video == broken:
+            return False
+        thumb.write_bytes(b"jpg")
+        return True
+
+    with patch.object(dl, "_generate_thumbnail", side_effect=fake_thumbnail) as gen:
+        for _ in range(3):
+            assert await dl.backfill_thumbnails(1) == 0
+        assert await dl.backfill_thumbnails(1) == 1
+        assert gen.await_count == 4
+        assert await dl.backfill_thumbnails(1) == 0
+        assert gen.await_count == 4
+
+        # Written again, the file gets fresh attempts.
+        broken.write_bytes(b"a different video")
+        for _ in range(4):
+            await dl.backfill_thumbnails(1)
+        assert gen.await_count == 7
+
+
+async def test_backfill_forgets_a_failure_once_the_thumbnail_is_made(dl, tmp_path):
+    dl._config.download_thumbnails = True
+    video = tmp_path / "slow.mp4"
+    video.write_bytes(b"video")
+    dl._db = AsyncMock()
+    dl._db.get_all_file_paths.return_value = {str(video)}
+
+    with patch.object(dl, "_generate_thumbnail", side_effect=[False, True]):
+        assert await dl.backfill_thumbnails(5) == 0
+        assert await dl.backfill_thumbnails(5) == 1
+
+    assert dl._thumbnail_failures == {}
+
+
+def test_a_missing_file_has_no_version(tmp_path):
+    assert _file_version(str(tmp_path / "gone.mp4")) == (0, 0)

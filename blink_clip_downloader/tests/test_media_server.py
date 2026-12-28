@@ -9975,6 +9975,35 @@ async def test_gdrive_queue_failed_works_without_gdrive_client_configured(
     assert resp.status == 200
 
 
+# ---------------------------------------------------------------------------
+# Inputs the database or the file system cannot take are the caller's error
+# ---------------------------------------------------------------------------
+
+
+async def test_a_nul_byte_in_an_export_request_is_a_400(client: TestClient) -> None:
+    resp = await client.post("/api/clips/export-zip", json={"ids": ["a\x00b"]})
+    assert resp.status == 400
+    assert await resp.text() == "Request contains an invalid null byte"
+
+
+async def test_a_very_long_camera_name_has_no_asset_snapshot(
+    client: TestClient,
+) -> None:
+    resp = await client.get(f"/api/assets/snapshot/{'x' * 600}")
+    assert resp.status == 404
+
+
+@pytest.mark.parametrize(
+    "route",
+    ["/api/storage/gdrive/retry", "/api/storage/gdrive/queue/failed/clear"],
+)
+async def test_a_nul_byte_in_a_drive_clip_id_is_a_400(
+    client: TestClient, route: str
+) -> None:
+    resp = await client.post(route, json={"clip_id": "a\x00b"})
+    assert resp.status == 400
+
+
 async def test_gdrive_retry_one_clip(client: TestClient, db: ClipDatabase) -> None:
     await db.add_clip(_make_clip("c1"))
     await db.add_clip(_make_clip("c2"))

@@ -390,6 +390,10 @@ queued and are not counted.
 
 #### Which clip is analysed next
 
+An analysis cut off by the add-on stopping (a restart or an update) starts again at
+the next start. After three times in a row the clip is listed under **Failed
+Analyses** instead, since it may be what stops the add-on; retry it from there.
+
 When more than one clip is waiting, **the most recently recorded one goes
 first**, so an alert about something happening now does not wait behind a
 backlog. A clip that arrives while the queue is working is analysed next. So
@@ -608,7 +612,7 @@ not restrict analysis.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `download_thumbnails` | `false` | Save a JPEG thumbnail (first frame, via ffmpeg) alongside each clip. Enabling this also gradually backfills thumbnails for clips downloaded earlier and for clips re-imported after an uninstall/reinstall (a few per poll cycle until the library is fully covered). |
+| `download_thumbnails` | `false` | Save a JPEG thumbnail (first frame, via ffmpeg) alongside each clip. Enabling this also gradually backfills thumbnails for clips downloaded earlier and for clips re-imported after an uninstall/reinstall (a few per poll cycle until the library is fully covered). A video no thumbnail can be made from is tried three times, then left until the add-on restarts. |
 | `concurrent_downloads` | `3` | Parallel downloads (1–10) |
 | `retry_attempts` | `3` | Retries per failed download within one poll. A clip that still fails is asked for again on later polls — see [How a clip is never skipped](#how-a-clip-is-never-skipped) |
 | `retry_delay` | `5.0` | Base seconds between retries (multiplied by attempt number) |
