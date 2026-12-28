@@ -622,8 +622,10 @@ const faceReportNameOptions = computed(() => [
 <style scoped>
 .ai-panel-inner {
   /* The grid collapse in base.css animates this element's height, which
-     needs it to be able to shrink to nothing. */
-  overflow: hidden;
+     needs it to be able to shrink to nothing. `clip`, not `hidden`: a hidden
+     box can still be scrolled by focus or scrollIntoView while it opens, which
+     moves a button out from under the pointer mid-press. */
+  overflow: clip;
   min-height: 0;
   padding-bottom: 0.3rem;
 }
