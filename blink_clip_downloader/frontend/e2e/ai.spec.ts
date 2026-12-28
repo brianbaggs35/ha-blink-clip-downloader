@@ -1,15 +1,23 @@
-import { test, expect } from './coverage-fixtures'
+import { test, expect, appApiUrl } from './coverage-fixtures'
+
+// Every mocked status is built from one reading taken up front. Fetching inside
+// the route handler fails ("Response has been disposed") when a status poll is
+// still on its way as a test ends.
+async function mockAiStatus(page: import('@playwright/test').Page, change: Record<string, unknown>) {
+  const real = await page.request.get(appApiUrl('/api/ai/status'))
+  const status = (await real.json()) as Record<string, unknown>
+  await page.route('**/api/ai/status', (route) => route.fulfill({ json: { ...status, ...change } }))
+}
+
+// The stored queue count is added to whatever else the real queue says.
+async function mockOneFailedInQueue(page: import('@playwright/test').Page) {
+  const real = await page.request.get(appApiUrl('/api/ai/status'))
+  const { queue } = (await real.json()) as { queue?: Record<string, unknown> }
+  await mockAiStatus(page, { queue: { ...queue, failed: 1 } })
+}
 
 async function mockAiProvider(page: import('@playwright/test').Page, provider: string) {
-  await page.route('**/api/ai/status', async (route) => {
-    if (route.request().method() !== 'GET') {
-      await route.fallback()
-      return
-    }
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    await route.fulfill({ response, json: { ...status, provider } })
-  })
+  await mockAiStatus(page, { provider })
 }
 
 // AI and AI Usage are both gated server-side on `analyzer is not None`
@@ -73,12 +81,7 @@ test('the Failed queue count opens a modal listing why each clip failed to analy
   // same approach as "the escalation tier shows..." below, makes the
   // button clickable without faking the part this test actually cares
   // about proving (the modal's real content).
-  await page.route('**/api/ai/status', async (route) => {
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    const queue = (status.queue as Record<string, unknown>) ?? {}
-    await route.fulfill({ response, json: { ...status, queue: { ...queue, failed: 1 } } })
-  })
+  await mockOneFailedInQueue(page)
 
   await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
@@ -101,12 +104,7 @@ const FULL_FAILURE = "Simulated failure for e2e testing\nProvider reported: mode
 
 async function openFailedAnalyses(page: import('@playwright/test').Page) {
   // See the test above for why the queue count is mocked on top of the real response.
-  await page.route('**/api/ai/status', async (route) => {
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    const queue = (status.queue as Record<string, unknown>) ?? {}
-    await route.fulfill({ response, json: { ...status, queue: { ...queue, failed: 1 } } })
-  })
+  await mockOneFailedInQueue(page)
   await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await page.waitForSelector('.app-nav-tab.active[data-tab="ai"]')
@@ -455,13 +453,10 @@ test('AI Usage tab shows the right explanatory note for each remaining provider'
 // inside "covers AI configuration, feedback, email alerts..." — so only the
 // offline/fallback state is added here.)
 test('the escalation tier shows the unreachable fallback note when offline', async ({ page }) => {
-  await page.route('**/api/ai/status', async (route) => {
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    await route.fulfill({
-      response,
-      json: { ...status, escalation_provider: 'anthropic', escalation_model: 'claude-test', escalation_online: false },
-    })
+  await mockAiStatus(page, {
+    escalation_provider: 'anthropic',
+    escalation_model: 'claude-test',
+    escalation_online: false,
   })
 
   await page.goto('/?tab=library')
@@ -475,24 +470,16 @@ test('the escalation tier shows the unreachable fallback note when offline', asy
 // its model, and the e2e backend has no ultralytics to fail with, so the
 // failure notice is reached by adding the field to the real status response.
 test('the AI connection card says when a vision model could not be loaded', async ({ page }) => {
-  await page.route('**/api/ai/status', async (route) => {
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    await route.fulfill({
-      response,
-      json: {
-        ...status,
-        vision_stages: [
-          {
-            stage: 'object detection',
-            state: 'failed',
-            detail: 'RuntimeError: download blocked',
-            permanent: false,
-            retry_in: 600,
-          },
-        ],
+  await mockAiStatus(page, {
+    vision_stages: [
+      {
+        stage: 'object detection',
+        state: 'failed',
+        detail: 'RuntimeError: download blocked',
+        permanent: false,
+        retry_in: 600,
       },
-    })
+    ],
   })
 
   await page.goto('/?tab=library')
@@ -515,14 +502,7 @@ test('the AI connection card says when a vision model could not be loaded', asyn
 // branch) rather than pollMoondreamStatus()'s `if (s.installed)` branch the
 // install-flow tests exercise instead.
 test('moondream_local shows installed when already installed', async ({ page }) => {
-  await page.route('**/api/ai/status', async (route) => {
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    await route.fulfill({
-      response,
-      json: { ...status, provider: 'moondream_local', moondream_installed: true },
-    })
-  })
+  await mockAiStatus(page, { provider: 'moondream_local', moondream_installed: true })
   await page.route('**/api/ai/moondream/install-status', (route) =>
     route.fulfill({
       status: 200,
@@ -553,29 +533,17 @@ test('the AI tab survives a backend that returns nothing for its queue', async (
 
 test('the AI tab says how old the longest-waiting clip is', async ({ page }) => {
   // The standalone server runs no analysis queue, so the queue is added to its answer.
-  await page.route('**/api/ai/status', async (route) => {
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    const oldest = new Date(Date.now() - 3 * 60 * 60_000 - 60_000).toISOString()
-    await route.fulfill({ response, json: { ...status, queue: { pending: 4, oldest_pending: oldest } } })
-  })
+  const oldest = new Date(Date.now() - 3 * 60 * 60_000 - 60_000).toISOString()
+  await mockAiStatus(page, { queue: { pending: 4, oldest_pending: oldest } })
   await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await expect(page.getByText('The oldest waiting clip was recorded 3 hours ago.')).toBeVisible()
-  // A status poll may still be in flight when the test ends.
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('the AI tab says how many clips were left unanalyzed', async ({ page }) => {
   // The standalone server runs no analysis queue, so the count is added to its answer.
-  await page.route('**/api/ai/status', async (route) => {
-    const response = await route.fetch()
-    const status = (await response.json()) as Record<string, unknown>
-    await route.fulfill({ response, json: { ...status, queue: { skipped: 7 } } })
-  })
+  await mockAiStatus(page, { queue: { skipped: 7 } })
   await page.goto('/?tab=library')
   await page.locator('.app-nav-tab[data-tab="ai"]').click()
   await expect(page.getByText('7 older clips were not analyzed automatically.')).toBeVisible()
-  // A status poll may still be in flight when the test ends.
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
