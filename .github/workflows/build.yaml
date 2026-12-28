@@ -41,7 +41,7 @@ jobs:
   build:
     name: Build (${{ matrix.arch }})
     needs: changelog
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -56,14 +56,19 @@ jobs:
     outputs:
       version: ${{ steps.tags.outputs.version }}
 
+    # Each image is built on a real host of its own architecture, as ci.yaml's
+    # build job does, never under QEMU: emulated, `npm ci` crashed with an
+    # illegal instruction and v6.3.0's ARM image was not published.
     strategy:
       fail-fast: false
       matrix:
         arch: [aarch64, amd64]
         include:
           - arch: aarch64
+            runner: ubuntu-26.04-arm
             platform: linux/arm64
           - arch: amd64
+            runner: ubuntu-latest
             platform: linux/amd64
 
     steps:
