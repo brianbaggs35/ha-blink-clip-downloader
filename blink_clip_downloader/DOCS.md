@@ -3112,6 +3112,8 @@ token used by automations cannot reach it.
   what that bar counted. The day stays while you load more, sort or filter
   further, until you remove the chip (which returns to all dates) or pick a date
   range.
+  Once you have scrolled down, a round button at the bottom right of the grid takes
+  you back to the top.
 - **Status tab** — a per-camera battery strip at the top (Normal/Low, color-coded,
   with the camera's own temperature underneath in °C — hover it for °F — as of
   the last refresh; nothing is shown for a camera that reports none, and the
