@@ -129,7 +129,8 @@ async def test_the_note_column_is_added_to_an_older_library(db: ClipDatabase) ->
     await _execute(db, _MIGRATIONS)
     await _execute(db, SEARCH_SCHEMA)
     clip = await db.get_clip("old")
-    assert clip is not None and clip["note"] == ""
+    assert clip is not None
+    assert clip["note"] == ""
     await db.set_note("old", "ladder")
     assert await _found(db, "ladder") == ["old"]
 

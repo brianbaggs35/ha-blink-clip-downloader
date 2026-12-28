@@ -750,7 +750,8 @@ async def test_set_note_refuses_what_is_not_a_short_text(
     resp = await client.put("/api/clips/nt3/note", json=body)
     assert resp.status == 400
     clip = await db.get_clip("nt3")
-    assert clip is not None and clip["note"] == "kept"
+    assert clip is not None
+    assert clip["note"] == "kept"
 
 
 async def test_set_note_bad_json_and_unknown_clip(client: TestClient) -> None:
