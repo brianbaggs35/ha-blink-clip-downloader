@@ -2,6 +2,275 @@
 
 ## 6.3.0
 
+### Bug fixes
+
+- BCD-8: You can now choose how many frames clips over 30 seconds send to the AI, separately from shorter ones (`ai_max_frames_long_clips`, **Max Frames per Long Clip**). `0`, the default, keeps the old behaviour of twice `ai_max_frames`, so nothing changes until you set it. More frames cost more; the log at start-up and the **Current Provider** card on the AI Usage tab show how many each length sends.
+
+- BCD-8: Removed the `openai_escalation_model` option, deprecated since 5.0.0. If you still have it saved, you do not need to do anything: the add-on turns it into **Enable Tier-2 Escalation**, **AI Escalation Provider** and **AI Escalation Model** when it starts, and takes the old option out of your saved configuration. Escalation settings you had already turned on are left as they are.
+
+- BCD-11: the Storage tab's archived clips can now be shown 100 or 200 to a page as well as 50, from a list beside the page numbers in any archive holding more than 50 clips.
+
+- BCD-13: added limits for Google Drive backups, on a new Backup Cleanup card on the Storage tab: delete backups older than a number of days, and set a size limit that either pauses uploads (deleting nothing) or deletes the oldest backups. Both are off until you set them. They apply only to the clips the add-on uploaded to your backup folder, a starred clip's backup is never deleted, deleted files go to Google Drive's trash, and you are told how many would go before rules that delete anything are saved.
+
+- BCD-149: A network drop or a Blink outage no longer deletes the saved Blink sign-in or gets reported as a wrong password. The add-on keeps the session, retries by itself (from 1 minute up to every 10 minutes) and no longer needs a restart or a new 2FA code afterwards. The saved sign-in is cleared only when Blink turns it down.
+
+- BCD-150: fixed retention deleting every old `.mp4` and `.jpg` under `download_path`, including videos and photos the add-on never downloaded. It now deletes only the add-on's own clips and thumbnails, and leaves your other folders alone. A clip's age is now counted from when it was recorded instead of from the file's date, so copied or restored clips that are older than `retention_days` are deleted at the next check. A system folder or relative path as `download_path` is now refused (`/share/blink-clips` is used instead), and a whole share such as `/share` or `/media` logs a warning.
+
+- BCD-151: fixed `watch_ha_events` doing nothing on current Home Assistant installs. The add-on only recognised motion sensors named `binary_sensor.blink_<camera>_motion`, while Home Assistant's Blink integration now names them after the camera (`binary_sensor.front_door_motion`), so motion never started a fast poll. It now asks Home Assistant which motion sensors the Blink integration made, so renamed ones work too and sensors from other integrations are ignored; the old naming still works. The log says at start-up how many were found, and warns if there are none.
+
+- BCD-152: a full storage limit now pauses only downloading. The daily digest, the Home Assistant sensors and everything else carry on, and instead of a notification on every poll there is one **Storage Full** notice, sent even with `notify_ha` off, which says how much of the folder is clips and how much is monthly archives and is dismissed once there is room again.
+
+- BCD-153: Cleanup now leaves clips you care about alone: `retention_days` never deletes a starred clip or one still waiting for its Google Drive upload, and the new `retention_keep_suspicious` option keeps suspicious clips too. A new `storage_full_action` option can delete the oldest unprotected clips to make room at `max_storage_gb`; it is off unless you turn it on, and the Storage tab shows what is protected.
+
+- BCD-154: fixed a failed Moondream request being saved as an all clear. When Moondream could not look at a frame (a rejected key, a rate limit, a server error, a timeout or an unreadable reply) the clip could be stored as reviewed with "No person detected". The analysis now fails and is retried, with the reason under Failed Analyses, unless another frame of the clip already showed something suspicious. This applies to Moondream Cloud and Moondream Local.
+
+- BCD-155: fixed a clip that no picture could be read from being saved as reviewed and not suspicious. An empty, damaged or partly downloaded video, or a failing ffmpeg, now counts as a failed analysis: it is retried, then listed under Failed Analyses with the reason, and Analyze Now and Test Analysis show that reason.
+
+- BCD-156: Failed AI analyses can now be retried. The AI tab's Failed Analyses list has Retry on each row and Retry All, which queue the clips again with their retries unused, and say when a clip's video is no longer on disk. A clip analyzed with Analyze Now also leaves the list and its count.
+
+- BCD-157: fixed false suspicious alerts when a model's answer was not clean JSON. An answer such as "not suspicious" or "no signs of theft" no longer counts the words it denies, a `suspicious` value in a cut-off or incomplete JSON reply is now read, a verdict without a description is accepted, and a JSON reply with no readable verdict marks the clip failed instead of guessing one.
+
+- BCD-158: a failed Blink sign-in and a pending 2FA code are now reported with `notify_ha` off (its default), which silenced them before. Each raises one Home Assistant notification that is removed once the problem ends, and also goes out on the mobile, email and Discord alert channels you have turned on. `/health` now reports the sign-in state and the age of the last poll, and the add-on's Watchdog switch can restart it if the poll loop is stuck (never for being signed out or a Blink outage). The log no longer says the daily digest was sent when it was not.
+
+- BCD-159: A power cut, a restart or a full disk while something was being saved could leave a settings file empty or cut short, losing camera prompts and car zones, marked assets, camera rename history or the ID Blink knows this install by. Every such file is now written beside the old one and only then put in its place, so a save that fails leaves the old one as it was. The saved Blink sign-in is also readable by the add-on only now.
+
+- BCD-160: Clips re-imported from the download folder (after a reinstall, for example) now keep their real time. The file name carries local time but was read as UTC, so each clip was off by your UTC offset and could land on the wrong day. Clips already imported that way are corrected once, at the first start after updating.
+
+- BCD-161: The `blink_clip_analyzed` event now carries the clip's file path in `path`. It was always empty for clips analyzed by the automatic queue, so an automation that attached or copied the clip got nothing.
+
+- BCD-162: AI Usage now counts every request made for a clip. With the `sequential` frame strategy, and with a second-opinion model whose answer could not be used, only part of what the provider charged was recorded, so tokens and estimated cost read low.
+
+- BCD-163: Sorting the Library by camera, size or duration could show some clips twice and never show others while loading more pages. Searching or filtering by tag also treated `%` and `_` as wildcards, and a tag containing a quote, a backslash or an accented letter matched nothing.
+
+- BCD-164: A time option typed without its leading zero now works: a download window from `7:00` to `9:00` downloaded nothing, and `7:00` to `22:00` ignored the start time. A value that is not a time is now named in the log at start-up and treated as not set.
+
+- BCD-165: The "never seen at this hour" check now works: a clip is scored against what its camera saw before it, not against itself, so a first-ever visit at an unusual hour is treated as unusual (including by routine door use). Activity hours are now your local ones, so a routine stays put when the clocks change.
+
+- BCD-166: Clinking or clattering glass no longer counts as breaking glass. The audio model's general "Glass" and "Smash, crash" sounds now raise the critical event only when the same clip also has another breaking sound, such as "Shatter" or "Breaking"; "Shatter" still raises it on its own.
+
+- BCD-167: Clips downloaded from a Sync Module's USB drive now follow the camera filter, time window, minimum duration and `max_clips_per_poll` settings, like cloud clips. A drive clip that keeps failing is retried less and less often and no longer holds up the others. `motion_only` still cannot apply to drive clips, because the drive does not say what triggered them.
+
+- BCD-168: a failing housekeeping step, such as archiving to a network share that is offline, no longer stops that poll from downloading clips or running the other steps. The log names the step, and repeats it at most once an hour. Retention waits when an archiving run fails, if clips were to be archived before they expire.
+
+- BCD-169: The `media_server_port` option no longer changes the port the web server listens on, because any value but 8099 left the sidebar panel and the direct port with nothing behind them. It is deprecated: the web UI always listens on 8099, a saved value is ignored with a warning, and the host port is changed under **Network** on the add-on's Configuration tab.
+
+- BCD-170: fixed clicking a day on the Status tab's activity chart opening the wrong clips. The chart counts each day in Home Assistant's time zone, but the Library was asked for that date in UTC, so clips near midnight were missing or came from the next day, and **Load more** then listed clips from any date. The day is now part of the Library's filters: it shows as a chip above the grid, stays while you load more, sort or filter, and removing the chip returns to all dates. Days on either side of a clock change are counted correctly too, and the chart's oldest day is now a whole day instead of only the part within the last seven times 24 hours.
+
+- BCD-171: Bulk download and bulk delete in the Library now report what really happened. A ZIP used to
+  stop at 25 clips without saying, drop archived clips, and keep only one of several clips that
+  shared a file name; a bulk delete said every clip was deleted even when some were not.
+
+- BCD-172: closed three small privacy leaks. Clips and pictures are no longer marked as cacheable by a proxy or CDN in front of Home Assistant, a failed `webhook_url` call logs only the server's address instead of the full URL with its secret, and deleting an archived clip or its monthly archive now also deletes the copy made to play it.
+
+- BCD-173: fixed Home Assistant backups copying the clip database while it was being written to, which could restore to a library that does not open. The add-on is now stopped while its data is copied and started again afterwards, and clips recorded meanwhile are downloaded once it is back. Downloaded models and unpacked archive copies are left out, so backups are smaller. A backup made with an earlier version may not restore to a working library, so make a new one after updating.
+
+- BCD-173: fixed stopping the add-on, which stopped the database at the same time as the app and could leave it to be killed and recovered at the next start: the app now stops first and the database is then shut down cleanly. A first start that was interrupted before the database was fully set up is now repaired at the next start.
+
+- BCD-174: archived clips are now stored in their ZIP without compression, which only cost CPU on video, and the
+  settings and pages that said archiving saves space no longer do. Existing archives keep working.
+
+- BCD-175: checking for new clips no longer walk the whole download folder, which made a large library slow on an SD card or a network share. The folder's size is now kept as a running total, counted again once an hour, so each check is much faster. A file you add or delete by hand is noticed within an hour, or within five minutes while the folder is at its storage limit.
+
+- BCD-176: The web page loads faster, most noticeably on a phone away from home: each tab is downloaded only when you first open it and the video player follows once your clips are showing (the first visit downloads about a third as much before the page appears), your browser keeps those files until an update, and a page that is out of sight stops polling the add-on. If the add-on is updated while the page is open, a tab that can no longer be loaded offers to reload the page.
+
+- BCD-177: When clips are waiting for AI analysis, the newest recording now goes first instead of the oldest, so an alert about something happening now no longer waits behind a backlog; older clips still get turns, the AI tab says how old the longest-waiting one is, a late alert says how many hours later the clip was analyzed, and the Suspicious Activity Feed lists and filters clips by when they were recorded
+
+- BCD-178: suspicious-activity alerts that fail to send are no longer lost. Each channel keeps the alert and tries again (after 30 seconds, 2 minutes, then every 10 minutes, for about 2 hours), including after a restart, without holding up the other channels. Problems that trying again cannot fix, such as a deleted Discord webhook or a refused mail login, are not retried. The Automations tab shows each channel's last problem, and a channel that keeps failing raises one Home Assistant notification.
+
+- BCD-179: One alert per incident: suspicious clips recorded close together, on any camera, now share one alert that updates quietly and sounds again only if the incident becomes more severe. Security Events gains an **Incidents** view that plays them in order. On by default; change or switch off on the **Settings** tab.
+
+- BCD-180: The Library search now finds clips by what the AI saw, not just by camera name: the description from each clip's latest analysis, detected objects, security events and tags, so `white van` or `package` finds them without scrolling through days of clips. Several words must all match, quotes match a phrase, and each result shows the matching words marked. A new **Relevance** sort puts the best match first, and while a date range limits a search the page says so and offers to search all time. It runs in the add-on's own database with no AI request. The first start after updating adds existing clips to the search index.
+
+- BCD-181: added Home Assistant sensors, so automations and dashboards can follow what is going on without reading events: whether the add-on is connected to Blink, how many clips are waiting for or have failed AI analysis, and for each camera `binary_sensor.blink_<camera>_suspicious` (on for `ha_suspicious_minutes`, 10 by default, after a suspicious clip, and off early when it is marked Not a threat), `sensor.blink_<camera>_last_verdict` and, with MQTT set up in Home Assistant, `image.blink_<camera>_last_frame`. No port has to be opened. Recognized people's names are left out of their attributes unless `ha_entity_names` is on, and `ha_camera_entities` turns the per-camera ones off. The Automations tab has three new automations (lights on while a camera is flagged, connection to Blink lost, clips failing analysis), a dashboard option for these sensors and their rows in Entities & Events. Existing entity and event names are unchanged.
+
+- BCD-182: Selected clips can now be exported as an evidence package for the police or an insurer: one ZIP with the original video files, a still from each, a report that opens offline (timeline, local time and UTC, security events, your notes) and SHA-256 checksums for every file. AI descriptions and household members' names are left out unless you tick them, and face photos are never included. The Library's bulk action bar also wraps onto more rows on a phone instead of cutting off its button labels.
+
+- BCD-183: The AI Usage tab has a monthly budget for paid AI providers: a bar shows what has been used, you are warned at 80% and 100%, and you can choose to pause automatic analysis once it is used up.
+
+- BCD-186: fixed the start-up library scan adding every `.mp4` under `download_path` to the library, after which archiving could move unrelated videos into its ZIPs. Only files laid out the way the add-on writes clips are added now. Entries for other videos that were added before stay in the library, but their files are no longer archived or given thumbnails.
+
+- BCD-187: When Blink failed just after accepting a 2FA code, the add-on said the code was wrong and lost the new sign-in, so another code was needed later. It now keeps the sign-in, says Blink can't be reached, and connects by itself. A code that could not be checked is no longer called incorrect.
+
+- BCD-188: fixed a clip being cleared although some of its frames got no answer under the `sequential` frame strategy. If a request for one frame failed, or its answer was cut off before the verdict, the verdict came from the other frames and the clip could be stored as not suspicious although part of it was never looked at. The analysis now fails and is retried, with the reason under Failed Analyses, unless another frame already showed something suspicious. This applies to every AI provider.
+
+- BCD-189: fixed clips that were never analyzed or announced when a step after their download failed (the database restarting, a full disk, or the Sync Module USB download raising). The add-on now keeps each downloaded clip on a to-do list until it is in the library and queued, and finishes what is left on the next poll, without announcing anything twice.
+
+- BCD-190: A `filename_format` that names clips alike, such as `{camera}_{date}`, downloads every clip again: a clip whose name belongs to another one has its Blink ID added to the file name, where it was skipped and marked downloaded. The documentation now says `{timestamp}` is local time, not UTC.
+
+- BCD-191: fixed a power cut, restart or update during archiving being able to remove a whole month of archived clips from the Library. A monthly ZIP left half-written is now put back as it was at the next start, and the clip being added is archived again. A ZIP that cannot be opened for any other reason is no longer treated as empty: it is left where it is with the Library records of its clips, Home Assistant is told, and new clips for that month go into a numbered ZIP beside it.
+
+- BCD-192: When more than five clips arrived in one poll, the older ones were never analyzed, even if they were only minutes old. Every clip recorded in the last hour (plus one poll interval) is now analyzed; only an older backlog is limited to the five newest per batch, and the AI tab says how many clips that left out.
+
+- BCD-193: A network outage or a temporary Google Drive error no longer marks queued uploads as failed. They stay queued and upload by themselves once Drive can be reached again, and a clip that cannot be uploaded is now announced in a notification.
+
+- BCD-194: A Blink verification code that nobody entered no longer makes the add-on sign in again every 11 minutes, sending a new code each time, all day. It now sends a second code after 10 minutes and a third an hour later, then no more. The 2FA popup stays open, so a code you type is still tried at once, and it has a new **Send a new code** button for when you want another.
+
+- BCD-195: you are now told when AI analysis stops working, for example after an expired API key, a provider outage or an empty balance. Before, clips just waited or showed as failed on the AI tab and suspicious-activity alerts stopped without a word. After `ai_outage_alert_minutes` (60 by default, 0 turns it off) one notice goes to Home Assistant and your alert channels, and another once clips are being analyzed again. Time outside the analysis schedule does not count.
+
+- BCD-196: The daily digest now covers everything since the previous one, so an 8 AM digest no longer leaves out yesterday's clips. It also reports how many clips were flagged suspicious, and its library total counts archived clips like the size beside it does.
+
+- BCD-198: One night's visit no longer makes that hour look normal for a camera. The activity anomaly score now treats an hour as very rare until the camera has seen it on three different days, however many clips it holds, so later clips of the same unusual visit still count as unusual and routine door use stays off for them. An install upgraded from an earlier release keeps what it has already learned.
+
+- BCD-199: Deleting the last clip of a monthly archive now deletes its ZIP, which used to stay on disk, hidden, and count toward the storage limit. ZIPs left like that by earlier releases now show on the Storage tab as "No clips in the library", where you can delete them; the add-on never deletes those on its own, and no longer adds new clips to them.
+
+- BCD-200: a full Google Drive is now reported with `notify_ha` off (its default), which silenced it before while backups stayed paused. It raises one Home Assistant notification, also goes out on the mobile, email and Discord alert channels you have turned on, and is removed once you press Resume Uploads or disconnect Drive.
+
+- BCD-201: An alarm clock no longer counts as an alarm. Audio Analysis now treats it as a hint only, so it adds no risk points and no "alarm or siren heard" row on the Security Events tab, including when the audio model also labels the same ringing with its general "Alarm" sound. Car alarms, fire alarms, smoke detectors and sirens work as before.
+
+- BCD-203: In the clip window, the buttons of a closed **AI Analysis** panel can no longer be reached with the Tab key or a screen reader. A face report pressed there was sent without a name, even with several people enrolled, and nothing asked who it was about.
+
+- BCD-206: **Restoring a backup brings back what your cameras had learned**: if this install had already recorded even one clip from a camera, Restore skipped the backup's activity baselines, clip lengths, scene background and vehicle position for it. It now keeps whichever was built from more clips, and the summary says how many records are replaced.
+
+- BCD-207: In Live View, switching to a camera that fails to start no longer leaves a black player with a Stop button. The tab goes back to the camera picker, or keeps showing the stream you were watching when the request never reached the add-on.
+
+- BCD-208: With Ollama or Ollama Cloud, reaching a usage or rate limit (HTTP 429) or running out of usage credit (HTTP 402) no longer marks queued clips as failed. They stay queued with their retries unused, as with the other AI providers, and are analyzed once the limit resets or the account is topped up. Clips already marked failed this way can be put back with **Retry All** on the AI tab.
+
+- BCD-209: A Sync Module whose USB drive is full is no longer skipped without a word. The Sync Module tab shows **Local Storage full** with a warning, the log warns once, and the clips already on the drive are still asked for and downloaded if Blink allows it (not tried with a real full drive).
+
+- BCD-212: A clip analyzed one frame at a time (the `sequential` frame strategy, a one-image Replicate model, or Moondream) is now flagged when one frame's answer is plain text that reports suspicious activity, even if the other frames are clear. That answer was thrown away before.
+
+- BCD-213: stopped Replicate models that take one image per request (Claude) from clearing a clip when one frame got an empty or cut-off answer. The analysis now fails and is retried, with the reason shown in the AI tab's Failed Analyses list, unless another frame has already shown something suspicious.
+
+- BCD-214: fixed clips that an earlier version saved as not suspicious without having read a single frame ("No frames could be extracted") still counting as checked and clear. The first start after upgrading removes those verdicts and lists the clips under Failed Analyses on the AI tab, where Retry or Retry All analyzes them; nothing is analyzed or alerted on until you do. Archived clips and clips whose video is missing are not listed.
+
+- BCD-215: added how full the Sync Module's USB drive is: a percentage on the **Sync Module** tab, a `sensor.blink_usb_storage` sensor in Home Assistant, and one Home Assistant notification when a drive reaches 90% full or is reported full. It only reads from the Sync Module. Blink does not document the reading and it has only been seen on a Sync Module 2; a Sync Module that does not report it shows none of this and works as before.
+
+- BCD-217: An AI analysis that fails after the provider has charged for it now counts: its tokens show on the AI Usage tab on their own "(failed attempts)" rows and count toward the monthly AI budget, for every retry too. Before, neither recorded them, so both read low. With a one-image Replicate model, the frames already answered are also counted when another frame's request fails.
+
+- BCD-218: The Sync Module tab no longer shows a Blink Mini or doorbell with no Sync Module as Offline when it is enabled: it now shows what Blink reports for the device itself, and says "Status unknown" where Blink does not say.
+
+- BCD-220: Fixed duplicate date folders in Google Drive once the backup folder held more than 200 of them. Every page of folders is now read, so the Storage tab's folder browser lists them all too, and no folder is made when the listing cannot be read. Folders already duplicated are left as they are; you can merge them in Drive.
+
+- BCD-221: Deleting an archive no longer trashes the Google Drive date and camera folders its backups were in. The add-on only sees files it made, so a folder holding files you put there yourself looked empty to it. The backups are still moved to Drive's trash; empty folders now stay, and you can delete them in Drive.
+
+- BCD-222: Deleting a clip, by hand, by retention or by the storage limit, no longer lowers the tokens, estimated cost and analysis counts on the AI Usage tab. What was spent now stays until Clear Stats. Usage of clips deleted before this update cannot be recovered.
+
+- BCD-223: installs still set to a deprecated YOLO11 object-detection or pose model now use the YOLO26 model of the same size, downloaded once on first use. The saved option is not rewritten; choose the YOLO26 model on the Configuration page to stop the start-up warning. If the new model cannot be downloaded and the YOLO11 file is already on the device, it keeps running until the next restart. The start-up warning about the pose model now also appears when object detection runs on Hugging Face.
+
+- BCD-224: fixed a clip being cleared as a household member's when the recognized face was seen at one moment and someone else turned up alone at another, or when object detection failed and so counted nobody. Everyone seen now needs a recognized face in the same stretch of the clip. This is on by default and can leave more of your own household's clips flagged than before; turn off "Check who is there at each moment" in the Biometrics tab's Detection settings to go back.
+
+- BCD-225: When Blink asked for a second verification code while the web panel was still open, the Verify button stayed disabled until the page was reloaded.
+
+- BCD-226: Fixed a flaky end-to-end test of the AI tab's Test Analysis button, which failed the Home Assistant integration check when the first analysis of a run took more than five seconds.
+
+- BCD-228: Google Drive Backup Cleanup now keeps the backups of suspicious clips when Keep Suspicious Clips is on, as it already keeps the backups of starred ones.
+
+- BCD-231: Deleting a whole monthly archive on the Storage tab now also removes the clips' thumbnails, so no frame of the deleted footage is left in the clip folder.
+
+- BCD-232: With Moondream (Cloud or Local), a frame whose answer was cut off before any verdict no longer counts as checked. A clear answer on another frame could store the clip as not suspicious; the analysis now fails and is retried, and a suspicious frame is still reported.
+
+- BCD-233: With two-tier escalation on a camera that views a protected car or marked asset, a second opinion written in plain text (or in JSON cut off after its verdict) that reports suspicious activity now flags the clip; it was ignored before. On other cameras, a first answer in plain text that reports suspicious activity is now sent for a second opinion like any other suspicious one.
+
+- BCD-234: Retention no longer deletes a clip that could not be added to its monthly ZIP, for example because the archive disk was full. It is kept until it has been archived, and the other expired clips are deleted as before.
+
+- BCD-236: With two-tier escalation on, a second opinion that gave no verdict, such as an empty JSON object or an error
+  reported as JSON, cleared a clip the first model had flagged (on cameras that view no protected car or
+  marked asset). The first model's verdict is now kept.
+
+- BCD-237: With Moondream, a frame showing only another vehicle beside the protected one no longer raises an alert when the answer was cut off after saying it was suspicious. Such a frame is never flagged when the answer is complete, and the same now applies to a cut-off one.
+
+- BCD-238: clips archived with **Run Archiving Now** are now queued for Google Drive, like those the add-on archives
+  by itself. Before, they were not backed up unless you pressed **Back Up Existing Clips Now**.
+
+- BCD-239: fixed the archive age limit being saved in a way a power cut could leave empty, which would have meant keeping archives for ever.
+
+- BCD-240: An AI reply that gives no verdict, such as an empty JSON object or an error message, is no longer saved as a clear (not suspicious) clip. The analysis fails and is retried, as for any other failed answer. A model that always replies under its own field names now shows its clips as failed instead of clear.
+
+- BCD-241: An AI reply that says `"suspicious": "yes"` now flags the clip. It was read as not suspicious.
+
+- BCD-242: fixed Live View showing nothing when you left the tab while a camera was starting, came back and picked it again: the page you had left stopped the stream you were now waiting for.
+
+- BCD-243: fixed Live View after a stream ended or failed: the page asked the add-on for its status twice a second for up to 20 seconds, then removed the message saying why. It now stops asking, keeps the reason on screen until you pick a camera again, and no longer calls a stream Blink simply finished an unexpected failure.
+
+- BCD-244: fixed Live View taking up to 15 seconds to notice that Blink had ended or dropped a stream (a frozen picture, or "Starting live view…" that kept spinning), and leaving the live view open on Blink's side when its relay could not be reached, which could make Blink refuse the next one.
+
+- BCD-245: Live View now asks Blink again when a live view request is refused (for example because Blink is busy) or gets no answer, so a camera fails to come up less often, and the message that is shown if it still fails says what may be wrong
+
+- BCD-251: fixed hard-to-read text in both themes: green and amber status text and the red buttons (Disarm Entire System, Clear Stats, confirm dialogs) in light mode, and grey labels, the selected camera, links and the Security Assistant's question bubbles in dark mode, were fainter than the usual 4.5:1 contrast minimum.
+
+- BCD-252: fixed screens that broke on a phone: the Security Assistant was unusable with the phone turned sideways, Live View's camera choices ran off a narrow screen, and the clip viewer listed keyboard shortcuts on touch screens with no keyboard.
+
+- BCD-253: Every tab now has the same heading size, position and introduction style. On a phone, a long introduction is cut to three lines with a **Show more** button, so the page's controls are on the first screen.
+
+- BCD-254: On a phone, the three rows of unnamed icons at the top are now one bar with the current tab's name, Refresh, Sync and a menu button. The menu lists every tab by name, with the cameras and the other buttons, so no tab is hidden off the side of the screen.
+
+- BCD-255: An AI reply that describes the clip in JSON but gives no yes or no verdict is no longer saved as clear (not suspicious). It flags the clip if the description uses a suspicious keyword, and otherwise the analysis fails and is retried.
+
+- BCD-256: An arm or disarm that was refused or cancelled left its switch showing the wrong state, for example on while the system was disarmed. The Sync Module, schedule and "Approved for alert bypass" switches now always go back to the real state.
+
+- BCD-257: The Live View tab no longer keeps showing "Live view playback failed" after you press Stop.
+
+- BCD-258: light or dark now follows Home Assistant. Inside Home Assistant the add-on takes the look Home Assistant is showing and changes with it, and on the direct port it follows the phone or computer, so a light setup sees a light add-on after this update. A theme picked with the light/dark button is kept, and pressing the button back to the surrounding look starts following it again.
+
+- BCD-259: New **Settings** tab with rules for suspicious-activity alerts: quiet hours, only when nobody is home, a minimum severity and timed mutes (also from a button on the phone alert), for all cameras or one at a time. All are off until turned on and critical alerts get through by default.
+
+- BCD-260: added charts to the AI Usage tab: analyses per day for each camera, what each model accounts for, the cost per day over the last 14 days, and small trend lines on the headline figures.
+
+- BCD-261: The menu is grouped into Watch, Security, System, Artificial Intelligence and Storage, with Settings below them. Select a heading to close or open its section; your browser remembers it. The icon-only menu still shows every link, with its name when you point at it.
+
+- BCD-262: The add-on now opens on a new Dashboard, the first link in the menu. It shows today's clips, what needs a look (flagged clips, offline cameras, weak Wi-Fi and low batteries), a ring of today's verdicts, activity by hour and every camera's state.
+
+- BCD-263: Added an Insights page under System: how much of the set-up is done, the people, vehicle, assets and AI model at a glance, and per-camera switches for AI analysis and watching the car.
+
+- BCD-264: The camera list has moved from the menu to the Library page: choose a camera from the list beside the search box, with each camera's clip count. On a phone it is inside Search & Filters, and the chosen camera is shown above the clips.
+
+- BCD-265: The Blink two-factor code is now typed into six boxes, one per digit. A phone still shows its number keypad, and a pasted or suggested code fills all six at once, also when it is written with a space.
+
+- BCD-270: Pressing F in the clip player straight after going fullscreen now leaves fullscreen, instead of sometimes doing nothing.
+
+- BCD-272: The **Event Cameras** option again accepts a camera written the way its old entity id spelled it, such as `kid s room` for Kid's Room. Since 6.3.0 reads camera names from Home Assistant, such an entry no longer matched and motion on that camera was ignored.
+
+- BCD-273: A suspicious-activity alert is no longer left unsent until the next restart when the database is briefly unavailable while the result of a send is being saved. The result is now saved a few seconds later.
+
+- BCD-274: When Hugging Face's price list can't be reached, the add-on now waits five minutes before asking again. It asked around every clip, which could add up to 40 seconds to each analysis.
+
+- BCD-275: The Storage tab no longer waits for a whole month of clips to be archived before it loads; it now gets its turn after each clip. A clip that was archived while the database was briefly unavailable no longer starts an extra ZIP for its month on the next run.
+
+- BCD-276: The name of someone removed or renamed on the Biometrics tab is now also replaced with "a household member" in evidence packages, in what the Security Assistant sends to the AI provider and in the Home Assistant camera entities. Older clip summaries kept naming them, and only the names enrolled at that moment were taken out.
+
+- BCD-277: Downloading several clips as a ZIP no longer fails completely when one video can't be read all the way through. That clip is left out and listed in the ZIP, as other missing clips already were.
+
+- BCD-278: The incident view on the Security Events tab keeps the incidents added with **Load more** when a new clip or analysis refreshes the list, instead of going back to the first 20. **Load more** also waits while the list is being replaced after a filter change, so two different lists can't be mixed.
+
+- BCD-279: A days value typed into **Archive Age Limit** is no longer cleared when a new clip refreshes the Storage tab before you save it.
+
+- BCD-279: Playing an incident in order no longer turns off **Auto-play next clip** in the clip player if you had it on.
+
+- BCD-279: The Dashboard no longer shows "0 MB" and "0 clips kept" when the library's figures can't be loaded. It shows a dash and says they are not available right now.
+
+- BCD-281: Email, Discord and notify groups are sent every suspicious clip of an incident when the clips have no severity rating (Enhanced Detection off), instead of only the first. Phone and Home Assistant notifications are still updated quietly.
+
+### Dependency Updates
+
+- BCD-184: updated the frontend, backend and Dockerfile packages to their newest releases. Web UI: Video.js 10.10.0 (`@videojs/html` and `@videojs/hlsjs-video`), Vue 3.5.48, Pinia 4.1.1, Vite 8.4.5, `@vitejs/plugin-vue` 6.1.2, vue-tsc 3.4.4, `typescript-eslint` 8.77.0, `eslint-plugin-vue` 10.14.0, js-yaml 5.6.1, globals 17.15.1 and Playwright 1.66.1, with the packages they depend on refreshed in both lock files. TypeScript stays on 6.0.3 until the other packages support 7, and hls.js stays on 1.7.4, which `@videojs/hlsjs-video` 10.10.0 requires exactly. Python: the minimum versions of `anthropic` (2.24.0), `openai` (3.74.1) and `ultralytics` (8.4.253) in `pyproject.toml`, `requirements.txt` and, for ultralytics, the Dockerfile's computer-vision pins, which also move `filelock` to 4.7.0. CI uses Ruff 0.17.8, pip 26.3.1 and zizmor 1.33.1. ultralytics 8.4.253's tracker was checked against the ByteTrack subclass the add-on registers: with a real model (yolo26n) it reported the same people and track ids as 8.4.240 on the same test frames.
+
+- BCD-249: updated `blinkpy` to 0.26.1 and the other packages, images and CI tools that had newer releases. blinkpy 0.26.1 fills in the status, firmware and thumbnail of a Blink Mini Pan-Tilt 2K+, which showed as offline with no picture, keeps the full address of the newer thumbnail links, and logs a request Blink answers with "not found" as a warning instead of a connection error. Python: the minimum versions of `aiosmtplib` (5.1.5), `anthropic` (2.25.0), `openai` (3.76.1) and `ultralytics` (8.4.255, also pinned in the Dockerfile). ultralytics 8.4.255 found the same objects and track ids as 8.4.253 on the same test frames. Web UI: Vite 8.4.6, `glob` 15.0.12 and `minimatch` 11.0.23, with the packages they depend on refreshed in both lock files. The web UI is now built in a Node 26 image on Debian trixie. CI moves to Node 26, Ubuntu 26.04 Arm runners, Trivy 0.77.0, `actions/setup-node` 7.2.0, `actions/checkout` 7.0.1 everywhere, `astral-sh/setup-uv` 10.4.2, CodeQL action 4.39.7, the add-on linter 2.21.3, the Codecov action 7.2.0, the SonarQube scan action 9.0.0, registry 3 and the current Home Assistant devcontainer image. TypeScript stays on 6.0.3 until the other packages support 7, hls.js on 1.7.4, which `@videojs/hlsjs-video` 10.10.0 requires exactly, Python on 3.14.11, because `moondream` does not support 3.15 yet, and PostgreSQL on 17, the version Debian trixie ships.
+
+### Release Workflow
+
+- BCD-148: this release is version 6.3.0. Nothing else changes in this entry; the fixes and updates that follow it are listed below as they land. The version moves in `config.yaml`, `pyproject.toml`, `blink_downloader/__init__.py`, the Dockerfile's `BUILD_VERSION`, the About dialog (and the Playwright spec that opens it), both `package.json` files and their lockfiles, and the installed package's `PKG-INFO`.
+
+- BCD-174: the Storage tab has a new Archive Age Limit, which deletes a monthly archive and its clips once the
+  whole month is older than that many days, after showing what it would delete. It is off by default
+  (`0`), and a month holding a starred clip, a clip waiting for Google Drive or, with
+  `retention_keep_suspicious` on, a suspicious clip is kept.
+
+- BCD-216: added camera health alerts. The Status tab now shows which cameras and Sync Modules are offline or have weak Wi-Fi, `sensor.blink_camera_health` counts them, and with the new `camera_health_alerts_enabled` option on you are told once a problem has lasted `camera_health_alert_minutes` (15 by default), and again when the device recovers. A reading Blink does not give for a model is shown as not reported and never raises an alert.
+
+- BCD-224: added a settings button to the Biometrics tab. Its window sets whether a recognized, approved face clears a clip, how many frames that face must be seen in, whether unclear faces are ignored, whether brief trips through a marked door are cleared, whether summaries name people, and how sure an alert needs to be. Changes apply to clips analyzed from then on, without a restart. Settings that also exist in the add-on configuration follow it until you change them in the window.
+
+- BCD-247: A frame answer's unused check was removed and a missing test added, so branch coverage is back to 100%.
+
+- BCD-250: The Playwright end-to-end tests now cover about 93% of the web UI's branches, up from 90%.
+
+- BCD-268: A browser test of the archive age limit no longer fails at random on a slow machine.
+
+- BCD-269: Fixed a container smoke test that could fail on a slow runner because it looked for loading spinners only once.
+
+- BCD-271: Removed the workflow that ran a Claude code review from an `@claude review` pull request comment. Commenting that no longer starts anything.
+
+- BCD-280: Removed code nothing used any more: an unused fine-tune details endpoint, unused Moondream fine-tuning calls and a few unused helpers. Nothing changes in how the add-on works.
+
 ## 6.2.5
 
 ### Bug fixes
