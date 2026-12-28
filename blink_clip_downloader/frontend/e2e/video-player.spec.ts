@@ -112,7 +112,14 @@ test("the player's own hotkeys work while it has focus: K, J, a digit, and the s
   await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeLessThan(3)
 
   const rate = () => video.evaluate((el: HTMLVideoElement) => el.playbackRate)
+  // The player reads its own copy of the rate, which catches up a moment after
+  // the video's: a key pressed before then steps from the old speed (BCD-267).
+  const playerRate = () =>
+    modalOf(page)
+      .locator('video-player')
+      .evaluate((el) => (el as unknown as { store: { state: { playbackRate: number } } }).store.state.playbackRate)
   await page.keyboard.press('>')
+  await expect.poll(playerRate).toBeGreaterThan(1)
   await expect.poll(rate).toBeGreaterThan(1)
   await page.keyboard.press('<')
   await expect.poll(rate).toBe(1)
