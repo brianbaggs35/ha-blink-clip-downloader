@@ -5347,6 +5347,87 @@ async def test_refresh_camera_state_reraises_auth_fatal_exceptions(
 # ---------------------------------------------------------------------------
 
 
+async def _ask(sync, full=False):
+    await BlinkDownloader._request_manifest(sync, full)
+
+
+def _blinkpy_sync(manifests):
+    """A real blinkpy sync module whose requests answer with each of *manifests*
+    (``(id, clips)``, or ``None`` for a request that fails).
+    """
+    blink = MagicMock()
+    blink.account_id = 1
+    blink.urls.base_url = "https://blink.invalid"
+    sync = BlinkSyncModule(blink, "Net", 2, [])
+    sync.sync_id = 3
+    sync._local_storage["status"] = True
+    sync._names_table = {"Patio": "Patio"}
+    answers = []
+    for manifest in manifests:
+        answers.append({"id": "request"} if manifest else None)
+        if manifest:
+            number, clip_ids = manifest
+            answers.append(
+                {
+                    "manifest_id": number,
+                    "clips": [
+                        {
+                            "id": clip_id,
+                            "camera_name": "Patio",
+                            # The same second for all, which blinkpy takes as equal.
+                            "created_at": "2026-12-01T08:00:00+00:00",
+                            "size": 10,
+                        }
+                        for clip_id in clip_ids
+                    ],
+                }
+            )
+    sync.poll_local_storage_manifest = AsyncMock(side_effect=answers)
+    return sync
+
+
+def _listed(sync):
+    return sorted(
+        (item.id, item.url().split("/manifest/")[1].split("/")[0])
+        for item in sync._local_storage["manifest"]
+    )
+
+
+async def test_a_new_manifest_replaces_the_id_and_drops_removed_clips(caplog):
+    sync = _blinkpy_sync([(101, [1, 2]), (102, [2, 3])])
+
+    await _ask(sync)
+    assert _listed(sync) == [(1, "101"), (2, "101")]
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        await _ask(sync)
+
+    assert _listed(sync) == [(2, "102"), (3, "102")]
+    assert "Found 1 new clip(s)" in caplog.text
+
+
+async def test_a_manifest_that_cannot_be_read_keeps_what_was_known():
+    sync = _blinkpy_sync([(101, [1, 2]), None])
+    await _ask(sync)
+
+    await _ask(sync)
+
+    assert _listed(sync) == [(1, "101"), (2, "101")]
+
+
+async def test_a_failed_manifest_request_keeps_what_was_known():
+    sync = _blinkpy_sync([(101, [1])])
+    await _ask(sync)
+    sync.poll_local_storage_manifest = AsyncMock(side_effect=TimeoutError)
+
+    with pytest.raises(TimeoutError):
+        await _ask(sync, full=True)
+
+    assert _listed(sync) == [(1, "101")]
+    assert sync._local_storage["status"] is True
+
+
 def _stale_sync(first_stale, results):
     """A sync module whose manifest is stale after each call, per ``results``.
 
@@ -5365,6 +5446,8 @@ def _stale_sync(first_stale, results):
         outcome = outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
+        if outcome is False:
+            sync._local_storage["manifest"].add(item)
         sync._local_storage["manifest_stale"] = outcome
 
     sync.update_local_storage_manifest = AsyncMock(side_effect=update)
