@@ -223,3 +223,16 @@ test('a clip nobody analyzed says so and offers to; a failed analysis keeps the 
   await expect(modal.getByText('Not analyzed yet')).toBeVisible()
   expect(script.result).toBeNull()
 })
+
+test('a button pressed while the panel is still opening stays under the pointer', async ({ page }) => {
+  const { modal } = await openPanel(page, { ...base }, { people: ['Alex', 'Sam'] })
+  const header = modal.locator('.ai-panel-hdr')
+  await header.click()
+  // Slowed so the press below is certain to land during the animation.
+  await page.addStyleTag({ content: '.ai-panel-body { transition-duration: 3s !important; }' })
+  await header.click()
+  // Held down for a moment, as on a slow machine: a button that moved meanwhile
+  // never gets the click.
+  await modal.getByRole('button', { name: /Wrong match/ }).click({ delay: 300 })
+  await expect(modal.getByText('Submit report')).toBeVisible()
+})
