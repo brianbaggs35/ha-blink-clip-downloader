@@ -293,6 +293,20 @@ async def test_two_factor_authentication_is_still_asked_for(dl, blink):
     assert blink.password_sign_ins == 1
 
 
+async def test_a_token_renewed_after_signing_in_is_saved_at_once(dl, blink):
+    """On a quiet day no download saves it, and the old one is dead (BCD-291)."""
+    _save_session()
+    await dl.connect()
+    assert _saved_session()["refresh_token"] == "refresh-1"
+
+    dl._blink.auth.expiration_date = 0
+    await dl._blink.get_homescreen()
+
+    assert _saved_session()["refresh_token"] == "refresh-2"
+    assert _saved_session()["token"] == "access-2"
+    assert blink.password_sign_ins == 0
+
+
 async def test_a_renewed_token_is_saved_when_the_rest_of_the_setup_fails(dl, blink):
     """Blink replaces the refresh token on use, so the new one must not be lost."""
     _save_session()
