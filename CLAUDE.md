@@ -603,6 +603,9 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     same real-model comparison gave identical results on 8.4.253 and 8.4.255. Re-read
     against 8.4.265 (BCD-297): `byte_tracker.py` only moved the velocity reset and box update into overridable
     hooks, and the same comparison gave identical results on 8.4.264 and 8.4.265.
+    Since BCD-299 the subclass also reports **the matched detection's own box**, never ByteTrack's Kalman
+    estimate, which trails far behind a mover on frames seconds apart, so a comparison of boxes across
+    ultralytics versions now compares the detector's.
     `face_weights.py` (BCD-132, stdlib only until entered) exists because facenet-pytorch's four
     weight files (`pnet`/`rnet`/`onet` in the package, the VGGFace2 checkpoint downloaded from its
     GitHub release) are in torch's pre-1.6 legacy format and it calls a bare `torch.load`: torch
