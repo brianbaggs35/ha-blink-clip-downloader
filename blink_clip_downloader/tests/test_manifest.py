@@ -135,7 +135,8 @@ def test_an_empty_library_with_missing_storage_removes_nothing(tmp_path):
     assert m.find_gone(set(), set()) == set()
 
     _listed(m, tmp_path, "c", video=True)
-    assert m.remove(m.find_gone(set(), set())) == 2
+    removed = m.remove(m.find_gone(set(), set()))
+    assert removed == 2
     assert _ids(m) == ["c"]
 
 
