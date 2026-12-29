@@ -517,7 +517,15 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         )
 
         cached_refresh_token = login_data.get("refresh_token")
-        auth = SignInAuth(login_data=login_data, no_prompt=True, session=session)
+        # Blink replaces the refresh token each time it renews the access
+        # token, which blinkpy does by itself. Saving only after a sign-in or a
+        # download could leave a dead token on disk for the next start.
+        auth = SignInAuth(
+            login_data=login_data,
+            no_prompt=True,
+            session=session,
+            callback=self._persist_auth,
+        )
         self._blink = Blink(session=session)
         self._blink.auth = auth
 

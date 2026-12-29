@@ -289,7 +289,8 @@ Press **Send a new code** in the overlay whenever you want another one, for
 example when the last one has expired. Restarting the add-on also sends one.
 
 After a successful login, auth tokens are cached in `/data/auth_credentials.json`
-and reused on subsequent starts. You will only be prompted for 2FA again if the
+and reused on subsequent starts. They are saved again each time Blink renews
+them, even when there are no new clips. You will only be prompted for 2FA again if the
 refresh token expires (typically after 30+ days with the add-on stopped).
 
 > **Legacy fallback:** You can still write the code to `/data/two_fa_code.txt` via
