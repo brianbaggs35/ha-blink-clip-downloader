@@ -476,6 +476,7 @@ describe('StatusPage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Storage')
     expect(wrapper.text()).not.toContain('Quota')
+    expect(wrapper.text()).not.toContain('Free (quota)')
     wrapper.unmount()
   })
 
@@ -501,6 +502,40 @@ describe('StatusPage', () => {
     const used = wrapper.findAll('.status-row').find((row) => row.text().startsWith('Used'))
     expect(used?.text()).toContain('14.21 GB')
     expect(used?.text()).not.toContain('MB')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['the room left under the quota', 55.35, '44.65 GB'],
+    ['room under 1 GB in MB', 99.5, '512 MB'],
+    ['nothing once the quota is passed', 101, '0 MB'],
+  ])('shows %s below the disk space', async (_name, usedGb, shown) => {
+    const gb = 1024 ** 3
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.startsWith('/api/stats'))
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                ...STATS,
+                disk: { ...STATS.disk, used_bytes: usedGb * gb, used_mb: usedGb * 1024, quota_bytes: 100 * gb },
+              }),
+          })
+        if (url.startsWith('/api/cameras')) return Promise.resolve({ ok: true, json: () => Promise.resolve(CAMERAS) })
+        if (url.startsWith('/api/activity')) return Promise.resolve({ ok: true, json: () => Promise.resolve(ACTIVITY) })
+        if (url.startsWith('/api/ai/status'))
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(AI_STATUS) })
+        if (url.startsWith('/api/battery/status')) return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+        return Promise.reject(new Error(`unexpected fetch ${url}`))
+      }),
+    )
+    const wrapper = mount(StatusPage)
+    await flushPromises()
+    const rows = wrapper.findAll('.status-row').map((row) => row.text())
+    const disk = rows.findIndex((text) => text.startsWith('Free (disk)'))
+    expect(rows[disk + 1]).toBe(`Free (quota)${shown}`)
     wrapper.unmount()
   })
 

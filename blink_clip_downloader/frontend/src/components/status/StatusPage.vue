@@ -8,7 +8,7 @@ import { getActivity, getCameras, getStats } from '../../api/clips'
 import { getAiStatus } from '../../api/ai'
 import { getBatteryStatus } from '../../api/battery'
 import { fmtTs, fmtUsedStorage, providerLabel } from '../../api/constants'
-import type { ActivityRow, AiStatus, BatteryStatus, CameraStat, LibraryStats } from '../../api/types'
+import type { ActivityRow, AiStatus, BatteryStatus, CameraStat, DiskStats, LibraryStats } from '../../api/types'
 import ActivityChart from './ActivityChart.vue'
 import BatteryHistoryModal from './BatteryHistoryModal.vue'
 import BatteryStatusStrip from './BatteryStatusStrip.vue'
@@ -56,6 +56,12 @@ const newestClip = computed(() => {
   if (Number.isNaN(ms)) return null
   return { text: fmtTs(at), stale: Boolean(stats.value?.connected) && Date.now() - ms > STALE_CLIP_MS }
 })
+
+// Room left before the quota, in MB like `used_mb`. Never negative: the folder
+// can be past the quota while cleanup has nothing it may delete.
+function quotaFreeMb(disk: DiskStats): number {
+  return Math.round((Math.max(0, disk.quota_bytes - disk.used_bytes) / 1024 ** 2) * 10) / 10
+}
 
 function clipCount(n: number): string {
   return `${n} clip${n === 1 ? '' : 's'}`
@@ -206,6 +212,10 @@ watch(() => refresh.tick, load)
               <span class="val">{{ stats.disk.free_gb }} GB</span>
             </div>
             <template v-if="stats.disk.quota_bytes">
+              <div class="status-row">
+                <span class="lbl">Free (quota)</span>
+                <span class="val">{{ fmtUsedStorage(quotaFreeMb(stats.disk)) }}</span>
+              </div>
               <div class="status-row">
                 <span class="lbl">Quota</span>
                 <span class="val">{{ stats.disk.quota_gb }} GB</span>

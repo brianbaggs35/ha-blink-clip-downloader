@@ -277,7 +277,10 @@ test('shows the Storage card with quota usage and a Frames Analyzed card when bo
   await expect(storageCard.locator('.status-row', { hasText: 'Used' })).toContainText('9.28 GB')
   // Past 1GB the raw MB figure ("9500 MB") is replaced, not shown beside it.
   await expect(storageCard.locator('.status-row', { hasText: 'Used' })).not.toContainText('MB')
-  await expect(storageCard.locator('.status-row', { hasText: 'Quota' })).toContainText('9.31')
+  await expect(storageCard.locator('.status-row', { has: page.getByText('Quota', { exact: true }) })).toContainText(
+    '9.31',
+  )
+  await expect(storageCard.locator('.status-row', { hasText: 'Free (quota)' })).toContainText('476.8 MB')
   // Usage is 95% of quota -- the "danger" (>90%) threshold, not just any non-null one.
   await expect(storageCard.locator('.val.danger')).toHaveCount(1)
 
@@ -333,6 +336,7 @@ test('shows the warn disk threshold, and the AI queue pending / suspicious count
   // 75% usage -- the "warn" (>70%, <=90%) threshold, distinct from "danger".
   const storageCard = page.locator('.p-card', { hasText: 'Storage' })
   await expect(storageCard.locator('.val.warn')).toHaveCount(1)
+  await expect(storageCard.locator('.status-row', { hasText: 'Free (quota)' })).toContainText('2.33 GB')
   await expect(storageCard.locator('.val.danger')).toHaveCount(0)
 
   const aiCard = page.locator('.p-card', { hasText: 'AI Analysis' })
