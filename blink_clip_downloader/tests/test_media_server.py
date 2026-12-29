@@ -8923,7 +8923,7 @@ async def test_delete_archive_removes_the_thumbnails(
 async def test_a_clip_archived_while_an_archive_is_deleted_is_kept(
     db: ClipDatabase, tmp_path: Path
 ) -> None:
-    """The run waits for the delete, then starts the month's ZIP again (BCD-248)."""
+    """The run goes into another ZIP than the one being deleted (BCD-248)."""
     import zipfile
 
     archive_dir = tmp_path / "archives"
@@ -8945,8 +8945,7 @@ async def test_a_clip_archived_while_an_archive_is_deleted_is_kept(
     async def read_then_archive(archive_path: str) -> list[dict[str, Any]]:
         clips = await read(archive_path)
         runs.append(asyncio.create_task(archiver.run()))
-        # Long enough for the run to archive the clip, were it not waiting.
-        await asyncio.wait(runs, timeout=0.5)
+        await asyncio.wait(runs, timeout=5)
         return clips
 
     tc = await _start_server(server)
@@ -8961,11 +8960,128 @@ async def test_a_clip_archived_while_an_archive_is_deleted_is_kept(
         await tc.close()
 
     assert await db.get_clip("old") is None
+    assert not zip_path.exists()
+    second = archive_dir / "blink_archive_2024-06_2.zip"
     kept = await db.get_clip("late")
     assert kept is not None
-    assert kept["archive_path"] == str(zip_path)
-    with zipfile.ZipFile(zip_path) as zf:
+    assert kept["archive_path"] == str(second)
+    with zipfile.ZipFile(second) as zf:
         assert zf.namelist() == ["Front Door/late.mp4"]
+
+
+async def test_a_delete_stopped_during_drive_can_be_done_again(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """A restart part way must not lose the records that name the Drive files,
+    neither at once nor to the start-up prune (BCD-293)."""
+    import zipfile
+
+    archive_dir = tmp_path / "archives"
+    archive_dir.mkdir()
+    zip_path = archive_dir / "blink_archive_2024-06.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Front Door/a1.mp4", b"footage")
+    await db.add_clip(_make_clip("a1", path=str(tmp_path / "a1.mp4")))
+    await db.mark_archived("a1", str(zip_path))
+    await db.mark_gdrive_uploaded("a1", "drive-file-1")
+    archiver = ClipArchiver(db, archive_dir, archive_after_days=1, enabled=True)
+    reached = asyncio.Event()
+
+    async def hang(_file_id: str) -> bool:
+        reached.set()
+        await asyncio.Event().wait()
+        return True
+
+    gdrive_client = MagicMock()
+    gdrive_client.delete_file = AsyncMock(side_effect=hang)
+    server = MediaServer(db=db, port=0, archiver=archiver, gdrive_client=gdrive_client)
+    request = MagicMock()
+    request.rel_url.query = {"archive_path": str(zip_path)}
+    handler = asyncio.create_task(server._handle_delete_archive(request))
+    await asyncio.wait_for(reached.wait(), 5)
+    handler.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await handler
+
+    # What start-up does with records whose ZIP has gone.
+    assert await archiver.prune_orphaned_archives() == 0
+    assert zip_path.exists()
+    kept = await db.get_clip("a1")
+    assert kept is not None
+    assert kept["gdrive_file_id"] == "drive-file-1"
+
+    gdrive_client.delete_file = AsyncMock(return_value=True)
+    resp = await server._handle_delete_archive(request)
+
+    assert json.loads(resp.text or "") == {"deleted_clips": 1, "gdrive_deleted": 1}
+    gdrive_client.delete_file.assert_awaited_once_with("drive-file-1")
+    assert not zip_path.exists()
+
+
+async def test_the_same_archive_deleted_twice_at_once_is_deleted_once(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    zip_path = tmp_path / "blink_archive_2024-06.zip"
+    zip_path.write_bytes(b"fake zip")
+    await db.add_clip(_make_clip("a1"))
+    await db.mark_archived("a1", str(zip_path))
+    await db.mark_gdrive_uploaded("a1", "drive-file-1")
+    archiver = ClipArchiver(db, tmp_path, archive_after_days=1, enabled=True)
+    gdrive_client = MagicMock()
+    gdrive_client.delete_file = AsyncMock(return_value=True)
+    server = MediaServer(db=db, port=0, archiver=archiver, gdrive_client=gdrive_client)
+    tc = await _start_server(server)
+    try:
+        params = {"archive_path": str(zip_path)}
+        responses = await asyncio.gather(
+            tc.delete("/api/storage/archive", params=params),
+            tc.delete("/api/storage/archive", params=params),
+        )
+        assert sorted(r.status for r in responses) == [200, 404]
+    finally:
+        await tc.close()
+    gdrive_client.delete_file.assert_awaited_once_with("drive-file-1")
+
+
+async def test_a_run_that_had_chosen_the_zip_leaves_it_once_it_is_being_deleted(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+
+    archive_dir = tmp_path / "archives"
+    archive_dir.mkdir()
+    zip_path = archive_dir / "blink_archive_2024-06.zip"
+    for clip_id in ("first", "second"):
+        video = tmp_path / f"{clip_id}.mp4"
+        video.write_bytes(b"footage")
+        await db.add_clip(_make_clip(clip_id, path=str(video)))
+    archiver = ClipArchiver(db, archive_dir, archive_after_days=1, enabled=True)
+    mark = db.mark_archived
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    deleting: list[asyncio.Task[None]] = []
+
+    async def hold() -> None:
+        async with archiver.retiring(str(zip_path)):
+            started.set()
+            await finished.wait()
+
+    async def mark_then_delete(clip_id: str, archive_path: str) -> None:
+        await mark(clip_id, archive_path)
+        if not deleting:
+            deleting.append(asyncio.create_task(hold()))
+            await asyncio.sleep(0)  # let it queue behind this write
+
+    with patch.object(db, "mark_archived", mark_then_delete):
+        assert len(await archiver.run()) == 2
+    assert started.is_set()
+    finished.set()
+    await deleting[0]
+
+    records = await db.get_archived_clip_records()
+    assert sorted(r["archive_path"] for r in records) == [
+        str(zip_path),
+        str(archive_dir / "blink_archive_2024-06_2.zip"),
+    ]
 
 
 async def test_delete_archive_missing_zip_file_still_deletes_clips(

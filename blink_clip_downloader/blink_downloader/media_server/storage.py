@@ -224,18 +224,25 @@ class StorageRoutesMixin(_MediaServerBase):
         if request.rel_url.query.get("unrecorded") == "true":
             return await self._delete_unrecorded_archive(archive_path)
 
-        # A clip archived between reading the records and removing the ZIP
-        # would go with it, so archiving waits. Drive comes afterwards: it can
-        # take long, and needs nothing but the records already read.
-        held = (
-            self._archiver.hold_zips()
+        # Google Drive goes first: the ZIP and the records stay until it is
+        # done, so a restart part way leaves the whole archive to delete again.
+        # Archiving carries on meanwhile, but not into this ZIP.
+        retiring = (
+            self._archiver.retiring(archive_path)
             if self._archiver is not None
             else contextlib.nullcontext()
         )
-        async with held:
+        async with retiring:
             clips = await self._db.get_clips_by_archive_path(archive_path)
             if not clips:
                 raise web.HTTPNotFound(text=_ARCHIVE_NOT_FOUND)
+
+            gdrive_deleted = 0
+            if self._gdrive_client:
+                results = await asyncio.gather(
+                    *(self._delete_gdrive_backup(clip) for clip in clips)
+                )
+                gdrive_deleted = sum(1 for result in results if result)
 
             # The path the library itself recorded for these clips (equal to
             # the one asked for, since that is what the lookup matched on),
@@ -252,13 +259,6 @@ class StorageRoutesMixin(_MediaServerBase):
                         loggable(exc),
                     )
             deleted_clips = await self._db.delete_clips_by_archive_path(archive_path)
-
-        gdrive_deleted = 0
-        if self._gdrive_client:
-            results = await asyncio.gather(
-                *(self._delete_gdrive_backup(clip) for clip in clips)
-            )
-            gdrive_deleted = sum(1 for result in results if result)
 
         for clip in clips:
             archive_cache.remove_copy(clip)
