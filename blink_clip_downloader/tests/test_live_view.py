@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from blinkpy import api
 from blinkpy.auth import LoginError, TokenRefreshFailed, UnauthorizedError
+from blinkpy.camera import BlinkCamera
 from blinkpy.livestream import BlinkLiveStream
 
 from blink_downloader.live_view import (
@@ -440,7 +441,12 @@ async def test_start_session_malformed_blink_response(
 
 
 @pytest.mark.parametrize(
-    "refusal", [KeyError("server"), TypeError("'NoneType' is not subscriptable")]
+    "refusal",
+    [
+        ValueError("Liveview response missing server"),
+        KeyError("server"),
+        TypeError("'NoneType' is not subscriptable"),
+    ],
 )
 async def test_a_live_view_blink_refused_is_asked_for_again(
     manager: LiveViewManager,
@@ -457,6 +463,33 @@ async def test_a_live_view_blink_refused_is_asked_for_again(
     assert status.active
     assert camera.init_livestream.await_count == 2
     await manager.stop_session()
+
+
+@pytest.mark.parametrize("answer", [{"code": 307, "message": "System is busy"}, None])
+async def test_a_busy_or_silent_blink_is_asked_again_by_a_real_camera(
+    monkeypatch: pytest.MonkeyPatch,
+    camera_registry: dict[str, Any],
+    answer: dict[str, Any] | None,
+) -> None:
+    """What blinkpy itself raises for these, so a new release cannot quietly
+    change it: only the request on the wire is faked."""
+    post = AsyncMock(return_value=answer)
+    monkeypatch.setattr(api, "http_post", post)
+    sync = MagicMock()
+    sync.network_id = 1
+    sync.blink.account_id = 2
+    sync.blink.urls.base_url = "https://rest-test.immedia-semi.com"
+    camera_registry["Front Door"] = BlinkCamera(sync)
+    mgr = LiveViewManager(
+        get_camera=_get_camera_from(camera_registry),
+        list_camera_names=lambda: list(camera_registry),
+        start_retry_delay=0.0,
+    )
+
+    with pytest.raises(LiveViewError, match="did not start a live view"):
+        await mgr.start_session("Front Door")
+
+    assert post.await_count == 3
 
 
 async def test_refusals_stop_being_retried_once_the_time_is_used_up(
@@ -1668,8 +1701,8 @@ async def test_a_relay_that_cannot_be_reached_is_still_marked_done(
     )
     _follow_relay_end(relay.stream)
 
-    with pytest.raises(ConnectionRefusedError):
-        await relay.stream.feed()
+    # blinkpy logs the failure and returns; Blink must still be told.
+    await asyncio.wait_for(relay.stream.feed(), timeout=3)
 
     assert relay.done == [7]
 
