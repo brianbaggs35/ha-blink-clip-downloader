@@ -590,7 +590,10 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     into `track_id=None` -- the same "tracking unavailable" shape the Hugging
     Face backend uses, which `security/tracks.py` already handles. If a future
     ultralytics changes what the registration relies on, it logs a warning and
-    falls back to plain `bytetrack.yaml`. Re-read against ultralytics 8.4.240 (BCD-118): `byte_tracker.py` and
+    falls back to plain `bytetrack.yaml`. Checked for 8.4.264 (BCD-296): `byte_tracker.py` gained hooks for
+    subclasses, but `update()` and the `tracker_type` line still fit, and yolo26n on torch 2.16 gave identical boxes,
+    ids and confidences on 8.4.255 and 8.4.264 over six sequences of shifted copies of `bus.jpg`.
+    Re-read against ultralytics 8.4.240 (BCD-118): `byte_tracker.py` and
     `bytetrack.yaml`'s `tracker_type` are unchanged, and the new postprocess still passes `update` only
     `feats` for a non-`UltralyticsTracker`; not re-measured with a real model (no torch in that session). Re-read
     against 8.4.253 (BCD-184): `byte_tracker.py` only gained a `use_byte` flag (true for ByteTrack) and the
