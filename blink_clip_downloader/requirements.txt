@@ -8,5 +8,5 @@ aiosmtplib>=5.1.5
 Pillow>=13.0.0
 anthropic>=2.25.0
 openai>=3.76.1
-numpy>=2.5.5
+numpy>=2.6.0
 PyYAML>=6.0.5
