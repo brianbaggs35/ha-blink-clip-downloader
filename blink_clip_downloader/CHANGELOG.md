@@ -2,6 +2,39 @@
 
 ## 6.3.1
 
+### Improvements
+
+- **Status**: the Storage card shows Free (quota), the space left before your storage limit is reached (BCD-303)
+
+### Bug fixes
+
+- **Computer vision**: boxes no longer trail moving people and vehicles, so distance, zone and contact checks measure where they are (BCD-299)
+- **Computer vision**: boxes in the player and alert pictures show the moment something was seen, for clips analyzed from now on (BCD-300)
+- **AI analysis**: long clips send twice Max Frames with every frame strategy, and a clip that keeps crashing it is given up on (BCD-197, BCD-219)
+- **Live View**: a camera Blink calls busy is asked again, and you are told why (BCD-289)
+- **Blink sign-in**: a renewed sign-in is saved at once, so a restart after a quiet day no longer risks a new 2FA code (BCD-291)
+- **Sync Module**: clips download from the drive's newest list, and ones removed from the USB drive are no longer retried (BCD-210)
+- **Storage**: an interrupted archive delete can be run again, and a clip archived during a delete is no longer lost (BCD-248, BCD-293)
+- **Thumbnails**: a broken video no longer stops new ones, and a full disk no longer skips good videos until a restart (BCD-197, BCD-294)
+- **Clip manifest**: deleted clips are removed from it, and an unmounted download share no longer empties it (BCD-185, BCD-295)
+- **Schedules**: arm or disarm times just before midnight are now retried, and reported if they fail (BCD-301)
+- **Library**: the back-to-top button no longer covers the clip player, dialogs or the phone menu (BCD-287)
+- **Assets**: on tablet-sized screens, an asset's name and buttons now fit its card (BCD-302)
+- **Automations**: the event list shows the `assets` field and that only automatic analyses fire `blink_clip_analyzed` (BCD-204)
+- **Dates**: "This week" and the AI Usage days are no longer an hour out for days before a clock change (BCD-202)
+- **Web API**: `"false"` is no longer read as true, and bad requests or very long camera names no longer cause server errors (BCD-185, BCD-197, BCD-298)
+- **Security**: a clip id or camera name holding a line break can no longer forge a line in the log (BCD-283)
+
+### Dependency Updates
+
+- Updated blinkpy to 0.27.0, NumPy to 2.6, Ultralytics to 8.4.265, PyTorch to 2.16, python-slugify, the Inter font and vue-tsc (BCD-285, BCD-289, BCD-297)
+
+### Release Workflow
+
+- The changelog lists new features first and each change in one short line (BCD-211)
+- **Project**: fixed browser tests that failed at random, and the review agents check more (BCD-230, BCD-235, BCD-266, BCD-267, BCD-292)
+- **Object tracking**: checked with a real model on the new detection library; results are unchanged (BCD-296, BCD-297)
+
 ## 6.3.0
 
 The highlights are first. [Every change in detail](https://github.com/brianbaggs35/ha-blink-clip-downloader/blob/v6.3.0/blink_clip_downloader/CHANGELOG.md).
