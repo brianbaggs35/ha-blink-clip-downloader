@@ -204,8 +204,9 @@ def _follow_relay_end(stream: _RelayStream) -> None:
     video has stopped, nothing here or in ffmpeg heard of it until that sleep
     ended. Ending ``poll()`` with ``recv()`` leaves blinkpy's own cleanup to
     run at once: its ``finally`` still marks the command done, and ``feed()``
-    then closes the local socket. ``feed()`` also connects before its own
-    ``try``, so releasing afterwards covers a connection that never happened.
+    then closes the local socket. ``feed()`` logs a failure, including a
+    connection that never happened, and returns, so releasing afterwards
+    covers that too.
     """
     original_recv = stream.recv
     original_poll = stream.poll
@@ -499,7 +500,7 @@ class LiveViewManager:
             # blinkpy raises this when the liveview response isn't an
             # immis:// URL — see BlinkCamera.init_livestream().
             raise LiveViewError(_UNSUPPORTED) from exc
-        except (KeyError, TypeError) as exc:
+        except (KeyError, TypeError, ValueError) as exc:
             _LOGGER.warning(
                 "Live view: Blink did not start a live view for %r",
                 loggable(camera_name),
@@ -580,12 +581,12 @@ class LiveViewManager:
     ) -> BlinkLiveStream:
         """Ask Blink for a live view, again if it refuses or says nothing.
 
-        blinkpy reads ``response["server"]`` without checking the answer: a
-        refusal such as code 307, "System is busy", raises ``KeyError``, and a
-        request that got no answer returns ``None``, which raises
-        ``TypeError``. Both usually pass within seconds. Attempts stop once
-        they have used up the time one request is allowed, so a Blink that is
-        down does not keep the tab (and this manager's lock) waiting.
+        A refusal such as code 307, "System is busy", and a request that got
+        no answer both carry no ``server``, for which blinkpy raises
+        ``ValueError`` (``KeyError`` or ``TypeError`` for an answer of an
+        unexpected shape). Both usually pass within seconds. Attempts stop
+        once they have used up the time one request is allowed, so a Blink
+        that is down does not keep the tab (and this manager's lock) waiting.
         """
         deadline = time.monotonic() + self._init_timeout
         for attempt in range(1, _START_ATTEMPTS):
@@ -593,7 +594,7 @@ class LiveViewManager:
                 return await asyncio.wait_for(
                     camera.init_livestream(), timeout=self._init_timeout
                 )
-            except (KeyError, TypeError):
+            except (KeyError, TypeError, ValueError):
                 if time.monotonic() + self._start_retry_delay >= deadline:
                     raise
                 _LOGGER.info(
