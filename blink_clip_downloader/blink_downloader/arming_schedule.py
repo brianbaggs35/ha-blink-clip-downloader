@@ -327,7 +327,9 @@ class ArmingScheduler:
     def outcomes(self) -> dict[str, dict[str, str]]:
         """What each schedule last did: ``date``, ``at``, ``outcome``, ``detail``."""
         return {
-            schedule_id: {k: v for k, v in state.items() if k != "since"}
+            schedule_id: {
+                k: v for k, v in state.items() if k not in ("since", "run_date")
+            }
             for schedule_id, state in self._state.items()
             if state.get("outcome")
         }
@@ -375,26 +377,37 @@ class ArmingScheduler:
         """Run whatever is due at *now* (default: the clock's time)."""
         now = now or self._clock()
         for entry in self._schedules:
-            if entry["enabled"] and now.weekday() in entry["days"]:
+            if entry["enabled"]:
                 await self._consider(entry, now)
 
     async def _consider(self, entry: dict[str, Any], now: datetime) -> None:
         hour, minute = (int(part) for part in entry["time"].split(":"))
         start = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if now < start:
+            # Yesterday's run, when its window or its retries cross midnight.
+            start -= timedelta(days=1)
+            over = now >= start + timedelta(minutes=GRACE_MINUTES)
+            if over and not self._attempts.get(entry["id"]):
+                return
+        if start.weekday() not in entry["days"]:
             return
         state = self._state.setdefault(entry["id"], {"since": _stamp(now)})
-        if state.get("date") == now.strftime("%Y-%m-%d"):
-            return  # Already settled today.
+        # "date" is when it was settled, which state saved by 6.3.0 has alone.
+        if state.get("run_date", state.get("date")) == start.strftime("%Y-%m-%d"):
+            return  # That run is already settled.
         if state.get("since", "") > _stamp(start):
             return  # Saved after today's time: the first run is a later day.
         if now < start + timedelta(minutes=GRACE_MINUTES):
-            await self._attempt(entry, now)
+            await self._attempt(entry, start, now)
         elif self._attempts.get(entry["id"]):
-            await self._give_up(entry, now)
+            await self._give_up(entry, start, now)
         else:
             self._settle(
-                entry, now, OUTCOME_MISSED, "The add-on was not running at that time"
+                entry,
+                start,
+                now,
+                OUTCOME_MISSED,
+                "The add-on was not running at that time",
             )
             _LOGGER.warning(
                 "Arming schedule %r (%s %s) was missed: the add-on was not running",
@@ -403,7 +416,9 @@ class ArmingScheduler:
                 entry["time"],
             )
 
-    async def _attempt(self, entry: dict[str, Any], now: datetime) -> None:
+    async def _attempt(
+        self, entry: dict[str, Any], start: datetime, now: datetime
+    ) -> None:
         armed = entry["action"] == "arm"
         targets = _targets(entry, self._snapshot())
         problems: list[str] = []
@@ -430,6 +445,7 @@ class ArmingScheduler:
         count = len(targets)
         self._settle(
             entry,
+            start,
             now,
             OUTCOME_DONE,
             f"{'Armed' if armed else 'Disarmed'} {count} sync module"
@@ -437,9 +453,11 @@ class ArmingScheduler:
         )
         _LOGGER.info("Scheduled %s done for %d sync module(s)", entry["action"], count)
 
-    async def _give_up(self, entry: dict[str, Any], now: datetime) -> None:
+    async def _give_up(
+        self, entry: dict[str, Any], start: datetime, now: datetime
+    ) -> None:
         reason = self._attempt_problems.get(entry["id"], "") or "Blink did not respond"
-        self._settle(entry, now, OUTCOME_FAILED, reason)
+        self._settle(entry, start, now, OUTCOME_FAILED, reason)
         label = entry["name"] or f"{entry['action'].capitalize()} at {entry['time']}"
         _LOGGER.error("Scheduled %s failed (%s): %s", entry["action"], label, reason)
         if self._announce is None:
@@ -452,13 +470,20 @@ class ArmingScheduler:
         )
 
     def _settle(
-        self, entry: dict[str, Any], now: datetime, outcome: str, detail: str
+        self,
+        entry: dict[str, Any],
+        start: datetime,
+        now: datetime,
+        outcome: str,
+        detail: str,
     ) -> None:
+        """Record how the run due at *start* ended, at *now*."""
         self._attempts.pop(entry["id"], None)
         self._attempt_problems.pop(entry["id"], None)
         self._state[entry["id"]] = {
             "since": self._state.get(entry["id"], {}).get("since", _stamp(now)),
             "date": now.strftime("%Y-%m-%d"),
+            "run_date": start.strftime("%Y-%m-%d"),
             "at": _stamp(now),
             "outcome": outcome,
             "detail": detail,
