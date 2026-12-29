@@ -399,3 +399,21 @@ test('editing keeps an asset on its saved frame, and a polygon opens with the fr
   await expect(page.getByText('Saved “Side gate”')).toBeVisible()
   expect(state.calls[0]).toContain('PUT p1')
 })
+
+// The sidebar takes much of a tablet-sized window, so the card goes by its own
+// width: the name stays on one line and the buttons stay on the row.
+for (const width of [768, 1024]) {
+  test(`an asset's row is readable ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await fakeAssets(page, { cameras: ['Yard'], assets: [asset('a1', 'Yard', 'Mailbox')], clips: [clip(1)] })
+    await openTab(page)
+    const row = page.locator('.asset-row')
+    await expect(row).toBeVisible()
+    const name = await row.locator('.asset-name').boundingBox()
+    const actions = await row.locator('.asset-actions').boundingBox()
+    const box = await row.boundingBox()
+    expect(name!.width).toBeGreaterThan(name!.height)
+    expect(actions!.x + actions!.width).toBeLessThanOrEqual(box!.x + box!.width + 1)
+    expect(await page.locator('#page-assets').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  })
+}
