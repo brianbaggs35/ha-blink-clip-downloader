@@ -610,7 +610,8 @@ the backup folder holds.
 A full Drive pauses uploads until you press **Resume Uploads**. It raises a
 notification that does not depend on `notify_ha`.
 
-Deleting a monthly archive moves its clips' backups to Drive's trash. The dated
+Deleting a monthly archive moves its clips' backups to Drive's trash before the
+ZIP goes, so one a restart interrupted stays listed to delete again. The dated
 folders stay, even when empty, because the add-on cannot see files you put in
 them yourself.
 
