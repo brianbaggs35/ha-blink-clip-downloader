@@ -31,6 +31,10 @@ _LOGGER = logging.getLogger(__name__)
 #: they are later matched, which is why it lives here rather than in either.
 ANALYSIS_FRAME_WIDTH = 640
 
+# How far before the half-way mark sampled_frame_time answers. A clip that ends
+# exactly on the mark still has that frame, but nothing there to seek to.
+_SAMPLE_LEAD_SECONDS = 0.1
+
 # How much of a failing ffmpeg run's stderr to keep in its log line.
 FFMPEG_ERROR_CHARS = 200
 
@@ -46,6 +50,16 @@ def format_ffmpeg_error(stderr: bytes | None) -> str:
     return " ".join((stderr or b"").decode(errors="replace").split())[
         -FFMPEG_ERROR_CHARS:
     ]
+
+
+def sampled_frame_time(position: int, interval: float) -> float:
+    """Seconds into a clip of frame *position* from :func:`extract_jpeg_frames`.
+
+    Not ``position * interval``: ffmpeg's ``fps`` filter fills each slot with
+    the last frame before the slot's half-way mark, so the first frame is
+    already half an interval into the clip (measured on ffmpeg 6.1 and 9.0).
+    """
+    return max(0.0, (position + 0.5) * interval - _SAMPLE_LEAD_SECONDS)
 
 
 def split_jpeg_frames(data: bytes) -> list[bytes]:

@@ -5952,15 +5952,15 @@ async def test_detected_object_boxes_are_normalized_for_drawing(
             DetectedObject("person", 0.9, (64.0, 36.0, 128.0, 180.0), 1, 0),
             DetectedObject("car", 0.95, (320.0, 180.0, 640.0, 360.0), 2, 2),
         ],
-        interval=2.0,
+        times=[0.9, 2.9, 4.9],
         frame_size=(640.0, 360.0),
     )
     result = await db.get_detected_object_boxes("c1")
     first, second = result["objects"]
     assert first["box"] == pytest.approx([0.1, 0.1, 0.2, 0.5])
-    assert first["offset_seconds"] == pytest.approx(0.0)
+    assert first["offset_seconds"] == pytest.approx(0.9)
     assert first["track_id"] == 1
-    assert second["offset_seconds"] == pytest.approx(4.0)
+    assert second["offset_seconds"] == pytest.approx(4.9)
 
 
 async def test_detected_object_boxes_skip_rows_with_no_frame_size(
@@ -5998,12 +5998,12 @@ async def test_save_analysis_records_the_detection_timing_and_frame_size(
             detected_objects=[
                 DetectedObject("person", 0.9, (64.0, 36.0, 128.0, 180.0), 1, 3)
             ],
-            detection_interval=2.5,
+            detection_times=[1.2, 3.7, 6.2, 8.7],
             detection_frame_size=(640.0, 360.0),
         )
     )
     (stored,) = (await db.get_detected_object_boxes("c1"))["objects"]
-    assert stored["offset_seconds"] == pytest.approx(7.5)
+    assert stored["offset_seconds"] == pytest.approx(8.7)
     assert stored["box"] == pytest.approx([0.1, 0.1, 0.2, 0.5])
 
 
@@ -6184,7 +6184,7 @@ async def test_upgrading_an_existing_database_gains_the_v6_columns(
                 detected_objects=[
                     DetectedObject("person", 0.9, (1.0, 2.0, 3.0, 4.0), 1, 0)
                 ],
-                detection_interval=2.0,
+                detection_times=[0.9],
                 detection_frame_size=(640.0, 360.0),
                 security_events=[_event()],
             )

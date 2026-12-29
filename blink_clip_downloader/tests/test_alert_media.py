@@ -38,7 +38,7 @@ def _result(objects: list[DetectedObject], interval: float = 2.0) -> AnalysisRes
         analysis_duration=1.0,
         analyzed_at="2026-09-25T04:00:00+00:00",
         detected_objects=objects,
-        detection_interval=interval,
+        detection_times=[n * interval for n in range(10)] if interval > 0 else [],
     )
 
 
