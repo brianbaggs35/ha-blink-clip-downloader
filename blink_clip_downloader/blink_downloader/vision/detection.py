@@ -103,7 +103,7 @@ _DEFAULT_TRACKER_CONFIG = "bytetrack.yaml"
 
 
 def _keep_new_tracks(base: type) -> type:
-    """A ``BYTETracker`` that also reports the tracks it has not confirmed yet.
+    """A ``BYTETracker`` that reports each frame's own boxes, unconfirmed ones too.
 
     ByteTrack activates a new track at once only on a clip's first frame; on
     every later frame a box that does not overlap one from the frame before
@@ -121,6 +121,12 @@ def _keep_new_tracks(base: type) -> type:
     one carries :data:`_UNCONFIRMED_ID` instead of its id: a box that has only
     been seen once is a detection, not an identity, and giving it an id would
     make one person walking across the frame several "separate people".
+    Each row also carries the box the detector found in this frame, not the
+    tracker's. ByteTrack reports its Kalman filter's estimate, which assumes
+    consecutive video frames: between samples seconds apart it trails well
+    behind whatever moved (measured with yolo26n, ultralytics 8.4.265: up to
+    103 px on a 640 px wide frame). The estimate still does the matching.
+
     Built from the class ultralytics provides rather than imported here
     because the package is optional and loaded lazily.
     """
@@ -134,9 +140,11 @@ def _keep_new_tracks(base: type) -> type:
 
             rows = []
             for track in self.tracked_stracks:
+                # ``[*box, track_id, score, cls, idx]``, where ``idx`` is the
+                # detection in *results* this track was matched to.
                 row = list(track.result)
+                row[:4] = results.xyxy[int(row[-1])]
                 if not track.is_activated:
-                    # ``[*box, track_id, score, cls, idx]``, id fourth from the end.
                     row[-4] = _UNCONFIRMED_ID
                 rows.append(row)
             return np.asarray(rows, dtype=np.float32)
