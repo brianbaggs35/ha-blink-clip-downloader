@@ -419,8 +419,7 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         # Codes in a row that nobody answered -- see _two_fa_prompt_seconds().
         self._two_fa_unanswered = 0
         # Videos the thumbnail backfill failed on: the file as it then was,
-        # and how many times in a row.
-        # Per video: the file as it was, how often it failed, and when last.
+        # how many times in a row, and when last.
         self._thumbnail_failures: dict[str, tuple[tuple[int, int], int, float]] = {}
         self._two_fa_waiting = False
         self._new_code_wanted = False
