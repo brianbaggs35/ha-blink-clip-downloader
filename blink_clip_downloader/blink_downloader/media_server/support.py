@@ -283,6 +283,9 @@ async def _security_middleware(
     every route at once, is both the honest answer (a URL containing a NUL
     is malformed, not a server fault) and the only version of this fix that
     keeps covering routes added later.
+
+    The same goes for half a surrogate pair, which a JSON body can spell
+    (``"\\ud800"``) but UTF-8 cannot encode, so it never reaches the database.
     """
     # rel_url is the yarl-decoded view; request.path_qs keeps the raw
     # percent-encoded form, where a "%00" would sail straight past this.
@@ -294,6 +297,11 @@ async def _security_middleware(
     except asyncpg.CharacterNotInRepertoireError:
         # The same NUL byte, sent in a request body.
         raise web.HTTPBadRequest(text="Request contains an invalid null byte") from None
+    except asyncpg.DataError as exc:
+        # Any other DataError is this add-on passing the wrong kind of value.
+        if not isinstance(exc.__cause__, UnicodeEncodeError):
+            raise
+        raise web.HTTPBadRequest(text="Request contains invalid text") from None
     if not response.prepared:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         if not _is_direct_port_kiosk(request):

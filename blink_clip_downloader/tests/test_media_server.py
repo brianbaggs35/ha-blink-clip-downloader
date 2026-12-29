@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
+import asyncpg
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from blinkpy.auth import TokenRefreshFailed
@@ -10050,6 +10051,58 @@ async def test_a_nul_byte_in_a_drive_clip_id_is_a_400(
 ) -> None:
     resp = await client.post(route, json={"clip_id": "a\x00b"})
     assert resp.status == 400
+
+
+# A JSON body can spell half a surrogate pair, which UTF-8 cannot encode.
+_HALF_A_CHARACTER = "a\ud800b"
+
+
+@pytest.mark.parametrize(
+    ("method", "route", "body"),
+    [
+        ("POST", "/api/storage/gdrive/retry", {"clip_id": _HALF_A_CHARACTER}),
+        (
+            "POST",
+            "/api/storage/gdrive/queue/failed/clear",
+            {"clip_id": _HALF_A_CHARACTER},
+        ),
+        ("PATCH", "/api/assistant/chats/abc", {"title": _HALF_A_CHARACTER}),
+        ("DELETE", "/api/ai/faces/people", {"name": _HALF_A_CHARACTER}),
+        (
+            "PATCH",
+            "/api/ai/faces/people",
+            {"name": _HALF_A_CHARACTER, "approved": True},
+        ),
+    ],
+)
+async def test_a_body_that_is_not_real_text_is_a_400(
+    client: TestClient, method: str, route: str, body: dict[str, Any]
+) -> None:
+    resp = await client.request(method, route, json=body)
+    assert resp.status == 400
+    assert await resp.text() == "Request contains invalid text"
+
+
+async def test_retrying_a_clip_id_that_is_not_real_text_is_a_400(
+    db: ClipDatabase,
+) -> None:
+    server = MediaServer(db=db, port=0, analyzer=_make_analyzer())
+    async with TestClient(TestServer(server._build_app())) as tc:
+        resp = await tc.post("/api/ai/queue/retry", json={"clip_id": _HALF_A_CHARACTER})
+        assert resp.status == 400
+
+
+async def test_a_wrong_kind_of_value_from_our_own_code_is_still_a_server_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only unencodable text is the caller's fault; any other DataError is a bug."""
+
+    async def broken(*_args: Any) -> None:
+        raise asyncpg.DataError("invalid input for query argument $1")
+
+    monkeypatch.setattr(ClipDatabase, "delete_face_enrollments_by_name", broken)
+    resp = await client.delete("/api/ai/faces/people", json={"name": "Sam"})
+    assert resp.status == 500
 
 
 async def test_gdrive_retry_one_clip(client: TestClient, db: ClipDatabase) -> None:
