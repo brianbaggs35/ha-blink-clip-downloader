@@ -883,6 +883,11 @@ Deleting one archived clip removes its Library record; its video stays inside th
 month's ZIP. When you delete the **last** clip the Library has in a ZIP, the ZIP
 is deleted too.
 
+Deleting a whole archive removes its Google Drive backups first, then the ZIP and
+the Library records. If the add-on restarts part way, the archive stays listed
+and you can delete it again. A clip archived meanwhile goes into a numbered ZIP
+beside it.
+
 A ZIP in `download_path/archives/` that the Library has no clips for, such as one
 emptied this way by an earlier release, or one kept from before a reinstall, is
 listed on the Storage tab as **No clips in the library** when no filter is set.

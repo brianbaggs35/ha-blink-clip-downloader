@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import zipfile
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -120,6 +121,10 @@ class ClipArchiver:
         # to have no records, so one gaining a clip is never taken for empty.
         # Not _lock, which a run keeps for every month.
         self._zip_lock = asyncio.Lock()
+        # The name of the ZIP being deleted whole, which no clip is added to,
+        # and the lock that lets only one be deleted at a time.
+        self._retiring = ""
+        self._retire_lock = asyncio.Lock()
         # ZIPs given a clip that the database then failed to record. What they
         # hold is known, so they are not passed over for having no records.
         self._unrecorded_writes: set[str] = set()
@@ -285,10 +290,19 @@ class ClipArchiver:
             return
         _LOGGER.info("Deleted %s: its last clip was deleted", loggable(zip_path.name))
 
-    def hold_zips(self) -> asyncio.Lock:
-        """Held while a whole archive is deleted, so that no clip is added to
-        its ZIP between reading its records and removing the file."""
-        return self._zip_lock
+    @contextlib.asynccontextmanager
+    async def retiring(self, archive_path: str) -> AsyncIterator[None]:
+        """No clip is added to the ZIP at *archive_path* inside this block, so
+        the whole of it can be deleted. Archiving carries on: a clip for its
+        month goes into a numbered ZIP beside it."""
+        async with self._retire_lock:
+            # A write under way is finished and recorded first.
+            async with self._zip_lock:
+                self._retiring = Path(archive_path).name
+            try:
+                yield
+            finally:
+                self._retiring = ""
 
     async def unrecorded_archives(self) -> list[dict[str, Any]]:
         """``{archive_path, size}`` of each monthly ZIP no clip record points at."""
@@ -550,13 +564,15 @@ class ClipArchiver:
 
     async def _writable_zip(self, month: str) -> Path:
         """The month's ZIP, or the next numbered one beside it while it is
-        damaged, still waiting to be rolled back, or without any records."""
+        damaged, still waiting to be rolled back, without any records, or being
+        deleted."""
         recorded = await self._recorded_names()
         number = 1
         while True:
             suffix = f"_{number}" if number > 1 else ""
             zip_path = self._archive_dir / f"blink_archive_{month}{suffix}.zip"
-            if not journal_path(zip_path).exists():
+            usable = zip_path.name != self._retiring
+            if usable and not journal_path(zip_path).exists():
                 if not zip_path.exists():
                     return zip_path
                 if not await asyncio.to_thread(is_readable, zip_path):
@@ -604,6 +620,8 @@ class ClipArchiver:
             # month of videos can take many minutes. A ZIP deleted in between
             # had no clip left in it, and is started again.
             async with self._zip_lock:
+                if zip_path.name == self._retiring:
+                    zip_path = await self._writable_zip(month)
                 recorded = await self._write_clip(zip_path, clip, src)
             if not recorded:
                 continue
