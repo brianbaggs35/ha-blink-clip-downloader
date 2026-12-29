@@ -562,6 +562,75 @@ async def test_a_module_without_a_name_in_the_snapshot_is_skipped(
 
 
 # --------------------------------------------------------------------------
+# Runs that cross midnight
+# --------------------------------------------------------------------------
+
+LATE = "23:58"
+REFUSED = {"Home": False, "Shed": False}
+
+
+async def test_a_late_schedule_that_keeps_failing_is_reported_after_midnight(
+    tmp_path: Path,
+) -> None:
+    scheduler, blink, announcements = make(
+        tmp_path,
+        # Monday only: the retries and the report fall on Tuesday.
+        [raw(id="aaaaaaaaaaaa", time=LATE, days=[0])],
+        blink=FakeBlink(dict(REFUSED)),
+    )
+    await scheduler.tick(at(23, 58))
+    await scheduler.tick(at(0, 1, day=17))
+    assert len(blink.calls) == 4
+    assert scheduler.outcomes() == {}
+    await scheduler.tick(at(0, 3, day=17))
+    await scheduler.tick(at(0, 4, day=17))
+    outcome = scheduler.outcomes()["aaaaaaaaaaaa"]
+    assert outcome["outcome"] == "failed"
+    assert outcome["date"] == "2026-11-17"
+    assert "run_date" not in outcome
+    assert announcements is not None
+    assert len(announcements.sent) == 1
+
+
+async def test_settling_after_midnight_does_not_use_up_the_next_night(
+    tmp_path: Path,
+) -> None:
+    blink = FakeBlink(dict(REFUSED))
+    scheduler, _, _ = make(tmp_path, [raw(time=LATE)], blink=blink)
+    await scheduler.tick(at(23, 58))
+    blink.answers = {}
+    await scheduler.tick(at(0, 0, day=17))
+    assert next(iter(scheduler.outcomes().values()))["outcome"] == "done"
+    done = len(blink.calls)
+    await scheduler.tick(at(0, 1, day=17))
+    assert len(blink.calls) == done
+    await scheduler.tick(at(23, 58, day=17))
+    assert len(blink.calls) == done + 2
+
+
+async def test_a_restart_just_after_midnight_still_runs_a_late_schedule(
+    tmp_path: Path,
+) -> None:
+    make(tmp_path, [raw(time=LATE)])
+    second, blink, _ = make(tmp_path, clock=at(0, 1, day=17))
+    await second.tick(at(0, 1, day=17))
+    await second.tick(at(0, 2, day=17))
+    assert len(blink.calls) == 2
+    third, blink3, _ = make(tmp_path, clock=at(0, 2, day=17))
+    await third.tick(at(0, 2, day=17))
+    assert blink3.calls == []
+
+
+async def test_yesterdays_run_is_left_alone_once_its_window_is_over(
+    tmp_path: Path,
+) -> None:
+    scheduler, blink, _ = make(tmp_path, [raw(time=LATE)])
+    await scheduler.tick(at(9, day=17))
+    assert blink.calls == []
+    assert scheduler.outcomes() == {}
+
+
+# --------------------------------------------------------------------------
 # Missed, and restarts
 # --------------------------------------------------------------------------
 
