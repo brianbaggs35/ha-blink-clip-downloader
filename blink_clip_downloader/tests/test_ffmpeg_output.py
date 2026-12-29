@@ -8,14 +8,20 @@ means one set of tests.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import shutil
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from PIL import Image
 
+from blink_downloader.alert_media import extract_frame_at
 from blink_downloader.ffmpeg_output import (
     extract_jpeg_frames,
     format_ffmpeg_error,
+    sampled_frame_time,
     split_jpeg_frames,
 )
 
@@ -143,3 +149,64 @@ async def test_extract_jpeg_frames_logs_the_reason_ffmpeg_gave(
         assert await _extract() == []
     assert "clip-1" in caplog.text
     assert "Invalid data found" in caplog.text
+
+
+# ------------------------------------------------------------------
+# sampled_frame_time
+# ------------------------------------------------------------------
+
+
+def test_a_sampled_frame_comes_from_half_way_through_its_slot() -> None:
+    assert sampled_frame_time(0, 2.0) == pytest.approx(0.9)
+    assert sampled_frame_time(3, 2.0) == pytest.approx(6.9)
+    assert sampled_frame_time(0, 0.1) == pytest.approx(0.0)
+
+
+def _shade(jpeg: bytes) -> int:
+    with Image.open(io.BytesIO(jpeg)) as image:
+        pixel = image.convert("L").getpixel((32, 32))
+    assert isinstance(pixel, int)
+    return pixel
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("interval", [1.0, 2.0, 4.0])
+async def test_the_time_given_for_a_sampled_frame_is_where_ffmpeg_took_it(
+    tmp_path: Path, interval: float
+) -> None:
+    """Against the real ffmpeg: in a video that gets one shade lighter every
+    tenth of a second, seeking to the time given for each sampled frame shows
+    that same moment again."""
+    video = str(tmp_path / "ramp.mp4")
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=64x64:r=10:d=12",
+        "-vf",
+        "format=gray,geq=lum='N+60':cb=128:cr=128",
+        "-c:v",
+        "libx264",
+        "-qp",
+        "0",
+        "-pix_fmt",
+        "yuvj420p",
+        video,
+    )
+    assert await proc.wait() == 0
+
+    frames = await extract_jpeg_frames(
+        video, width=64, interval=interval, count=20, label="ramp"
+    )
+
+    assert frames
+    for position, frame in enumerate(frames):
+        still = await extract_frame_at(
+            video, sampled_frame_time(position, interval), width=64
+        )
+        assert still is not None
+        # One shade is a tenth of a second.
+        assert abs(_shade(still) - _shade(frame)) <= 2

@@ -141,7 +141,7 @@ class ClipDatabase(
         await self.save_detected_objects(
             result.clip_id,
             result.detected_objects,
-            interval=result.detection_interval,
+            times=result.detection_times,
             frame_size=result.detection_frame_size,
         )
         await self.save_security_events(

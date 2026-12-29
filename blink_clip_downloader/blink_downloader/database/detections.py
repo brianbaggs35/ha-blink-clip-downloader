@@ -14,6 +14,7 @@ counts distinct objects instead (:mod:`blink_downloader.object_counts`).
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -43,7 +44,7 @@ class DetectionsMixin(_DatabaseBase):
         self,
         clip_id: str,
         detections: list[DetectedObject],
-        interval: float = 0.0,
+        times: Sequence[float] = (),
         frame_size: tuple[float, float] | None = None,
     ) -> None:
         """Replace the stored object-detection results for *clip_id*.
@@ -55,6 +56,9 @@ class DetectionsMixin(_DatabaseBase):
         transaction. A clip analyzed with detection disabled, or where
         nothing was detected, simply clears any stale rows from a previous
         run and inserts nothing.
+
+        *times* holds the seconds into the clip of each scanned frame, by
+        ``frame_index``; a box whose frame it does not cover is stored at 0.
         """
         if self._pool is None:
             return
@@ -84,7 +88,7 @@ class DetectionsMixin(_DatabaseBase):
                             d.box[3],
                             d.track_id,
                             d.frame_index,
-                            d.frame_index * interval,
+                            times[d.frame_index] if d.frame_index < len(times) else 0.0,
                             frame_size[0] if frame_size else 0.0,
                             frame_size[1] if frame_size else 0.0,
                         )

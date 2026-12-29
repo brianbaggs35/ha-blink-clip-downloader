@@ -993,7 +993,7 @@ async def _seed(db: ClipDatabase, archive_source_dir: Path) -> None:
             )
             for index in range(3)
         ],
-        interval=1.0,
+        times=[0.0, 1.0, 2.0],
         frame_size=(640.0, 360.0),
     )
 

@@ -6883,7 +6883,7 @@ async def test_analyze_clip_populates_detected_objects_from_vision_hints() -> No
     a = ClipAnalyzer(ollama_url="http://localhost:11434", model="llava", prompt="p")
     fake_pipeline = MagicMock()
     fake_pipeline.process_clip = AsyncMock(
-        return_value=VisionHints(detections=detections)
+        return_value=VisionHints(detections=detections, scan_times=[0.9])
     )
     a.attach_vision_pipeline(fake_pipeline)
 
@@ -6898,6 +6898,7 @@ async def test_analyze_clip_populates_detected_objects_from_vision_hints() -> No
         result = await a.analyze_clip("/clips/test.mp4", "c1", "Driveway")
 
     assert result.detected_objects == detections
+    assert result.detection_times == [0.9]
 
 
 async def test_analyze_clip_detected_objects_empty_without_vision_pipeline() -> None:
