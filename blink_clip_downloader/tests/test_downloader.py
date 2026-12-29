@@ -590,7 +590,7 @@ async def test_generate_thumbnail_creates_jpg(dl, tmp_path):
     video.write_bytes(b"fake video data")
     thumb = tmp_path / "clip.jpg"
 
-    mock_proc = AsyncMock()
+    mock_proc = AsyncMock(returncode=0)
     mock_proc.wait = AsyncMock(side_effect=lambda: thumb.write_bytes(b"\xff\xd8\xff"))
 
     with patch(
@@ -6124,6 +6124,60 @@ async def test_backfill_gives_up_on_a_video_that_cannot_be_thumbnailed(dl, tmp_p
         for _ in range(4):
             await dl.backfill_thumbnails(1)
         assert gen.await_count == 7
+
+
+async def test_backfill_makes_the_thumbnails_once_a_full_disk_has_room(
+    dl, tmp_path, monkeypatch
+):
+    """A passing problem must not skip good videos until a restart (BCD-294)."""
+    dl._config.download_thumbnails = True
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    thumb = video.with_suffix(".jpg")
+    dl._db = AsyncMock()
+    dl._db.get_all_file_paths.side_effect = lambda: {str(video)}
+    full = True
+
+    async def ffmpeg(*args: str, **_kwargs: object) -> AsyncMock:
+        # A full disk still leaves the start of a file behind.
+        thumb.write_bytes(b"\xff\xd8" if full else b"\xff\xd8\xff\xd9")
+        return AsyncMock(returncode=1 if full else 0)
+
+    monkeypatch.setattr(
+        "blink_downloader.downloader.asyncio.create_subprocess_exec", ffmpeg
+    )
+    for _ in range(4):
+        assert await dl.backfill_thumbnails(5) == 0
+    assert not thumb.exists()
+
+    full = False
+    assert await dl.backfill_thumbnails(5) == 0  # passed over for now
+    monkeypatch.setattr("blink_downloader.downloader._THUMBNAIL_RETRY_SECONDS", 0.0)
+    assert await dl.backfill_thumbnails(5) == 1
+    assert thumb.read_bytes() == b"\xff\xd8\xff\xd9"
+
+
+@pytest.mark.parametrize("written", [None, b""])
+async def test_generate_thumbnail_needs_a_picture_from_ffmpeg(dl, tmp_path, written):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    thumb = tmp_path / "clip.jpg"
+
+    async def wait() -> int:
+        if written is not None:
+            thumb.write_bytes(written)
+        return 0
+
+    mock_proc = AsyncMock(returncode=0)
+    mock_proc.wait = wait
+
+    with patch(
+        "blink_downloader.downloader.asyncio.create_subprocess_exec",
+        AsyncMock(return_value=mock_proc),
+    ):
+        assert await dl._generate_thumbnail(video, thumb) is False
+
+    assert not thumb.exists()
 
 
 async def test_backfill_forgets_a_failure_once_the_thumbnail_is_made(dl, tmp_path):
