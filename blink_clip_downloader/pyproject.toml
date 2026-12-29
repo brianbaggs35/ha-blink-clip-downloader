@@ -19,7 +19,7 @@ dependencies = [
     "Pillow>=13.0.0",
     "anthropic>=2.25.0",
     "openai>=3.76.1",
-    "numpy>=2.5.5",
+    "numpy>=2.6.0",
     # ha_config.py parses the Automations tab's YAML. Declared rather than
     # left to arrive with ultralytics/transformers: the Dockerfile installs
     # those best-effort, and without them the add-on could not start at all.
@@ -57,7 +57,7 @@ test = [
 #      Pillow>=12.3.0 — its actual runtime code works fine with modern
 #      Pillow, only the stale pin is broken).
 vision = [
-    "ultralytics>=8.4.264,<9",
+    "ultralytics>=8.4.265,<9",
     # Cap raised from <5 to <6 after verifying both cv2 call sites this add-on
     # actually uses (FramePreprocessor.enhance's imdecode/cvtColor/CLAHE/
     # fastNlMeansDenoisingColored/imencode chain, and ContactDetector's
