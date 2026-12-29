@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import logging
@@ -132,6 +133,10 @@ _ARMED_OVERRIDE_TTL = 600.0
 # Times a video's thumbnail is tried before the backfill passes it over. More
 # than one, since ffmpeg can time out on a busy machine.
 _THUMBNAIL_ATTEMPTS = 3
+
+# Seconds until a passed-over video is tried once more: what stopped it may
+# have been a full disk or an unwritable folder, not the video.
+_THUMBNAIL_RETRY_SECONDS = 3600.0
 
 
 def _file_version(path: str) -> tuple[int, int]:
@@ -415,7 +420,8 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         self._two_fa_unanswered = 0
         # Videos the thumbnail backfill failed on: the file as it then was,
         # and how many times in a row.
-        self._thumbnail_failures: dict[str, tuple[tuple[int, int], int]] = {}
+        # Per video: the file as it was, how often it failed, and when last.
+        self._thumbnail_failures: dict[str, tuple[tuple[int, int], int, float]] = {}
         self._two_fa_waiting = False
         self._new_code_wanted = False
         self._two_fa_wait_cancelled = False
@@ -2642,14 +2648,23 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             # it so it doesn't linger as a zombie/orphan.
             proc.kill()
             await proc.wait()
-            self._storage.note_changed(thumb_path)
+            self._discard_thumbnail(thumb_path)
             return False
 
-        self._storage.note_changed(thumb_path)
-        if not thumb_path.exists():
+        # A write that failed part way, on a full disk for one, leaves a file
+        # that would otherwise be taken for the thumbnail from then on.
+        if proc.returncode != 0 or not _file_version(str(thumb_path))[1]:
             _LOGGER.warning("ffmpeg did not produce a thumbnail for %s", video_path)
+            self._discard_thumbnail(thumb_path)
             return False
+        self._storage.note_changed(thumb_path)
         return True
+
+    def _discard_thumbnail(self, thumb_path: Path) -> None:
+        """Remove what a failed run left at *thumb_path*."""
+        with contextlib.suppress(OSError):
+            thumb_path.unlink(missing_ok=True)
+        self._storage.note_changed(thumb_path)
 
     #: Gives the paths of library clips whose files are not the add-on's (app.py).
     leave_alone: Callable[[], Awaitable[set[str]]] | None = None
@@ -2677,10 +2692,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
             paths -= await self.leave_alone()
         # A video ffmpeg cannot read would otherwise be tried on every poll,
         # and enough of them would fill the batch for good.
+        now = time.monotonic()
         paths -= {
             path
-            for path, (version, failures) in self._thumbnail_failures.items()
-            if failures >= _THUMBNAIL_ATTEMPTS and version == _file_version(path)
+            for path, (version, failures, at) in self._thumbnail_failures.items()
+            if failures >= _THUMBNAIL_ATTEMPTS
+            and now - at < _THUMBNAIL_RETRY_SECONDS
+            and version == _file_version(path)
         }
         pending = await asyncio.to_thread(
             self._storage.missing_thumbnails, sorted(paths), limit
@@ -2701,13 +2719,13 @@ class BlinkDownloader:  # pylint: disable=too-many-instance-attributes
         """Count a failed thumbnail against the file as it is now, so one that
         is downloaded again gets fresh attempts."""
         version = _file_version(path)
-        previous, failures = self._thumbnail_failures.get(path, (version, 0))
+        previous, failures, _ = self._thumbnail_failures.get(path, (version, 0, 0.0))
         failures = failures + 1 if previous == version else 1
-        self._thumbnail_failures[path] = (version, failures)
+        self._thumbnail_failures[path] = (version, failures, time.monotonic())
         if failures == _THUMBNAIL_ATTEMPTS:
             _LOGGER.warning(
-                "No thumbnail could be made for %s in %d tries; leaving it "
-                "until the add-on restarts",
+                "No thumbnail could be made for %s in %d tries; trying again "
+                "once an hour",
                 loggable(path),
                 failures,
             )

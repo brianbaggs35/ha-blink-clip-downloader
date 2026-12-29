@@ -612,7 +612,7 @@ not restrict analysis.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `download_thumbnails` | `false` | Save a JPEG thumbnail (first frame, via ffmpeg) alongside each clip. Enabling this also gradually backfills thumbnails for clips downloaded earlier and for clips re-imported after an uninstall/reinstall (a few per poll cycle until the library is fully covered). A video no thumbnail can be made from is tried three times, then left until the add-on restarts. |
+| `download_thumbnails` | `false` | Save a JPEG thumbnail (first frame, via ffmpeg) alongside each clip. Enabling this also gradually backfills thumbnails for clips downloaded earlier and for clips re-imported after an uninstall/reinstall (a few per poll cycle until the library is fully covered). A video no thumbnail can be made from is tried three times, then once an hour, so thumbnails missed while the disk was full are made later. |
 | `concurrent_downloads` | `3` | Parallel downloads (1–10) |
 | `retry_attempts` | `3` | Retries per failed download within one poll. A clip that still fails is asked for again on later polls — see [How a clip is never skipped](#how-a-clip-is-never-skipped) |
 | `retry_delay` | `5.0` | Base seconds between retries (multiplied by attempt number) |
