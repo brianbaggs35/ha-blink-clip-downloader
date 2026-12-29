@@ -268,6 +268,8 @@ function focusRow(id: string) {
 
 .asset-row {
   display: flex;
+  /* The row is often narrow (half a card), and then the buttons go below. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.65rem;
   padding: 0.55rem 0.6rem;
@@ -306,7 +308,7 @@ function focusRow(id: string) {
   flex-direction: column;
   gap: 0.15rem;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 7rem;
 }
 
 .asset-name {
@@ -328,6 +330,7 @@ function focusRow(id: string) {
   align-items: center;
   gap: 0.15rem;
   flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .watch-toggle {
@@ -356,7 +359,12 @@ function focusRow(id: string) {
   font-size: 0.82rem;
 }
 
-@media (max-width: 760px) {
+/* By the card's own width: the sidebar takes a tablet-sized window's room. */
+.asset-camera-card {
+  container-type: inline-size;
+}
+
+@container (max-width: 600px) {
   .camera-layout {
     grid-template-columns: minmax(0, 1fr);
   }
