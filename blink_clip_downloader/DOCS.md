@@ -588,7 +588,7 @@ Drive still includes it. A video that was archived before is in one of the
 `download_path/archives/blink_archive_YYYY-MM.zip` files, ready to be copied
 back out.
 
-The Status tab's Storage card and the Library's storage figure show how much the clips use in MB while it is under 1 GB and in GB, to two decimals (for example `14.21 GB`), from 1 GB up, the same unit as the Free and Quota figures beside it.
+The Status tab's Storage card and the Library's storage figure show how much the clips use in MB while it is under 1 GB and in GB, to two decimals (for example `14.21 GB`), from 1 GB up, the same unit as the Free and Quota figures beside it. When a storage limit (`max_storage_gb`) is set, the card also shows **Free (quota)**, how much more the clips can use before that limit is reached, below **Free (disk)**.
 
 ### Filtering
 
