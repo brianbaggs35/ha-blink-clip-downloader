@@ -20,7 +20,11 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from ..ffmpeg_output import ANALYSIS_FRAME_WIDTH, extract_jpeg_frames
+from ..ffmpeg_output import (
+    ANALYSIS_FRAME_WIDTH,
+    extract_jpeg_frames,
+    sampled_frame_time,
+)
 from ..security import (
     PERSON_LABEL,
     VEHICLE_LABELS,
@@ -231,6 +235,10 @@ class VisionHints:
     #: person seen and a face recognized can be put to the same moment.
     #: ``None`` when that cannot be told.
     scan_positions: list[int] | None = None
+    #: Seconds into the clip each scan frame was taken, by detection
+    #: ``frame_index``; empty when that cannot be told. Not frame index times
+    #: ``scan_interval``, which only gives the spacing.
+    scan_times: list[float] = field(default_factory=list)
     #: Object detection was on and could not examine the clip, so nothing is
     #: known about who was in view.
     detection_failed: bool = False
@@ -561,6 +569,10 @@ class VisionPipeline:
             raw_pool if cap > 0 else frames, cap, frame_interval
         )
         hints.scan_positions = _positions_in(selected, raw_pool)
+        hints.scan_times = [
+            sampled_frame_time(position, frame_interval)
+            for position in hints.scan_positions or ()
+        ]
         # Every stage below is a *model*, and every one of them gets the raw
         # frames — the same rule process_clip already applies to face
         # recognition, and for the same underlying reason: these models were

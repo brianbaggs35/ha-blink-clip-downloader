@@ -95,12 +95,11 @@ def subject_moment(result: AnalysisResult) -> float | None:
 
     None without detections to go on.
     """
-    interval = float(result.detection_interval or 0.0)
-    if interval <= 0:
-        return None
+    times = result.detection_times
     return prominent_moment(
-        (obj.label, obj.confidence, obj.box, obj.frame_index * interval)
+        (obj.label, obj.confidence, obj.box, times[obj.frame_index])
         for obj in result.detected_objects
+        if obj.frame_index < len(times)
     )
 
 

@@ -375,12 +375,12 @@ class AnalysisResult:
     # save_detected_objects) and served to the clip modal pre-aggregated
     # via get_detected_objects_summary, not as this raw per-box list.
     detected_objects: list[DetectedObject] = field(default_factory=list)
-    # Seconds between the frames those detections came from, and the size of
-    # those frames. Both are needed to draw a box back over the video — the
+    # Seconds into the clip of each frame those detections came from (indexed
+    # by their frame_index), and the size of those frames. Both are needed to draw a box back over the video — the
     # detector works on scaled frames sampled at its own interval, neither of
     # which the player knows anything about. Excluded from to_dict() with
     # detected_objects themselves.
-    detection_interval: float = 0.0
+    detection_times: list[float] = field(default_factory=list)
     detection_frame_size: tuple[float, float] | None = None
     # Deterministic security assessment (see blink_downloader.security).
     # Zero/empty when the security layer produced nothing — the optional
@@ -1599,7 +1599,7 @@ class BaseAnalyzer(abc.ABC):
             summary_names=", ".join(personalization_names),
             approved_faces_seen=recognized,
             detected_objects=(vision_hints.detections or []) if vision_hints else [],
-            detection_interval=vision_hints.scan_interval if vision_hints else 0.0,
+            detection_times=vision_hints.scan_times if vision_hints else [],
             detection_frame_size=vision_hints.frame_size if vision_hints else None,
             risk_score=security.risk_score if security else 0.0,
             severity=str(security.severity) if security else str(Severity.ROUTINE),

@@ -4732,6 +4732,39 @@ async def test_pipeline_builds_tracks_over_the_temporal_scan_not_the_prompt_fram
     assert hints.frame_size == (200.0, 200.0)
 
 
+@pytest.mark.parametrize(
+    ("cap", "picked", "positions"),
+    [
+        (3, [0], [0, 3, 6]),
+        # No wider scan: the model's own unevenly picked frames are scanned.
+        (0, [0, 5, 8], [0, 5, 8]),
+    ],
+)
+async def test_pipeline_records_when_each_scanned_frame_was_taken(
+    monkeypatch: pytest.MonkeyPatch,
+    cap: int,
+    picked: list[int],
+    positions: list[int],
+) -> None:
+    """A scanned frame's time comes from where it sits among the extracted
+    frames, not from its place among the scanned ones."""
+    _yolo_env(
+        monkeypatch,
+        _FakeBoxes(cls=[0], conf=[0.9], xyxy=[(10.0, 10.0, 30.0, 90.0)], ids=[1]),
+        {0: "person"},
+    )
+    pool = [_real_jpeg_bytes(size=(200, 200 + n)) for n in range(9)]
+    pipeline = VisionPipeline(
+        VisionConfig(enhanced_detection_enabled=True, temporal_scan_frames=cap)
+    )
+
+    hints = await pipeline.process_clip(
+        [pool[n] for n in picked], raw_frames=pool, frame_interval=2.0
+    )
+
+    assert hints.scan_times == pytest.approx([(p + 0.5) * 2.0 - 0.1 for p in positions])
+
+
 async def test_pipeline_zero_scan_cap_detects_over_the_prompt_frames_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

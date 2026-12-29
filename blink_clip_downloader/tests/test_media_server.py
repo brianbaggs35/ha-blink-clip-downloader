@@ -11806,7 +11806,7 @@ async def test_clip_detections_endpoint_returns_normalized_boxes(
     await db.save_detected_objects(
         "det1",
         [DetectedObject("person", 0.9, (64.0, 36.0, 128.0, 180.0), 1, 1)],
-        interval=2.0,
+        times=[0.0, 2.0],
         frame_size=(640.0, 360.0),
     )
     data = await (await client.get("/api/ai/detections/det1")).json()

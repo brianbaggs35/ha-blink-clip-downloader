@@ -474,7 +474,7 @@ async def test_still_is_taken_where_the_most_prominent_person_was_seen(
             DetectedObject("car", 0.9, (0, 0, 600, 300), None, 1),
             DetectedObject("person", 0.9, (10, 10, 100, 200), None, 3),
         ],
-        interval=2.0,
+        times=[0.0, 2.0, 4.0, 6.0],
         frame_size=(640.0, 360.0),
     )
 
@@ -512,7 +512,7 @@ async def test_sampled_frame_is_used_when_the_full_one_cannot_be_taken(
     await db.save_detected_objects(
         "c",
         [DetectedObject("person", 0.9, (10, 10, 100, 200), None, 3)],
-        interval=2.0,
+        times=[0.0, 2.0, 4.0, 6.0],
         frame_size=(640.0, 360.0),
     )
 

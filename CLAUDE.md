@@ -367,6 +367,11 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     `gdrive_client._write_private` and `AccessControl._save`, keep their own
     temporary-file-and-rename code on purpose: routed through the shared helper,
     CodeQL's clear-text-storage query follows their secrets into it.
+  - **A sampled frame is not at `frame index × interval`** (BCD-300): ffmpeg's `fps` filter
+    takes slot n from just before (n + 0.5) × interval. `ffmpeg_output.sampled_frame_time`
+    is that rule, and `VisionHints.scan_times` / `AnalysisResult.detection_times` carry each
+    scanned frame's real time (from its place in the extracted frames) to the stored boxes and
+    the alert picture. `scan_interval` is only a spacing, for durations.
   - `ffmpeg_output.py` — reading what ffmpeg wrote: splitting its
     concatenated-JPEG stdout into frames, and condensing its stderr into
     one loggable line. A leaf module (stdlib only) because both
