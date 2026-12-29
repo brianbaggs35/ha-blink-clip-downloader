@@ -126,10 +126,23 @@ def test_without_a_library_missing_storage_removes_nothing(tmp_path):
     assert _ids(m) == ["c"]
 
 
+def test_an_empty_library_with_missing_storage_removes_nothing(tmp_path):
+    """A new database with the video share offline (BCD-295)."""
+    m = make_manifest(tmp_path)
+    _listed(m, tmp_path, "a", video=False)
+    _listed(m, tmp_path, "b", video=False)
+
+    assert m.find_gone(set(), set()) == set()
+
+    _listed(m, tmp_path, "c", video=True)
+    assert m.remove(m.find_gone(set(), set())) == 2
+    assert _ids(m) == ["c"]
+
+
 def test_an_entry_added_while_looking_is_kept(tmp_path):
     m = make_manifest(tmp_path)
     _listed(m, tmp_path, "deleted", video=False)
-    gone = m.find_gone(set(), set())
+    gone = m.find_gone({"other"}, set())
     _listed(m, tmp_path, "new", video=False)
 
     removed = m.remove(gone)

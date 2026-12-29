@@ -669,7 +669,7 @@ answer 200, so they never cause a restart loop. With the web UI turned off, port
 | Option | Default | Description |
 |--------|---------|-------------|
 | `webhook_url` | `""` | POST clip metadata to this URL after each download. A failed call logs only the server's address, never the path or query, which often hold a secret |
-| `create_clip_manifest` | `true` | Append metadata to `/data/clip_manifest.json`; clips that have been deleted are cleared out of it within an hour |
+| `create_clip_manifest` | `true` | Append metadata to `/data/clip_manifest.json`; clips that have been deleted are cleared out of it within an hour. Nothing is cleared while the library is empty and none of the listed videos can be found, as with a network share that is not mounted |
 
 ### Home Assistant Entities
 

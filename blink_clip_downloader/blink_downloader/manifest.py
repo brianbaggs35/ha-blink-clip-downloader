@@ -59,10 +59,10 @@ class ClipManifest:
         """The entries of clips that are gone: no library record and no video.
 
         *known_ids* and *known_paths* are what the library holds, ``None`` and
-        empty without one. Without a library the videos are all there is to go
-        by, so when not one listed video is there, nothing is called gone: that
-        is also what storage that is not mounted looks like. Only reads, so it
-        is safe to run in a thread.
+        empty without one. Without a library, or with one that holds no clips,
+        the videos are all there is to go by, so when not one listed video is
+        there, nothing is called gone: that is also what storage that is not
+        mounted looks like. Only reads, so it is safe to run in a thread.
         """
         gone: set[bytes] = set()
         any_video = False
@@ -77,7 +77,7 @@ class ClipManifest:
                 any_video = True
             else:
                 gone.add(line)
-        if known_ids is None and not any_video:
+        if not known_ids and not any_video:
             return set()
         return gone
 
