@@ -1368,6 +1368,11 @@ class _FakeTrack:
         return list(self._row)
 
 
+def _found(*boxes: tuple[float, float, float, float]) -> types.SimpleNamespace:
+    """The part of a frame's detections the keep-unconfirmed tracker reads."""
+    return types.SimpleNamespace(xyxy=np.asarray(boxes, dtype=np.float32))
+
+
 class _FakeByteTracker:
     """Stands in for ``ultralytics.trackers.byte_tracker.BYTETracker``."""
 
@@ -1393,19 +1398,38 @@ def test_the_tracker_reports_unconfirmed_tracks_without_an_id() -> None:
         _FakeTrack(7, True, 0),
         _FakeTrack(9, False, 1),
     ]
+    found = _found((10.0, 20.0, 30.0, 40.0), (50.0, 60.0, 70.0, 80.0))
 
-    rows = tracker.update("detections", "image", None, extra=1)
+    rows = tracker.update(found, "image", None, extra=1)
 
     assert rows.shape == (2, 8)
     assert rows.dtype == np.float32
     assert rows[:, 4].tolist() == [7.0, float(detection_module._UNCONFIRMED_ID)]
     assert rows[:, 7].tolist() == [0.0, 1.0]  # the detection index is untouched
-    assert tracker.updates == [("detections", "image", None, {"extra": 1})]
+    assert tracker.updates == [(found, "image", None, {"extra": 1})]
+
+
+def test_the_tracker_reports_the_box_found_in_this_frame() -> None:
+    """ByteTrack's own box is a Kalman estimate that trails a moving subject
+    on frames seconds apart, so each track reports the detection it matched."""
+    tracker = detection_module._keep_new_tracks(_FakeByteTracker)()
+    tracker.tracked_stracks = [_FakeTrack(7, True, 1), _FakeTrack(9, True, 0)]
+
+    rows = tracker.update(
+        _found((100.0, 110.0, 120.0, 130.0), (200.0, 210.0, 220.0, 230.0))
+    )
+
+    assert rows[:, :4].tolist() == [
+        [200.0, 210.0, 220.0, 230.0],
+        [100.0, 110.0, 120.0, 130.0],
+    ]
+    assert rows[:, 4].tolist() == [7.0, 9.0]
+    assert rows[:, 5].tolist() == pytest.approx([0.9, 0.9])
 
 
 def test_the_tracker_reports_nothing_when_it_holds_nothing() -> None:
     tracker = detection_module._keep_new_tracks(_FakeByteTracker)()
-    assert len(tracker.update("detections")) == 0
+    assert len(tracker.update(_found())) == 0
 
 
 async def test_an_unconfirmed_box_is_a_detection_without_an_id(
