@@ -545,6 +545,9 @@ async def test_the_budget_is_read_and_saved_over_the_api(
         assert "lots" not in await bad.text()
         not_json = await client.put("/api/ai/budget", data=b"{")
         assert not_json.status == 400
+        # Nested too deeply for Python's JSON parser.
+        too_deep = await client.put("/api/ai/budget", data=b"[" * 100_000)
+        assert too_deep.status == 400
 
         monkeypatch.setattr(budget, "save", lambda _settings: False)
         failed = await client.put(

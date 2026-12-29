@@ -235,7 +235,11 @@ class AssetsRoutesMixin(_MediaServerBase):
             fields["name"] = name
         if require_all or "asset_type" in body:
             asset_type = body.get("asset_type")
-            if asset_type not in protected_assets.MARKABLE_TYPES:
+            # A list or object cannot be looked up in a set at all.
+            if (
+                not isinstance(asset_type, str)
+                or asset_type not in protected_assets.MARKABLE_TYPES
+            ):
                 raise web.HTTPBadRequest(text="Unknown asset type")
             fields["asset_type"] = asset_type
         if require_all or "description" in body:

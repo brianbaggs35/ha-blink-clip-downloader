@@ -15,7 +15,7 @@ from aiohttp import web
 
 from ..ai_budget import parse_settings, price_lookup
 from .core import _MediaServerBase
-from .support import _AI_NOT_CONFIGURED
+from .support import _AI_NOT_CONFIGURED, _json_object
 
 _BAD_BUDGET = "Give a monthly budget from 0 to 100000 and choose warn or pause."
 _NOT_SAVED = "The budget could not be saved. The add-on log says why."
@@ -244,7 +244,7 @@ class UsageRoutesMixin(_MediaServerBase):
         if self._ai_budget is None:
             return web.json_response({"error": _AI_NOT_CONFIGURED}, status=400)
         try:
-            settings = parse_settings(await request.json())
+            settings = parse_settings(await _json_object(request))
         except ValueError:
             return web.json_response({"error": _BAD_BUDGET}, status=400)
         if not self._ai_budget.save(settings):

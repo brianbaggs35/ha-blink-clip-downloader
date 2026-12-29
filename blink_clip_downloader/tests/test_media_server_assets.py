@@ -180,6 +180,8 @@ async def test_create_takes_a_freeform_zone(api: _Api) -> None:
         ({"camera": "  "}, 400, "Missing camera"),
         ({"name": "   "}, 400, "Give the asset a name"),
         ({"asset_type": "vehicle"}, 400, "Unknown asset type"),
+        ({"asset_type": ["door"]}, 400, "Unknown asset type"),
+        ({"asset_type": {"door": 1}}, 400, "Unknown asset type"),
         ({"zone": {"x_min": 0.5}}, 400, "Invalid or missing zone"),
         ({"clip_id": ""}, 400, "Pick a frame to draw on"),
         ({"clip_id": "nope"}, 404, "Clip not found"),
@@ -330,6 +332,7 @@ async def test_update_can_redraw_on_a_newer_frame(api: _Api) -> None:
     [
         ({"name": ""}, 400),
         ({"asset_type": "spaceship"}, 400),
+        ({"asset_type": ["door"]}, 400),
         ({"zone": None}, 400),
         ({"clip_id": "yard1"}, 400),
     ],
