@@ -246,7 +246,7 @@ RUN pip3 install --no-cache-dir -r /tmp/requirements.txt \
 # add-on still builds and runs — the affected config toggles simply report
 # themselves unavailable at runtime (see vision/runtime.py's availability checks).
 RUN ( \
-        pip3 install --no-cache-dir "torch>=2.15.0,<3" "torchvision>=0.29.2,<1" \
+        pip3 install --no-cache-dir "torch>=2.16.0,<3" "torchvision>=0.29.2,<1" \
             --index-url https://download.pytorch.org/whl/cpu \
         # torch's own install pulls in a pinned, older setuptools/wheel as a
         # transitive build dependency (visible via `pip show`, not declared
@@ -314,7 +314,7 @@ RUN ( \
             # add-on's usage here is exactly that surface, never
             # trust_remote_code (which stays at its safe default of False).
             "transformers==5.27.1" \
-            "ultralytics==8.4.264" \
+            "ultralytics==8.4.265" \
         && pip3 install --no-cache-dir --only-binary :all: --no-deps "facenet-pytorch==2.6.0" \
         2>&1 | tail -20 \
     ) || echo "INFO: computer-vision pipeline install failed; ai_object_detection_enabled \
