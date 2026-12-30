@@ -1137,6 +1137,11 @@ Uses the Anthropic Claude API for high-quality vision analysis. Billed per token
 | `anthropic_api_key` | `""` | API key from [console.anthropic.com](https://console.anthropic.com) |
 | `anthropic_model` | `"claude-haiku-4-5"` | Claude model to use. Use **Fetch Models** in the web UI to browse available models. |
 
+Claude 5 models (Opus, Sonnet, Haiku 5.5, Fable) think before they answer, and that
+thinking is billed as output tokens. The add-on leaves them extra room for it, so a
+clip the model thinks hard about still gets its verdict; only tokens the model actually
+uses are billed.
+
 Claude models receive a dedicated system prompt that separates role/format instructions
 from user content, improving JSON compliance. `claude-haiku-4-5` is the default as
 the most cost-effective option.

@@ -203,3 +203,47 @@ def test_an_out_of_range_confidence_is_still_clamped() -> None:
         '{"suspicious": true, "confidence": -2, "description": "x"}'
     )
     assert (high, low) == (1.0, 0.0)
+
+
+# ------------------------------------------- room for a model that thinks
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+        "claude-fable-5-2",
+        "claude-mythos-5-2",
+        # A model released after this list was written gets the room too.
+        "claude-opus-6",
+    ],
+)
+def test_anthropic_model_that_thinks_has_room_on_top_of_its_answer(
+    model: str,
+) -> None:
+    """Thinking counts against max_tokens, so 512 alone cuts the answer off."""
+    a = AnthropicAnalyzer(api_key="key", model=model, prompt="p")
+    assert a._build_anthropic_create_kwargs([], "p")["max_tokens"] == 4608
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-haiku-4-5",
+        "claude-haiku-4-5-20251001",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-6",
+        "claude-opus-4-8",
+        "claude-opus-4-20250514",
+        "claude-3-haiku-20240307",
+        "claude-3-5-sonnet-20241022",
+    ],
+)
+def test_anthropic_model_that_does_not_think_keeps_the_small_cap(model: str) -> None:
+    a = AnthropicAnalyzer(api_key="key", model=model, prompt="p")
+    assert a._build_anthropic_create_kwargs([], "p")["max_tokens"] == 512
