@@ -2553,6 +2553,23 @@ def test_anthropic_model_pricing_fable_and_mythos_dotted_releases() -> None:
     assert mythos.model_pricing() == (10.00, 50.00)
 
 
+@pytest.mark.parametrize(
+    ("model", "price"),
+    [
+        ("claude-fable-5-2", (8.00, 40.00)),
+        ("claude-mythos-5-2", (8.00, 40.00)),
+        ("claude-opus-5-6", (4.00, 20.00)),
+        ("claude-sonnet-5-6", (2.00, 10.00)),
+    ],
+)
+def test_anthropic_model_pricing_latest_releases(
+    model: str, price: tuple[float, float]
+) -> None:
+    """Each contains an older model's id, which is priced differently for some."""
+    a = AnthropicAnalyzer(api_key="key", model=model, prompt="test")
+    assert a.model_pricing() == price
+
+
 def test_anthropic_model_pricing_sonnet() -> None:
     a = AnthropicAnalyzer(api_key="key", model="claude-sonnet-4-6", prompt="test")
     inp, out = a.model_pricing()
@@ -3791,13 +3808,16 @@ def test_openai_model_default() -> None:
         ("gpt-5.4-mini", 0.75, 4.50),
         ("gpt-5.4-nano", 0.20, 1.25),
         ("gpt-5.5", 5.00, 30.00),
-        ("gpt-5.6-sol", 4.00, 20.00),
+        ("gpt-5.6-sol", 5.00, 30.00),
         ("gpt-5.6-terra", 2.00, 12.00),
         ("gpt-5.6-luna", 0.20, 1.20),
         ("gpt-6-luna", 0.10, 0.50),
         ("gpt-6.1-sol", 2.00, 10.00),
         ("gpt-6.1-terra", 1.00, 5.00),
         ("gpt-6-sol", 2.00, 10.00),
+        ("gpt-6.2-sol", 2.00, 10.00),
+        ("gpt-6.2-astra", 8.00, 40.00),
+        ("gpt-6.3-astra", 8.00, 40.00),
         ("gpt-5.3-codex", 1.75, 14.00),
         ("gpt-5-search-api", 1.25, 10.00),
     ],
@@ -4074,6 +4094,8 @@ def test_openai_model_rank_unknown_model_sorts_last() -> None:
 def test_openai_model_rank_places_the_newer_gpt_models_in_release_order() -> None:
     """Each newer tier sorts above the one it follows, so the picker lists the
     newest models first, including the ones added with their prices."""
+    assert _openai_model_rank("gpt-6.3-astra") < _openai_model_rank("gpt-6.2-astra")
+    assert _openai_model_rank("gpt-6.2-sol") < _openai_model_rank("gpt-6.1-sol")
     assert _openai_model_rank("gpt-6-astra") < _openai_model_rank("gpt-6-sol")
     assert _openai_model_rank("gpt-6-sol") < _openai_model_rank("gpt-6-luna")
     assert _openai_model_rank("gpt-5.4-nano") < _openai_model_rank("gpt-5.3-codex")
@@ -4144,7 +4166,7 @@ async def test_openai_fetch_models_entries_are_bare_ids() -> None:
 def test_openai_fallback_models_newest_first() -> None:
     """gpt-4-turbo (oldest) must be last, not first — see
     test_openai_fetch_models_sorted_newest_first for the live-API version."""
-    assert _OPENAI_FALLBACK_MODELS[0] == "gpt-6-astra"
+    assert _OPENAI_FALLBACK_MODELS[0] == "gpt-6.3-astra"
     assert _OPENAI_FALLBACK_MODELS[-1] == "gpt-4-turbo"
 
 
