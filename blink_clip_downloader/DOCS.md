@@ -836,7 +836,8 @@ Each digest covers the time since the previous one (the last 24 hours for the fi
 the clips added to the library in that time, how many of the clips first analyzed then
 are flagged suspicious, and each camera's new clips beside its week. A clip is counted
 when it is downloaded, so one that arrives just after a digest is in the next one. The
-library total includes archived clips.
+library total includes archived clips. A digest Home Assistant does not accept (while it
+is restarting, for example) is tried again on each poll until it does.
 
 ### ZIP Archiving
 

@@ -321,7 +321,14 @@ def test_save_last_sent_oserror_is_logged(tmp_path: Path) -> None:
     [
         (True, True, "Daily digest sent (5 clips today)"),
         (False, False, "Daily digest not sent (5 clips today): notify_ha is off"),
-        (False, True, "Daily digest could not be sent to Home Assistant"),
+        (
+            False,
+            True,
+            (
+                "Daily digest could not be sent to Home Assistant; "
+                "trying again on each poll"
+            ),
+        ),
     ],
 )
 async def test_send_logs_what_really_happened(
@@ -335,3 +342,37 @@ async def test_send_logs_what_really_happened(
         await digest.send()
 
     assert [r.getMessage() for r in caplog.records] == [expected]
+
+
+async def test_a_digest_home_assistant_did_not_take_is_tried_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Marking it sent would lose it, and the clips it was about to report."""
+    digest, notifier, _ = _make_digest(tmp_path, digest_time="00:00")
+    notifier.enabled = True
+    notifier.notify = AsyncMock(side_effect=[False, False, True])
+
+    with caplog.at_level(logging.WARNING):
+        await digest.check_and_send()
+        await digest.check_and_send()
+
+    assert digest._last_sent is None
+    assert not (tmp_path / "last_digest.json").exists()
+    assert len(caplog.records) == 1  # Warned once, not on every poll.
+
+    await digest.check_and_send()
+    await digest.check_and_send()
+
+    assert digest._last_sent == date.today()
+    assert notifier.notify.await_count == 3
+
+
+async def test_a_digest_is_not_retried_with_notifications_off(tmp_path: Path) -> None:
+    digest, notifier, _ = _make_digest(tmp_path, digest_time="00:00")
+    notifier.enabled = False
+    notifier.notify = AsyncMock(return_value=False)
+
+    await digest.check_and_send()
+    await digest.check_and_send()
+
+    notifier.notify.assert_awaited_once()
