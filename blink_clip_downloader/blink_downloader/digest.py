@@ -38,6 +38,8 @@ class DailyDigest:
         self._last_sent: date | None = self._load_last_sent()
         # Where the next digest's figures start: where the last one's ended.
         self._covered_until: datetime | None = self._load_covered_until()
+        # The day a failure was last warned about; it is retried every poll.
+        self._failed_on: date | None = None
 
     # ------------------------------------------------------------------
     # Public
@@ -63,16 +65,19 @@ class DailyDigest:
             return  # Not yet time today.
 
         until = datetime.now(UTC)
-        await self.send(until)
+        if not await self.send(until):
+            return  # Not marked as sent, so the next poll tries again.
         self._last_sent = today
         self._covered_until = until
         self._save_last_sent()
 
-    async def send(self, until: datetime | None = None) -> None:
+    async def send(self, until: datetime | None = None) -> bool:
         """Build and dispatch the daily digest notification.
 
         The daily figures cover the time from the previous digest to *until*
         (now by default), or the last 24 hours when there is no previous one.
+        Returns False when Home Assistant did not take it and it should be
+        tried again.
         """
         until = until or datetime.now(UTC)
         since = self._covered_until
@@ -128,7 +133,17 @@ class DailyDigest:
                 "Daily digest not sent (%d clips today): notify_ha is off", today_count
             )
         else:
-            _LOGGER.warning("Daily digest could not be sent to Home Assistant")
+            level = logging.DEBUG
+            if self._failed_on != date.today():
+                self._failed_on = date.today()
+                level = logging.WARNING
+            _LOGGER.log(
+                level,
+                "Daily digest could not be sent to Home Assistant; "
+                "trying again on each poll",
+            )
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Persistence
