@@ -105,8 +105,8 @@ async def _seed(db: ClipDatabase) -> None:
     await db.add_face_enrollment(
         "Riley", EMBEDDING, thumbnail=THUMBNAIL, frame_width=640, camera="Front Door"
     )
-    await db.add_battery_reading("Front Door", "ok", 80, 5)
-    await db.add_battery_reading("Front Door", "low", 15, 4)
+    await db.add_battery_reading("Front Door", "ok", 80, 165)
+    await db.add_battery_reading("Front Door", "low", 15, 104)
 
 
 def _live() -> dict[str, Any]:
@@ -241,7 +241,8 @@ class TestReport:
         assert "Sync module Home: armed yes, online yes" in report
         assert "Front Door: armed no, online yes, battery low" in report
         assert "Cameras Blink reports: Front Door, Driveway" in report
-        assert "Front Door: low, level 15%, 4 V" in report
+        # Blink's reading is in hundredths of a volt.
+        assert "Front Door: low, level 15%, 1.04 V" in report
         assert "recent changes, newest first" in report
         assert "Face recognition switched on: yes" in report
         assert (

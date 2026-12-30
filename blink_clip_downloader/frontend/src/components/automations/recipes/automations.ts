@@ -916,7 +916,7 @@ const batteryLow: Recipe = {
       notifyAction(
         stringValue(v, 'notify_service', 'notify.notify'),
         '🔋 Blink camera battery low',
-        '{{ trigger.event.data.camera }} is reporting a low battery{% if trigger.event.data.battery_voltage %} ({{ trigger.event.data.battery_voltage }} mV){% endif %}.',
+        '{{ trigger.event.data.camera }} is reporting a low battery{% if trigger.event.data.battery_voltage %} ({{ (trigger.event.data.battery_voltage / 100) | round(2) }} V){% endif %}.',
       ),
       boolValue(v, 'persistent') ? '  - action: persistent_notification.create' : '',
       boolValue(v, 'persistent') ? '    data:' : '',
