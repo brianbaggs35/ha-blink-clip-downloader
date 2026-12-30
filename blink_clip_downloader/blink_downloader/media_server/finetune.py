@@ -128,9 +128,37 @@ class FineTuneRoutesMixin(_MediaServerBase):
         finetune_id = request.match_info["finetune_id"]
         try:
             deleted = await manager.delete_finetune(finetune_id)
+            if deleted:
+                self._stop_using_finetune(manager.get_model_id(finetune_id, 0))
             return web.json_response({"deleted": deleted})
         finally:
             await manager.close()
+
+    def _stop_using_finetune(self, deleted_model_id: str) -> None:
+        """Go back to the base model if analysis was using the deleted one.
+
+        *deleted_model_id* is any checkpoint id of the deleted fine-tune. The
+        choice is saved too, so that neither a restart nor the
+        ``moondream_finetune_model`` option brings the deleted model back.
+        """
+        from ..analyzer import MoondreamCloudAnalyzer
+
+        analyzer = self._analyzer
+        if not isinstance(analyzer, MoondreamCloudAnalyzer):
+            return
+        family = deleted_model_id.rsplit("@", 1)[0] + "@"
+        if not analyzer.model_name().startswith(family):
+            return
+        analyzer.set_finetune_model("")
+        _LOGGER.info("The fine-tune in use was deleted: using the base model again")
+        try:
+            write_atomic(
+                self._FINETUNE_STATE_FILE,
+                json.dumps({"active_model_id": ""}, indent=2),
+            )
+        except OSError as exc:
+            # The fine-tune is gone either way, so the delete still succeeded.
+            _LOGGER.warning("Could not save the return to the base model: %s", exc)
 
     async def _handle_finetune_checkpoints(self, request: web.Request) -> web.Response:
         manager = self._get_finetune_manager()

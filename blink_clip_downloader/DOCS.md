@@ -1719,9 +1719,9 @@ proximity/zone/anomaly hints described above.
 
 For `moondream_cloud`, the AI tab's **Fine-Tuning** panel manages Moondream's cloud
 fine-tuning API directly from the web UI: create a fine-tune, list checkpoints, and
-**Activate** one to use for live inference instead of the base model — this sets
-`moondream_finetune_model` live without a restart (save it in `config.yaml` too if you
-want it to persist across restarts).
+**Activate** one to use for live inference instead of the base model. It takes effect
+without a restart and is remembered across restarts. Deleting the fine-tune in use goes
+back to the base model.
 
 **Training from your feedback.** Every 👍/👎 you give a clip's AI verdict (see
 "Feedback on AI analysis" above) is stored, and the panel's **Train from Feedback**

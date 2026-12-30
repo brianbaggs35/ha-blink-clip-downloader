@@ -8193,6 +8193,76 @@ async def test_finetune_delete(db: ClipDatabase, tmp_path: Path) -> None:
         await tc.close()
 
 
+@pytest.mark.parametrize(
+    ("active", "deleted", "after"),
+    [
+        ("moondream3-preview/ft1@50", True, "moondream3-preview"),
+        # Another fine-tune whose id merely starts the same way is kept.
+        ("moondream3-preview/ft10@50", True, "moondream3-preview/ft10@50"),
+        ("moondream3-preview/ft1@50", False, "moondream3-preview/ft1@50"),
+    ],
+)
+async def test_finetune_delete_of_the_model_in_use_reverts_to_the_base_model(
+    db: ClipDatabase, tmp_path: Path, active: str, deleted: bool, after: str
+) -> None:
+    from blink_downloader.analyzer import MoondreamCloudAnalyzer
+
+    analyzer = MoondreamCloudAnalyzer(api_key="md-key", prompt="test")
+    analyzer.set_finetune_model(active)
+    server = _make_finetune_server(db, tmp_path, analyzer=analyzer)
+    state_file = tmp_path / "finetune_state.json"
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        with (
+            patch(
+                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.delete_finetune",
+                new=AsyncMock(return_value=deleted),
+            ),
+            patch(
+                "blink_downloader.media_server.MediaServer._FINETUNE_STATE_FILE",
+                new=state_file,
+            ),
+        ):
+            resp = await tc.delete("/api/ai/finetune/ft1")
+        assert (await resp.json())["deleted"] is deleted
+        assert analyzer.model_name() == after
+        if after == "moondream3-preview":
+            assert json.loads(state_file.read_text()) == {"active_model_id": ""}
+        else:
+            assert not state_file.exists()
+    finally:
+        await tc.close()
+
+
+async def test_finetune_delete_succeeds_when_the_choice_cannot_be_saved(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    from blink_downloader.analyzer import MoondreamCloudAnalyzer
+
+    analyzer = MoondreamCloudAnalyzer(api_key="md-key", prompt="test")
+    analyzer.set_finetune_model("moondream3-preview/ft1@50")
+    server = _make_finetune_server(db, tmp_path, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        with (
+            patch(
+                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.delete_finetune",
+                new=AsyncMock(return_value=True),
+            ),
+            patch(
+                "blink_downloader.media_server.MediaServer._FINETUNE_STATE_FILE",
+                new=tmp_path / "missing" / "finetune_state.json",
+            ),
+        ):
+            resp = await tc.delete("/api/ai/finetune/ft1")
+        assert resp.status == 200
+        assert analyzer.model_name() == "moondream3-preview"
+    finally:
+        await tc.close()
+
+
 async def test_finetune_delete_not_configured(client: TestClient) -> None:
     resp = await client.delete("/api/ai/finetune/ft1")
     assert resp.status == 400
