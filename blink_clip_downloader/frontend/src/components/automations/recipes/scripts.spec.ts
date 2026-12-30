@@ -205,13 +205,20 @@ describe('night watch scene', () => {
 })
 
 describe('quiet hours helper', () => {
-  it('seeds both helpers with the times chosen, normalized to HH:MM:SS', () => {
+  it('leaves the helpers free to keep what is set from a dashboard', () => {
     const parsed = load(build('helper-quiet-hours', { start: '23:15', end: '6:30' })) as {
-      input_datetime: Record<string, { initial: string; has_date: boolean }>
+      input_datetime: Record<string, { initial?: string; has_date: boolean }>
     }
-    expect(parsed.input_datetime.blink_quiet_start.initial).toBe('23:15:00')
-    expect(parsed.input_datetime.blink_quiet_end.initial).toBe('06:30:00')
+    // With `initial`, Home Assistant resets the helper at every restart.
+    expect(parsed.input_datetime.blink_quiet_start).not.toHaveProperty('initial')
+    expect(parsed.input_datetime.blink_quiet_end).not.toHaveProperty('initial')
     expect(parsed.input_datetime.blink_quiet_start.has_date).toBe(false)
+  })
+
+  it('writes the times chosen into the one-off actions, as HH:MM:SS', () => {
+    const yaml = build('helper-quiet-hours', { start: '23:15', end: '6:30' })
+    expect(yaml).toContain('time: "23:15:00"')
+    expect(yaml).toContain('time: "06:30:00"')
   })
 })
 
