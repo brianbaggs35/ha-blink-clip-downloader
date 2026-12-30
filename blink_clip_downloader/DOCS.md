@@ -4208,7 +4208,8 @@ template sensors and the Generic Camera platform live in
   "pause Blink alerts" `input_boolean` (with an automation that un-pauses it
   so a forgotten toggle cannot silently disable your alerts), a script that
   pauses those alerts for a set number of minutes and un-pauses itself,
-  `input_datetime` helpers for quiet hours you can edit from a dashboard,
+  `input_datetime` helpers for quiet hours you can edit from a dashboard (set the
+  times once after adding them; Home Assistant then keeps them across restarts),
   template sensors that turn the two storage percentages into an
   ok/warning/critical state, a script that arms or disarms the Sync Module
   (so presence or a dashboard button can), one that runs the archiver on

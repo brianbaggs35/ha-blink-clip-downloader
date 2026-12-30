@@ -805,13 +805,21 @@ const quietHoursHelper: Recipe = {
       '    icon: mdi:sleep',
       '    has_date: false',
       '    has_time: true',
-      `    initial: ${yamlString(timeOfDay(stringValue(v, 'start', '22:00'), '22:00:00'))}`,
       '  blink_quiet_end:',
       '    name: Blink quiet hours end',
       '    icon: mdi:sleep-off',
       '    has_date: false',
       '    has_time: true',
-      `    initial: ${yamlString(timeOfDay(stringValue(v, 'end', '07:00'), '07:00:00'))}`,
+      // No `initial:` on either: Home Assistant would put it back at every
+      // restart, over whatever had been set from the dashboard.
+      '\n# After restarting Home Assistant, set the two times once, from a',
+      '# dashboard or with these actions. They are then kept across restarts:',
+      '#   - action: input_datetime.set_datetime',
+      '#     target: { entity_id: input_datetime.blink_quiet_start }',
+      `#     data: { time: ${yamlString(timeOfDay(stringValue(v, 'start', '22:00'), '22:00:00'))} }`,
+      '#   - action: input_datetime.set_datetime',
+      '#     target: { entity_id: input_datetime.blink_quiet_end }',
+      `#     data: { time: ${yamlString(timeOfDay(stringValue(v, 'end', '07:00'), '07:00:00'))} }`,
       // A plain time condition cannot read a helper, so the condition to
       // paste is a template one. It handles the window crossing midnight,
       // which is the case quiet hours are almost always in.
