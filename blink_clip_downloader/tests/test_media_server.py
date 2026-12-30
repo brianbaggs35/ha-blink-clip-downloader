@@ -8263,6 +8263,27 @@ async def test_finetune_delete_succeeds_when_the_choice_cannot_be_saved(
         await tc.close()
 
 
+async def test_finetune_delete_leaves_another_kind_of_analyzer_alone(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """Only the Moondream Cloud analyzer has a fine-tune to switch away from."""
+    analyzer = MagicMock()
+    analyzer.provider_name = "moondream_cloud"
+    server = _make_finetune_server(db, tmp_path, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        with patch(
+            "blink_downloader.moondream_finetune.MoondreamFineTuneManager.delete_finetune",
+            new=AsyncMock(return_value=True),
+        ):
+            resp = await tc.delete("/api/ai/finetune/ft1")
+        assert (await resp.json())["deleted"] is True
+        analyzer.set_finetune_model.assert_not_called()
+    finally:
+        await tc.close()
+
+
 async def test_finetune_delete_not_configured(client: TestClient) -> None:
     resp = await client.delete("/api/ai/finetune/ft1")
     assert resp.status == 400
