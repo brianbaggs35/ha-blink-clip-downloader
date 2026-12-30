@@ -18,6 +18,7 @@ from ..model_catalog import (
     _ANTHROPIC_FALLBACK_MODELS,
     _OPENAI_STRUCTURED_OUTPUT_SCHEMA,
     _anthropic_supports_structured_output,
+    anthropic_thinks_by_default,
     lookup_model_pricing,
     model_entry,
 )
@@ -30,6 +31,17 @@ from .base import (
 from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatError, ChatReply, describe_failure
 
 _LOGGER = logging.getLogger(__name__)
+
+# Room for a model's thinking on top of the answer. A cap, not a spend: only
+# tokens the model uses are billed. The same figure the OpenAI provider adds.
+_THINKING_HEADROOM_TOKENS = 4096
+
+
+def _token_cap(model: str, answer_tokens: int) -> int:
+    """The ``max_tokens`` that leaves *model* *answer_tokens* for its answer."""
+    if anthropic_thinks_by_default(model):
+        return answer_tokens + _THINKING_HEADROOM_TOKENS
+    return answer_tokens
 
 
 class AnthropicAnalyzer(BaseAnalyzer):
@@ -255,7 +267,7 @@ class AnthropicAnalyzer(BaseAnalyzer):
             client = self._get_client()
             response = await client.messages.create(
                 model=model or self._model,
-                max_tokens=max_tokens,
+                max_tokens=_token_cap(model or self._model, max_tokens),
                 system=system,
                 messages=messages,
             )
@@ -327,7 +339,7 @@ class AnthropicAnalyzer(BaseAnalyzer):
         # preventing the model from leaking internal analysis terms.
         kwargs: dict[str, Any] = {
             "model": self._model,
-            "max_tokens": 512,
+            "max_tokens": _token_cap(self._model, 512),
             "system": _VISION_SYSTEM_PROMPT,
             "messages": [{"role": "user", "content": content}],
         }

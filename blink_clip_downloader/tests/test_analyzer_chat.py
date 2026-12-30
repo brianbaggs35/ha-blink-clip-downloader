@@ -149,7 +149,9 @@ class TestAnthropic:
         analyzer = self._analyzer(url)
 
         reply = await analyzer.chat(SYSTEM, MESSAGES)
-        picked = await analyzer.chat(SYSTEM, MESSAGES, max_tokens=50, model="claude-x")
+        picked = await analyzer.chat(
+            SYSTEM, MESSAGES, max_tokens=50, model="claude-sonnet-5"
+        )
 
         assert reply == ChatReply("First. \nSecond.", 90, 12)
         body = fake.requests[0]
@@ -158,8 +160,9 @@ class TestAnthropic:
         assert body["messages"] == MESSAGES
         assert body["max_tokens"] == DEFAULT_MAX_ANSWER_TOKENS
         assert "image" not in json.dumps(body)
-        assert fake.requests[1]["model"] == "claude-x"
-        assert fake.requests[1]["max_tokens"] == 50
+        assert fake.requests[1]["model"] == "claude-sonnet-5"
+        # Claude 5 thinks before answering, and that counts against the cap.
+        assert fake.requests[1]["max_tokens"] == 4146
         assert picked.completion_tokens == 12
 
     async def test_a_failure_carries_only_its_class_and_status(

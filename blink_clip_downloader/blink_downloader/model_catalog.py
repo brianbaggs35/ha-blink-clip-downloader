@@ -420,6 +420,24 @@ _ANTHROPIC_FALLBACK_MODELS: list[str] = [
 _ANTHROPIC_DATED_SNAPSHOT_RE = re.compile(r"-\d{8}$")
 
 
+# The Claude models that answer without thinking unless a request asks for
+# it: everything before Claude 5. Named by what does not think, so that a
+# model released later is given the room rather than cut off.
+_ANTHROPIC_PRE_THINKING_RE = re.compile(
+    r"claude-(?:[1-4](?!\d)|(?:opus|sonnet|haiku)-[1-4](?!\d))"
+)
+
+
+def anthropic_thinks_by_default(model: str) -> bool:
+    """Whether *model* thinks before answering when a request says nothing.
+
+    Thinking counts against ``max_tokens``, so such a model needs room for it
+    on top of the answer. Claude Opus 5.6 and 5.5 and Sonnet 5.6 cannot have
+    it turned off.
+    """
+    return not _ANTHROPIC_PRE_THINKING_RE.search((model or "").lower())
+
+
 def _anthropic_supports_structured_output(model: str) -> bool:
     """Whether *model* is a recognized Claude model generation that
     supports schema-constrained ``output_config`` (see
