@@ -27,7 +27,7 @@
     "hls.js": "1.7.4",
     "pinia": "^4.1.1",
     "primeicons": "^8.1.0",
-    "primevue": "^5.0.6",
+    "primevue": "^5.0.7",
     "vue": "^3.5.48"
   },
   "devDependencies": {
@@ -57,7 +57,7 @@
     "vue-tsc": "^3.4.5"
   },
   "overrides": {
-    "glob": "^15.0.12",
-    "minimatch": "^11.0.23"
+    "glob": "^15.0.20",
+    "minimatch": "^11.0.31"
   }
 }
