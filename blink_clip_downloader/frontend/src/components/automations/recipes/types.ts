@@ -269,7 +269,9 @@ export function trimTrailingChar(value: string, char: string): string {
 }
 
 /** An `entity_id`/`camera` slug of a free-text name, matching how Home
- * Assistant itself slugifies a friendly name. */
+ * Assistant itself slugifies a friendly name. Accents are dropped, as it does:
+ * "Entrée" is `entree`, not `entr_e`. */
 export function slugify(name: string): string {
-  return trimChar(name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '_'), '_') || 'camera'
+  const plain = name.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLowerCase()
+  return trimChar(plain.replaceAll(/[^a-z0-9]+/g, '_'), '_') || 'camera'
 }
