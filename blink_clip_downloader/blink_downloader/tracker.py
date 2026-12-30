@@ -96,6 +96,7 @@ class ClipTracker:
         # front" of list(a_set) discards an arbitrary subset instead.
         self._downloaded: dict[str, None] = {}
         self._list_cursor: datetime | None = None
+        self._last_download: str | None = None
         self._failures: dict[str, FailedDownload] = {}
         self._held: dict[str, HeldClip] = {}
         self._stats: dict = {
@@ -200,6 +201,10 @@ class ClipTracker:
     def increment_session_count(self) -> None:
         self._stats["session_count"] += 1
 
+    def set_last_download(self, when: str) -> None:
+        """Remember when clips last arrived, so a restart does not forget it."""
+        self._last_download = when
+
     def set_list_cursor(self, when: datetime) -> None:
         """Set the ``since`` the next request for Blink's clip list uses.
 
@@ -255,6 +260,7 @@ class ClipTracker:
             "last_download_time": (
                 self._list_cursor.isoformat() if self._list_cursor else None
             ),
+            "last_clip_downloaded_at": self._last_download,
             "failed_downloads": {
                 clip_id: {
                     "attempts": record.attempts,
@@ -276,6 +282,11 @@ class ClipTracker:
     @property
     def list_cursor(self) -> datetime | None:
         return self._list_cursor
+
+    @property
+    def last_download(self) -> str | None:
+        """When clips were last downloaded, as an ISO 8601 time, if ever."""
+        return self._last_download
 
     @property
     def given_up_count(self) -> int:
@@ -309,6 +320,8 @@ class ClipTracker:
             if raw_time:
                 self._list_cursor = as_utc(datetime.fromisoformat(raw_time))
             self._stats = {**self._stats, **data.get("stats", {})}
+            last = data.get("last_clip_downloaded_at")
+            self._last_download = last if isinstance(last, str) else None
         except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
             _LOGGER.warning(
                 "Tracker file %s is corrupt or unreadable, starting fresh: %s",

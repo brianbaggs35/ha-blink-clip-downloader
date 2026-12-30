@@ -4050,7 +4050,8 @@ your Blink verification code, or just after, avoids that.
 
 ### Sensors
 
-The add-on writes three sensors, once at startup and once per poll cycle:
+The add-on writes these sensors, once at startup and once per poll cycle, so they come
+back after Home Assistant or the add-on restarts:
 
 | Entity | State | Key attributes |
 |---|---|---|
