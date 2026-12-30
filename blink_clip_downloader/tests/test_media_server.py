@@ -9860,6 +9860,21 @@ async def test_gdrive_folders_passes_parent_id(db: ClipDatabase) -> None:
         await tc.close()
 
 
+async def test_gdrive_folders_that_could_not_be_read_are_an_error(
+    db: ClipDatabase,
+) -> None:
+    """An empty list would tell the person their Drive has no folders."""
+    gdrive_client = _make_gdrive_client_mock()
+    gdrive_client.list_folders = AsyncMock(return_value=None)
+    server = MediaServer(db=db, port=0, gdrive_client=gdrive_client)
+    tc = await _start_server(server)
+    try:
+        resp = await tc.get("/api/storage/gdrive/folders")
+        assert resp.status == 502
+    finally:
+        await tc.close()
+
+
 async def test_gdrive_create_folder_not_configured_returns_503(
     client: TestClient,
 ) -> None:

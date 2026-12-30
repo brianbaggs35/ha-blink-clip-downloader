@@ -860,8 +860,8 @@ async def test_disconnect_with_no_token_skips_revoke_call(client: GDriveClient) 
 # ------------------------------------------------------------------
 
 
-async def test_list_folders_not_connected_returns_empty(client: GDriveClient) -> None:
-    assert await client.list_folders() == []
+async def test_list_folders_not_connected_returns_none(client: GDriveClient) -> None:
+    assert await client.list_folders() is None
 
 
 async def test_list_folders_success(client: GDriveClient) -> None:
@@ -882,6 +882,7 @@ async def test_list_folders_success(client: GDriveClient) -> None:
     client._session = _mock_session(get=resp)
 
     folders = await client.list_folders("root")
+    assert folders is not None
     assert [f.id for f in folders] == ["f1", "f2"]
     assert folders[0].name == "Blink Clips"
     assert folders[1].modified_time == ""
@@ -904,26 +905,25 @@ async def test_list_folders_rate_limited_sets_flag(client: GDriveClient) -> None
     resp = _mock_response(429, {})
     client._session = _mock_session(get=resp)
 
-    folders = await client.list_folders()
-    assert folders == []
+    assert await client.list_folders() is None
     assert client.rate_limited is True
 
 
-async def test_list_folders_http_error_returns_empty(client: GDriveClient) -> None:
+async def test_list_folders_http_error_returns_none(client: GDriveClient) -> None:
     _connect(client)
     resp = _mock_response(500, {})
     client._session = _mock_session(get=resp)
 
-    assert await client.list_folders() == []
+    assert await client.list_folders() is None
 
 
-async def test_list_folders_network_error_returns_empty(client: GDriveClient) -> None:
+async def test_list_folders_network_error_returns_none(client: GDriveClient) -> None:
     _connect(client)
     client._session = _mock_session(
         get=_RaiseOnCall(aiohttp.ClientConnectionError("down"))
     )
 
-    assert await client.list_folders() == []
+    assert await client.list_folders() is None
 
 
 async def test_list_folders_reads_every_page(client: GDriveClient) -> None:
@@ -947,6 +947,7 @@ async def test_list_folders_reads_every_page(client: GDriveClient) -> None:
 
     folders = await client.list_folders("root")
 
+    assert folders is not None
     assert [f.id for f in folders] == ["f1", "f2"]
     first, second = (c.kwargs["params"] for c in session.get.call_args_list)
     assert first["orderBy"] == second["orderBy"] == "name"
@@ -1716,7 +1717,7 @@ async def test_an_unreadable_403_body_is_a_permanent_refusal(
     resp.json = AsyncMock(side_effect=json.JSONDecodeError("bad", "", 0))
     client._session = _mock_session(get=resp)
 
-    assert await client.list_folders() == []
+    assert await client.list_folders() is None
     assert client.temporary_failure is False
     assert client.rate_limited is False
 
