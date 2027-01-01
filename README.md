@@ -245,6 +245,9 @@ Runs a vision model on a machine inside your network — no cloud fees.
    - `ai_provider: ollama`
    - `ollama_url: http://<your-ollama-host>:11434`
    - `ollama_model: llama3.2-vision` (or use **Fetch Models** in the web UI to pick one)
+4. Raise Ollama's context length (`OLLAMA_CONTEXT_LENGTH=16384`, or the slider in the Ollama
+   app). Its default of 4,096 tokens on smaller GPUs can be too little for a clip's prompt and
+   frames; see [the documentation](blink_clip_downloader/DOCS.md#ollama-locallan--ollama).
 
 Some local models write their verdict as a word: `"yes"` or `"true"` flags the clip,
 `"no"` or `"false"` does not.
