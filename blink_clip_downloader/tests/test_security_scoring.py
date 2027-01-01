@@ -327,6 +327,18 @@ def test_an_unconfirmed_animal_contact_is_held_back_too() -> None:
 # ----------------------------------------------------------------------
 
 
+def test_a_confirmed_animal_touch_never_reads_below_suspicious() -> None:
+    touch = _event(
+        SecurityEventType.ANIMAL_ASSET_INTERACTION,
+        Severity.SUSPICIOUS,
+        confidence=0.8,
+        evidence={"confirmed": True},
+    )
+    assessment = RiskScorer().score([touch], 1.0)
+    assert assessment.score < 50.0
+    assert assessment.severity is Severity.SUSPICIOUS
+
+
 def test_a_single_suspicious_event_does_not_override_the_band() -> None:
     """Otherwise the score would be decoration — any suspicious event would
     decide the clip's severity on its own."""

@@ -2047,7 +2047,7 @@ detection off, it simply produces nothing.
 |---|---|---|
 | `ai_security_events_enabled` | `true` | Turns the whole layer on. Produces the security events, the risk score, the evidence-quality score, the **SECURITY EVIDENCE** and **WHICH VEHICLE IS PROTECTED** prompt sections, and the Security Events tab's timeline. |
 | `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames` and `ai_max_frames_long_clips`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
-| `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. `0` disables the override and leaves the model's verdict final. |
+| `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. An animal confirmed touching a vehicle also flags the clip, whatever it scores. `0` disables both and leaves the model's verdict final. |
 | `ai_routine_door_use_enabled` | `false` | Lets a clip the model flagged *while unsure of itself* be cleared when the whole clip is one person's brief trip through a door marked on the Assets tab. Aimed at a front door whose owner unlocks it with their back to the camera. Learns from your *Not a threat* verdicts on that camera's door visits. **Off by default** — unlike the face bypass it does not know who the person was. Needs `ai_enhanced_detection_enabled`, `ai_security_events_enabled` and `ai_temporal_scan_frames` above `0`. See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). |
 
 `ai_risk_alert_threshold` and `ai_routine_door_use_enabled` can also be changed in
@@ -2276,14 +2276,19 @@ overlaps it exactly like a person leaning on it. Three things separate them:
 Depth, contact segmentation and pose each examine **one subject per clip**:
 whoever stands nearest the car's ground line, at the moment their outline
 overlaps it most. A person within about 3 feet of the car is examined ahead
-of any animal. Only a person's contact can raise a clip to suspicious or
-critical, and only a person has a pose to read, so a dog at a stranger's feet
-must not take the checks that would confirm the stranger's touch. A dog up
+of any animal. Only a person's contact can lead to a possible impact, and only
+a person has a pose to read, so a dog at a stranger's feet must not take the
+checks that would confirm the stranger's touch. A dog up
 on the car while its owner stands further off is still the one examined.
 
-An animal is never rated the way a person is. One that touches the car, stands
-within a foot of it or settles beside it is recorded as **noteworthy**, not
-suspicious.
+An animal that only stands within a foot of the car, or settles beside it, is
+recorded as **noteworthy**, not suspicious. An animal **confirmed touching**
+the car, or a vehicle marked on the Assets tab, is **suspicious**: the clip is
+rated at least suspicious and is flagged even if the AI model saw nothing
+unusual. The exceptions are a clip in which everyone seen is an approved
+household member, which is left to the face recognition bypass, and
+`ai_risk_alert_threshold` set to `0`. An outline overlap that no depth or
+segmentation stage backed is not a confirmed touch.
 
 A **possible impact** needs a confirmed contact plus something abrupt: a raised
 arm, the car's own image region changing, or a sharp speed-up at the car. The
@@ -2499,6 +2504,9 @@ extra notification. When the override fires, the clip's summary leads with the
 event that raised it, so a flagged clip never appears next to a description
 saying nothing happened.
 
+It also fires, whatever the score, for an animal confirmed touching a vehicle,
+unless everyone seen is an approved household member.
+
 #### Biometrics Tab — face-recognition enrollment and the suspicious-flag bypass
 
 Once `ai_face_recognition_enabled` is on, enroll household members from the
@@ -2615,7 +2623,7 @@ without a restart; clips already analyzed keep their verdict.
 | Clear a brief, uncertain trip through a marked door | the add-on option (off) | See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). The window says what else it needs when something is missing. |
 | Name recognized people in summaries | on | Off: notifications say "A person". |
 | Send an alert when the AI is at least this sure | the add-on option (50%) | `ai_min_confidence`. Your Correct / Incorrect answers still adjust it for each camera. |
-| Flag a clip anyway at this security score | the add-on option (75) | `ai_risk_alert_threshold`; 0 turns it off. |
+| Flag a clip anyway at this security score | the add-on option (75) | `ai_risk_alert_threshold`. An animal confirmed touching a vehicle is flagged too. 0 turns both off. |
 
 The four settings that also have an add-on option follow that option until you
 change them here. A changed one says so, with a button that goes back to the

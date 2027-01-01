@@ -28,6 +28,7 @@ from .events import (
     SecurityEvent,
     SecurityEventType,
     Severity,
+    animal_touching_vehicle,
     severity_rank,
 )
 
@@ -50,7 +51,7 @@ DEFAULT_EVENT_POINTS: dict[SecurityEventType, float] = {
     SecurityEventType.OBJECT_REMOVED: 25.0,
     SecurityEventType.OBJECT_ADDED: 0.0,
     # An animal against the vehicle is a damage event, not an intrusion, so
-    # it stays out of the suspicious band — but it scored below plain
+    # it weighs less than a person's touch — but it scored below plain
     # proximity, which had a dog with its paws on the bonnet counting for
     # less than a person merely standing beside the car. Scratched paintwork
     # is precisely what an owner wants told about.
@@ -418,17 +419,20 @@ class RiskScorer:
     def _severity_for(
         score: float, events: list[SecurityEvent], quality: float
     ) -> Severity:
-        """The score's band, with a floor for critical events only.
+        """The score's band, with two floors.
 
         Deliberately *not* "the most severe event wins": a single suspicious
         event would then decide the clip's severity every time and reduce
-        the score to decoration. Only a critical event — possible impact
-        with a protected asset — gets a floor, because burying one of those
-        under a mid-range score is the one mistake worth being wrong about
-        in the other direction. When the evidence behind it is weak, even
-        that floor is stepped down a band rather than taken at face value.
+        the score to decoration. A critical event — possible impact with a
+        protected asset — gets a floor, because burying one of those under a
+        mid-range score is the one mistake worth being wrong about in the
+        other direction. When the evidence behind it is weak, even that
+        floor is stepped down a band rather than taken at face value. An
+        animal confirmed touching a vehicle never reads below suspicious.
         """
         banded = band_for_score(score)
+        if animal_touching_vehicle(events) is not None:
+            banded = max(banded, Severity.SUSPICIOUS, key=severity_rank)
         if not any(e.severity is Severity.CRITICAL for e in events):
             return banded
         floor = Severity.SUSPICIOUS if quality < _WEAK_EVIDENCE else Severity.CRITICAL

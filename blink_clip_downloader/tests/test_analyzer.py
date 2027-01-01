@@ -6653,6 +6653,41 @@ def test_personalize_summary_falls_back_to_prefix_when_no_match() -> None:
     assert summary == "Brian: Motion detected near the garage door."
 
 
+@pytest.mark.asyncio
+async def test_a_household_members_dog_touching_the_car_stays_cleared() -> None:
+    from blink_downloader.vision import FaceRecognitionResult, VisionHints
+
+    a = ClipAnalyzer(ollama_url="http://localhost:11434", model="llava", prompt="p")
+    fake_pipeline = MagicMock()
+    fake_pipeline.process_clip = AsyncMock(
+        return_value=VisionHints(
+            face_recognition=FaceRecognitionResult(approved_names=["Brian"])
+        )
+    )
+    a.attach_vision_pipeline(fake_pipeline)
+    mock_proc = AsyncMock()
+    mock_proc.communicate = AsyncMock(return_value=(_real_jpeg(100) * 3, b""))
+    mock_proc.returncode = 0
+    a._call_model = AsyncMock(  # type: ignore[method-assign]
+        return_value=(
+            '{"suspicious": true, "confidence": 0.8, '
+            '"description": "A dog jumps on the car."}'
+        )
+    )
+
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=mock_proc),
+        patch.object(
+            ClipAnalyzer, "_assess_security", return_value=_animal_touch_outcome()
+        ),
+    ):
+        result = await a.analyze_clip("/clips/test.mp4", "c1", "Driveway")
+
+    assert result.face_bypass_applied is True
+    assert result.is_suspicious is False
+    assert result.risk_override_applied is False
+
+
 def test_personalize_summary_noop_without_names_or_summary() -> None:
     assert ClipAnalyzer._personalize_summary("A person walked by.", []) == (
         "A person walked by."
@@ -12470,6 +12505,68 @@ async def test_a_low_risk_score_never_overrides_the_model() -> None:
     assert result.is_suspicious is False
     assert result.risk_override_applied is False
     assert result.risk_score == 20.0
+
+
+def _animal_touch_outcome() -> SecurityOutcome:
+    """A confirmed animal touch on a clip that scores under the threshold."""
+    outcome = SecurityOutcome()
+    outcome.assessment = RiskAssessment(
+        score=55.0,
+        severity=Severity.SUSPICIOUS,
+        events=[
+            SecurityEvent(
+                event_type=SecurityEventType.ASSET_PROXIMITY,
+                severity=Severity.SUSPICIOUS,
+                confidence=0.9,
+                detail="The person came close to the blue sedan.",
+            ),
+            SecurityEvent(
+                event_type=SecurityEventType.ANIMAL_ASSET_INTERACTION,
+                severity=Severity.SUSPICIOUS,
+                confidence=0.8,
+                detail="Possible contact between the dog and the blue sedan.",
+            ),
+        ],
+    )
+    return outcome
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("threshold", "flagged"), [(75, True), (0, False)])
+async def test_an_animal_touching_the_car_flags_the_clip_below_the_threshold(
+    threshold: int, flagged: bool
+) -> None:
+    analyzer = ClipAnalyzer(
+        ollama_url="http://localhost:11434",
+        model="llava",
+        prompt="p",
+        frame_strategy="uniform",
+        max_frames=1,
+    )
+    analyzer._risk_alert_threshold = threshold
+    with patch.object(
+        ClipAnalyzer, "_assess_security", return_value=_animal_touch_outcome()
+    ):
+        result = await _analyze_with_response(
+            analyzer,
+            json.dumps(
+                {"suspicious": False, "confidence": 0.2, "description": "A dog."}
+            ),
+        )
+
+    assert result.is_suspicious is flagged
+    assert result.risk_override_applied is flagged
+    assert result.summary.startswith("Possible contact between the dog") is flagged
+
+
+def test_an_animal_touch_is_left_to_the_face_bypass_for_the_household(
+    analyzer: ClipAnalyzer,
+) -> None:
+    outcome = _animal_touch_outcome()
+    assert analyzer._risk_forces_alert(outcome) is True
+    assert analyzer._risk_forces_alert(outcome, household_only=True) is False
+    # The score's own override does not ask who was there.
+    assert analyzer._risk_forces_alert(_outcome_with_score(88.0), household_only=True)
 
 
 async def _analyze_with_response(

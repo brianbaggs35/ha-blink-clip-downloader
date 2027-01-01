@@ -16,6 +16,7 @@ fully testable) on an install with no torch/ultralytics/opencv at all.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -260,3 +261,20 @@ class SecurityEvent:
             "end_offset": round(self.end_offset, 3),
             "evidence": dict(self.evidence),
         }
+
+
+def animal_touching_vehicle(events: Iterable[SecurityEvent]) -> SecurityEvent | None:
+    """The first confirmed touch of a vehicle by an animal among *events*.
+
+    :mod:`.detector` rates that one interaction suspicious and every other
+    animal interaction noteworthy, so the severity is the test.
+    """
+    return next(
+        (
+            e
+            for e in events
+            if e.event_type is SecurityEventType.ANIMAL_ASSET_INTERACTION
+            and e.severity is Severity.SUSPICIOUS
+        ),
+        None,
+    )

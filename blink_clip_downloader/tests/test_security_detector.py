@@ -15,7 +15,11 @@ from blink_downloader.security.detector import (
     _feet_phrase,
     _round_evidence,
 )
-from blink_downloader.security.events import SecurityEventType, Severity
+from blink_downloader.security.events import (
+    SecurityEventType,
+    Severity,
+    animal_touching_vehicle,
+)
 from blink_downloader.security.geometry import Box, Zone
 from blink_downloader.security.tracks import ObjectTrack, TrackPoint
 from blink_downloader.security.vehicles import VehicleCandidate, VehicleIdentification
@@ -639,18 +643,34 @@ def test_without_a_named_track_the_closest_subject_gets_the_verdict() -> None:
     assert [c.track_id for c in contacts] == [1]
 
 
-def test_an_animal_touching_the_car_is_reported_as_an_animal_interaction() -> None:
+@pytest.mark.parametrize(
+    ("depth_similar", "severity"),
+    [(True, Severity.SUSPICIOUS), (None, Severity.NOTEWORTHY)],
+    ids=["confirmed by depth", "outlines only"],
+)
+def test_an_animal_touching_the_car_is_suspicious_only_when_confirmed(
+    depth_similar: bool | None, severity: Severity
+) -> None:
     dog = _track(
         [(0, 200, 20, 280), (350, 240, 390, 280), (352, 240, 392, 280)], label="dog"
     )
     events = SecurityEventDetector().detect(
-        _ctx([dog], asset=_asset(), depth_similar=True)
+        _ctx([dog], asset=_asset(), depth_similar=depth_similar)
     )
     assert SecurityEventType.ANIMAL_ASSET_INTERACTION in _types(events)
     assert SecurityEventType.CONTACT_CANDIDATE not in _types(events)
-    assert (
-        _of(events, SecurityEventType.ANIMAL_ASSET_INTERACTION).severity
-        is Severity.NOTEWORTHY
+    assert _of(events, SecurityEventType.ANIMAL_ASSET_INTERACTION).severity is severity
+    assert (animal_touching_vehicle(events) is not None) is (depth_similar is True)
+
+
+def test_an_animal_touching_a_marked_asset_that_is_not_a_vehicle_stays_noteworthy() -> (
+    None
+):
+    assert SecurityEventDetector._contact_severity(0.8, True, False) is (
+        Severity.NOTEWORTHY
+    )
+    assert SecurityEventDetector._contact_severity(0.8, False, False) is (
+        Severity.SUSPICIOUS
     )
 
 
