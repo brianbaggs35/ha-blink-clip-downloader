@@ -422,7 +422,7 @@ async def test_a_clip_is_sent_as_images_then_the_prompt(
     expected = "data:image/jpeg;base64," + base64.b64encode(_FRAME).decode()
     assert parts[0]["image_url"]["url"] == expected
     assert parts[2]["text"] == "Describe the clip."
-    assert sent["max_tokens"] == 1024
+    assert sent["max_tokens"] == 5120
 
 
 async def test_the_answer_is_asked_for_as_a_json_schema(
@@ -922,7 +922,7 @@ async def test_an_answer_cut_off_by_the_token_limit_is_a_failed_call_not_a_verdi
     with caplog.at_level(logging.WARNING):
         assert await analyzer._call_model([_FRAME], "p") == ""
     assert "cut off" in caplog.text
-    assert "1024" in caplog.text
+    assert "5120" in caplog.text
     # Worth another try later: the next sample of the model may finish in time.
     assert analyzer.transient_error is True
 
@@ -1021,3 +1021,45 @@ async def test_an_unexpected_failure_is_logged_and_returns_nothing(
     ):
         assert await analyzer._call_model([_FRAME], "p") == ""
     assert "request failed: boom" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_backend_refusing_the_larger_limit_is_asked_with_the_smaller_one(
+    router: tuple[FakeRouter, TestServer], analyzer: HuggingFaceAnalyzer
+) -> None:
+    refused = FakeRouter.error(400, "prompt and max_tokens exceed the context")
+    router[0].chat_replies = [refused, FakeRouter.ok(), FakeRouter.ok()]
+
+    first = await analyzer._call_model([_FRAME], "Describe the clip.")
+    await analyzer._call_model([_FRAME], "Describe the clip.")
+
+    assert json.loads(first)["suspicious"] is True
+    assert [r["max_tokens"] for r in router[0].chat_requests] == [5120, 1024, 1024]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_schema_and_a_refused_limit_are_both_dropped(
+    router: tuple[FakeRouter, TestServer], analyzer: HuggingFaceAnalyzer
+) -> None:
+    router[0].chat_replies = [
+        FakeRouter.error(400, "response_format json_schema is not supported"),
+        FakeRouter.error(400, "This model's maximum context length is 4096 tokens"),
+        FakeRouter.ok(),
+    ]
+
+    result = await analyzer._call_model([_FRAME], "Describe the clip.")
+
+    assert json.loads(result)["suspicious"] is True
+    last = router[0].chat_requests[-1]
+    assert (last["max_tokens"], "response_format" in last) == (1024, False)
+
+
+@pytest.mark.asyncio
+async def test_a_limit_still_refused_when_small_fails_the_clip(
+    router: tuple[FakeRouter, TestServer], analyzer: HuggingFaceAnalyzer
+) -> None:
+    refused = FakeRouter.error(400, "max_tokens is too large")
+    router[0].chat_replies = [refused, refused]
+
+    assert await analyzer._call_model([_FRAME], "Describe the clip.") == ""
+    assert [r["max_tokens"] for r in router[0].chat_requests] == [5120, 1024]

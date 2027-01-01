@@ -74,8 +74,10 @@ _DEADLINE_SECONDS = 180.0
 #: itself, so a request this add-on stops waiting for does not go on billing.
 _CANCEL_AFTER = "4m"
 
-#: Shared with reasoning models' invisible thinking, like every provider.
-_MAX_OUTPUT_TOKENS = 2048
+#: Room for the answer and a reasoning model's invisible thinking, which comes
+#: out of the same allowance. A cap, not a spend, and held to the model's own
+#: maximum when its schema states one.
+_MAX_OUTPUT_TOKENS = 6144
 
 _TIMEOUT = aiohttp.ClientTimeout(total=_DEADLINE_SECONDS + 60)
 _SHORT_TIMEOUT = aiohttp.ClientTimeout(total=20)
@@ -188,7 +190,9 @@ def _build_input(
     if plan.system_field:
         body[plan.system_field] = _VISION_SYSTEM_PROMPT
     if plan.max_tokens_field:
-        body[plan.max_tokens_field] = _MAX_OUTPUT_TOKENS
+        body[plan.max_tokens_field] = min(
+            _MAX_OUTPUT_TOKENS, plan.max_tokens_limit or _MAX_OUTPUT_TOKENS
+        )
     return body
 
 

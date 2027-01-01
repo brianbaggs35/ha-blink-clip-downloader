@@ -588,6 +588,8 @@ class ReplicateInputPlan:
     images_are_list: bool
     system_field: str | None
     max_tokens_field: str | None
+    #: The largest value the model accepts there, or ``None`` if it names none.
+    max_tokens_limit: int | None = None
 
 
 def replicate_input_plan(properties: dict[str, Any]) -> ReplicateInputPlan | None:
@@ -630,12 +632,15 @@ def replicate_input_plan(properties: dict[str, Any]) -> ReplicateInputPlan | Non
     images_field = list_field or single_field
     if images_field is None:
         return None
+    max_tokens_field = first_of(_REPLICATE_MAX_TOKEN_FIELDS)
+    limit = spec_of(max_tokens_field).get("maximum") if max_tokens_field else None
     return ReplicateInputPlan(
         prompt_field="prompt",
         images_field=images_field,
         images_are_list=list_field is not None,
         system_field=first_of(_REPLICATE_SYSTEM_FIELDS),
-        max_tokens_field=first_of(_REPLICATE_MAX_TOKEN_FIELDS),
+        max_tokens_field=max_tokens_field,
+        max_tokens_limit=int(limit) if isinstance(limit, (int, float)) else None,
     )
 
 
