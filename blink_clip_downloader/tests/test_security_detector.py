@@ -879,6 +879,26 @@ def test_an_object_vanishing_with_nobody_around_is_not_reported() -> None:
     )
 
 
+@pytest.mark.parametrize("frames", [[0, 1, 2], [5, 6, 7]])
+def test_a_bag_only_ever_seen_on_a_person_is_neither_removed_nor_added(
+    frames: list[int],
+) -> None:
+    walker = _track([(0, 0, 80, 200)] * 3, frames=frames)
+    bag = _track([(10, 40, 50, 100)] * 3, label="backpack", track_id=2, frames=frames)
+    events = SecurityEventDetector().detect(_ctx([walker, bag], frame_count=8))
+    assert not {
+        SecurityEventType.OBJECT_ADDED,
+        SecurityEventType.OBJECT_REMOVED,
+    } & _types(events)
+
+
+def test_a_parcel_picked_up_and_carried_off_is_still_a_removal() -> None:
+    thief = _track([(300, 100, 360, 300)] * 2 + [(90, 150, 150, 340)], frames=[1, 2, 3])
+    parcel = _track([(100, 300, 130, 330)] * 4, label="suitcase", track_id=2)
+    events = SecurityEventDetector().detect(_ctx([thief, parcel], frame_count=10))
+    assert SecurityEventType.OBJECT_REMOVED in _types(events)
+
+
 def test_carryable_rules_need_enough_frames_to_have_a_before_and_after() -> None:
     bag = _track([(100, 300, 130, 330)], label="backpack", track_id=2)
     assert SecurityEventType.OBJECT_REMOVED not in _types(

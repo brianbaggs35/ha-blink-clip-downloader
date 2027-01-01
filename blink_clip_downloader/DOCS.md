@@ -2081,6 +2081,10 @@ supports "possible", the event says possible. Events that would need pose
 estimation or action recognition (striking, kicking, climbing) are deliberately
 absent rather than guessed at.
 
+`object_removed` and `object_added` are about a backpack, handbag or suitcase
+that was seen standing on its own. A bag only ever seen on somebody is treated
+as theirs and reports nothing.
+
 #### Running it on a low-powered device
 
 (If the device cannot run the detector at all, `ai_vision_backend: huggingface`
