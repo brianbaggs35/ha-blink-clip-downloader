@@ -846,7 +846,12 @@ class VisionPipeline:
             hints, scan_frames[frame_idx], subject, asset_box, target
         )
 
-        if self._config.pose_estimation_enabled:
+        if subject.label != PERSON_LABEL:
+            # The pose model only finds people. Run on an animal it either
+            # finds nothing, which is not a stage that failed, or finds
+            # somebody standing close and lends the animal their posture.
+            hints.not_applicable_sources.append(SOURCE_POSE_ESTIMATION)
+        elif self._config.pose_estimation_enabled:
             posture = await self._pose.analyze(
                 scan_frames[frame_idx], subject.box, asset_box
             )

@@ -2304,7 +2304,8 @@ cannot support:
 
 It runs on exactly one frame per clip — the moment the depth and contact
 stages already examine — so the cost is one small-model inference, not one
-per frame.
+per frame. When the one examined there is an animal, it does not run: the pose
+model reads people only.
 
 #### Detection overlays in the clip viewer
 

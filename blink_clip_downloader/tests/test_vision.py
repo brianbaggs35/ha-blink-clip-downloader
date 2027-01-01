@@ -5615,6 +5615,35 @@ async def test_pipeline_records_posture_when_pose_estimation_is_enabled(
     assert "pose estimation" not in hints.unavailable_sources
 
 
+async def test_pipeline_does_not_look_for_a_posture_on_an_animal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _yolo_env(
+        monkeypatch,
+        _FakeBoxes(
+            cls=[16, 2],
+            conf=[0.9, 0.95],
+            xyxy=[(5.0, 5.0, 45.0, 195.0), (60.0, 60.0, 190.0, 150.0)],
+            ids=[1, 2],
+        ),
+        {16: "dog", 2: "car"},
+    )
+    pipeline = VisionPipeline(
+        VisionConfig(enhanced_detection_enabled=True, pose_estimation_enabled=True)
+    )
+    with patch.object(PoseEstimator, "analyze") as analyze:
+        hints = await pipeline.process_clip(
+            [_real_jpeg_bytes(size=(200, 200))],
+            car_description="Silver Kia",
+            car_protection_applies=True,
+            camera="Driveway",
+        )
+    analyze.assert_not_called()
+    assert hints.posture_hint is None
+    assert "pose estimation" in hints.not_applicable_sources
+    assert "pose estimation" not in hints.unavailable_sources
+
+
 async def test_pipeline_reports_pose_unavailable_when_it_finds_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
