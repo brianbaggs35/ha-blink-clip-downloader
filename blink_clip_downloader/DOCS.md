@@ -1808,6 +1808,10 @@ package fails to install in the Docker image (see the Dockerfile) or isn't prese
 for any other reason, the corresponding option simply reports itself unavailable at
 runtime and analysis proceeds exactly as if it were disabled.
 
+**A pet keeps one name.** An animal the tracker follows takes the name it had in
+most of its frames, so one frame that calls a dog a cat or a person does not add
+one. A person read with 50% confidence or more is never renamed.
+
 **When a model cannot be loaded.** The first clip that needs a stage's model loads
 it. If that fails — a download the network blocked, a package that is missing, a CPU
 PyTorch cannot run on — the **AI** tab's AI Connection card says which stage could

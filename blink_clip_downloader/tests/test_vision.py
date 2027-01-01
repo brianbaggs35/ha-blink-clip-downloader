@@ -88,6 +88,7 @@ from blink_downloader.vision.detection import (
     _car_zone_reference,
     _detection_distance_pair,
     _proximity_label,
+    _settle_track_labels,
     _ZoneReference,
 )
 from blink_downloader.vision.face_models import FACENET, OPENCV_SFACE
@@ -1012,6 +1013,59 @@ def test_tracking_hint_ignores_non_person_labels() -> None:
         DetectedObject("car", 0.9, (0, 0, 1, 1), 9, frame_idx) for frame_idx in range(4)
     ]
     assert _build_tracking_hint(detections, total_frames=5) is None
+
+
+def _named(*sightings: tuple[str, float, int | None]) -> list[str]:
+    """The names *sightings* of (label, confidence, track id) end up with."""
+    return [
+        d.label
+        for d in _settle_track_labels(
+            [
+                DetectedObject(label, confidence, (0.0, 0.0, 10.0, 10.0), tid, i)
+                for i, (label, confidence, tid) in enumerate(sightings)
+            ]
+        )
+    ]
+
+
+def test_a_tracked_animal_keeps_the_name_it_has_in_most_frames() -> None:
+    assert (
+        _named(
+            ("dog", 0.7, 1),
+            ("person", 0.3, 1),
+            ("cat", 0.4, 1),
+            ("dog", 0.8, 1),
+            ("dog", 0.6, 1),
+        )
+        == ["dog"] * 5
+    )
+
+
+@pytest.mark.parametrize(
+    "sightings",
+    [
+        # As many of one as of the other: nothing to go on.
+        [("dog", 0.7, 1), ("person", 0.3, 1)],
+        # The track is mostly a person, who is never renamed to an animal.
+        [("person", 0.4, 1), ("person", 0.4, 1), ("dog", 0.9, 1)],
+        # No tracker id, so nothing says these are one thing.
+        [("dog", 0.7, None), ("dog", 0.7, None), ("person", 0.3, None)],
+        # Two different tracks.
+        [("dog", 0.7, 1), ("dog", 0.7, 1), ("person", 0.3, 2)],
+        # Vehicles are left to their own rules.
+        [("car", 0.7, 1), ("car", 0.7, 1), ("truck", 0.3, 1)],
+    ],
+)
+def test_other_tracked_names_are_left_as_the_detector_gave_them(
+    sightings: list[tuple[str, float, int | None]],
+) -> None:
+    assert _named(*sightings) == [label for label, _c, _t in sightings]
+
+
+def test_a_person_read_confidently_is_never_renamed() -> None:
+    assert _named(
+        *[("dog", 0.7, 1)] * 4, ("person", 0.5, 1), ("person", 0.3, 1), ("cat", 0.3, 1)
+    ) == [*["dog"] * 4, "person", "person", "dog"]
 
 
 # ------------------------------------------------------------------
