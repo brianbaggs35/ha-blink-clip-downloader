@@ -34,6 +34,7 @@ from .events import (
     SecurityEvent,
     SecurityEventType,
     Severity,
+    animal_touching_vehicle,
     max_severity,
     severity_rank,
 )
@@ -131,6 +132,7 @@ __all__ = [
     "VehicleIdentification",
     "VehicleSignature",
     "Zone",
+    "animal_touching_vehicle",
     "assess_clip",
     "assess_evidence",
     "band_for_score",

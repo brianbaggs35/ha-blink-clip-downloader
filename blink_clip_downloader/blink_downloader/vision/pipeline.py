@@ -1040,13 +1040,13 @@ def _vehicle_pair(vehicle: ProtectedAsset, subjects: list[DetectedObject]) -> _P
     leaving the person actually at the car with a contact nothing could
     confirm.
 
-    A person at the car outranks an animal at it. Theirs is the contact
-    these stages can raise to suspicious or critical — an animal's stays
-    noteworthy whatever confirms it (see security/detector.py's
-    _contact_severity) — and pose only reads people. Examining the dog at a
-    stranger's feet left the stranger's touch unconfirmed and the clip held
-    below the alert band. Only *at* the car, though: a dog on the bonnet is
-    still examined ahead of its owner across the lawn.
+    A person at the car outranks an animal at it. A confirmed touch by
+    either is suspicious (see security/detector.py's _contact_severity), but
+    only a person's can lead to a possible impact, and pose only reads
+    people. Examining the dog at a stranger's feet left the stranger's touch
+    unconfirmed and the clip held below the alert band. Only *at* the car,
+    though: a dog on the bonnet is still examined ahead of its owner across
+    the lawn.
     """
     car = vehicle.box
     assert car is not None

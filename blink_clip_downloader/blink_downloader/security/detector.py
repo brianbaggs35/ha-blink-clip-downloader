@@ -20,7 +20,7 @@ import math
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 
-from .assets import ProtectedAsset
+from .assets import AssetType, ProtectedAsset
 from .events import SecurityEvent, SecurityEventType, Severity, severity_rank
 from .geometry import box_foot_point, box_touches_frame_edge
 from .tracks import (
@@ -787,9 +787,9 @@ class SecurityEventDetector:
     @staticmethod
     def _presence_severity(track: ObjectTrack, concerning: bool) -> Severity:
         """How much weight *track* being close to an asset, or staying there,
-        has earned. An animal stays noteworthy, as it does for contact (see
-        :meth:`_contact_severity`): a cat asleep on the bonnet is not the
-        intruder the suspicious band exists for.
+        has earned. An animal stays noteworthy until it is confirmed touching
+        a vehicle (see :meth:`_contact_severity`): a cat sheltering beside a
+        car is not the intruder the suspicious band exists for.
         """
         if concerning and track.label not in ANIMAL_LABELS:
             return Severity.SUSPICIOUS
@@ -1028,23 +1028,18 @@ class SecurityEventDetector:
         return -profile.min_box_gap >= self._t.contact_overlap_fraction * height
 
     @staticmethod
-    def _contact_severity(confidence: float, animal: bool) -> Severity:
+    def _contact_severity(confidence: float, animal: bool, vehicle: bool) -> Severity:
         """How much weight a contact claim has earned.
 
-        An animal against the vehicle stays noteworthy whatever confirmed
-        it: a dog putting its paws on a bonnet is worth telling the owner
-        about, and is why animals are subjects at all, but it is not the
-        intruder the suspicious band exists for. For a person, the
-        distinction that matters is whether anything beyond a 2D overlap
+        The distinction that matters is whether anything beyond a 2D overlap
         actually backs the claim — see :data:`_CONFIRMED_CONTACT_CONFIDENCE`.
+        A vehicle touched by an animal is rated as one touched by a person,
+        because claws scratch paintwork whoever sent them; at any other
+        marked asset an animal stays noteworthy.
         """
-        if animal:
+        if confidence < _CONFIRMED_CONTACT_CONFIDENCE or (animal and not vehicle):
             return Severity.NOTEWORTHY
-        return (
-            Severity.SUSPICIOUS
-            if confidence >= _CONFIRMED_CONTACT_CONFIDENCE
-            else Severity.NOTEWORTHY
-        )
+        return Severity.SUSPICIOUS
 
     def _contact_event(
         self,
@@ -1067,7 +1062,9 @@ class SecurityEventDetector:
         )
         return SecurityEvent(
             event_type=event_type,
-            severity=self._contact_severity(confidence, animal),
+            severity=self._contact_severity(
+                confidence, animal, asset.asset_type is AssetType.VEHICLE
+            ),
             confidence=confidence,
             detail=(
                 f"Possible contact between the {track.label} and "

@@ -753,8 +753,9 @@ configuration:
     description: >-
       Puntuación de riesgo (0-100) a partir de la cual un clip se marca como
       sospechoso aunque el modelo de IA lo considerase normal. El valor por
-      defecto (75) cubre solo la banda crítica. Ponlo a 0 para que el veredicto
-      del modelo sea definitivo.
+      defecto (75) cubre solo la banda crítica. Un animal que se confirma que
+      toca un vehículo también se marca, sea cual sea la puntuación. Ponlo a 0
+      para que el veredicto del modelo sea definitivo.
   ai_routine_door_use_enabled:
     name: Tratar el uso rutinario de la puerta como normal
     description: >-
