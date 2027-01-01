@@ -742,6 +742,19 @@ function closeModal() {
   playlist.value = null
   playThrough.value = false
 }
+// Next on the last clip loaded reads the following page first. One at a time,
+// so a held key does not ask for several.
+let loadingNext = false
+async function loadThenStep(from: string) {
+  if (loadingNext || !hasMore.value) return
+  loadingNext = true
+  await loadClips(currentPage.value + 1)
+  loadingNext = false
+  // The viewer may have moved on or been closed while the page was on its way.
+  if (activeClipId.value !== from) return
+  const next = clips.value[clips.value.findIndex((c) => c.id === from) + 1]
+  if (next) activeClipId.value = next.id
+}
 function onNav(dir: number) {
   startAt.value = null
   if (!activeClipId.value) return
@@ -760,6 +773,7 @@ function onNav(dir: number) {
   if (idx < 0) return
   const next = idx + dir
   if (next >= 0 && next < clips.value.length) activeClipId.value = clips.value[next].id
+  else if (dir > 0) void loadThenStep(activeClipId.value)
 }
 async function onDeleted(id: string) {
   const idx = clips.value.findIndex((c) => c.id === id)
