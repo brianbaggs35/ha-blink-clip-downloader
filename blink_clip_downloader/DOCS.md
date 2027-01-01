@@ -1070,6 +1070,17 @@ Free and fully private — no data leaves your home.
 | `ollama_url` | `""` | URL of your Ollama server, e.g. `http://192.168.1.10:11434` |
 | `ollama_model` | `""` | Vision model to use (e.g. `llava:7b`, `llama3.2-vision:11b`). Use **Fetch Models** in the web UI to browse available models. |
 
+**Give the model a larger context.** A clip's prompt and its frames can be longer
+than the context Ollama gives a model by default, which is 4,096 tokens with less
+than 24 GiB of video memory. Ollama may then cut the request short without an
+error, so an answer can ignore your camera description or instructions. Raise it
+on the Ollama server: set `OLLAMA_CONTEXT_LENGTH` (for example
+`OLLAMA_CONTEXT_LENGTH=16384 ollama serve`), or move the context length slider in
+the Ollama app's settings. A larger context uses more memory. `ollama ps` shows
+what a loaded model was given. See Ollama's
+[context length](https://github.com/ollama/ollama/blob/main/docs/context-length.mdx)
+page.
+
 The local model picker lists all installed models, with vision-capable models
 first. The Cloud picker lists available vision models only and marks the top
 two recommendations: [Gemma 4 31B](https://ollama.com/library/gemma4) and
