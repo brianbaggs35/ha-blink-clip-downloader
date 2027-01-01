@@ -22,7 +22,12 @@ from itertools import pairwise
 
 from .assets import ProtectedAsset
 from .events import SecurityEvent, SecurityEventType, Severity, severity_rank
-from .geometry import box_foot_point, box_touches_frame_edge
+from .geometry import (
+    box_area,
+    box_foot_point,
+    box_intersection_area,
+    box_touches_frame_edge,
+)
 from .tracks import (
     ANIMAL_LABELS,
     CARRYABLE_LABELS,
@@ -61,6 +66,10 @@ _BARE_OVERLAP_CONFIDENCE = 0.45
 #: still says plainly what it rests on; only its weight waits for evidence
 #: that a second stage actually confirmed it.
 _CONFIRMED_CONTACT_CONFIDENCE = 0.6
+
+#: Share of a bag's box inside a person's box at which that frame shows it
+#: being worn or carried rather than standing on its own.
+_CARRIED_SHARE = 0.5
 
 
 @dataclass(frozen=True)
@@ -183,6 +192,24 @@ class DetectionContext:
     def timeline_end(self) -> float:
         """Clip-relative offset of the last sampled frame."""
         return max(0, self.frame_count - 1) * self.frame_interval
+
+
+def _stood_apart(bag: ObjectTrack, people: list[ObjectTrack]) -> bool:
+    """Whether *bag* was ever seen with most of it outside every person's box.
+
+    A backpack on a back or a handbag on an arm is inside its wearer's box in
+    every frame that shows it, so it was neither left nor taken.
+    """
+    for point in bag.points:
+        area = box_area(point.box)
+        if not any(
+            box_intersection_area(point.box, other.box) >= _CARRIED_SHARE * area
+            for person in people
+            for other in person.points
+            if other.frame_index == point.frame_index
+        ):
+            return True
+    return False
 
 
 def _round_evidence(values: dict[str, object]) -> dict[str, object]:
@@ -1315,7 +1342,9 @@ class SecurityEventDetector:
         package-theft detection the detector honestly has. It requires a
         person to have been present, since an object the detector simply
         lost track of is otherwise indistinguishable from one that was
-        taken. Confidence stays low on purpose.
+        taken, and a bag that was seen standing apart from everybody: one
+        only ever seen on a person came and went with them. Confidence stays
+        low on purpose.
         """
         if ctx.frame_count < 3:
             return []
@@ -1325,7 +1354,7 @@ class SecurityEventDetector:
         midpoint = ctx.timeline_end / 2.0
         events: list[SecurityEvent] = []
         for track in ctx.tracks:
-            if track.label not in CARRYABLE_LABELS:
+            if track.label not in CARRYABLE_LABELS or not _stood_apart(track, people):
                 continue
             if track.first_offset <= 0.0 and track.last_offset < midpoint:
                 events.append(self._carryable_event(track, removed=True))
