@@ -273,7 +273,9 @@ cloud vision model.
    - `ai_provider: moondream_cloud`
    - `moondream_api_key: <your-api-key>`
 
-No model selection is needed; the cloud always uses the latest Moondream model.
+No model selection is needed; the cloud always uses the latest Moondream model. To use a
+model you have fine-tuned, **Activate** it on the AI tab's Fine-Tuning panel (the
+`moondream_finetune_model` option applies only until you first do).
 
 Moondream is asked about each frame in turn. A frame it could not be asked about, or
 whose answer was cut off before its verdict, cannot be cleared by the other frames: the
