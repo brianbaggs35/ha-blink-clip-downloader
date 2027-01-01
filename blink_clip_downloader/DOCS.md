@@ -1126,6 +1126,7 @@ suspicious. Cars parking near yours are routine.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `moondream_api_key` | `""` | API key from moondream.ai |
+| `moondream_finetune_model` | `""` | A fine-tuned checkpoint to use instead of the base model. Leave it empty and use **Activate** on the AI tab's [Fine-Tuning](#moondream-fine-tuning) panel: once a checkpoint has been activated there, the add-on uses the panel's choice and ignores this option. |
 
 #### Moondream Local — `moondream_local`
 
