@@ -355,6 +355,42 @@ function mergeFirstPage(result: ClipListItem[]): ClipListItem[] | null {
   return result.concat(clips.value.slice(last + 1).filter((c) => !fresh.has(c.id)))
 }
 
+/** Reads the first page into the list. False when the page counter is to stay
+ *  as it is: a newer load has started, or a refresh was merged in place. */
+async function loadFirstPage(seq: number, silent: boolean): Promise<boolean> {
+  const result = await listClips(buildFilters(0))
+  if (seq !== requestSeq) return false
+  // A background refresh swaps the first page in place; the page counter and
+  // the button stay as they were.
+  const merged = silent && currentPage.value > 0 ? mergeFirstPage(result) : null
+  clips.value = merged ?? result
+  if (merged) return false
+  hasMore.value = result.length === PAGE_SIZE
+  return true
+}
+
+/** Adds the clips that follow the ones shown. False when a newer load has
+ *  started. */
+async function loadNextPage(seq: number): Promise<boolean> {
+  const shown = new Set(clips.value.map((c) => c.id))
+  let offset = shownCount()
+  // A page of nothing but shown clips means a page or more has arrived since,
+  // so read on, or the button would fetch the same ones for ever. Bounded, so
+  // that a server answering every offset alike cannot spin the page.
+  for (let tries = 0; ; tries++) {
+    const result = await listClips(buildFilters(offset))
+    if (seq !== requestSeq) return false
+    const added = result.filter((c) => !shown.has(c.id))
+    const full = result.length === PAGE_SIZE
+    if (added.length || !full || tries === MAX_SHOWN_PAGES) {
+      clips.value = clips.value.concat(added)
+      hasMore.value = full
+      return true
+    }
+    offset += PAGE_SIZE
+  }
+}
+
 async function loadClips(page: number, silent = false) {
   const seq = ++requestSeq
   if (page === 0 && !silent) {
@@ -362,36 +398,8 @@ async function loadClips(page: number, silent = false) {
     clips.value = []
   }
   try {
-    let offset = page > 0 ? shownCount() : 0
-    let result = await listClips(buildFilters(offset))
-    if (seq !== requestSeq) return
-    if (page === 0 && silent && currentPage.value > 0) {
-      // A background refresh swaps the first page in place; the page counter
-      // and the button stay as they were.
-      const merged = mergeFirstPage(result)
-      if (merged) {
-        clips.value = merged
-        return
-      }
-    }
-    if (page > 0) {
-      const shown = new Set(clips.value.map((c) => c.id))
-      let added = result.filter((c) => !shown.has(c.id))
-      // Nothing but clips already shown: a page or more has arrived since, so
-      // go on, or the button would fetch the same ones for ever. Bounded, so
-      // that a server answering every offset alike cannot spin the page.
-      for (let tries = 0; !added.length && result.length === PAGE_SIZE && tries < MAX_SHOWN_PAGES; tries++) {
-        offset += PAGE_SIZE
-        result = await listClips(buildFilters(offset))
-        if (seq !== requestSeq) return
-        added = result.filter((c) => !shown.has(c.id))
-      }
-      clips.value = clips.value.concat(added)
-    } else {
-      clips.value = result
-    }
-    hasMore.value = result.length === PAGE_SIZE
-    currentPage.value = page
+    const moved = page > 0 ? await loadNextPage(seq) : await loadFirstPage(seq, silent)
+    if (moved) currentPage.value = page
   } catch {
     if (seq === requestSeq && !silent) toast.show('Failed to load clips', true)
   } finally {

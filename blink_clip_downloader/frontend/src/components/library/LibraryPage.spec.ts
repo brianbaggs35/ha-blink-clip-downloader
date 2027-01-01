@@ -2357,6 +2357,27 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
+  it('says nothing when a load that a newer one replaced fails', async () => {
+    mockFetch()
+    const working = vi.mocked(fetch).getMockImplementation()!
+    let failFirst: ((reason: Error) => void) | undefined
+    vi.mocked(fetch).mockImplementation((url, opts) => {
+      if (failFirst || !String(url).startsWith('/api/clips?')) return working(url, opts)
+      return new Promise((_, reject) => {
+        failFirst = reject
+      })
+    })
+    const wrapper = mountLibrary()
+    await flushPromises()
+    useRefreshStore().bump()
+    await flushPromises()
+    failFirst!(new Error('late'))
+    await flushPromises()
+
+    expect(useToastStore().message).not.toBe('Failed to load clips')
+    wrapper.unmount()
+  })
+
   it('shows a toast when loading clips fails', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     mockFetch()
