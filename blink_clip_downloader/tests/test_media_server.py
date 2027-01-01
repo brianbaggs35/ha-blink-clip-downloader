@@ -3738,21 +3738,22 @@ async def test_ai_camera_configs_put_clears_removed_custom_prompt(
 def test_is_moondream_installed_inserts_path_when_dir_exists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The packages dir is prepended to sys.path so the import below can find it."""
+    """The packages dir is added to sys.path so the import below can find it, and
+    added last so nothing in it replaces the image's own packages."""
     from blink_downloader.media_server import ai as ms
 
     fake_dir = tmp_path / "moondream_packages"
     fake_dir.mkdir()
     monkeypatch.setattr(ms, "_MOONDREAM_PACKAGES_DIR", fake_dir)
     monkeypatch.delitem(sys.modules, "moondream", raising=False)
-    # A copy, so the in-place sys.path.insert() below mutates only this
+    # A copy, so the in-place sys.path.append() below mutates only this
     # test's copy — monkeypatch restores the original list reference
     # (discarding the copy) at teardown, regardless of what was inserted.
     monkeypatch.setattr(sys, "path", list(sys.path))
 
     assert str(fake_dir) not in sys.path
     ms._is_moondream_installed()
-    assert str(fake_dir) in sys.path
+    assert sys.path[-1] == str(fake_dir)
 
 
 def test_is_moondream_installed_true_when_importable(
@@ -4988,7 +4989,7 @@ async def test_moondream_run_install_success(
     from blink_downloader.media_server import ai as ms
 
     ms._moondream_install_state = {"status": "idle", "log": ""}
-    # A copy, so the install flow's sys.path.insert() mutates only this
+    # A copy, so the install flow's sys.path.append() mutates only this
     # test's copy — monkeypatch restores the original list reference at
     # teardown regardless of what got inserted into the copy.
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -5019,6 +5020,7 @@ async def test_moondream_run_install_success(
         ):
             _ = await captured[0]
         assert ms._moondream_install_state["status"] == "installed"
+        assert sys.path[-1] == str(fake_pkg_dir)
     finally:
         ms._moondream_install_state = {"status": "idle", "log": ""}
 
@@ -5041,7 +5043,7 @@ async def test_moondream_run_install_success_leaves_existing_sys_path_alone(
     fake_pkg_dir = tmp_path / "moondream_packages"
     # Bound to a name and asserted on below instead of reading sys.path
     # back: the list monkeypatch installs *is* the object the code under
-    # test mutates (media_server's `sys.path.insert(0, pkg)`), so the two
+    # test mutates (media_server's `sys.path.append(pkg)`), so the two
     # are equivalent, and this keeps the assertion pointed at the state
     # this test set up rather than at the ambient interpreter's.
     fake_sys_path = [str(fake_pkg_dir), *sys.path]
