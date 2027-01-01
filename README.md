@@ -205,8 +205,8 @@ CDN in front of Home Assistant is told not to keep them, and deleting a clip als
 copy made to play it from a ZIP. Deleting a whole monthly archive also removes its clips'
 thumbnails.
 
-**Select** lets you star, delete, analyze or download several clips at once. A ZIP holds up to
-100 of them, archived ones included, and a bulk download or delete says how many worked and
+**Select** lets you star or unstar, tag, delete, analyze or download several clips at once. A ZIP
+holds up to 100 of them, archived ones included, and a bulk download or delete says how many worked and
 why any did not.
 
 A network drop or a Blink outage doesn't sign you out. The add-on keeps your saved sign-in

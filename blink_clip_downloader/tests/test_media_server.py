@@ -12553,6 +12553,34 @@ async def test_bulk_deleting_every_clip_of_an_archive_removes_the_zip(
         await tc.close()
 
 
+async def test_bulk_tag_adds_the_tag_and_names_the_clips_that_are_gone(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    await db.add_clip(_make_clip("one"))
+    await db.set_tags("one", ["night"])
+
+    resp = await client.post(
+        "/api/clips/bulk-tag", json={"ids": ["one", "gone"], "tag": " parcel "}
+    )
+
+    assert resp.status == 200
+    assert await resp.json() == {"tagged": ["one"], "missing": ["gone"]}
+    clip = await db.get_clip("one")
+    assert clip is not None
+    assert clip["tags"] == ["night", "parcel"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"ids": ["one"]}, {"ids": ["one"], "tag": "  "}, {"ids": [], "tag": "parcel"}, []],
+)
+async def test_bulk_tag_refuses_a_request_with_nothing_to_do(
+    client: TestClient, body: object
+) -> None:
+    resp = await client.post("/api/clips/bulk-tag", json=body)
+    assert resp.status == 400
+
+
 async def test_a_left_over_archive_is_listed_and_can_be_deleted(
     db: ClipDatabase, tmp_path: Path
 ) -> None:
