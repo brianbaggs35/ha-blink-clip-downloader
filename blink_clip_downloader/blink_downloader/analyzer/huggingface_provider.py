@@ -68,9 +68,13 @@ _CATALOG_TIMEOUT = aiohttp.ClientTimeout(total=20)
 #: interval, so recovery is noticed promptly.
 _TOKEN_OK_CACHE_SECONDS = 600.0
 
-#: Generous because the budget is shared with a reasoning model's invisible
-#: thinking, which is billed from the same allowance as the visible answer.
-_MAX_COMPLETION_TOKENS = 1024
+#: The answer's own room, and what a backend that cannot take more is sent.
+_ANSWER_TOKENS = 1024
+
+#: What is asked for first: a reasoning model's invisible thinking is billed
+#: from the same allowance as the visible answer, so it gets room on top. A
+#: cap, not a spend.
+_MAX_COMPLETION_TOKENS = _ANSWER_TOKENS + 4096
 
 _REQUEST_TIMEOUT_SECONDS = 120.0
 
@@ -78,6 +82,15 @@ _THINKING_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE
 _UNCLOSED_THINKING_RE = re.compile(r"<think>.*", re.DOTALL | re.IGNORECASE)
 
 _JSON_SCHEMA = "json_schema"
+
+#: Words in a 400 that mean the answer limit asked for is more than fits.
+_SIZE_REJECTION_MARKERS = (
+    "max_tokens",
+    "max_completion_tokens",
+    "context length",
+    "context_length",
+    "maximum context",
+)
 
 #: Words in a 400 that say the backend refused ``response_format`` rather than
 #: refused the request. Both halves matter: a 400 for any other reason (an
@@ -159,6 +172,8 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
         # keyword fallback in parse_response; turned off for good the first
         # time a backend refuses it (see _create_completion).
         self._send_response_format = True
+        #: Lowered for good once a backend has refused the larger cap.
+        self._completion_cap = _MAX_COMPLETION_TOKENS
         self._catalog: list[dict[str, Any]] | None = None
         self._catalog_fetched_at = 0.0
         self._catalog_retry_at = 0.0
@@ -387,7 +402,7 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
     async def _create_completion(
         self, _openai: Any, frames: list[bytes], prompt: str
     ) -> Any:
-        """Send the request, dropping the response schema if a backend refuses it.
+        """Send the request, dropping what the backend serving it refuses.
 
         The router passes ``response_format`` through to whichever backend it
         picked, and backends differ: some enforce the schema, some ignore
@@ -395,6 +410,9 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
         the 400 is about the schema — the request is repeated once without
         it, and not asked for again, since the prompt already demands the
         same JSON and ``parse_response`` copes with an answer that drifts.
+
+        A backend with a small context can likewise refuse the room left for
+        thinking, and is then asked for the answer's room alone.
         """
         client = self._get_client()
         try:
@@ -402,18 +420,32 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
                 **self._build_create_kwargs(frames, prompt)
             )
         except (_openai.BadRequestError, _openai.UnprocessableEntityError) as exc:
-            if not (self._send_response_format and self._rejects_response_format(exc)):
+            if self._send_response_format and self._rejects_response_format(exc):
+                self._send_response_format = False
+                _LOGGER.info(
+                    "Hugging Face: the backend serving %s does not accept a response "
+                    "schema (%s); asking for JSON in the prompt alone from now on",
+                    self._model,
+                    self._api_error_message(exc),
+                )
+            elif self._completion_cap > _ANSWER_TOKENS and self._rejects_size(exc):
+                self._completion_cap = _ANSWER_TOKENS
+                _LOGGER.info(
+                    "Hugging Face: the backend serving %s does not accept a "
+                    "%d-token answer limit (%s); asking for %d from now on",
+                    self._model,
+                    _MAX_COMPLETION_TOKENS,
+                    self._api_error_message(exc),
+                    _ANSWER_TOKENS,
+                )
+            else:
                 raise
-            self._send_response_format = False
-            _LOGGER.info(
-                "Hugging Face: the backend serving %s does not accept a response "
-                "schema (%s); asking for JSON in the prompt alone from now on",
-                self._model,
-                self._api_error_message(exc),
-            )
-            return await client.chat.completions.create(
-                **self._build_create_kwargs(frames, prompt)
-            )
+            return await self._create_completion(_openai, frames, prompt)
+
+    @classmethod
+    def _rejects_size(cls, exc: Exception) -> bool:
+        message = cls._api_error_message(exc).lower()
+        return any(marker in message for marker in _SIZE_REJECTION_MARKERS)
 
     @classmethod
     def _rejects_response_format(cls, exc: Exception) -> bool:
@@ -437,7 +469,7 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
                 {"role": "system", "content": _VISION_SYSTEM_PROMPT},
                 {"role": "user", "content": content},
             ],
-            "max_tokens": _MAX_COMPLETION_TOKENS,
+            "max_tokens": self._completion_cap,
         }
         if self._send_response_format:
             kwargs["response_format"] = {
@@ -486,7 +518,7 @@ class HuggingFaceAnalyzer(BaseAnalyzer):
                 "use the whole allowance. This clip will be retried; if it keeps "
                 "happening, choose a model that answers directly",
                 self._model,
-                _MAX_COMPLETION_TOKENS,
+                self._completion_cap,
             )
             return ""
         return text

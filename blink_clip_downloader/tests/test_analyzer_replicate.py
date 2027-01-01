@@ -322,7 +322,7 @@ async def test_a_gemini_clip_is_one_request_under_geminis_own_input_names(
     assert sent["prompt"] == "Describe the clip."
     assert sent["images"] == [_uri(_FRAME), _uri(_OTHER_FRAME)]
     assert sent["system_instruction"]
-    assert sent["max_output_tokens"] == 2048
+    assert sent["max_output_tokens"] == 6144
     assert (a.last_prompt_tokens, a.last_completion_tokens) == (910, 31)
 
 
@@ -335,7 +335,7 @@ async def test_a_gpt_clip_uses_gpts_input_names(
     (sent,) = fake.created
     assert sent["image_input"] == [_uri(_FRAME)]
     assert sent["system_prompt"]
-    assert sent["max_completion_tokens"] == 2048
+    assert sent["max_completion_tokens"] == 6144
     assert "images" not in sent
 
 
@@ -1047,3 +1047,13 @@ async def test_health_check_notices_a_token_revoked_after_the_first_success(
     a._last_health_check_time = 0.0  # the 30-second result cache has expired
     assert await a.health_check() is False
     assert fake.model_requests == ["openai/gpt-4o-mini", "openai/gpt-4o-mini"]
+
+
+def test_the_answer_limit_is_held_to_the_models_own_maximum() -> None:
+    props = dict(_SCHEMAS["anthropic/claude-4.5-sonnet"])
+    props["max_tokens"] = {"type": "integer", "maximum": 4096}
+    plan = replicate_input_plan(props)
+    assert plan is not None
+    assert plan.max_tokens_limit == 4096
+    built = replicate_provider._build_input(plan, [b"frame"], "Describe.")
+    assert built["max_tokens"] == 4096

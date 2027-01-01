@@ -31,6 +31,11 @@ from .chat import DEFAULT_MAX_ANSWER_TOKENS, ChatError, ChatReply, describe_fail
 
 _LOGGER = logging.getLogger(__name__)
 
+# Room for a reasoning model's thinking on top of the answer.
+_REASONING_HEADROOM_TOKENS = 4096
+# What a clip analysis allows a reasoning model: a 1024-token answer and the above.
+_REASONING_MAX_TOKENS = 1024 + _REASONING_HEADROOM_TOKENS
+
 
 # OpenAI error codes that arrive as an HTTP 429 but mean "this account is out
 # of money", not "you are going too fast". The distinction matters in the log:
@@ -245,7 +250,8 @@ class OpenAIAnalyzer(BaseAnalyzer):
             response = await self._get_client().chat.completions.create(
                 model=chosen,
                 messages=[{"role": "system", "content": system}, *messages],
-                max_completion_tokens=max_tokens + (4096 if reasoning else 0),
+                max_completion_tokens=max_tokens
+                + (_REASONING_HEADROOM_TOKENS if reasoning else 0),
             )
         except Exception as exc:
             _LOGGER.warning("OpenAI: assistant question failed: %s", exc)
@@ -371,12 +377,11 @@ class OpenAIAnalyzer(BaseAnalyzer):
         # The o1/o3/o4-mini reasoning models and the gpt-5/gpt-6 families
         # reject the legacy `max_tokens` param (HTTP 400
         # "unsupported_parameter") and require `max_completion_tokens`
-        # instead. Their invisible reasoning
-        # tokens are billed from the same budget as the visible completion,
-        # so give them extra headroom over the 512 used for non-reasoning
-        # models to avoid a truncated/empty response on a harder clip.
+        # instead. Their invisible reasoning tokens come out of the same
+        # budget as the visible completion, so they get room to think on top of
+        # it. A cap, not a spend: only tokens the model uses are billed.
         if is_reasoning_model:
-            create_kwargs["max_completion_tokens"] = 1024
+            create_kwargs["max_completion_tokens"] = _REASONING_MAX_TOKENS
             # Was "low" on the theory that this is a short, well-defined
             # classification task (suspicious yes/no + one-sentence
             # description) rather than multi-step reasoning. Real-account

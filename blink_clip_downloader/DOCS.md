@@ -1175,6 +1175,10 @@ as the most cost-effective option. The o1/o3/o4-mini reasoning models and the en
 GPT-5 family use `max_completion_tokens` instead of the legacy `max_tokens` parameter;
 this is handled automatically based on the model name.
 
+Reasoning models think before they answer, and that thinking is billed as output
+tokens. The add-on leaves them extra room for it, so a harder clip still gets its
+verdict; only tokens the model actually uses are billed.
+
 #### Hugging Face — `huggingface`
 
 Uses [Hugging Face Inference Providers](https://huggingface.co/docs/inference-providers):
@@ -1196,6 +1200,10 @@ the serving provider lists for the model. When the balance runs out, requests
 fail with HTTP 402; the add-on reports that plainly, stops working through the
 queue, and keeps the clips queued so topping up resumes them. Terms change, so
 check the pricing page rather than relying on this paragraph.
+
+**Models that think first.** The answer limit leaves room for a model's thinking,
+which is billed as output tokens only when used. A provider that refuses the
+larger limit is asked again with a smaller one.
 
 **Notes**
 

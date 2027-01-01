@@ -4460,7 +4460,7 @@ async def test_openai_call_model_uses_max_completion_tokens_for_gpt5(
     create_call = mock_mod.AsyncOpenAI.return_value.chat.completions.create
     kwargs = create_call.call_args.kwargs
     assert "max_tokens" not in kwargs
-    assert kwargs["max_completion_tokens"] == 1024
+    assert kwargs["max_completion_tokens"] == 5120
     assert kwargs["reasoning_effort"] == "medium"
 
 
@@ -4482,7 +4482,7 @@ async def test_openai_call_model_omits_reasoning_effort_for_pro_tier(
 
     create_call = mock_mod.AsyncOpenAI.return_value.chat.completions.create
     kwargs = create_call.call_args.kwargs
-    assert kwargs["max_completion_tokens"] == 1024
+    assert kwargs["max_completion_tokens"] == 5120
     assert "reasoning_effort" not in kwargs
 
 
@@ -4504,7 +4504,7 @@ async def test_openai_call_model_uses_max_completion_tokens_for_o_series(
     create_call = mock_mod.AsyncOpenAI.return_value.chat.completions.create
     kwargs = create_call.call_args.kwargs
     assert "max_tokens" not in kwargs
-    assert kwargs["max_completion_tokens"] == 1024
+    assert kwargs["max_completion_tokens"] == 5120
     assert kwargs["reasoning_effort"] == "medium"
 
 
