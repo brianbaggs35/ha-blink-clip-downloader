@@ -492,6 +492,31 @@ def test_disk_stats_oserror_fallback(tmp_path):
     assert stats["free_gb"] == 0
 
 
+def test_disk_stats_measures_the_download_folder_itself(tmp_path):
+    """A network share mounted at the folder has its own size (BCD-318)."""
+    import shutil
+
+    s = make_storage(tmp_path)
+    s.ensure_directory()
+    asked = []
+
+    def usage(path):
+        asked.append(path)
+        return shutil._ntuple_diskusage(8 * 1024**3, 6 * 1024**3, 2 * 1024**3)
+
+    with patch.object(shutil, "disk_usage", side_effect=usage):
+        stats = s.disk_stats()
+
+    assert asked == [str(s._base)]
+    assert (stats["total_gb"], stats["free_gb"]) == (8, 2)
+
+
+def test_disk_stats_uses_the_parent_until_the_folder_exists(tmp_path):
+    """Before the first download there is nothing to measure but the parent."""
+    stats = make_storage(tmp_path, base_path=tmp_path / "not-there-yet").disk_stats()
+    assert stats["total_gb"] > 0
+
+
 # ---------------------------------------------------------------------------
 # filename_format is free text in the add-on options
 # ---------------------------------------------------------------------------
