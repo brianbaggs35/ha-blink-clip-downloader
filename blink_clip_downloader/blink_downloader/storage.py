@@ -453,10 +453,15 @@ class StorageManager:
     def disk_stats(self) -> dict:
         """Return a dict with storage metrics for use in HA sensors."""
         used = self.used_bytes()
-        try:
-            total_disk, _, free_disk = shutil.disk_usage(str(self._base.parent))
-        except OSError:
-            total_disk = free_disk = 0
+        total_disk = free_disk = 0
+        # The folder itself, not its parent: it can be a network share mounted
+        # there. The parent only stands in until the folder exists.
+        for path in (self._base, self._base.parent):
+            try:
+                total_disk, _, free_disk = shutil.disk_usage(str(path))
+                break
+            except OSError:
+                continue
 
         return {
             "used_bytes": used,

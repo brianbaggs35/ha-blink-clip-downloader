@@ -4082,7 +4082,7 @@ back after Home Assistant or the add-on restarts:
 | Entity | State | Key attributes |
 |---|---|---|
 | `sensor.blink_downloader_status` | Total clips downloaded (lifetime) | `total_downloaded`, `session_downloads`, `used_mb`, `free_gb`, `last_download` |
-| `sensor.blink_local_storage` | Percent of the local clip library in use | `basis`, `percent_used`, `clips_used_gb`, `clips_used_mb`, `quota_gb`, `disk_free_gb`, `disk_total_gb` |
+| `sensor.blink_local_storage` | Percent of the local clip library in use | `basis`, `percent_used`, `clips_used_gb`, `clips_used_mb`, `quota_gb`, `disk_free_gb`, `disk_total_gb` (the disk that holds the download folder, a network share included) |
 | `sensor.blink_cloud_storage` | Percent of the cloud backup account in use | `provider`, `configured`, `connected`, `unlimited`, `used_gb`, `drive_files_gb`, `total_gb`, `free_gb`, `pending_uploads`, `failed_uploads`, `uploaded_clips`, `uploads_paused`, `pause_reason` |
 | `sensor.blink_camera_health` | Number of cameras and Sync Modules offline or with weak Wi-Fi (see [Camera Health Alerts](#camera-health-alerts)) | `offline`, `weak_wifi`, `sync_modules_offline` |
 
