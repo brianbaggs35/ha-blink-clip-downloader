@@ -2273,6 +2273,10 @@ critical, and only a person has a pose to read, so a dog at a stranger's feet
 must not take the checks that would confirm the stranger's touch. A dog up
 on the car while its owner stands further off is still the one examined.
 
+An animal is never rated the way a person is. One that touches the car, stands
+within a foot of it or settles beside it is recorded as **noteworthy**, not
+suspicious.
+
 A **possible impact** needs a confirmed contact plus something abrupt: a raised
 arm, the car's own image region changing, or a sharp speed-up at the car. The
 speed-up is measured against the person's own height, so it means the same on

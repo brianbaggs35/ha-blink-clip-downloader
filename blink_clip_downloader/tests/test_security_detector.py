@@ -665,6 +665,21 @@ def test_an_animal_never_produces_an_impact_candidate() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("label", "severity"),
+    [("person", Severity.SUSPICIOUS), ("cat", Severity.NOTEWORTHY)],
+)
+def test_only_a_person_close_to_the_asset_for_long_is_suspicious(
+    label: str, severity: Severity
+) -> None:
+    subject = _track([(330, 200, 370, 280)] * 8, label=label)
+    events = SecurityEventDetector().detect(
+        _ctx([subject], asset=_asset(), depth_similar=True)
+    )
+    assert _of(events, SecurityEventType.ASSET_PROXIMITY).severity is severity
+    assert _of(events, SecurityEventType.LOITERING).severity is severity
+
+
 def test_rushing_at_the_asset_during_contact_is_an_impact_candidate() -> None:
     lurching = _track([(0, 200, 20, 280), (20, 200, 40, 280), (350, 200, 390, 280)])
     impact = _of(

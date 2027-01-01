@@ -406,6 +406,19 @@ SCENARIOS: list[Scenario] = [
         # Damage, not an intruder: the owner should hear about scratched
         # paintwork without the dog being promoted to a prowler.
         forbid_events={SecurityEventType.IMPACT_CANDIDATE},
+        max_event_severity=Severity.NOTEWORTHY,
+    ),
+    Scenario(
+        name="a cat settles beside the protected car for the whole clip",
+        detections=_walk(1, [(300.0, 260.0, 350.0, 290.0)] * 10, label="cat")
+        + _parked(2, MY_CAR, 10),
+        frame_count=10,
+        expect_severity=(Severity.ROUTINE, Severity.NOTEWORTHY),
+        expect_events={
+            SecurityEventType.ASSET_PROXIMITY,
+            SecurityEventType.LOITERING,
+        },
+        max_event_severity=Severity.NOTEWORTHY,
     ),
     Scenario(
         name="a stranger touches the protected car, confirmed by both stages",
