@@ -1760,6 +1760,82 @@ describe('LibraryPage', () => {
     wrapper.unmount()
   })
 
+  describe('Next on the last clip loaded', () => {
+    const page = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => clip({ id: `${prefix}${i}` }))
+
+    // 48 clips fill the first page, so there is a second one to read.
+    async function openLastLoaded(second: () => unknown = () => page('b', 2)) {
+      mockFetch({ '/api/clips?': (url: string) => (url.includes('offset=48') ? second() : page('a', 48)) })
+      const wrapper = mountLibrary()
+      await flushPromises()
+      await wrapper.findAll('.clip-open')[47]!.trigger('click')
+      await flushPromises()
+      return wrapper
+    }
+    const shown = (wrapper: ReturnType<typeof mountLibrary>) => wrapper.findComponent(ClipModal).props('clipId')
+    const pagesAsked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('offset=48')).length
+
+    it('reads the next page once and steps into it', async () => {
+      const wrapper = await openLastLoaded()
+      const modal = wrapper.findComponent(ClipModal)
+      // A second press while the page is still on its way asks for nothing.
+      modal.vm.$emit('nav', 1)
+      modal.vm.$emit('nav', 1)
+      await flushPromises()
+
+      expect(pagesAsked()).toBe(1)
+      expect(shown(wrapper)).toBe('b0')
+      expect(wrapper.findAllComponents({ name: 'ClipCard' })).toHaveLength(50)
+
+      // That page was short, so the last clip of it really is the last.
+      modal.vm.$emit('nav', 1)
+      await flushPromises()
+      modal.vm.$emit('nav', 1)
+      await flushPromises()
+      expect(shown(wrapper)).toBe('b1')
+      expect(pagesAsked()).toBe(1)
+      wrapper.unmount()
+    })
+
+    it('Previous on the first clip asks for nothing', async () => {
+      const wrapper = await openLastLoaded()
+      const modal = wrapper.findComponent(ClipModal)
+      for (let i = 0; i < 47; i++) modal.vm.$emit('nav', -1)
+      await flushPromises()
+      expect(shown(wrapper)).toBe('a0')
+      modal.vm.$emit('nav', -1)
+      await flushPromises()
+
+      expect(shown(wrapper)).toBe('a0')
+      expect(pagesAsked()).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('stays closed when the viewer was closed while the page was loading', async () => {
+      const wrapper = await openLastLoaded()
+      const modal = wrapper.findComponent(ClipModal)
+      modal.vm.$emit('nav', 1)
+      modal.vm.$emit('close')
+      await flushPromises()
+
+      expect(body().find('.modal-bg.open').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('stays on the clip when the next page cannot be read', async () => {
+      const wrapper = await openLastLoaded(() => {
+        throw new Error('offline')
+      })
+      wrapper.findComponent(ClipModal).vm.$emit('nav', 1)
+      await flushPromises()
+
+      expect(shown(wrapper)).toBe('a47')
+      expect(useToastStore().message).toBe('Failed to load clips')
+      wrapper.unmount()
+    })
+  })
+
   it('closes the modal when deleting the only remaining clip', async () => {
     mockFetch()
     const wrapper = mountLibrary()

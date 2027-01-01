@@ -3287,6 +3287,9 @@ The reminder of these keys under the picture is not shown on touch screens.
 | `Esc` | Close player or help overlay |
 | `?` | Show / hide keyboard shortcut help |
 
+**Next** on the last clip on the page reads the next page of the Library first, so
+stepping (or autoplay-next) carries on past **Load more…**.
+
 ---
 
 ## Live View
