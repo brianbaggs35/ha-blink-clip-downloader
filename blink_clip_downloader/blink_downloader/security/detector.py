@@ -784,6 +784,17 @@ class SecurityEventDetector:
             ),
         )
 
+    @staticmethod
+    def _presence_severity(track: ObjectTrack, concerning: bool) -> Severity:
+        """How much weight *track* being close to an asset, or staying there,
+        has earned. An animal stays noteworthy, as it does for contact (see
+        :meth:`_contact_severity`): a cat asleep on the bonnet is not the
+        intruder the suspicious band exists for.
+        """
+        if concerning and track.label not in ANIMAL_LABELS:
+            return Severity.SUSPICIOUS
+        return Severity.NOTEWORTHY
+
     def _proximity_event(
         self,
         track: ObjectTrack,
@@ -803,10 +814,8 @@ class SecurityEventDetector:
             # Standing within a foot of a door is ringing its bell. Closeness
             # to an asset people are meant to walk up to stays a fact on the
             # record rather than a concern; lingering there is what escalates.
-            severity=(
-                Severity.SUSPICIOUS
-                if close and not asset.handled_routinely
-                else Severity.NOTEWORTHY
+            severity=self._presence_severity(
+                track, close and not asset.handled_routinely
             ),
             confidence=confidence,
             detail=(
@@ -893,7 +902,7 @@ class SecurityEventDetector:
             return None
         return SecurityEvent(
             event_type=SecurityEventType.LOITERING,
-            severity=Severity.SUSPICIOUS,
+            severity=self._presence_severity(track, True),
             confidence=0.7 if track.tracked else 0.45,
             detail=(
                 f"The {track.label} remained at {_asset_place(asset)} for at "
