@@ -29,6 +29,7 @@ from ..security import (
     Box,
     Zone,
     box_gap,
+    relabelled_subject_boxes,
 )
 from ..security.geometry import pixel_gap_to_feet
 from . import imaging, runtime
@@ -220,6 +221,15 @@ class DetectedObject:
     frame_index: int
 
 
+def drop_relabelled(detections: list[DetectedObject]) -> list[DetectedObject]:
+    """One frame's detections without a person or animal reported twice under
+    two names (see :func:`~..security.tracks.relabelled_subject_boxes`)."""
+    dropped = relabelled_subject_boxes(
+        [(d.label, d.box, d.confidence) for d in detections]
+    )
+    return [d for i, d in enumerate(detections) if i not in dropped]
+
+
 class ObjectDetector:
     """YOLO object detection + ByteTrack tracking (Ultralytics).
 
@@ -341,7 +351,7 @@ class ObjectDetector:
                     frame_index=idx,
                 )
             )
-        return detections
+        return drop_relabelled(detections)
 
     def _detect_sync(self, frames: list[bytes]) -> list[DetectedObject]:
         import cv2  # type: ignore[import-not-found]

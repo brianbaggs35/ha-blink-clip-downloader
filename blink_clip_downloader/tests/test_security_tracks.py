@@ -20,6 +20,7 @@ from blink_downloader.security.tracks import (
     build_tracks,
     duplicate_person_boxes,
     person_tracks,
+    relabelled_subject_boxes,
     separate_people,
     subject_tracks,
 )
@@ -659,3 +660,23 @@ def test_an_inferred_box_can_still_be_what_covers_another() -> None:
 def test_animals_and_cars_are_not_people() -> None:
     dog = _track([_WHOLE] * 2, label="dog", track_id=3)
     assert separate_people([dog]) == []
+
+
+def test_one_box_named_twice_keeps_only_the_more_confident_name() -> None:
+    box = (10.0, 10.0, 60.0, 90.0)
+    assert relabelled_subject_boxes([("person", box, 0.3), ("dog", box, 0.8)]) == {0}
+    assert relabelled_subject_boxes([("dog", box, 0.3), ("person", box, 0.8)]) == {0}
+    # A person wins a tie, whichever order the two arrive in.
+    assert relabelled_subject_boxes([("cat", box, 0.5), ("person", box, 0.5)]) == {0}
+
+
+def test_a_pet_in_somebodys_arms_and_a_bag_on_their_back_are_all_kept() -> None:
+    person = (10.0, 10.0, 60.0, 90.0)
+    assert not relabelled_subject_boxes(
+        [
+            ("person", person, 0.9),
+            ("cat", (25.0, 30.0, 55.0, 55.0), 0.6),
+            ("backpack", person, 0.5),
+            ("person", person, 0.4),
+        ]
+    )
