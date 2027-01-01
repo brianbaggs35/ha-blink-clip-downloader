@@ -4330,7 +4330,7 @@ Downloaded clips are saved under the `share` folder, accessible via:
 | `/data/arming_schedules.json` | The Sync Module tab's scheduled arm/disarm list (part of a backup) |
 | `/data/arming_schedule_state.json` | What each schedule last did, so a restart does not run one twice (left out of a backup) |
 | `/data/vehicle_zone_snapshots/` | One reference frame (JPEG) per camera with a saved car zone — the exact image the zone was drawn on, so the Vehicles tab's preview never silently shows a different, newer frame |
-| `/data/moondream_packages/` | The `moondream` Python package itself, installed here via the AI tab's **Install** button so it persists across restarts |
+| `/data/moondream_packages/` | The `moondream` Python package itself, installed here via the AI tab's **Install** button so it persists across restarts. The add-on's own packages come first, so what an earlier version installed here cannot replace them |
 | `/data/model_cache/` | Downloaded computer-vision models (YOLO, Depth Anything V2, SAM2, facenet-pytorch; the OpenCV face backend's two models are in its `opencv_faces/` subfolder) — see **Disk Space** above |
 | `/data/google_drive_settings.json` | Google OAuth client ID/secret and backup policy, set via the Storage tab. Saved readable by the add-on only (mode `0600`) |
 | `/data/google_drive_credentials.json` | Cached Google Drive OAuth token, selected backup folder, and whether Google has rejected the sign-in (do not edit). Saved readable by the add-on only (mode `0600`) |

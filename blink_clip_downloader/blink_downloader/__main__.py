@@ -92,12 +92,15 @@ _MOONDREAM_PACKAGES_DIR = Path("/data/moondream_packages")
 
 
 def main() -> None:
-    # Prepend the persistent moondream packages dir so a moondream install
+    # Add the persistent moondream packages dir so a moondream install
     # performed via the web UI survives container restarts.  Must run before
     # BlinkClipDownloaderApp is constructed (moondream is imported lazily).
+    # Last, so it only supplies what the image lacks: what is in there was
+    # built for whichever release installed it, and put first it replaced the
+    # image's own numpy, torch and Pillow (BCD-324).
     pkg = str(_MOONDREAM_PACKAGES_DIR)
     if _MOONDREAM_PACKAGES_DIR.exists() and pkg not in sys.path:
-        sys.path.insert(0, pkg)
+        sys.path.append(pkg)
 
     # Bootstrap minimal logging so any startup error is visible in the HA log.
     logging.basicConfig(

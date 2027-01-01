@@ -83,7 +83,8 @@ def _moondream_arch_supported() -> bool:
 def _is_moondream_installed() -> bool:
     pkg = str(_MOONDREAM_PACKAGES_DIR)
     if _MOONDREAM_PACKAGES_DIR.exists() and pkg not in sys.path:
-        sys.path.insert(0, pkg)
+        # Last, as in __main__.py (BCD-324).
+        sys.path.append(pkg)
     try:
         import moondream  # noqa: F401  # type: ignore[import-not-found]
 
@@ -421,7 +422,7 @@ class AiRoutesMixin(_MediaServerBase):
                 if proc.returncode == 0:
                     pkg = str(_MOONDREAM_PACKAGES_DIR)
                     if pkg not in sys.path:
-                        sys.path.insert(0, pkg)
+                        sys.path.append(pkg)
                     _moondream_install_state = {"status": "installed", "log": log}
                     _LOGGER.info(
                         "moondream installed successfully to %s",
