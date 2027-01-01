@@ -1206,7 +1206,7 @@ describe('LibraryPage', () => {
 
   it('shows a Load more button when a full page is returned and loads the next page on click', async () => {
     const fullPage = Array.from({ length: 48 }, (_, i) => clip({ id: `c${i}` }))
-    mockFetch({}, fullPage)
+    mockFetch({ '/api/clips?': (url: string) => (url.includes('offset=0') ? fullPage : []) })
     const wrapper = mountLibrary()
     await flushPromises()
     const loadMore = wrapper.findAll('button').find((b) => b.text().includes('Load more'))
@@ -1239,6 +1239,7 @@ describe('LibraryPage', () => {
     mockFetch({
       '/api/clips?': (url: string) => {
         if (url.includes('offset=48')) return page(secondPage)
+        if (url.includes('offset=97')) return []
         return page(refreshed ? refreshedFirstPage : firstPage)
       },
     })
@@ -1252,12 +1253,142 @@ describe('LibraryPage', () => {
     useRefreshStore().bump()
     await flushPromises()
 
-    const ids = wrapper.findAllComponents({ name: 'ClipCard' }).map((c) => c.props('clip').id)
-    expect(ids).toEqual(['fresh', ...firstPage.slice(0, 47), ...secondPage])
-    // The next page is still the one after the last page loaded.
+    // a47 moved to the server's second page, so it must stay on screen.
+    expect(shownIds(wrapper)).toEqual(['fresh', ...firstPage, ...secondPage])
+    // The next page starts after everything shown.
     await findByText(wrapper, 'Load more').trigger('click')
     await flushPromises()
-    expect(vi.mocked(fetch).mock.calls.at(-1)?.[0] as string).toContain('offset=96')
+    expect(lastUrl()).toContain('offset=97')
+    wrapper.unmount()
+  })
+
+  const shownIds = (wrapper: ReturnType<typeof mountLibrary>) =>
+    wrapper.findAllComponents({ name: 'ClipCard' }).map((c) => c.props('clip').id)
+  const lastUrl = () => vi.mocked(fetch).mock.calls.at(-1)?.[0] as string
+  const numbered = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i}`)
+
+  /** The Library over a server list that a test can change, paged by offset. */
+  async function mountOverList(server: { ids: string[]; starred?: Set<string> }) {
+    mockFetch({
+      '/api/clips/': () => ({ deleted: true }),
+      '/api/clips?': (url: string) => {
+        const offset = Number(new URL(url, 'http://test').searchParams.get('offset'))
+        return server.ids
+          .slice(offset, offset + 48)
+          .map((id) => clip({ id, starred: server.starred?.has(id) ?? false }))
+      },
+    })
+    const wrapper = mountLibrary()
+    await settle()
+    return wrapper
+  }
+
+  async function loadMore(wrapper: ReturnType<typeof mountLibrary>) {
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+  }
+
+  it('does not skip a clip on "Load more…" after one was deleted (BCD-316)', async () => {
+    const server = { ids: numbered('a', 60) }
+    const wrapper = await mountOverList(server)
+    await wrapper.findAllComponents({ name: 'ClipCard' })[0].trigger('click')
+    server.ids = server.ids.filter((id) => id !== 'a0')
+    await wrapper.findComponent(ClipModal).vm.$emit('deleted', 'a0')
+    await flushPromises()
+
+    await loadMore(wrapper)
+
+    expect(shownIds(wrapper)).toEqual(server.ids)
+    wrapper.unmount()
+  })
+
+  it('does not repeat clips on "Load more…" after new ones arrived (BCD-316)', async () => {
+    const server = { ids: numbered('a', 60) }
+    const wrapper = await mountOverList(server)
+    server.ids = ['new0', 'new1', ...server.ids]
+
+    await loadMore(wrapper)
+
+    expect(shownIds(wrapper)).toEqual(numbered('a', 60))
+    wrapper.unmount()
+  })
+
+  it('goes past whole pages of clips already shown (BCD-316)', async () => {
+    const server = { ids: numbered('a', 120) }
+    const wrapper = await mountOverList(server)
+    await loadMore(wrapper)
+    server.ids = [...numbered('new', 96), ...server.ids]
+
+    await loadMore(wrapper)
+
+    expect(shownIds(wrapper)).toEqual(numbered('a', 120))
+    expect(wrapper.text()).not.toContain('Load more')
+    wrapper.unmount()
+  })
+
+  it('drops a pending page that went past shown clips when the list is asked for again', async () => {
+    const server = { ids: numbered('a', 120) }
+    const wrapper = await mountOverList(server)
+    await loadMore(wrapper)
+    server.ids = [...numbered('new', 96), ...server.ids]
+    let release = () => {}
+    const fetched = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('offset=144')) await new Promise<void>((resolve) => (release = resolve))
+      return fetched(input, init)
+    })
+    await findByText(wrapper, 'Load more').trigger('click')
+    await flushPromises()
+
+    useRefreshStore().bump()
+    await flushPromises()
+    release()
+    await flushPromises()
+
+    expect(shownIds(wrapper)).toEqual(numbered('new', 48))
+    wrapper.unmount()
+  })
+
+  it('starts over on a refresh when more than a page of clips arrived below "Load more…" (BCD-316)', async () => {
+    const server = { ids: numbered('a', 60) }
+    const wrapper = await mountOverList(server)
+    await loadMore(wrapper)
+    server.ids = [...numbered('new', 50), ...server.ids]
+
+    useRefreshStore().bump()
+    await flushPromises()
+
+    expect(shownIds(wrapper)).toEqual(numbered('new', 48))
+    await loadMore(wrapper)
+    expect(shownIds(wrapper)).toEqual(server.ids.slice(0, 96))
+    wrapper.unmount()
+  })
+
+  it('drops a clip deleted elsewhere from the first page on a refresh (BCD-316)', async () => {
+    const server = { ids: numbered('a', 120) }
+    const wrapper = await mountOverList(server)
+    await loadMore(wrapper)
+    server.ids = server.ids.filter((id) => id !== 'a47')
+
+    useRefreshStore().bump()
+    await flushPromises()
+
+    expect(shownIds(wrapper)).toEqual(server.ids.slice(0, 95))
+    wrapper.unmount()
+  })
+
+  it('leaves a clip unstarred under "Starred only" out of the next page\'s start (BCD-316)', async () => {
+    const server = { ids: numbered('a', 60), starred: new Set(numbered('a', 60)) }
+    const wrapper = await mountOverList(server)
+    await wrapper.find('#lib-filter-starred').setValue(true)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await flushPromises()
+    await wrapper.findAllComponents({ name: 'ClipCard' })[0].trigger('click')
+    await wrapper.findComponent(ClipModal).vm.$emit('starred', 'a0', false)
+
+    await loadMore(wrapper)
+
+    expect(lastUrl()).toContain('offset=47')
     wrapper.unmount()
   })
 
@@ -1533,7 +1664,9 @@ describe('LibraryPage', () => {
 
   it('keeps the picked day through Load more, sorting, filtering and a refresh', async () => {
     const page = Array.from({ length: 48 }, (_, i) => clip({ id: `p${i}` }))
-    mockFetch({}, page)
+    // A second page of other clips, so that it is added rather than skipped over.
+    const next = Array.from({ length: 48 }, (_, i) => clip({ id: `q${i}` }))
+    mockFetch({ '/api/clips?': (url: string) => (url.includes('offset=0') ? page : next) })
     const wrapper = mountLibrary()
     await flushPromises()
     await pickDay('2026-01-05')
