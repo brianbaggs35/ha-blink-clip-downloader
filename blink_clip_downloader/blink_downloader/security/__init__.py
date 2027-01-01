@@ -82,6 +82,7 @@ from .tracks import (
     TrackPoint,
     build_tracks,
     person_tracks,
+    relabelled_subject_boxes,
     subject_tracks,
 )
 from .vehicles import (
@@ -151,6 +152,7 @@ __all__ = [
     "person_tracks",
     "pixel_gap_to_feet",
     "point_in_polygon",
+    "relabelled_subject_boxes",
     "relative_side",
     "resolve_vehicle_asset",
     "routine_door_visit",

@@ -40,7 +40,7 @@ from typing import Any
 import aiohttp
 
 from ..security import Box
-from .detection import _RELEVANT_CLASSES, DetectedObject
+from .detection import _RELEVANT_CLASSES, DetectedObject, drop_relabelled
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -230,7 +230,7 @@ def _parse_detections(payload: Any, frame_index: int) -> list[DetectedObject]:
     if not isinstance(payload, list):
         raise _Failure("Hugging Face returned something other than a list of boxes")
     found = (_detection(item, frame_index) for item in payload)
-    return [detection for detection in found if detection is not None]
+    return drop_relabelled([d for d in found if d is not None])
 
 
 class RemoteObjectDetector:

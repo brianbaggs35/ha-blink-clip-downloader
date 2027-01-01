@@ -5856,3 +5856,21 @@ async def test_pipeline_never_enhances_the_frames_the_detector_scans(
     ]
     assert decoded
     assert not any(frame.startswith(b"ENHANCED") for frame in decoded)
+
+
+async def test_object_detector_reports_one_box_named_twice_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _yolo_env(
+        monkeypatch,
+        _FakeBoxes(
+            cls=[0, 16],
+            conf=[0.3, 0.8],
+            xyxy=[(5.0, 5.0, 45.0, 95.0), (5.0, 5.0, 45.0, 95.0)],
+            ids=None,
+        ),
+        {0: "person", 16: "dog"},
+    )
+    found = await ObjectDetector().detect([b"frame"])
+    assert found is not None
+    assert [d.label for d in found] == ["dog"]

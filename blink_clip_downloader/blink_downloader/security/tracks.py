@@ -48,6 +48,12 @@ PERSON_LABEL = "person"
 #: lone person was counted as two.
 PERSON_NESTED_OVERLAP = 0.7
 
+#: How much a person or animal box must overlap another with a different
+#: label, in one frame, to be the same thing named twice. Measured on COCO
+#: val2017 with yolo26n: at 0.8 every such pair was gone, against 6 of 689
+#: animal finds and 2 of 6,913 person finds lost.
+SAME_BOX_IOU = 0.8
+
 #: How much two boxes must overlap (intersection over union) for two track
 #: ids to be the same object left where it was. A judgement call, not a
 #: measurement: a parked car detected again is boxed almost identically
@@ -566,6 +572,38 @@ def _associate_untracked(detections: list[Detection]) -> list[tuple[int, Detecti
         assigned.append((track_id, detection))
 
     return assigned
+
+
+def relabelled_subject_boxes(
+    sightings: Sequence[tuple[str, Box, float]],
+) -> set[int]:
+    """Indices of one frame's boxes that are another subject under a second name.
+
+    *sightings* are ``(label, box, confidence)``. The detector can report one
+    box twice, as a dog and as a person for instance, and each would be
+    counted as somebody there. Taken most confident first (a person first on
+    a tie), a person or animal box is dropped when a kept one of a different
+    label overlaps it at :data:`SAME_BOX_IOU` or more. Boxes that are not
+    people or animals are never dropped.
+    """
+    kept: list[tuple[str, Box]] = []
+    dropped: set[int] = set()
+    order = sorted(
+        range(len(sightings)),
+        key=lambda i: (-sightings[i][2], sightings[i][0] != PERSON_LABEL, i),
+    )
+    for index in order:
+        label, box, _confidence = sightings[index]
+        if label not in SUBJECT_LABELS:
+            continue
+        if any(
+            other != label and box_iou(box, other_box) >= SAME_BOX_IOU
+            for other, other_box in kept
+        ):
+            dropped.add(index)
+        else:
+            kept.append((label, box))
+    return dropped
 
 
 def duplicate_person_boxes(
