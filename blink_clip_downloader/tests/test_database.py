@@ -312,6 +312,40 @@ async def test_set_tags_nonexistent_returns_false(db: ClipDatabase) -> None:
     assert await db.set_tags("ghost", ["foo"]) is False
 
 
+async def test_add_tag_keeps_the_tags_each_clip_has(db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip("tagged"))
+    await db.add_clip(_make_clip("plain", path="/media/plain.mp4"))
+    await db.add_clip(_make_clip("already", path="/media/already.mp4"))
+    await db.set_tags("tagged", ["night"])
+    await db.set_tags("already", ["parcel", "night"])
+
+    found = await db.add_tag(["tagged", "plain", "already", "ghost"], "parcel")
+
+    assert sorted(found) == ["already", "plain", "tagged"]
+    tags = {c: (await db.get_clip(c) or {})["tags"] for c in found}
+    assert tags == {
+        "tagged": ["night", "parcel"],
+        "plain": ["parcel"],
+        "already": ["parcel", "night"],
+    }
+
+
+async def test_add_tag_to_a_clip_with_an_empty_tag_column(db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip())
+    assert db._pool is not None
+    await db._pool.execute("UPDATE clips SET tags='' WHERE id='clip1'")
+
+    assert await db.add_tag(["clip1"], 'say "hi"') == ["clip1"]
+
+    result = await db.get_clip("clip1")
+    assert result is not None
+    assert result["tags"] == ['say "hi"']
+
+
+async def test_add_tag_without_a_database_changes_nothing() -> None:
+    assert await ClipDatabase().add_tag(["clip1"], "parcel") == []
+
+
 # ------------------------------------------------------------------
 # delete_clip
 # ------------------------------------------------------------------

@@ -20,27 +20,42 @@ describe('BulkBar', () => {
     expect(button().attributes('disabled')).toBeDefined()
   })
 
-  it('emits star/delete/zip/cancel', async () => {
-    // total === count so the conditional "Select all" button is hidden,
-    // keeping the star/delete/zip/cancel buttons at their original indices.
+  it('emits star/unstar/tag/delete/zip/cancel', async () => {
     const wrapper = mount(BulkBar, {
       props: { count: 1, total: 1, zipping: false, analyzing: false, aiEnabled: false, gdriveEnabled: false },
     })
-    await wrapper.find('button:nth-of-type(1)').trigger('click')
-    await wrapper.find('button:nth-of-type(2)').trigger('click')
-    await wrapper.find('button:nth-of-type(3)').trigger('click')
-    await wrapper.find('button:nth-of-type(5)').trigger('click')
-    expect(wrapper.emitted('star')).toHaveLength(1)
-    expect(wrapper.emitted('delete')).toHaveLength(1)
-    expect(wrapper.emitted('zip')).toHaveLength(1)
-    expect(wrapper.emitted('cancel')).toHaveLength(1)
+    const press = (label: string) =>
+      wrapper
+        .findAll('button')
+        .find((b) => b.text().includes(label))!
+        .trigger('click')
+    const buttons = {
+      star: '★ Star selected',
+      unstar: 'Unstar selected',
+      tag: 'Tag selected',
+      delete: 'Delete selected',
+      zip: 'ZIP',
+      cancel: 'Cancel',
+    }
+    for (const [event, label] of Object.entries(buttons)) {
+      await press(label)
+      expect(wrapper.emitted(event)).toHaveLength(1)
+    }
+  })
+
+  it('offers tagging only with something selected', () => {
+    const wrapper = mount(BulkBar, {
+      props: { count: 0, total: 1, zipping: false, analyzing: false, aiEnabled: false, gdriveEnabled: false },
+    })
+    const tag = wrapper.findAll('button').find((b) => b.text().includes('Tag selected'))!
+    expect(tag.attributes('disabled')).toBeDefined()
   })
 
   it('disables the ZIP button and shows progress text while zipping', () => {
     const wrapper = mount(BulkBar, {
       props: { count: 2, total: 2, zipping: true, analyzing: false, aiEnabled: false, gdriveEnabled: false },
     })
-    const zipBtn = wrapper.findAll('button')[2]
+    const zipBtn = wrapper.findAll('button').find((b) => b.text().includes('Zipping'))!
     expect(zipBtn.attributes('disabled')).toBeDefined()
     expect(zipBtn.text()).toContain('Zipping')
   })

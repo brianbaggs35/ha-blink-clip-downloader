@@ -3264,7 +3264,8 @@ token used by automations cannot reach it.
   so old usage doesn't keep piling into the total — without touching per-clip
   analysis history. The [Monthly AI budget](#monthly-ai-budget) is set on the same
   tab.
-- **Bulk select** — star, delete, export multiple clips as a ZIP archive,
+- **Bulk select** — star or unstar, add a tag to, delete, export multiple clips
+  as a ZIP archive,
   **analyze** them all with AI at once (behind a confirmation dialog stating the
   exact count, since analysis spends real provider tokens; capped at 25 clips per
   batch and processed one at a time rather than all in parallel), or **upload**
@@ -3276,6 +3277,9 @@ token used by automations cannot reach it.
   cannot be included is counted in the message and listed in `not-included.txt`
   inside the ZIP. A bulk delete reports how many clips were really deleted; one
   whose video file cannot be removed stays in the library and stays selected.
+  **Tag selected** adds one tag to every selected clip and keeps the tags each
+  already has. Type a new one or pick one the library already uses; it is stored
+  the way a tag typed on a clip is (lower case, dashes for spaces).
 - **Evidence export** — package selected clips for the police or an insurer; see
   [Evidence export](#evidence-export) above.
 - **Readable in both themes** — status colours, labels and buttons keep a contrast

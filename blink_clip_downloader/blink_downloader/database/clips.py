@@ -126,6 +126,31 @@ class ClipLibraryMixin(_DatabaseBase):
         )
         return _affected(status) > 0
 
+    async def add_tag(self, clip_ids: list[str], tag: str) -> list[str]:
+        """Give each of *clip_ids* the tag *tag*, keeping the tags it has.
+
+        One statement, so a tag saved meanwhile is not lost. Returns the ids
+        that are in the library, in no particular order.
+        """
+        if self._pool is None:
+            return []
+        rows = await self._pool.fetch(
+            _qm(
+                """UPDATE clips SET tags = CASE
+                       WHEN COALESCE(NULLIF(tags, ''), '[]')::jsonb @> to_jsonb(?::text)
+                       THEN tags
+                       ELSE (COALESCE(NULLIF(tags, ''), '[]')::jsonb
+                             || to_jsonb(?::text))::text
+                   END
+                   WHERE id = ANY(?::text[])
+                   RETURNING id"""
+            ),
+            tag,
+            tag,
+            clip_ids,
+        )
+        return [str(row["id"]) for row in rows]
+
     async def mark_archived(self, clip_id: str, archive_path: str) -> None:
         if self._pool is None:
             return

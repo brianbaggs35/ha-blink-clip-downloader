@@ -1,4 +1,4 @@
-import { test, expect } from './coverage-fixtures'
+import { appApiUrl, test, expect } from './coverage-fixtures'
 
 // Runs after library-filters.spec.ts and library-modal.spec.ts
 // (alphabetically, and therefore chronologically given workers: 1): bulk
@@ -96,6 +96,8 @@ test('bulk action buttons are no-ops with nothing selected', async ({ page }) =>
   await expect(page.locator('#sel-count')).toHaveText('0 selected')
 
   await page.getByRole('button', { name: '★ Star selected' }).click()
+  await page.getByRole('button', { name: '☆ Unstar selected' }).click()
+  await expect(page.getByRole('button', { name: '🏷 Tag selected' })).toBeDisabled()
   await page.getByRole('button', { name: '🗑 Delete selected' }).click()
   await page.getByRole('button', { name: '⬇ ZIP' }).click()
   await page.getByRole('button', { name: '🔬 Analyze selected' }).click()
@@ -123,6 +125,29 @@ test('bulk-starring selected clips shows a confirmation toast and star badges', 
   await expect(page.locator('#bulk-bar')).toHaveCount(0)
   await expect(first.locator('.star-badge')).toBeVisible()
   await expect(second.locator('.star-badge')).toBeVisible()
+})
+
+test('selected clips can be unstarred and tagged together', async ({ page }) => {
+  // The two clips the bulk-star test above starred, so this puts them back.
+  const ids = ['e2e-clip-002', 'e2e-clip-005']
+  const cards = ids.map((id) => page.locator(`.clip-card[data-id="${id}"]`))
+  for (const card of cards) await card.locator('.sel-check').click()
+  await page.getByRole('button', { name: '☆ Unstar selected' }).click()
+  await expect(page.getByText('Unstarred 2 clip(s)')).toBeVisible()
+  for (const card of cards) await expect(card.locator('.star-badge')).toHaveCount(0)
+
+  for (const card of cards) await card.locator('.sel-check').click()
+  await page.getByRole('button', { name: '🏷 Tag selected' }).click()
+  await page.getByLabel('Tag to add').fill('E2E Bulk')
+  await page.getByRole('button', { name: 'Add tag' }).click()
+
+  await expect(page.getByText('Tagged 2 clip(s)')).toBeVisible()
+  await expect(page.locator('#bulk-bar')).toHaveCount(0)
+  for (const id of ids) {
+    const clip = await (await page.request.get(appApiUrl(`/api/clips/${id}`))).json()
+    expect(clip.tags).toEqual(['e2e-bulk'])
+    await page.request.put(appApiUrl(`/api/clips/${id}/tags`), { data: { tags: [] } })
+  }
 })
 
 test('bulk ZIP export downloads the selected clips', async ({ page }) => {

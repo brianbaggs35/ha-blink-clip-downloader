@@ -43,6 +43,7 @@ import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
 import { saveBlob } from '../backup/saveBlob'
 import EvidenceExportDialog from './EvidenceExportDialog.vue'
 import BulkBar from './BulkBar.vue'
+import BulkTagDialog from './BulkTagDialog.vue'
 import { LazyClipModal } from './lazyClipModal'
 import ClipCard from './ClipCard.vue'
 import LibraryFilterFields from './LibraryFilterFields.vue'
@@ -108,6 +109,7 @@ const bulkAnalyzing = ref(false)
 const gdriveConnected = ref(false)
 const showUploadModal = ref(false)
 const showEvidenceDialog = ref(false)
+const showTagDialog = ref(false)
 // Bulk-analyze runs each clip through the same synchronous analyze-now
 // endpoint the per-clip "Analyze Now"/"Re-analyze" buttons use, one at a
 // time — not in parallel like bulkStar. Firing many of
@@ -583,7 +585,7 @@ function selectAllVisible() {
   selectedIds.value = new Set(clips.value.map((c) => c.id))
 }
 
-async function bulkStar() {
+async function bulkStar(starred: boolean) {
   if (!selectedIds.value.size) return
   const ids = [...selectedIds.value]
   // Per-clip, not Promise.all's all-or-nothing: one failed request used to
@@ -592,20 +594,28 @@ async function bulkStar() {
   // the successful half invisible until a manual refresh.
   const results = await Promise.all(
     ids.map((id) =>
-      starClip(id, true).then(
+      starClip(id, starred).then(
         () => true,
         () => false,
       ),
     ),
   )
-  const starred = results.filter(Boolean).length
-  if (starred) toast.show(`Starred ${starred} clip(s)`)
-  if (starred < ids.length) {
-    toast.show(`Could not star ${ids.length - starred} clip(s)`, true)
+  const done = results.filter(Boolean).length
+  if (done) toast.show(`${starred ? 'Starred' : 'Unstarred'} ${done} clip(s)`)
+  if (done < ids.length) {
+    toast.show(`Could not ${starred ? 'star' : 'unstar'} ${ids.length - done} clip(s)`, true)
   }
   toggleSelectMode(false)
   void loadClips(0)
   void loadStats()
+}
+function onTagged({ tagged, missing }: { tagged: string[]; missing: string[] }) {
+  showTagDialog.value = false
+  if (tagged.length) toast.show(`Tagged ${tagged.length} clip(s)`)
+  if (missing.length) toast.show(`${missing.length} clip(s) are no longer in the library`, true)
+  toggleSelectMode(false)
+  void loadClips(0)
+  void loadTags()
 }
 // Long enough to read a message that says what was left out, and why.
 const PARTIAL_TOAST_MS = 8000
@@ -997,6 +1007,13 @@ onUnmounted(() => {
       @uploaded="onUploadComplete"
     />
 
+    <BulkTagDialog
+      v-if="showTagDialog"
+      :clip-ids="[...selectedIds]"
+      :available-tags="tags"
+      @close="showTagDialog = false"
+      @tagged="onTagged"
+    />
     <EvidenceExportDialog
       v-if="showEvidenceDialog"
       :clip-ids="[...selectedIds]"
@@ -1013,7 +1030,9 @@ onUnmounted(() => {
       :analyzing="bulkAnalyzing"
       :ai-enabled="aiEnabled"
       :gdrive-enabled="gdriveConnected"
-      @star="bulkStar"
+      @star="bulkStar(true)"
+      @unstar="bulkStar(false)"
+      @tag="showTagDialog = true"
       @delete="bulkDelete"
       @zip="bulkZip"
       @evidence="showEvidenceDialog = true"

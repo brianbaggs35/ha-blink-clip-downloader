@@ -74,6 +74,11 @@ export function setClipTags(id: string, tags: string[]): Promise<{ id: string; t
   return apiPut(`/api/clips/${id}/tags`, { tags })
 }
 
+/** Add one tag to several clips, keeping the tags each already has. */
+export function tagClips(ids: string[], tag: string): Promise<{ tagged: string[]; missing: string[] }> {
+  return apiPost('/api/clips/bulk-tag', { ids, tag })
+}
+
 export function clipStreamUrl(id: string): string {
   return `${INGRESS_ROOT}/api/clips/${id}/stream`
 }

@@ -30,6 +30,7 @@ import Select from 'primevue/select'
 import ClipModal from './ClipModal.vue'
 import EvidenceExportDialog from './EvidenceExportDialog.vue'
 import LibraryPage from './LibraryPage.vue'
+import BulkTagDialog from './BulkTagDialog.vue'
 import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
 import { useCapabilitiesStore } from '../../stores/capabilities'
 import { useConfirmStore } from '../../stores/confirm'
@@ -526,6 +527,80 @@ describe('LibraryPage', () => {
     const selectAllBtn = wrapper.findAll('button').find((b) => b.text().includes('Select all'))!
     await selectAllBtn.trigger('click')
     expect(wrapper.text()).toContain('2 selected')
+    wrapper.unmount()
+  })
+
+  it('bulk unstar unstars every selected clip', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Select').trigger('click')
+    await wrapper.find('.clip-open').trigger('click')
+    await findByText(wrapper, 'Unstar selected').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+      '/api/clips/c1/star',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ starred: false }) }),
+    )
+    expect(useToastStore().message).toBe('Unstarred 1 clip(s)')
+    wrapper.unmount()
+  })
+
+  it('bulk unstar says when a clip could not be unstarred', async () => {
+    mockFetch()
+    const working = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((url, opts) =>
+      String(url).endsWith('/star') ? Promise.reject(new Error('boom')) : working(url, opts),
+    )
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Select').trigger('click')
+    await wrapper.find('.clip-open').trigger('click')
+    await findByText(wrapper, 'Unstar selected').trigger('click')
+    await flushPromises()
+    expect(useToastStore().message).toBe('Could not unstar 1 clip(s)')
+    wrapper.unmount()
+  })
+
+  it('Tag selected opens the dialog, and a tagged batch is reported and reloaded', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Select').trigger('click')
+    await wrapper.find('.clip-open').trigger('click')
+    await findByText(wrapper, 'Tag selected').trigger('click')
+    const dialog = wrapper.findComponent(BulkTagDialog)
+    expect(dialog.props('clipIds')).toEqual(['c1'])
+    const tagCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/tags').length
+    const before = tagCalls()
+
+    dialog.vm.$emit('tagged', { tagged: ['c1'], missing: [] })
+    await flushPromises()
+
+    expect(useToastStore().message).toBe('Tagged 1 clip(s)')
+    expect(wrapper.findComponent(BulkTagDialog).exists()).toBe(false)
+    expect(wrapper.find('#bulk-bar').exists()).toBe(false)
+    expect(tagCalls()).toBe(before + 1)
+    wrapper.unmount()
+  })
+
+  it('says when clips picked for tagging have gone, and the dialog can be closed', async () => {
+    mockFetch()
+    const wrapper = mountLibrary()
+    await flushPromises()
+    await findByText(wrapper, 'Select').trigger('click')
+    await wrapper.find('.clip-open').trigger('click')
+    await findByText(wrapper, 'Tag selected').trigger('click')
+    wrapper.findComponent(BulkTagDialog).vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.findComponent(BulkTagDialog).exists()).toBe(false)
+
+    await findByText(wrapper, 'Tag selected').trigger('click')
+    wrapper.findComponent(BulkTagDialog).vm.$emit('tagged', { tagged: [], missing: ['c1'] })
+    await flushPromises()
+
+    expect(useToastStore().message).toBe('1 clip(s) are no longer in the library')
+    expect(useToastStore().isError).toBe(true)
     wrapper.unmount()
   })
 
