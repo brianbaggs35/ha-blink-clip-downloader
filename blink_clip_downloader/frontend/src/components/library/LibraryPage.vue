@@ -48,6 +48,8 @@ import ClipCard from './ClipCard.vue'
 import LibraryFilterFields from './LibraryFilterFields.vue'
 
 const PAGE_SIZE = 48
+// How many pages of nothing but shown clips "Load more…" reads past in one go.
+const MAX_SHOWN_PAGES = 20
 
 const toast = useToastStore()
 const confirm = useConfirm()
@@ -298,12 +300,19 @@ function clearFilters() {
   library.selectCamera('all')
 }
 
-function buildFilters(page: number): ClipFilters {
+/** Where the next page starts in the server's list: after the clips shown that
+ *  still match. Counting pages instead skipped a clip for each one deleted and
+ *  repeated one for each that had arrived since (BCD-316). */
+function shownCount(): number {
+  return clips.value.filter((c) => !starredOnly.value || c.starred).length
+}
+
+function buildFilters(offset: number): ClipFilters {
   // Archived clips are listed too: a month moving into its ZIP must never make
   // the Library look empty (BCD-61). They play from the ZIP.
   const filters: ClipFilters = {
     limit: PAGE_SIZE,
-    offset: page * PAGE_SIZE,
+    offset,
     sort: sortOrder.value,
     includeArchived: true,
   }
@@ -333,6 +342,19 @@ function buildFilters(page: number): ClipFilters {
 // still the most recently fired request by the time it resolves.
 let requestSeq = 0
 
+/** `result`, a first page just fetched, followed by what "Load more…" had
+ *  already added below it (BCD-62). Null when the two no longer meet: more
+ *  than a page of clips arrived, so keeping the old ones would leave a hole. */
+function mergeFirstPage(result: ClipListItem[]): ClipListItem[] | null {
+  const shownAt = new Map(clips.value.map((c, i) => [c.id, i]))
+  // Everything shown after the last clip of the new page still follows it.
+  // What was above it and is not in the page has been deleted.
+  const last = result.reduce((at, c) => Math.max(at, shownAt.get(c.id) ?? -1), -1)
+  if (last < 0) return null
+  const fresh = new Set(result.map((c) => c.id))
+  return result.concat(clips.value.slice(last + 1).filter((c) => !fresh.has(c.id)))
+}
+
 async function loadClips(page: number, silent = false) {
   const seq = ++requestSeq
   if (page === 0 && !silent) {
@@ -340,18 +362,34 @@ async function loadClips(page: number, silent = false) {
     clips.value = []
   }
   try {
-    const result = await listClips(buildFilters(page))
+    let offset = page > 0 ? shownCount() : 0
+    let result = await listClips(buildFilters(offset))
     if (seq !== requestSeq) return
     if (page === 0 && silent && currentPage.value > 0) {
-      // A background refresh swaps the first page in place and keeps what
-      // "Load more…" had already added (BCD-62). Clips that have since
-      // shifted down into the tail are dropped from it by id, and the page
-      // counter and the button stay as they were.
-      const fresh = new Set(result.map((c) => c.id))
-      clips.value = result.concat(clips.value.slice(PAGE_SIZE).filter((c) => !fresh.has(c.id)))
-      return
+      // A background refresh swaps the first page in place; the page counter
+      // and the button stay as they were.
+      const merged = mergeFirstPage(result)
+      if (merged) {
+        clips.value = merged
+        return
+      }
     }
-    clips.value = page === 0 ? result : clips.value.concat(result)
+    if (page > 0) {
+      const shown = new Set(clips.value.map((c) => c.id))
+      let added = result.filter((c) => !shown.has(c.id))
+      // Nothing but clips already shown: a page or more has arrived since, so
+      // go on, or the button would fetch the same ones for ever. Bounded, so
+      // that a server answering every offset alike cannot spin the page.
+      for (let tries = 0; !added.length && result.length === PAGE_SIZE && tries < MAX_SHOWN_PAGES; tries++) {
+        offset += PAGE_SIZE
+        result = await listClips(buildFilters(offset))
+        if (seq !== requestSeq) return
+        added = result.filter((c) => !shown.has(c.id))
+      }
+      clips.value = clips.value.concat(added)
+    } else {
+      clips.value = result
+    }
     hasMore.value = result.length === PAGE_SIZE
     currentPage.value = page
   } catch {
