@@ -9,9 +9,12 @@ local Moondream package.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import platform
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -416,8 +419,19 @@ class AiRoutesMixin(_MediaServerBase):
                     _MOONDREAM_PIP_SPEC,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
+                    # Its own process group, so a timeout can stop whatever
+                    # pip started as well.
+                    start_new_session=True,
                 )
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=900)
+                try:
+                    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=900)
+                except TimeoutError:
+                    # Left running, it would go on writing into the folder a
+                    # second install then writes into too.
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    await proc.wait()
+                    raise
                 log = stdout.decode(errors="replace") if stdout else ""
                 if proc.returncode == 0:
                     pkg = str(_MOONDREAM_PACKAGES_DIR)

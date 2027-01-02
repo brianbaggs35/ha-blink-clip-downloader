@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import signal
 import sys
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
@@ -5121,11 +5122,51 @@ async def test_moondream_run_install_timeout(
     # A sync (non-coroutine-returning) side_effect raises before wait_for's
     # inner coroutine is ever created, so nothing is left un-awaited.
     mock_proc = MagicMock()
+    mock_proc.pid = 4321
+    mock_proc.wait = AsyncMock()
     mock_proc.communicate = MagicMock(side_effect=asyncio.TimeoutError)
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    spawn = AsyncMock(return_value=mock_proc)
+    with (
+        patch("asyncio.create_subprocess_exec", spawn),
+        patch("os.killpg") as killpg,
+    ):
         _ = await captured[0]
 
     assert ms._moondream_install_state["status"] == "failed"
+    assert "timed out" in ms._moondream_install_state["log"].lower()
+    # pip and everything it started are stopped, not left writing.
+    assert spawn.await_args.kwargs["start_new_session"] is True
+    killpg.assert_called_once_with(4321, signal.SIGKILL)
+    mock_proc.wait.assert_awaited_once()
+    ms._moondream_install_state = {"status": "idle", "log": ""}
+
+
+async def test_moondream_run_install_timeout_after_pip_exited(
+    client: TestClient, hold_back_task: HoldBackTask
+) -> None:
+    from blink_downloader.media_server import ai as ms
+
+    ms._moondream_install_state = {"status": "idle", "log": ""}
+
+    with (
+        patch(
+            "blink_downloader.media_server.ai._is_moondream_installed",
+            return_value=False,
+        ),
+        hold_back_task("_run_install") as captured,
+    ):
+        resp = await client.post("/api/ai/moondream/install")
+    assert resp.status == 200
+
+    mock_proc = MagicMock()
+    mock_proc.wait = AsyncMock()
+    mock_proc.communicate = MagicMock(side_effect=asyncio.TimeoutError)
+    with (
+        patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)),
+        patch("os.killpg", side_effect=ProcessLookupError),
+    ):
+        _ = await captured[0]
+
     assert "timed out" in ms._moondream_install_state["log"].lower()
     ms._moondream_install_state = {"status": "idle", "log": ""}
 
