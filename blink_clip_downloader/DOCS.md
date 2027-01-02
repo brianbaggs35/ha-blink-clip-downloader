@@ -3601,8 +3601,9 @@ the clip. The add-on therefore reads each question on this machine, without a mo
 and at no cost, and adds a **Clips matching your question** section to the report:
 
 - **What it looks for.** A camera whose full name appears in the question, a time
-  phrase (*today*, *yesterday*, *last night* or *overnight*, *this morning*, or
-  *last 3 days*, *this week*, *this month*, never more than 30 days), whether you asked for *flagged* or
+  phrase (*today*, *yesterday*, *last night* or *overnight*, *tonight*, *this
+  morning*, *this afternoon*, *this evening*, or *last 3 days*, *last few days*,
+  *this week*, *this month*, never more than 30 days), whether you asked for *flagged* or
   *starred* clips, and the plain words that describe what happened (*package*,
   *car*, *dog*).
 - **What it searches.** The AI's stored description of each analyzed clip and the

@@ -42,6 +42,7 @@ _STOP_WORDS = frozenset(
     {
         "about",
         "after",
+        "afternoon",
         "again",
         "all",
         "also",
@@ -57,17 +58,28 @@ _STOP_WORDS = frozenset(
         "been",
         "before",
         "between",
+        "came",
         "camera",
         "cameras",
         "can",
         "clip",
         "clips",
+        "come",
+        "comes",
+        "coming",
         "could",
+        "day",
+        "days",
         "did",
         "does",
         "doing",
         "done",
+        "earlier",
+        "evening",
+        "ever",
+        "few",
         "find",
+        "first",
         "footage",
         "for",
         "from",
@@ -83,11 +95,14 @@ _STOP_WORDS = frozenset(
         "her",
         "here",
         "his",
+        "hour",
+        "hours",
         "household",
         "how",
         "into",
         "its",
         "just",
+        "last",
         "list",
         "look",
         "looking",
@@ -97,7 +112,10 @@ _STOP_WORDS = frozenset(
         "may",
         "member",
         "members",
+        "month",
+        "months",
         "more",
+        "morning",
         "most",
         "much",
         "need",
@@ -110,6 +128,7 @@ _STOP_WORDS = frozenset(
         "our",
         "out",
         "over",
+        "past",
         "please",
         "read",
         "recent",
@@ -119,8 +138,10 @@ _STOP_WORDS = frozenset(
         "see",
         "seen",
         "show",
+        "since",
         "some",
         "something",
+        "still",
         "tell",
         "than",
         "that",
@@ -134,6 +155,8 @@ _STOP_WORDS = frozenset(
         "this",
         "those",
         "through",
+        "time",
+        "times",
         "under",
         "until",
         "use",
@@ -142,6 +165,9 @@ _STOP_WORDS = frozenset(
         "videos",
         "want",
         "was",
+        "week",
+        "weekend",
+        "weeks",
         "were",
         "what",
         "when",
@@ -153,6 +179,7 @@ _STOP_WORDS = frozenset(
         "will",
         "with",
         "would",
+        "yet",
         "you",
         "your",
     }
@@ -191,10 +218,14 @@ _LABELS_FOR = {
 }
 
 _NUMBERED_SPAN_RE = re.compile(
-    r"\b(?:last|past)\s+(?:(\d{1,3})\s+)?(hours?|hrs?|days?|weeks?)\b"
+    r"\b(?:last|past)\s+(?:(\d{1,3}|few|couple(?:\s+of)?)\s+)?"
+    r"(hours?|hrs?|days?|weeks?)\b"
 )
 _OVERNIGHT_RE = re.compile(r"\b(?:last night|overnight)\b")
+_TONIGHT_RE = re.compile(r"\btonight\b")
 _MORNING_RE = re.compile(r"\bthis morning\b")
+_AFTERNOON_RE = re.compile(r"\bthis afternoon\b")
+_EVENING_RE = re.compile(r"\bthis evening\b")
 _YESTERDAY_RE = re.compile(r"\byesterday\b")
 _TODAY_RE = re.compile(r"\btoday\b")
 _WEEK_RE = re.compile(r"\b(?:this|last|past) week\b")
@@ -245,6 +276,17 @@ def _span_start(now: datetime, count: int, unit: str) -> datetime:
     return now - timedelta(days=count)
 
 
+def _span_count(written: str | None) -> int:
+    """How many of its unit a span such as "last 3 days" or "last few days" means."""
+    if written is None:
+        return 1
+    if written == "few":
+        return 3
+    if written.startswith("couple"):
+        return 2
+    return max(1, int(written))
+
+
 def _time_window(
     text: str, now: datetime, default_days: int
 ) -> tuple[datetime, datetime | None, str, str, bool]:
@@ -255,12 +297,23 @@ def _time_window(
     """
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     day = timedelta(days=1)
-    if match := _OVERNIGHT_RE.search(text):
+    tonight = _TONIGHT_RE.search(text)
+    # Asked in the morning, "tonight" is the night just gone.
+    if match := _OVERNIGHT_RE.search(text) or (now.hour < 12 and tonight):
         window = (midnight - timedelta(hours=6), midnight + timedelta(hours=7))
         label = "overnight (18:00 yesterday to 07:00 today)"
+    elif match := tonight:
+        window = (midnight + timedelta(hours=18), None)
+        label = "tonight (from 18:00)"
     elif match := _MORNING_RE.search(text):
         window = (midnight + timedelta(hours=5), midnight + timedelta(hours=12))
         label = "this morning (05:00 to 12:00)"
+    elif match := _AFTERNOON_RE.search(text):
+        window = (midnight + timedelta(hours=12), midnight + timedelta(hours=18))
+        label = "this afternoon (12:00 to 18:00)"
+    elif match := _EVENING_RE.search(text):
+        window = (midnight + timedelta(hours=17), None)
+        label = "this evening (from 17:00)"
     elif match := _YESTERDAY_RE.search(text):
         window = (midnight - day, midnight)
         label = "yesterday"
@@ -268,7 +321,7 @@ def _time_window(
         window = (midnight, None)
         label = "today"
     elif match := _NUMBERED_SPAN_RE.search(text):
-        count = max(1, int(match.group(1) or 1))
+        count = _span_count(match.group(1))
         unit = match.group(2)
         window = (_span_start(now, count, unit), None)
         label = f"the last {count} {unit.rstrip('s') if count == 1 else unit}"

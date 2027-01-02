@@ -91,6 +91,14 @@ def test_blank_camera_names_are_ignored() -> None:
             (2026, 11, 18, 12),
             "this morning (05:00 to 12:00)",
         ),
+        (
+            "this afternoon",
+            (2026, 11, 18, 12),
+            (2026, 11, 18, 18),
+            "this afternoon (12:00 to 18:00)",
+        ),
+        ("this evening", (2026, 11, 18, 17), None, "this evening (from 17:00)"),
+        ("tonight", (2026, 11, 18, 18), None, "tonight (from 18:00)"),
     ],
 )
 def test_named_times_are_windows_in_local_time(
@@ -120,6 +128,9 @@ def test_named_times_are_windows_in_local_time(
         ("this week", timedelta(days=7), "the past 7 days"),
         ("this month", timedelta(days=MAX_SEARCH_DAYS), "the past 30 days"),
         ("last 0 days", timedelta(days=1), "the last 1 day"),
+        ("last few days", timedelta(days=3), "the last 3 days"),
+        ("last couple of hours", timedelta(hours=2), "the last 2 hours"),
+        ("past couple weeks", timedelta(weeks=2), "the last 2 weeks"),
     ],
 )
 def test_spans_count_back_from_now(phrase: str, delta: timedelta, label: str) -> None:
@@ -127,6 +138,19 @@ def test_spans_count_back_from_now(phrase: str, delta: timedelta, label: str) ->
     assert _local(search.since) == NOW - delta
     assert search.until is None
     assert label in search.description
+
+
+@pytest.mark.parametrize("hour", [2, 9])
+def test_tonight_asked_in_the_morning_is_the_night_just_gone(hour: int) -> None:
+    result = parse_question(
+        "did anyone come by tonight?",
+        CAMERAS,
+        default_days=7,
+        now=NOW.replace(hour=hour),
+    )
+    assert result is not None
+    assert _local(result.since) == datetime(2026, 11, 17, 18, tzinfo=LOCAL)
+    assert _local(result.until) == datetime(2026, 11, 18, 7, tzinfo=LOCAL)
 
 
 def test_a_span_never_reaches_past_the_search_limit() -> None:
@@ -162,6 +186,24 @@ def test_a_plural_label_word_uses_its_own_labels() -> None:
 def test_filler_short_and_repeated_words_are_dropped() -> None:
     search = _search("Show me all the clips of a dog, dogs and ox")
     assert [term.text for term in search.terms] == ["dog"]
+
+
+def test_filler_words_do_not_crowd_out_the_ones_that_matter() -> None:
+    search = _search("When was the last time someone came to the side door?")
+    assert [term.text for term in search.terms] == ["someone", "side", "door"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "did anything happen this weekend?",
+        "has anyone ever come yet?",
+        "anything in recent weeks or months?",
+    ],
+)
+def test_a_question_of_only_filler_words_searches_for_no_word(question: str) -> None:
+    result = parse_question(question, CAMERAS, default_days=7, now=NOW)
+    assert result is None or result.terms == ()
 
 
 def test_double_s_words_keep_their_ss() -> None:
