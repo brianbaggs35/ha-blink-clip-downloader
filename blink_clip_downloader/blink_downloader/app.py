@@ -1844,6 +1844,7 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             {str(r["camera"]) for r in records}
             | set(self._downloader.list_camera_names()),
             keep,
+            {str(r["file_path"]) for r in records if r.get("archived")},
         )
 
     def _sign_in_callbacks(

@@ -546,8 +546,8 @@ class ClipLibraryMixin(_DatabaseBase):
     async def get_recorded_clip_times(
         self, exclude_id_prefix: str
     ) -> list[dict[str, Any]]:
-        """``{camera, file_path, timestamp}`` of every clip whose id does not
-        start with *exclude_id_prefix*.
+        """``{camera, file_path, timestamp, archived}`` of every clip whose id
+        does not start with *exclude_id_prefix*.
 
         What retention may delete: the prefix leaves out the rows the library
         scan made from whatever files it found under ``download_path``, which
@@ -557,7 +557,7 @@ class ClipLibraryMixin(_DatabaseBase):
             return []
         rows = await self._pool.fetch(
             _qm(
-                "SELECT camera, file_path, timestamp FROM clips "
+                "SELECT camera, file_path, timestamp, archived FROM clips "
                 "WHERE NOT starts_with(id, ?)"
             ),
             exclude_id_prefix,
