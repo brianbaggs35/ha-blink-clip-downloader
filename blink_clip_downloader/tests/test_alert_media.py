@@ -198,15 +198,17 @@ async def test_key_frame_uses_the_subjects_moment() -> None:
 
 
 async def test_key_frame_falls_back_to_the_busiest_frame() -> None:
-    result = _result([_obj("person", (0, 0, 10, 10), frame=40)])
+    result = _result([_obj("person", (0, 0, 10, 10), frame=8)])
     frames = [_jpeg(0), _jpeg(255)]
+    still = AsyncMock(return_value=None)
     with (
-        patch.object(alert_media, "extract_frame_at", AsyncMock(return_value=None)),
+        patch.object(alert_media, "extract_frame_at", still),
         patch.object(
             alert_media, "extract_jpeg_frames", AsyncMock(return_value=frames)
         ) as sample,
     ):
         assert await key_frame("/c.mp4", result) == frames[1]
+    still.assert_awaited_once_with("/c.mp4", 16.0)
     assert sample.call_args.kwargs["interval"] == 1.0
 
 
