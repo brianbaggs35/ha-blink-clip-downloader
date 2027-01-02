@@ -401,7 +401,7 @@ async function loadClips(page: number, silent = false) {
   }
   try {
     const moved = page > 0 ? await loadNextPage(seq) : await loadFirstPage(seq, silent)
-    if (moved) currentPage.value = page
+    currentPage.value = moved ? page : currentPage.value
   } catch {
     if (seq === requestSeq && !silent) toast.show('Failed to load clips', true)
   } finally {
