@@ -2193,8 +2193,8 @@ Rows sit on a rail under a heading for the day they were recorded ("Today",
 "Yesterday", then the date), each carrying a dot and a card edge coloured by
 its severity band, so a bad afternoon is visible before a word of it is
 read. The summary card at the top of the tab counts the last seven days by
-band, including the zeroes — a confirmed "0 critical" being the thing most
-people open this tab for.
+band, each clip once under its most severe event, including the zeroes — a
+confirmed "0 critical" being the thing most people open this tab for.
 
 Each row also shows **what the AI model concluded about the same clip**, and
 marks the rows where the two disagreed. That marker is the most useful thing
