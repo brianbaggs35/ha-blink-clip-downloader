@@ -53,6 +53,13 @@ const pendingCameras = ref<Set<string>>(new Set())
 
 let loadSeq = 0
 
+// Drops the answer of any reload still in flight after a switch was changed:
+// it may have been answered from before the change and would put the old
+// state back.
+function discardOlderReloads() {
+  loadSeq++
+}
+
 async function load() {
   const seq = ++loadSeq
   loading.value = true
@@ -252,7 +259,11 @@ async function onModuleToggle(name: string, armed: boolean) {
   pendingModules.value = new Set(pendingModules.value).add(name)
   try {
     await armSyncModule(name, armed, module.network_id)
-    module.armed = armed
+    discardOlderReloads()
+    // Looked up again, as for a camera below: a background reload while the
+    // request was in flight replaced the object captured above.
+    const current = syncModules.value.find((m) => m.name === name)
+    if (current) current.armed = armed
     toast.show(`${name} ${armed ? 'armed' : 'disarmed'}`)
   } catch {
     toast.show(`Failed to ${armed ? 'arm' : 'disarm'} ${name}`, true)
@@ -279,6 +290,7 @@ async function onCameraToggle(module: SyncModuleInfo, camera: SyncModuleCamera, 
   pendingCameras.value = new Set(pendingCameras.value).add(key)
   try {
     await armCamera(camera.name, armed, { cameraId: camera.id, networkId: module.network_id })
+    discardOlderReloads()
     // Looked up again rather than using *camera* itself: a background
     // reload while the request was in flight replaced these objects.
     const current = syncModules.value.find((m) => m.name === module.name)?.cameras.find((c) => c.name === camera.name)

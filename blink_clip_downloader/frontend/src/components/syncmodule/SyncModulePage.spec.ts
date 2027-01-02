@@ -1356,4 +1356,119 @@ describe('SyncModulePage', () => {
       expect(wrapper.findComponent(SyncModuleCard).props('localStorageClips')).toEqual([])
     })
   })
+
+  describe('a reload that overlaps a switch change', () => {
+    /** The POST and every reload after the first answer only when released. */
+    function overlapping(armPath: string) {
+      const release: { arm?: () => void; reload?: () => void } = {}
+      let reloads = 0
+      let holdReload = false
+      vi.stubGlobal(
+        'fetch',
+        routedFetch((url, init) => {
+          if (url === armPath && init?.method === 'POST') {
+            return new Promise((resolve) => {
+              release.arm = () => resolve(jsonResponse({ armed: false }))
+            })
+          }
+          if (url !== '/api/sync-modules') return undefined
+          const stale = jsonResponse([makeModule({ armed: true })])
+          if (reloads++ === 0 || !holdReload) return Promise.resolve(stale)
+          return new Promise((resolve) => {
+            release.reload = () => resolve(stale)
+          })
+        }),
+      )
+      return {
+        release,
+        holdReloads: () => {
+          holdReload = true
+        },
+      }
+    }
+
+    async function disarmHome(wrapper: ReturnType<typeof mountPage>) {
+      wrapper.findComponent(SyncModuleCard).vm.$emit('toggle-module', false)
+      await flushPromises()
+      useConfirmStore().settle(true)
+      await flushPromises()
+    }
+
+    it('keeps the new state of a module whose list was replaced during the request', async () => {
+      const { release } = overlapping('/api/sync-modules/Home/arm')
+      const wrapper = mountPage()
+      await flushPromises()
+      await disarmHome(wrapper)
+
+      useRefreshStore().bump()
+      await flushPromises()
+      release.arm!()
+      await flushPromises()
+
+      expect(wrapper.findComponent(SyncModuleCard).props('module').armed).toBe(false)
+    })
+
+    it('copes with a module that left the list during the request', async () => {
+      let armed: (() => void) | undefined
+      let reloads = 0
+      vi.stubGlobal(
+        'fetch',
+        routedFetch((url, init) => {
+          if (url === '/api/sync-modules/Home/arm' && init?.method === 'POST') {
+            return new Promise((resolve) => {
+              armed = () => resolve(jsonResponse({ armed: false }))
+            })
+          }
+          if (url !== '/api/sync-modules') return undefined
+          return Promise.resolve(jsonResponse(reloads++ === 0 ? [makeModule({ armed: true })] : []))
+        }),
+      )
+      const wrapper = mountPage()
+      await flushPromises()
+      await disarmHome(wrapper)
+
+      useRefreshStore().bump()
+      await flushPromises()
+      armed!()
+      await flushPromises()
+
+      expect(useToastStore().message).toBe('Home disarmed')
+      expect(wrapper.findComponent(SyncModuleCard).exists()).toBe(false)
+    })
+
+    it('ignores a reload asked for before a module changed', async () => {
+      const { release, holdReloads } = overlapping('/api/sync-modules/Home/arm')
+      const wrapper = mountPage()
+      await flushPromises()
+      await disarmHome(wrapper)
+
+      holdReloads()
+      useRefreshStore().bump()
+      await flushPromises()
+      release.arm!()
+      await flushPromises()
+      release.reload!()
+      await flushPromises()
+
+      expect(wrapper.findComponent(SyncModuleCard).props('module').armed).toBe(false)
+    })
+
+    it('ignores a reload asked for before a camera changed', async () => {
+      const { release, holdReloads } = overlapping('/api/sync-modules/cameras/Front%20Door/arm')
+      const wrapper = mountPage()
+      await flushPromises()
+      wrapper.findAllComponents(SyncModuleCameraCard)[0]!.vm.$emit('update:armed', false)
+      await flushPromises()
+
+      holdReloads()
+      useRefreshStore().bump()
+      await flushPromises()
+      release.arm!()
+      await flushPromises()
+      release.reload!()
+      await flushPromises()
+
+      expect(wrapper.findAllComponents(SyncModuleCameraCard)[0]!.props('camera').armed).toBe(false)
+    })
+  })
 })
