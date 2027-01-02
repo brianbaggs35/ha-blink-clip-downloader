@@ -1841,6 +1841,44 @@ async def test_count_suspicious_clips(db: ClipDatabase) -> None:
     assert await db.count_suspicious_clips() == 1
 
 
+async def test_a_clip_analyzed_again_counts_once_by_its_latest_verdict(
+    db: ClipDatabase,
+) -> None:
+    for clip_id in ("flagged_twice", "cleared_later", "flagged_later"):
+        await db.add_clip(_make_clip(clip_id))
+    for clip_id, first, second in (
+        ("flagged_twice", True, True),
+        ("cleared_later", True, False),
+        ("flagged_later", False, True),
+    ):
+        await db.add_analysis_result(
+            _make_analysis(
+                clip_id,
+                is_suspicious=first,
+                summary="first run",
+                analyzed_at="2026-01-01T00:00:00+00:00",
+            )
+        )
+        await db.add_analysis_result(
+            _make_analysis(
+                clip_id,
+                is_suspicious=second,
+                summary="second run",
+                analyzed_at="2026-01-02T00:00:00+00:00",
+            )
+        )
+
+    feed = await db.get_suspicious_clips()
+    assert [(c["clip_id"], c["summary"]) for c in feed] == [
+        ("flagged_later", "second run"),
+        ("flagged_twice", "second run"),
+    ]
+    assert await db.count_suspicious_clips() == 2
+    stats = await db.get_analysis_stats()
+    assert stats["total_analyzed"] == 3
+    assert stats["suspicious_count"] == 2
+
+
 @pytest.mark.parametrize("period", ["today", "week", "month"])
 async def test_get_suspicious_clips_period_includes_current(
     db: ClipDatabase, period: str

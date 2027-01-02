@@ -408,6 +408,9 @@ when the clip was recorded, and how many hours later it was analysed. What a
 camera learns about its view and about your car follows recording time, so an
 old clip analysed late does not undo what newer clips taught it. The AI tab's
 Suspicious Activity Feed lists and filters clips by when they were recorded.
+It lists each clip once, by its latest analysis, and the analyzed and
+suspicious counts on the AI and Status tabs count clips the same way, so
+analyzing a clip again does not add it twice.
 
 #### How a clip is never skipped
 
