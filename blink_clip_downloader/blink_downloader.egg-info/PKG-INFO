@@ -10,10 +10,10 @@ Requires-Dist: aiofiles>=25.1.0
 Requires-Dist: asyncpg>=0.32.0
 Requires-Dist: python-slugify>=10.0.1
 Requires-Dist: python-dateutil>=4.0.0
-Requires-Dist: aiosmtplib>=5.1.5
+Requires-Dist: aiosmtplib>=6.0.0
 Requires-Dist: Pillow>=13.0.0
 Requires-Dist: anthropic>=2.25.0
-Requires-Dist: openai>=3.76.1
+Requires-Dist: openai>=3.77.0
 Requires-Dist: numpy>=2.6.0
 Requires-Dist: PyYAML>=6.0.5
 Provides-Extra: test
@@ -23,7 +23,7 @@ Requires-Dist: pytest-cov>=7.1.0; extra == "test"
 Requires-Dist: aioresponses>=0.7.9; extra == "test"
 Requires-Dist: requests>=2.34.2; extra == "test"
 Provides-Extra: vision
-Requires-Dist: ultralytics<9,>=8.4.265; extra == "vision"
+Requires-Dist: ultralytics<9,>=8.4.272; extra == "vision"
 Requires-Dist: opencv-python-headless<6,>=5.1.0.95; extra == "vision"
 Requires-Dist: transformers<6,>=5.27.1; extra == "vision"
 Requires-Dist: facenet-pytorch<3,>=2.6.0; extra == "vision"

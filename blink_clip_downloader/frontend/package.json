@@ -19,16 +19,16 @@
     "test:e2e:coverage": "rm -rf .nyc_output coverage-e2e && VITE_COVERAGE=true npm run build && VITE_COVERAGE=true playwright test && node e2e/generate-coverage-report.mjs"
   },
   "dependencies": {
-    "@fontsource/inter": "^6.0.1",
+    "@fontsource/inter": "^6.0.3",
     "@primeuix/themes": "^3.1.1",
     "@videojs/hlsjs-video": "^10.10.0",
     "@videojs/html": "^10.10.0",
-    "chart.js": "^4.6.4",
+    "chart.js": "^4.6.5",
     "hls.js": "1.7.4",
     "pinia": "^4.1.1",
     "primeicons": "^8.1.0",
     "primevue": "^5.0.7",
-    "vue": "^3.5.48"
+    "vue": "^3.5.49"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -40,13 +40,13 @@
     "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
     "eslint": "^10.17.0",
-    "eslint-config-prettier": "^10.2.0",
+    "eslint-config-prettier": "^10.3.0",
     "eslint-plugin-vue": "^10.14.0",
     "globals": "^17.15.1",
     "istanbul-lib-coverage": "^3.2.2",
     "istanbul-lib-report": "^3.0.1",
     "istanbul-reports": "^3.2.0",
-    "js-yaml": "^5.6.1",
+    "js-yaml": "^5.7.0",
     "jsdom": "^31.3.0",
     "prettier": "^3.10.3",
     "typescript": "~6.0.3",
@@ -57,7 +57,7 @@
     "vue-tsc": "^3.4.5"
   },
   "overrides": {
-    "glob": "^15.0.20",
-    "minimatch": "^11.0.31"
+    "glob": "^15.0.21",
+    "minimatch": "^11.0.33"
   }
 }

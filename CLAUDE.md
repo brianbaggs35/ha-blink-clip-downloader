@@ -610,7 +610,9 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     hooks, and the same comparison gave identical results on 8.4.264 and 8.4.265. 8.4.266 (BCD-305) rebuilt ReID:
     `init_track` takes features instead of the frame, which `BYTETracker` ignores (`with_reid = False`), and
     `register_tracker` now rebinds `model.callbacks`, which `predict` hands to the reused predictor, so
-    `persist=False` still resets a clip's tracks; the comparison (including two clips in a row) matched 8.4.265.
+    `persist=False` still resets a clip's tracks; the comparison (including two clips in a row) matched 8.4.265. 8.4.272
+    (BCD-335) rewrote `Model.predict`'s predictor handling but left `trackers/` alone; boxes, ids and pose keypoints on
+    the same six sequences, run twice over, matched 8.4.266 exactly.
     Since BCD-299 the subclass also reports **the matched detection's own box**, never ByteTrack's Kalman
     estimate, which trails far behind a mover on frames seconds apart, so a comparison of boxes across
     ultralytics versions now compares the detector's.
