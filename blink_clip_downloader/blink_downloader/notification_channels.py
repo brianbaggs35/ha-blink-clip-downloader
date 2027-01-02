@@ -467,7 +467,7 @@ class NotificationDispatcher:
         body = f"Camera: {camera}\nBattery: {battery_state.strip().capitalize()}"
         if battery_voltage is not None:
             body += f"\nVoltage: {battery_voltage / 100:.2f}V"
-        body += f"\nTime: {datetime.now(UTC).isoformat()}"
+        body += f"\nTime: {format_local_time(datetime.now(UTC))}"
 
         if self._mobile_enabled:
             await self.send_mobile(title, body)
