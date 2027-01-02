@@ -21,6 +21,13 @@ from .sql import (
     _suspicious_clips_where,
 )
 
+# Each clip's most recent analysis. Earlier runs are kept as history, but only
+# the latest one is the clip's verdict.
+_LATEST_ANALYSES = (
+    "(SELECT DISTINCT ON (clip_id) * FROM analysis_results "
+    "ORDER BY clip_id, analyzed_at DESC, id DESC)"
+)
+
 
 def _local_day_sql(column: str) -> str:
     """SQL for the local day of the stored time in *column*. Takes the two
@@ -122,10 +129,10 @@ class AnalysisResultsMixin(_DatabaseBase):
                 f"""
                 SELECT ar.*, c.file_path, c.timestamp AS clip_timestamp,
                        c.duration, c.size_bytes
-                FROM analysis_results ar
+                FROM {_LATEST_ANALYSES} ar
                 JOIN clips c ON c.id = ar.clip_id
                 {where}
-                ORDER BY c.timestamp DESC, ar.analyzed_at DESC
+                ORDER BY c.timestamp DESC, ar.clip_id
                 LIMIT ? OFFSET ?
                 """
             ),
@@ -148,11 +155,7 @@ class AnalysisResultsMixin(_DatabaseBase):
                 f"""
                 SELECT ar.clip_id, c.camera, c.timestamp, c.duration,
                        ar.summary, ar.severity, ar.risk_score
-                FROM (
-                    SELECT DISTINCT ON (clip_id) *
-                    FROM analysis_results
-                    ORDER BY clip_id, analyzed_at DESC, id DESC
-                ) ar
+                FROM {_LATEST_ANALYSES} ar
                 JOIN clips c ON c.id = ar.clip_id
                 {where}
                 ORDER BY c.timestamp DESC, ar.clip_id
@@ -174,7 +177,7 @@ class AnalysisResultsMixin(_DatabaseBase):
         return (
             await self._pool.fetchval(
                 _qm(
-                    "SELECT COUNT(*) FROM analysis_results ar "
+                    f"SELECT COUNT(*) FROM {_LATEST_ANALYSES} ar "
                     f"JOIN clips c ON c.id = ar.clip_id {where}"
                 ),
                 *params,
@@ -186,12 +189,14 @@ class AnalysisResultsMixin(_DatabaseBase):
         if self._pool is None:
             return {}
         today_start, today_end = _local_day_bounds(0)
+        # Clips, not runs: a clip analyzed twice is still one clip, and only
+        # its latest verdict counts. The frame figures below are work done.
+        clips = await self._pool.fetchrow(
+            "SELECT COUNT(*) AS total, "
+            "COUNT(*) FILTER (WHERE is_suspicious) AS suspicious "
+            f"FROM {_LATEST_ANALYSES} ar"
+        )
         queries: dict[str, tuple[str, tuple[Any, ...]]] = {
-            "total_analyzed": ("SELECT COUNT(*) FROM analysis_results", ()),
-            "suspicious_count": (
-                "SELECT COUNT(*) FROM analysis_results WHERE is_suspicious",
-                (),
-            ),
             "total_frames_analyzed": (
                 "SELECT COALESCE(SUM(frame_count),0) FROM analysis_results",
                 (),
@@ -204,7 +209,10 @@ class AnalysisResultsMixin(_DatabaseBase):
                 (today_start, today_end),
             ),
         }
-        results: dict[str, Any] = {}
+        results: dict[str, Any] = {
+            "total_analyzed": clips["total"],
+            "suspicious_count": clips["suspicious"],
+        }
         for key, (sql, params) in queries.items():
             results[key] = await self._pool.fetchval(_qm(sql), *params) or 0
 
