@@ -5,6 +5,7 @@ from __future__ import annotations
 import email
 import email.policy
 import json
+import re
 from email.message import EmailMessage
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -734,6 +735,11 @@ async def test_dispatch_battery_alert_calls_all_enabled_channels() -> None:
     dispatcher.send_ha_notification.assert_awaited_once()
     # Discord's "Confidence" field doesn't apply to a battery event.
     assert dispatcher.send_discord.call_args.kwargs.get("confidence") is None
+    # The time reads like a clip alert's, not as a raw UTC timestamp.
+    assert re.search(
+        r"\nTime: \w{3} \d{2} \w{3} \d{4}, \d{2}:\d{2}",
+        dispatcher.send_mobile.call_args.args[1],
+    )
 
 
 async def test_dispatch_battery_alert_only_enabled_channels() -> None:
