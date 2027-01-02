@@ -137,9 +137,9 @@ const hasActiveFilters = computed(() => cameraFilter.value !== 'all' || !!sinceF
 function archiveDateFilters(): { since?: string; until?: string } {
   // A lone left date means that calendar day, not "that day onward".
   // Adding a right date turns the same controls into an inclusive range.
-  const since = sinceFilter.value ? `${sinceFilter.value}T00:00:00+00:00` : undefined
-  const endDate = untilFilter.value || sinceFilter.value
-  const until = endDate ? `${endDate}T23:59:59.999999+00:00` : undefined
+  // Plain dates: only the server knows the add-on's time zone.
+  const since = sinceFilter.value || undefined
+  const until = untilFilter.value || since
   return { since, until }
 }
 

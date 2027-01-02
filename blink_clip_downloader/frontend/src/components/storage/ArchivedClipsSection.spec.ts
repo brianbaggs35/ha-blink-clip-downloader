@@ -250,8 +250,8 @@ describe('ArchivedClipsSection', () => {
     await flushPromises()
 
     const url = fetchMock.mock.calls.at(-1)?.[0] as string
-    expect(url).toContain('since=2026-06-01T00%3A00%3A00%2B00%3A00')
-    expect(url).toContain('until=2026-06-01T23%3A59%3A59.999999%2B00%3A00')
+    expect(url).toContain('since=2026-06-01&')
+    expect(url).toContain('until=2026-06-01')
   })
 
   it('sends an inclusive date range when both dates are selected', async () => {
@@ -266,8 +266,8 @@ describe('ArchivedClipsSection', () => {
     await flushPromises()
 
     const url = fetchMock.mock.calls.at(-1)?.[0] as string
-    expect(url).toContain('since=2026-06-01T00%3A00%3A00%2B00%3A00')
-    expect(url).toContain('until=2026-06-30T23%3A59%3A59.999999%2B00%3A00')
+    expect(url).toContain('since=2026-06-01&')
+    expect(url).toContain('until=2026-06-30')
   })
 
   it('expands an archive and fetches its clips, grouped by camera', async () => {
@@ -1009,8 +1009,8 @@ describe('ArchivedClipsSection', () => {
       .filter((call) => (call[0] as string).startsWith('/api/storage/archive-clips'))
       .at(-1)?.[0] as string
     expect(url).toContain('camera=Front+Door')
-    expect(url).toContain('since=2026-06-01T00%3A00%3A00%2B00%3A00')
-    expect(url).toContain('until=2026-06-30T23%3A59%3A59.999999%2B00%3A00')
+    expect(url).toContain('since=2026-06-01&')
+    expect(url).toContain('until=2026-06-30')
     expect(url).toContain('offset=0')
   })
 
