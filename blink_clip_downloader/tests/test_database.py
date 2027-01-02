@@ -5800,9 +5800,9 @@ async def test_timeline_without_a_pool_is_empty() -> None:
 async def test_security_stats_counts_clips_by_severity(db: ClipDatabase) -> None:
     await _seed_timeline(db)
     stats = await db.get_security_stats()
-    assert stats["by_severity"]["critical"] == 1
-    assert stats["by_severity"]["suspicious"] == 1
-    assert stats["total"] == 4
+    # c2 has a routine and a suspicious event and counts once, as suspicious.
+    assert stats["by_severity"] == {"routine": 1, "suspicious": 1, "critical": 1}
+    assert stats["total"] == 3
     assert stats["days"] == 7
 
 

@@ -357,23 +357,33 @@ class DetectionsMixin(_DatabaseBase):
         }
 
     async def get_security_stats(self, days: int = 7) -> dict[str, Any]:
-        """Counts by severity over the last *days*, for the tab's header."""
+        """Clips with events over the last *days*, for the tab's header.
+
+        Each clip counts once, under its most severe event, so the counts by
+        severity add up to the total.
+        """
         if self._pool is None:
             return {"by_severity": {}, "total": 0, "days": days}
         cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
         rows = await self._pool.fetch(
             _qm(
-                """
-                SELECT se.severity, COUNT(DISTINCT se.clip_id) AS count
-                FROM security_events se
-                JOIN clips c ON c.id = se.clip_id
-                WHERE c.timestamp >= ?
-                GROUP BY se.severity
+                f"""
+                SELECT top_rank, COUNT(*) AS count
+                FROM (
+                    SELECT MAX({_SEVERITY_RANK_SQL}) AS top_rank
+                    FROM security_events se
+                    JOIN clips c ON c.id = se.clip_id
+                    WHERE c.timestamp >= ?
+                    GROUP BY se.clip_id
+                ) worst
+                GROUP BY top_rank
                 """
             ),
             cutoff,
         )
-        by_severity = {str(r["severity"]): int(r["count"]) for r in rows}
+        by_severity = {
+            _SEVERITY_ORDER[int(r["top_rank"])]: int(r["count"]) for r in rows
+        }
         return {
             "by_severity": by_severity,
             "total": sum(by_severity.values()),
