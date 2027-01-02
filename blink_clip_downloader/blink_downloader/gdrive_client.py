@@ -846,11 +846,29 @@ class GDriveClient:
         list/create calls) if no root is available or any step fails —
         callers should treat that as "could not resolve, don't upload
         into an unknown location" rather than falling back to the root.
+
+        A folder remembered from an earlier upload may have been deleted or
+        trashed in Drive since, and a file put into a trashed folder is
+        trashed with it. So the folder is checked each time, and looked up
+        again when it can no longer be used.
         """
-        parent = root_id or self._folder_id
-        if not parent:
+        root = root_id or self._folder_id
+        if not root:
             return None
-        cache_prefix = parent
+        folder = await self._walk_folder_path(root, path_parts)
+        if folder is None:
+            return None
+        usable = await self._folder_usable(folder)
+        if usable:
+            return folder
+        if usable is None or not await self._backup_root_usable(root):
+            return None
+        self._subfolder_cache.clear()
+        return await self._walk_folder_path(root, path_parts)
+
+    async def _walk_folder_path(self, root: str, path_parts: list[str]) -> str | None:
+        """The folder at *path_parts* under *root*, made where it is missing."""
+        parent = cache_prefix = root
         for part in path_parts:
             cache_key = f"{cache_prefix}/{part}"
             cached = self._subfolder_cache.get(cache_key)
@@ -874,6 +892,49 @@ class GDriveClient:
             self._subfolder_cache[cache_key] = parent
             cache_prefix = cache_key
         return parent
+
+    async def _backup_root_usable(self, root: str) -> bool:
+        """Whether uploads under *root* can be kept, noting why not."""
+        usable = await self._folder_usable(root)
+        if usable is False:
+            self.upload_error = (
+                "The Google Drive backup folder has been deleted or is in the trash"
+            )
+            _LOGGER.warning(
+                "%s. Restore it in Drive, or choose another folder on the Storage tab",
+                self.upload_error,
+            )
+        return bool(usable)
+
+    async def _folder_usable(self, folder_id: str) -> bool | None:
+        """Whether *folder_id* is there and not in the trash, or None when
+        Drive could not say."""
+        if folder_id == "root":  # My Drive itself
+            return True
+        if not await self._ensure_valid_token():
+            return None
+        try:
+            session = self._get_session()
+            async with session.get(
+                f"{_DRIVE_API}/files/{folder_id}",
+                params={"fields": "trashed"},
+                headers=self._auth_headers(),
+                timeout=_HTTP_TIMEOUT,
+            ) as resp:
+                if resp.status == 404:
+                    return False
+                if resp.status != 200:
+                    _LOGGER.warning(
+                        "Could not check a Google Drive folder: HTTP %d", resp.status
+                    )
+                    await self._note_refusal(resp, "checking a folder")
+                    return None
+                data = await resp.json()
+        except _JSON_ERRORS as exc:
+            _LOGGER.warning("Could not check a Google Drive folder: %s", exc)
+            self._note_error(exc)
+            return None
+        return not data.get("trashed", False)
 
     # ------------------------------------------------------------------
     # Upload / delete / quota

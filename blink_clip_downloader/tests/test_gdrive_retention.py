@@ -132,6 +132,12 @@ class FakeDrive:
             body["nextPageToken"] = str(start + self.page_size)
         return web.json_response(body)
 
+    async def _get(self, request: web.Request) -> web.Response:
+        entry = self.files.get(request.match_info["file_id"])
+        if entry is None:
+            return web.Response(status=404)
+        return web.json_response({"trashed": entry["trashed"]})
+
     async def _create(self, request: web.Request) -> web.Response:
         data = await request.json()
         file_id = self.folder(data["name"], data["parents"][0])
@@ -162,6 +168,7 @@ class FakeDrive:
         app = web.Application()
         app.router.add_get("/files", self._list)
         app.router.add_post("/files", self._create)
+        app.router.add_get("/files/{file_id}", self._get)
         app.router.add_patch("/files/{file_id}", self._update)
         app.router.add_post("/upload", self._start_upload)
         app.router.add_put("/upload/{key}", self._finish_upload)
