@@ -124,4 +124,6 @@ async def test_retention_off_does_not_ask_what_to_keep(app):
 
     app._protection.protected_paths.assert_not_awaited()
     app._db.get_recorded_clip_times.assert_not_awaited()
-    app._storage.apply_retention_policy_paths.assert_called_once_with({}, set(), set())
+    app._storage.apply_retention_policy_paths.assert_called_once_with(
+        {}, set(), set(), set()
+    )

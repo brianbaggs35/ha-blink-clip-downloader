@@ -557,7 +557,8 @@ archived clips does not shrink the ZIP, though deleting the last one
 Retention skips [protected clips](#protected-clips). Otherwise it only deletes
 clips this add-on downloaded, and their thumbnails.
 Other videos and photos under `download_path` are left alone, as are your own
-folders, including empty ones. A file counts as the add-on's when:
+folders, including empty ones. The thumbnail of an archived clip stays for as
+long as the clip is in the library. A file counts as the add-on's when:
 
 - the clip library has a record of downloading it, or
 - it has no record (`enable_library_db` off, or files left over from an earlier

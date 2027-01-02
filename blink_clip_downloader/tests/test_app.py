@@ -619,7 +619,18 @@ async def test_poll_cycle_retention_is_told_which_files_are_the_add_ons(app):
     app._config.enable_library_db = True
     app._db.get_recorded_clip_times = AsyncMock(
         return_value=[
-            {"camera": "Old Name", "file_path": "/share/a.mp4", "timestamp": "t1"}
+            {
+                "camera": "Old Name",
+                "file_path": "/share/a.mp4",
+                "timestamp": "t1",
+                "archived": False,
+            },
+            {
+                "camera": "Old Name",
+                "file_path": "/share/b.mp4",
+                "timestamp": "t2",
+                "archived": True,
+            },
         ]
     )
     app._downloader.list_camera_names = MagicMock(return_value=["Front Door"])
@@ -628,7 +639,10 @@ async def test_poll_cycle_retention_is_told_which_files_are_the_add_ons(app):
 
     app._db.get_recorded_clip_times.assert_awaited_once_with("import-")
     app._storage.apply_retention_policy_paths.assert_called_once_with(
-        {"/share/a.mp4": "t1"}, {"Old Name", "Front Door"}, set()
+        {"/share/a.mp4": "t1", "/share/b.mp4": "t2"},
+        {"Old Name", "Front Door"},
+        set(),
+        {"/share/b.mp4"},
     )
 
 
@@ -639,7 +653,9 @@ async def test_poll_cycle_retention_reads_no_records_without_a_library(app):
     await app._poll_cycle()
 
     app._db.get_recorded_clip_times.assert_not_awaited()
-    app._storage.apply_retention_policy_paths.assert_called_once_with({}, set(), set())
+    app._storage.apply_retention_policy_paths.assert_called_once_with(
+        {}, set(), set(), set()
+    )
 
 
 async def test_poll_cycle_logs_when_archiver_compresses_clips(app):

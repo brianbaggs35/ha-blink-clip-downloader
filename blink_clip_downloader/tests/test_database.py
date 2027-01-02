@@ -392,6 +392,9 @@ async def test_get_recorded_clip_times_leaves_out_library_scan_rows(
         (_make_clip()["camera"], _make_clip()["path"])
     ]
     assert rows[0]["timestamp"] == _make_clip()["timestamp"]
+    assert rows[0]["archived"] is False
+    await db.mark_archived(_make_clip()["id"], "/share/archive.zip")
+    assert (await db.get_recorded_clip_times("import-"))[0]["archived"] is True
 
 
 async def test_get_recorded_clip_times_without_a_database() -> None:

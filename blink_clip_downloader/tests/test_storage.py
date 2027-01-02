@@ -240,6 +240,24 @@ def test_retention_deletes_old_clips_and_their_thumbnails(tmp_path):
     assert not thumb.exists()
 
 
+def test_retention_keeps_an_archived_clips_thumbnail(tmp_path):
+    """The video is in the ZIP and the record stays, so the picture does."""
+    s = make_storage(tmp_path, retention_days=7)
+    archived = _clip(s, days_old=20)
+    archived.unlink()
+    picture = _write(archived.with_suffix(".jpg"))
+    other = _clip(s, days_old=30)
+    other_picture = _write(other.with_suffix(".jpg"))
+    recorded = {
+        str(path): (datetime.now(UTC) - timedelta(days=30)).isoformat()
+        for path in (archived, other)
+    }
+
+    assert s.apply_retention_policy_paths(recorded, archived={str(archived)}) == [other]
+    assert picture.exists()
+    assert not other_picture.exists()
+
+
 def test_retention_keeps_recent_clips(tmp_path):
     s = make_storage(tmp_path, retention_days=30)
     clip = _clip(s)

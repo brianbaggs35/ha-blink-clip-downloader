@@ -211,6 +211,7 @@ class StorageManager:
         recorded: Mapping[str, str] | None = None,
         cameras: Iterable[str] = (),
         keep: AbstractSet[str] = frozenset(),
+        archived: AbstractSet[str] = frozenset(),
     ) -> list[Path]:
         """Delete this add-on's clips (and thumbnails) older than *retention_days*.
 
@@ -224,7 +225,8 @@ class StorageManager:
         camera folder. A thumbnail goes with its clip. Age is the clip's
         recording time, or the file's mtime if that cannot be read. The
         clips in *keep* (``file_path``, see clip_protection.py) and their
-        thumbnails stay whatever their age.
+        thumbnails stay whatever their age. So does the thumbnail of a clip in
+        *archived*: its record, and the video in the ZIP, are still there.
 
         Returns the deleted clip (``.mp4``) paths so the caller can remove
         the matching rows from the ClipDatabase — this class has no DB
@@ -245,6 +247,7 @@ class StorageManager:
             for suffix in (_CLIP_SUFFIX, _THUMB_SUFFIX)
             for f in files
             if f.suffix == suffix
+            and not (suffix == _THUMB_SUFFIX and _clip_of(f) in archived)
             and self._delete_if_expired(f, cutoff, recorded, known, keep)
         ]
 
@@ -478,6 +481,11 @@ class StorageManager:
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
+
+
+def _clip_of(thumbnail: Path) -> str:
+    """The ``file_path`` of the clip *thumbnail* belongs to."""
+    return str(thumbnail.with_suffix(_CLIP_SUFFIX))
 
 
 def remove_thumbnails(
