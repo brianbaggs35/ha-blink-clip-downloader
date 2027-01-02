@@ -70,10 +70,8 @@ _FEEDBACK_THRESHOLD_STEP = 0.05
 # false positives shouldn't be able to push the threshold to near-1.0.
 _FEEDBACK_THRESHOLD_MAX_STEPS = 3
 
-# The auto-tuned threshold is never allowed to drop the admin's own floor by
-# more than this, nor rise above this absolute ceiling.
-_FEEDBACK_THRESHOLD_FLOOR_DELTA = 0.15
-
+# The highest the ratings can raise the threshold to. An owner's own setting
+# above it is kept.
 _FEEDBACK_THRESHOLD_CEILING = 0.95
 
 # Recent corrections folded into the prompt (see get_prompt_corrections) are
@@ -335,10 +333,7 @@ class AdaptiveLearningMixin(_DatabaseBase):
             false_positives // _FEEDBACK_FALSE_POSITIVES_PER_STEP,
         )
         adjusted = base_threshold + steps * _FEEDBACK_THRESHOLD_STEP
-        return max(
-            base_threshold - _FEEDBACK_THRESHOLD_FLOOR_DELTA,
-            min(_FEEDBACK_THRESHOLD_CEILING, adjusted),
-        )
+        return max(base_threshold, min(_FEEDBACK_THRESHOLD_CEILING, adjusted))
 
     async def get_prompt_corrections(
         self, camera: str, limit: int = _FEEDBACK_PROMPT_CORRECTIONS_LIMIT

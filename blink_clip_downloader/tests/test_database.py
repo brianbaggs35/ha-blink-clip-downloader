@@ -5126,7 +5126,17 @@ async def test_effective_threshold_capped_at_max_steps(db: ClipDatabase) -> None
 async def test_effective_threshold_never_exceeds_ceiling(db: ClipDatabase) -> None:
     await _add_n_feedback(db, "Front Door", n=20, false_positives=20)
     threshold = await db.get_effective_confidence_threshold("Front Door", 0.9)
-    assert threshold <= 0.95
+    assert threshold == pytest.approx(0.95)
+
+
+@pytest.mark.parametrize("false_positives", [0, 20])
+async def test_effective_threshold_never_goes_below_the_configured_one(
+    db: ClipDatabase, false_positives: int
+) -> None:
+    """A setting above the ceiling is kept: ratings may only make alerts rarer."""
+    await _add_n_feedback(db, "Front Door", n=20, false_positives=false_positives)
+    threshold = await db.get_effective_confidence_threshold("Front Door", 0.99)
+    assert threshold == pytest.approx(0.99)
 
 
 async def test_effective_threshold_without_init_returns_base() -> None:
