@@ -3821,6 +3821,14 @@ Signing in as a different Google account forgets the remembered folder,
 since it belongs to the old one. **Disconnect** is unchanged: it revokes the
 sign-in and forgets everything, folder included.
 
+### A backup folder in the trash
+
+Before each upload the add-on checks the folder it is about to use. If a date
+or camera folder it made earlier has been deleted or moved to Drive's trash, it
+makes a new one. If the backup folder itself has, the upload is recorded as
+failed with that reason: restore the folder in Drive, or choose another on the
+Storage tab, then press **Retry All Failed**.
+
 ### Failed uploads
 
 A network outage or a temporary Google Drive error (a timeout or a server
