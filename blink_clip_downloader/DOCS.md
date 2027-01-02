@@ -900,6 +900,11 @@ it somewhere else if you might want it, then delete it from the list. New clips
 are not added to such a ZIP; they go into a numbered one beside it
 (`blink_archive_YYYY-MM_2.zip`).
 
+A ZIP holds each clip under its camera and file name. With a `filename_format`
+that has no date (`{camera}`, say), clips from different days share a name, so a
+month then takes several numbered ZIPs, one for each. The default format keeps
+a month in one ZIP.
+
 #### Archive age limit
 
 Monthly archives are kept for ever unless you set an age limit on the Storage

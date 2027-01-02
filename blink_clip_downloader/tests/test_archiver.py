@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 import pytest
 
 from blink_downloader import archive_cache, zip_journal
-from blink_downloader.archiver import ClipArchiver
+from blink_downloader.archiver import ClipArchiver, _name_taken, find_archive_member
 
 
 def _make_archiver(
@@ -1159,3 +1159,86 @@ async def test_no_zip_counts_as_left_over_while_the_library_is_off(
     assert await archiver.unrecorded_archives() == []
     assert await archiver.remove_unrecorded_archive(str(zip_path)) is False
     assert zip_path.exists()
+
+
+# ------------------------------------------------------------------
+# Two clips with one file name (a filename_format with no date)
+# ------------------------------------------------------------------
+
+
+def _same_name_clips(tmp_path: Path, *days: str) -> list[dict]:
+    """One ``Cam.mp4`` per June day, each in its own date folder."""
+    clips = []
+    for day in days:
+        src = tmp_path / f"2024-06-{day}" / "Cam.mp4"
+        src.parent.mkdir(exist_ok=True)
+        src.write_bytes(f"video of June {day}".encode())
+        clips.append(
+            {
+                "id": day,
+                "camera": "Cam",
+                "file_path": str(src),
+                "timestamp": f"2024-06-{day}T00:00:00+00:00",
+            }
+        )
+    return clips
+
+
+def _played(db: MagicMock) -> dict[str, bytes]:
+    """What each clip recorded as archived would play."""
+    played = {}
+    for args in db.mark_archived.await_args_list:
+        clip_id, zip_path = args.args
+        member = find_archive_member(zip_path, "Cam", f"/x/2024-06-{clip_id}/Cam.mp4")
+        assert member is not None
+        with zipfile.ZipFile(zip_path) as zf:
+            played[clip_id] = zf.read(member)
+    return played
+
+
+async def test_two_clips_with_one_name_go_into_two_zips(tmp_path: Path) -> None:
+    """A second entry of that name would hide the first clip's video."""
+    clips = _same_name_clips(tmp_path, "01", "02", "03")
+    archiver, db = _make_archiver(tmp_path, clips=clips)
+
+    async def recorded_groups() -> list[dict]:
+        return [
+            {"archive_path": args.args[1]} for args in db.mark_archived.await_args_list
+        ]
+
+    db.get_archive_groups = AsyncMock(side_effect=recorded_groups)
+
+    assert len(await archiver.run()) == 3
+
+    assert [z.name for z in sorted((tmp_path / "archives").glob("*.zip"))] == [
+        "blink_archive_2024-06.zip",
+        "blink_archive_2024-06_2.zip",
+        "blink_archive_2024-06_3.zip",
+    ]
+    assert _played(db) == {
+        day: f"video of June {day}".encode() for day in ("01", "02", "03")
+    }
+
+
+async def test_a_later_run_does_not_hide_an_archived_clip(tmp_path: Path) -> None:
+    first, second = _same_name_clips(tmp_path, "01", "02")
+    archiver, db = _make_archiver(tmp_path, clips=[first])
+    await archiver.run()
+    main = tmp_path / "archives" / "blink_archive_2024-06.zip"
+    before = main.read_bytes()
+    db.get_clips_to_archive.return_value = [second]
+    db.get_archive_groups.return_value = [{"archive_path": str(main)}]
+
+    assert len(await archiver.run()) == 1
+
+    assert main.read_bytes() == before
+    assert _played(db) == {"01": b"video of June 01", "02": b"video of June 02"}
+
+
+async def test_a_zip_that_cannot_be_read_is_left_to_the_write(tmp_path: Path) -> None:
+    (clip,) = _same_name_clips(tmp_path, "01")
+    zip_path = tmp_path / "blink.zip"
+
+    assert not _name_taken(zip_path, "Cam/Cam.mp4", Path(clip["file_path"]))
+    zip_path.write_bytes(b"not a zip")
+    assert not _name_taken(zip_path, "Cam/Cam.mp4", Path(clip["file_path"]))

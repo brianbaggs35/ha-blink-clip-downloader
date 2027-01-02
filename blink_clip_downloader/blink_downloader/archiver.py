@@ -7,6 +7,7 @@ import contextlib
 import logging
 import re
 import zipfile
+import zlib
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -66,6 +67,37 @@ def find_archive_member(
             return candidate
     same_name = [name for name in names if Path(name).name == filename]
     return same_name[0] if len(same_name) == 1 else None
+
+
+def _member_name(clip: dict[str, Any], src: Path) -> str:
+    """The name *clip*'s video is stored under in its monthly ZIP."""
+    return f"{clip.get('camera', 'unknown')}/{src.name}"
+
+
+def _crc32(path: Path) -> int:
+    crc = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(1 << 20):
+            crc = zlib.crc32(chunk, crc)
+    return crc
+
+
+def _name_taken(zip_path: Path, arcname: str, src: Path) -> bool:
+    """Whether *zip_path* holds a different video under *arcname*.
+
+    Writing *src* there would hide it: every reader of a ZIP gets the last
+    entry of a name. A copy of *src* itself, left by a run that could not
+    record it, does not count. A ZIP or a file that cannot be read is left for
+    the write to report.
+    """
+    if not zip_path.exists():
+        return False
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            held = zf.getinfo(arcname)
+        return (held.file_size, held.CRC) != (src.stat().st_size, _crc32(src))
+    except (KeyError, zipfile.BadZipFile, OSError):
+        return False
 
 
 def extract_archive_member(archive_path: Path | str, member: str, dest: Path) -> None:
@@ -562,10 +594,13 @@ class ClipArchiver:
             except OSError as exc:
                 _LOGGER.warning("Could not remove %s: %s", part, exc)
 
-    async def _writable_zip(self, month: str) -> Path:
+    async def _writable_zip(
+        self, month: str, member: tuple[str, Path] | None = None
+    ) -> Path:
         """The month's ZIP, or the next numbered one beside it while it is
-        damaged, still waiting to be rolled back, without any records, or being
-        deleted."""
+        damaged, still waiting to be rolled back, without any records, being
+        deleted, or holding another video under the name *member* (the entry
+        name and the file) is to be stored as."""
         recorded = await self._recorded_names()
         number = 1
         while True:
@@ -577,7 +612,10 @@ class ClipArchiver:
                     return zip_path
                 if not await asyncio.to_thread(is_readable, zip_path):
                     await self._report_damaged(zip_path)
-                elif zip_path.name in recorded | self._unrecorded_writes:
+                elif zip_path.name in recorded | self._unrecorded_writes and (
+                    member is None
+                    or not await asyncio.to_thread(_name_taken, zip_path, *member)
+                ):
                     return zip_path
             number += 1
 
@@ -622,7 +660,13 @@ class ClipArchiver:
             async with self._zip_lock:
                 if zip_path.name == self._retiring:
                     zip_path = await self._writable_zip(month)
-                recorded = await self._write_clip(zip_path, clip, src)
+                target = zip_path
+                member = (_member_name(clip, src), src)
+                # A filename_format with no date names clips of different days
+                # alike; one of them then goes into the month's next ZIP.
+                if await asyncio.to_thread(_name_taken, target, *member):
+                    target = await self._writable_zip(month, member)
+                recorded = await self._write_clip(target, clip, src)
             if not recorded:
                 continue
 
@@ -638,7 +682,7 @@ class ClipArchiver:
                 continue
 
             archived.append(clip)
-            _LOGGER.debug("Archived %s → %s", src.name, zip_path.name)
+            _LOGGER.debug("Archived %s → %s", src.name, target.name)
 
         return archived
 
@@ -664,7 +708,7 @@ class ClipArchiver:
         Only under ``_zip_lock``. A failure leaves the source file for the next
         run, and is not raised, so it costs no other clip of this one.
         """
-        arcname = f"{clip.get('camera', 'unknown')}/{src.name}"
+        arcname = _member_name(clip, src)
         try:
             # One clip per write, each finished and on disk before its
             # source is deleted; a stop part way through is rolled back
