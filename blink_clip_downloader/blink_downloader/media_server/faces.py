@@ -36,7 +36,7 @@ from ..face_enrollment import (
     suppress_near_duplicates,
 )
 from ..face_outcomes import summarize_face_outcomes
-from ..ffmpeg_output import extract_jpeg_frames
+from ..ffmpeg_output import extract_jpeg_frames, sampled_frame_time
 from ..vision import is_face_recognition_available
 from ..vision.faces import DetectedFace, match_enrollment
 from ..vision.runtime import STAGE_FACE_RECOGNITION
@@ -410,7 +410,7 @@ class FaceRoutesMixin(DetectionSettingsRoutesMixin):
         for index, frame in enumerate(frames):
             for face in await self._face_embedder.detect(frame, thumbnails=True) or []:
                 if face.probability >= MIN_CANDIDATE_PROBABILITY:
-                    found.append((face, round(index * interval, 1)))
+                    found.append((face, round(sampled_frame_time(index, interval), 1)))
         keep = suppress_near_duplicates(
             [face.embedding for face, _ in found],
             [face.quality for face, _ in found],
