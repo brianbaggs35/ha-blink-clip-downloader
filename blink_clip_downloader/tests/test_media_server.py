@@ -8,6 +8,7 @@ import json
 import logging
 import signal
 import sys
+import time
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -12789,3 +12790,44 @@ async def test_vehicle_settings_refuse_what_is_not_text(
     resp = await client.put("/api/vehicle/settings", json=body)
     assert resp.status == 400
     assert await resp.text() == "car_description must be text"
+
+
+@pytest.fixture
+def halifax(monkeypatch: pytest.MonkeyPatch):
+    """The add-on running four hours behind UTC."""
+    monkeypatch.setenv("TZ", "America/Halifax")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("halifax")
+async def test_storage_archive_dates_are_local_days(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    # 22:00 on 10 January and 00:30 on 11 January, local time.
+    await db.add_clip(_make_clip("late", timestamp="2024-01-11T02:00:00+00:00"))
+    await db.add_clip(_make_clip("next", timestamp="2024-01-11T04:30:00+00:00"))
+    for clip_id in ("late", "next"):
+        await db.mark_archived(clip_id, "/archives/2024-01.zip")
+    day = {"since": "2024-01-10", "until": "2024-01-10"}
+
+    groups = await (await client.get("/api/storage/archives", params=day)).json()
+    page = await (
+        await client.get(
+            "/api/storage/archive-clips",
+            params={**day, "archive_path": "/archives/2024-01.zip"},
+        )
+    ).json()
+
+    assert [g["clip_count"] for g in groups] == [1]
+    assert [c["id"] for c in page["items"]] == ["late"]
+
+
+@pytest.mark.parametrize("value", ["2024-13-99", "tomorrow!!"])
+async def test_storage_archive_dates_must_be_dates(
+    client: TestClient, value: str
+) -> None:
+    resp = await client.get("/api/storage/archives", params={"until": value})
+    assert resp.status == 400

@@ -13,12 +13,15 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from aiohttp import web
 
 from .. import archive_cache
+from ..database import local_date_bounds
 from ..gdrive_rules import CleanupRules
 from ..log_text import loggable
 from ..storage import remove_thumbnails
@@ -38,6 +41,24 @@ from .support import (
 _LOGGER = logging.getLogger(__name__)
 
 _gdrive_connect_state: dict = {"phase": "idle"}
+
+
+def _archive_window(q: Mapping[str, str]) -> tuple[str | None, str | None]:
+    """The ``since``/``until`` the Archived Clips filters asked for.
+
+    A plain ``YYYY-MM-DD`` is a whole day in the add-on's own time zone, as the
+    Library counts days: ``since`` starts with it and ``until`` ends with it.
+    """
+    bounds: list[str | None] = []
+    for end, key in enumerate(("since", "until")):
+        value = q.get(key) or None
+        if value and len(value) == len("YYYY-MM-DD"):
+            try:
+                value = local_date_bounds(date.fromisoformat(value))[end]
+            except (ValueError, OverflowError) as exc:
+                raise web.HTTPBadRequest(text=f"{key} must be YYYY-MM-DD") from exc
+        bounds.append(value)
+    return bounds[0], bounds[1]
 
 
 class StorageRoutesMixin(_MediaServerBase):
@@ -135,7 +156,8 @@ class StorageRoutesMixin(_MediaServerBase):
         response at all).
         """
         q = request.rel_url.query
-        filters = {key: q.get(key) or None for key in ("camera", "since", "until")}
+        since, until = _archive_window(q)
+        filters = {"camera": q.get("camera") or None, "since": since, "until": until}
         groups = await self._db.get_archive_groups(**filters)
         # A ZIP with no records has no camera or date to filter on.
         if self._archiver is not None and not any(filters.values()):
@@ -164,11 +186,12 @@ class StorageRoutesMixin(_MediaServerBase):
         if not archive_path:
             raise web.HTTPBadRequest(text="archive_path is required")
 
+        since, until = _archive_window(q)
         page = await self._db.get_archive_clips(
             archive_path=archive_path,
             camera=q.get("camera") or None,
-            since=q.get("since") or None,
-            until=q.get("until") or None,
+            since=since,
+            until=until,
             limit=limit,
             offset=offset,
         )
