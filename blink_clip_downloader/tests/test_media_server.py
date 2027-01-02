@@ -23,6 +23,7 @@ from blink_downloader.analyzer import AnalysisResult
 from blink_downloader.archiver import ClipArchiver
 from blink_downloader.database import ClipDatabase, local_date_bounds
 from blink_downloader.face_enrollment import CANDIDATE_CAPACITY
+from blink_downloader.ffmpeg_output import sampled_frame_time
 from blink_downloader.gdrive_client import (
     DeviceFlowInfo,
     DriveFolder,
@@ -5969,11 +5970,13 @@ async def test_faces_scan_finds_faces_with_their_time_in_the_clip(
     assert body["clip_id"] == "s1"
     assert body["frames_scanned"] == 3
     assert body["duplicates_hidden"] == 0
-    # Frames are 0.5s apart for a 10s clip; best face first.
+    # Frames are 0.5s apart for a 10s clip, the first of them half a spacing
+    # in (see sampled_frame_time); best face first.
     assert [(f["time"], f["quality"]) for f in body["faces"]] == [
-        (1.0, 0.95),
-        (0.5, 0.8),
+        (round(sampled_frame_time(2, 0.5), 1), 0.95),
+        (round(sampled_frame_time(1, 0.5), 1), 0.8),
     ]
+    assert all(f["time"] > 0.5 for f in body["faces"])
     assert all(call.kwargs == {"thumbnails": True} for call in detect.call_args_list)
 
 
