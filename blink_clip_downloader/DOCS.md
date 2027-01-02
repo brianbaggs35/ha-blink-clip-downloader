@@ -3611,7 +3611,9 @@ and at no cost, and adds a **Clips matching your question** section to the repor
 - **What it searches.** The AI's stored description of each analyzed clip and the
   labels the object detector stored for it (person, car, dog and so on). Nothing
   reads video or pictures, and the words are passed to the database as values, never
-  as query text.
+  as query text. A word is matched from the start of a word in the description
+  (*deliver* finds "delivery"), and a word of three letters has to match the whole
+  word or its plural, so *cat* does not find "indicates".
 - **It says what it searched.** The section opens with the cameras, time and words it
   used, so an empty result reads as "no analyzed clip matched this search", not
   "nothing happened". A clip that was never analyzed, or whose description uses

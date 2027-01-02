@@ -168,6 +168,26 @@ def test_double_s_words_keep_their_ss() -> None:
     assert _search("glass").terms == (SearchTerm("glass", ()),)
 
 
+def test_possessive_and_ies_endings_are_removed() -> None:
+    search = _search("the neighbor's deliveries")
+    assert [term.text for term in search.terms] == ["neighbor", "delivery"]
+
+
+@pytest.mark.parametrize(
+    ("term", "pattern"),
+    [
+        ("cat", r"\mcat(s|es)?\M"),
+        ("door", r"\mdoor"),
+        ("delivery", r"\mdeliver(y|ie)"),
+        # A vowel before the "y": its plural only adds an "s".
+        ("driveway", r"\mdriveway"),
+        ("mail-man", r"\mmail\-man"),
+    ],
+)
+def test_a_term_is_looked_for_from_the_start_of_a_word(term: str, pattern: str) -> None:
+    assert SearchTerm(term).pattern == pattern
+
+
 def test_stray_punctuation_around_a_word_is_trimmed() -> None:
     assert _search("-delivery- 'truck'").terms == (
         SearchTerm("delivery", ()),

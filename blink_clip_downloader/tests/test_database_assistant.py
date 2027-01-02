@@ -6,6 +6,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from blink_downloader.assistant_search import ClipSearch, SearchTerm
 from blink_downloader.database import ClipDatabase
 from blink_downloader.database.schema import _MIGRATIONS
@@ -424,6 +426,32 @@ async def test_search_matches_the_description_without_regard_to_case(
     found = await db.search_assistant_clips(_search(terms=(SearchTerm("package"),)), 10)
 
     assert [c["id"] for c in found] == ["door-pkg", "yard-pkg", "yard-old"]
+
+
+@pytest.mark.parametrize(
+    ("term", "found_ids"),
+    [
+        ("cat", ["cats"]),
+        ("van", ["cats"]),
+        ("delivery", ["deliveries"]),
+        ("deliver", ["deliveries"]),
+        ("mail", ["deliveries"]),
+    ],
+)
+async def test_search_does_not_match_inside_other_words(
+    db: ClipDatabase, term: str, found_ids: list[str]
+) -> None:
+    for clip_id, summary in (
+        ("cats", "Two Cats and a van."),
+        ("deliveries", "Deliveries left by the mailbox."),
+        ("neither", "This indicates a relevant location."),
+    ):
+        await _clip(db, clip_id, "Porch", 1)
+        await _analysis(db, clip_id, "Porch", summary=summary)
+
+    found = await db.search_assistant_clips(_search(terms=(SearchTerm(term),)), 10)
+
+    assert [c["id"] for c in found] == found_ids
 
 
 async def test_search_matches_a_detector_label_the_description_never_names(

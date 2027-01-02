@@ -20,6 +20,7 @@ Rules worth keeping:
   report that was always sent.
 * **Text only.** A term matches the AI's stored description of a clip, or a
   label the object detector stored for it. Nothing reads video or pictures.
+  It matches from the start of a word, so "cat" does not find "indicates".
 * **Words, not syntax.** Every term is a short run of letters, digits,
   apostrophes and hyphens, and reaches the database as a bound parameter.
 """
@@ -208,6 +209,21 @@ class SearchTerm:
     text: str
     labels: tuple[str, ...] = ()
 
+    @property
+    def pattern(self) -> str:
+        """The PostgreSQL regular expression that finds this term in a description.
+
+        It starts at the start of a word. A term as short as :data:`MIN_TERM_CHARS`
+        has to be the whole word or its plural ("van", not "vandalism"), and one
+        ending in a consonant and "y" also finds the "ies" plural.
+        """
+        text = self.text
+        if len(text) <= MIN_TERM_CHARS:
+            return rf"\m{re.escape(text)}(s|es)?\M"
+        if text[-1] == "y" and text[-2] not in "aeiou":
+            return rf"\m{re.escape(text[:-1])}(y|ie)"
+        return rf"\m{re.escape(text)}"
+
 
 @dataclass(frozen=True)
 class ClipSearch:
@@ -231,7 +247,11 @@ def _instant(moment: datetime) -> str:
 
 
 def _stem(word: str) -> str:
-    """*word* without a plural ``s``, so "packages" finds "package"."""
+    """*word* without a possessive or plural ending, so that "packages" finds
+    "package", "deliveries" finds "delivery" and "neighbor's" finds "neighbor"."""
+    word = word.removesuffix("'s")
+    if len(word) > 4 and word.endswith("ies"):
+        return f"{word[:-3]}y"
     if len(word) > MIN_TERM_CHARS and word.endswith("s") and not word.endswith("ss"):
         return word[:-1]
     return word
