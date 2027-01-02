@@ -476,3 +476,21 @@ def test_a_tracker_file_that_still_carries_list_api_loads(tmp_path):
         json.dumps({"downloaded_ids": ["a"], "list_api": "v4"}), encoding="utf-8"
     )
     assert ClipTracker(path).is_downloaded("a")
+
+
+def test_the_time_of_the_last_download_survives_a_restart(tmp_path):
+    path = tmp_path / "tracker.json"
+    tracker = ClipTracker(path)
+    assert tracker.last_download is None
+
+    tracker.set_last_download("2026-12-30T01:02:03+00:00")
+    tracker.save()
+
+    assert ClipTracker(path).last_download == "2026-12-30T01:02:03+00:00"
+
+
+def test_a_last_download_time_that_is_not_text_is_ignored(tmp_path):
+    path = tmp_path / "tracker.json"
+    path.write_text('{"last_clip_downloaded_at": 12}', encoding="utf-8")
+
+    assert ClipTracker(path).last_download is None

@@ -401,11 +401,39 @@ SCENARIOS: list[Scenario] = [
         frame_count=8,
         depth_similar=True,
         contact_touching=True,
-        expect_severity=(Severity.NOTEWORTHY, Severity.SUSPICIOUS),
+        expect_severity=(Severity.SUSPICIOUS, Severity.SUSPICIOUS),
         expect_events={SecurityEventType.ANIMAL_ASSET_INTERACTION},
         # Damage, not an intruder: the owner should hear about scratched
         # paintwork without the dog being promoted to a prowler.
         forbid_events={SecurityEventType.IMPACT_CANDIDATE},
+    ),
+    Scenario(
+        name="a dog crosses in front of the protected car with outlines only",
+        detections=_walk(
+            1,
+            [_person_at(90, height=55, ground=295)] * 2
+            + [(250.0, 200.0, 330.0, 300.0)] * 6,
+            label="dog",
+            confidence=0.85,
+        )
+        + _parked(2, MY_CAR, 8),
+        frame_count=8,
+        unavailable_sources=_BASIC,
+        expect_severity=UP_TO_NOTEWORTHY,
+        expect_events={SecurityEventType.ANIMAL_ASSET_INTERACTION},
+        max_event_severity=Severity.NOTEWORTHY,
+    ),
+    Scenario(
+        name="a cat settles beside the protected car for the whole clip",
+        detections=_walk(1, [(300.0, 260.0, 350.0, 290.0)] * 10, label="cat")
+        + _parked(2, MY_CAR, 10),
+        frame_count=10,
+        expect_severity=(Severity.ROUTINE, Severity.NOTEWORTHY),
+        expect_events={
+            SecurityEventType.ASSET_PROXIMITY,
+            SecurityEventType.LOITERING,
+        },
+        max_event_severity=Severity.NOTEWORTHY,
     ),
     Scenario(
         name="a stranger touches the protected car, confirmed by both stages",

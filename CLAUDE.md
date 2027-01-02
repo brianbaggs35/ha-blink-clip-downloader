@@ -607,7 +607,12 @@ smoke/e2e jobs and the Docker image all use 3.14.11, so bump them together.
     against 8.4.255 (BCD-249): `byte_tracker.py`, `trackers/track.py` and `bytetrack.yaml` are unchanged, and the
     same real-model comparison gave identical results on 8.4.253 and 8.4.255. Re-read
     against 8.4.265 (BCD-297): `byte_tracker.py` only moved the velocity reset and box update into overridable
-    hooks, and the same comparison gave identical results on 8.4.264 and 8.4.265.
+    hooks, and the same comparison gave identical results on 8.4.264 and 8.4.265. 8.4.266 (BCD-305) rebuilt ReID:
+    `init_track` takes features instead of the frame, which `BYTETracker` ignores (`with_reid = False`), and
+    `register_tracker` now rebinds `model.callbacks`, which `predict` hands to the reused predictor, so
+    `persist=False` still resets a clip's tracks; the comparison (including two clips in a row) matched 8.4.265. 8.4.272
+    (BCD-335) rewrote `Model.predict`'s predictor handling but left `trackers/` alone; boxes, ids and pose keypoints on
+    the same six sequences, run twice over, matched 8.4.266 exactly.
     Since BCD-299 the subclass also reports **the matched detection's own box**, never ByteTrack's Kalman
     estimate, which trails far behind a mover on frames seconds apart, so a comparison of boxes across
     ultralytics versions now compares the detector's.
@@ -2060,7 +2065,7 @@ finding**: a new or edited workflow must pin every `uses:` to a full commit SHA
 with the version after it (`@<sha>  # v1.2.3`, two spaces for yamllint), give
 a checkout `persist-credentials: false`, set `permissions:` per job, and never
 put a `${{ }}` expression inside a `run:` script (pass it through `env:`). Run
-`pip install zizmor==1.33.1 && zizmor --offline .github/workflows` before pushing
+`pip install zizmor==1.34.0 && zizmor --offline .github/workflows` before pushing
 a workflow change (CI also runs its online audits, which need a token). A
 finding that is deliberate gets `# zizmor: ignore[<rule>] <why>` on its line,
 as the pinned `npm install -g npm@...` steps do.

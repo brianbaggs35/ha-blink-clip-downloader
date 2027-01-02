@@ -312,6 +312,40 @@ async def test_set_tags_nonexistent_returns_false(db: ClipDatabase) -> None:
     assert await db.set_tags("ghost", ["foo"]) is False
 
 
+async def test_add_tag_keeps_the_tags_each_clip_has(db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip("tagged"))
+    await db.add_clip(_make_clip("plain", path="/media/plain.mp4"))
+    await db.add_clip(_make_clip("already", path="/media/already.mp4"))
+    await db.set_tags("tagged", ["night"])
+    await db.set_tags("already", ["parcel", "night"])
+
+    found = await db.add_tag(["tagged", "plain", "already", "ghost"], "parcel")
+
+    assert sorted(found) == ["already", "plain", "tagged"]
+    tags = {c: (await db.get_clip(c) or {})["tags"] for c in found}
+    assert tags == {
+        "tagged": ["night", "parcel"],
+        "plain": ["parcel"],
+        "already": ["parcel", "night"],
+    }
+
+
+async def test_add_tag_to_a_clip_with_an_empty_tag_column(db: ClipDatabase) -> None:
+    await db.add_clip(_make_clip())
+    assert db._pool is not None
+    await db._pool.execute("UPDATE clips SET tags='' WHERE id='clip1'")
+
+    assert await db.add_tag(["clip1"], 'say "hi"') == ["clip1"]
+
+    result = await db.get_clip("clip1")
+    assert result is not None
+    assert result["tags"] == ['say "hi"']
+
+
+async def test_add_tag_without_a_database_changes_nothing() -> None:
+    assert await ClipDatabase().add_tag(["clip1"], "parcel") == []
+
+
 # ------------------------------------------------------------------
 # delete_clip
 # ------------------------------------------------------------------
@@ -1805,6 +1839,44 @@ async def test_count_suspicious_clips(db: ClipDatabase) -> None:
         _make_analysis("c2", is_suspicious=False, confidence=0.1)
     )
     assert await db.count_suspicious_clips() == 1
+
+
+async def test_a_clip_analyzed_again_counts_once_by_its_latest_verdict(
+    db: ClipDatabase,
+) -> None:
+    for clip_id in ("flagged_twice", "cleared_later", "flagged_later"):
+        await db.add_clip(_make_clip(clip_id))
+    for clip_id, first, second in (
+        ("flagged_twice", True, True),
+        ("cleared_later", True, False),
+        ("flagged_later", False, True),
+    ):
+        await db.add_analysis_result(
+            _make_analysis(
+                clip_id,
+                is_suspicious=first,
+                summary="first run",
+                analyzed_at="2026-01-01T00:00:00+00:00",
+            )
+        )
+        await db.add_analysis_result(
+            _make_analysis(
+                clip_id,
+                is_suspicious=second,
+                summary="second run",
+                analyzed_at="2026-01-02T00:00:00+00:00",
+            )
+        )
+
+    feed = await db.get_suspicious_clips()
+    assert [(c["clip_id"], c["summary"]) for c in feed] == [
+        ("flagged_later", "second run"),
+        ("flagged_twice", "second run"),
+    ]
+    assert await db.count_suspicious_clips() == 2
+    stats = await db.get_analysis_stats()
+    assert stats["total_analyzed"] == 3
+    assert stats["suspicious_count"] == 2
 
 
 @pytest.mark.parametrize("period", ["today", "week", "month"])
@@ -5054,7 +5126,17 @@ async def test_effective_threshold_capped_at_max_steps(db: ClipDatabase) -> None
 async def test_effective_threshold_never_exceeds_ceiling(db: ClipDatabase) -> None:
     await _add_n_feedback(db, "Front Door", n=20, false_positives=20)
     threshold = await db.get_effective_confidence_threshold("Front Door", 0.9)
-    assert threshold <= 0.95
+    assert threshold == pytest.approx(0.95)
+
+
+@pytest.mark.parametrize("false_positives", [0, 20])
+async def test_effective_threshold_never_goes_below_the_configured_one(
+    db: ClipDatabase, false_positives: int
+) -> None:
+    """A setting above the ceiling is kept: ratings may only make alerts rarer."""
+    await _add_n_feedback(db, "Front Door", n=20, false_positives=false_positives)
+    threshold = await db.get_effective_confidence_threshold("Front Door", 0.99)
+    assert threshold == pytest.approx(0.99)
 
 
 async def test_effective_threshold_without_init_returns_base() -> None:
@@ -5718,9 +5800,9 @@ async def test_timeline_without_a_pool_is_empty() -> None:
 async def test_security_stats_counts_clips_by_severity(db: ClipDatabase) -> None:
     await _seed_timeline(db)
     stats = await db.get_security_stats()
-    assert stats["by_severity"]["critical"] == 1
-    assert stats["by_severity"]["suspicious"] == 1
-    assert stats["total"] == 4
+    # c2 has a routine and a suspicious event and counts once, as suspicious.
+    assert stats["by_severity"] == {"routine": 1, "suspicious": 1, "critical": 1}
+    assert stats["total"] == 3
     assert stats["days"] == 7
 
 

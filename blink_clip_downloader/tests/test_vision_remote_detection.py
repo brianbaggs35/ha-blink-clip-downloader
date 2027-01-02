@@ -204,8 +204,8 @@ async def test_only_what_the_security_layer_reads_is_kept(
         [
             _hit("person", 0.95, _box(1, 1, 20, 50)),
             _hit("chair", 0.99, _box(1, 1, 20, 50)),  # not a class we surface
-            _hit("dog", 0.49, _box(1, 1, 20, 50)),  # under the confidence floor
-            _hit("dog", 0.5, _box(2, 2, 20, 50)),  # exactly at it
+            _hit("dog", 0.49, _box(30, 1, 50, 50)),  # under the confidence floor
+            _hit("dog", 0.5, _box(60, 2, 80, 50)),  # exactly at it
         ],
     )
     found = await _detector(server).detect([_jpeg()])
@@ -571,3 +571,19 @@ async def test_local_mode_still_runs_depth_and_contact() -> None:
     depth.assert_awaited_once()
     contact.assert_awaited_once()
     assert SOURCE_DEPTH_ESTIMATION in hints.unavailable_sources
+
+
+async def test_one_animal_named_twice_is_reported_once(
+    inference: tuple[FakeInference, TestServer],
+) -> None:
+    fake, server = inference
+    fake.reply = lambda _f: (
+        200,
+        [
+            _hit("person", 0.55, _box(1, 1, 20, 50)),
+            _hit("dog", 0.9, _box(1, 1, 20, 50)),
+        ],
+    )
+    found = await _detector(server).detect([_jpeg()])
+    assert found is not None
+    assert [d.label for d in found] == ["dog"]

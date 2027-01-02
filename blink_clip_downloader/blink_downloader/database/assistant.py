@@ -188,18 +188,19 @@ class AssistantMixin(_DatabaseBase):
     ) -> list[dict[str, Any]]:
         """Analyzed clips matching *search*, best match first, then newest.
 
-        A clip matches a term when its latest analysis summary contains the
-        term's text or the detector saw one of the term's labels in it, so
-        "person" finds a clip whose summary never says the word. With no terms
-        every clip in the window and cameras qualifies. Only the latest
-        analysis of a clip is read, like everywhere else the assistant looks.
+        A clip matches a term when its latest analysis summary has a word the
+        term finds (``SearchTerm.pattern``) or the detector saw one of the
+        term's labels in it, so "person" finds a clip whose summary never says
+        the word. With no terms every clip in the window and cameras qualifies.
+        Only the latest analysis of a clip is read, like everywhere else the
+        assistant looks.
         Every value reaches the database as a parameter; only the *number* of
         terms shapes the SQL text.
         """
         if self._pool is None or limit <= 0:
             return []
         score_sql = " + ".join(
-            "(CASE WHEN ar.summary ILIKE ? OR EXISTS ("
+            "(CASE WHEN ar.summary ~* ? OR EXISTS ("
             "SELECT 1 FROM detected_objects d "
             "WHERE d.clip_id = c.id AND d.label = ANY(?::text[])) "
             "THEN 1 ELSE 0 END)"
@@ -208,7 +209,7 @@ class AssistantMixin(_DatabaseBase):
         params: list[Any] = [
             value
             for term in search.terms
-            for value in (f"%{term.text}%", list(term.labels))
+            for value in (term.pattern, list(term.labels))
         ]
         conditions = ["c.timestamp >= ?"]
         params.append(search.since)

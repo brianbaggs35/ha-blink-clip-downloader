@@ -846,7 +846,12 @@ class VisionPipeline:
             hints, scan_frames[frame_idx], subject, asset_box, target
         )
 
-        if self._config.pose_estimation_enabled:
+        if subject.label != PERSON_LABEL:
+            # The pose model only finds people. Run on an animal it either
+            # finds nothing, which is not a stage that failed, or finds
+            # somebody standing close and lends the animal their posture.
+            hints.not_applicable_sources.append(SOURCE_POSE_ESTIMATION)
+        elif self._config.pose_estimation_enabled:
             posture = await self._pose.analyze(
                 scan_frames[frame_idx], subject.box, asset_box
             )
@@ -1040,13 +1045,13 @@ def _vehicle_pair(vehicle: ProtectedAsset, subjects: list[DetectedObject]) -> _P
     leaving the person actually at the car with a contact nothing could
     confirm.
 
-    A person at the car outranks an animal at it. Theirs is the contact
-    these stages can raise to suspicious or critical — an animal's stays
-    noteworthy whatever confirms it (see security/detector.py's
-    _contact_severity) — and pose only reads people. Examining the dog at a
-    stranger's feet left the stranger's touch unconfirmed and the clip held
-    below the alert band. Only *at* the car, though: a dog on the bonnet is
-    still examined ahead of its owner across the lawn.
+    A person at the car outranks an animal at it. A confirmed touch by
+    either is suspicious (see security/detector.py's _contact_severity), but
+    only a person's can lead to a possible impact, and pose only reads
+    people. Examining the dog at a stranger's feet left the stranger's touch
+    unconfirmed and the clip held below the alert band. Only *at* the car,
+    though: a dog on the bonnet is still examined ahead of its owner across
+    the lawn.
     """
     car = vehicle.box
     assert car is not None

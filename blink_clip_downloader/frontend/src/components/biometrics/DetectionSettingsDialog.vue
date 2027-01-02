@@ -272,7 +272,10 @@ async function save() {
         <div class="setting setting-stacked">
           <div class="setting-text">
             <label for="setting-risk">Flag a clip anyway at this security score</label>
-            <p>Out of 100, even when the AI saw nothing wrong. 0 turns it off.</p>
+            <p>
+              Out of 100, even when the AI saw nothing wrong. An animal touching your car is flagged too. 0 turns both
+              off.
+            </p>
             <p v-if="differs('risk_alert_threshold')" class="setting-source">
               Changed from the add-on configuration ({{ addOnValue('risk_alert_threshold') }}).
               <button type="button" class="link-button" @click="useAddOnValue('risk_alert_threshold')">

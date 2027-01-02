@@ -43,11 +43,14 @@ import GDriveUploadModal from '../storage/GDriveUploadModal.vue'
 import { saveBlob } from '../backup/saveBlob'
 import EvidenceExportDialog from './EvidenceExportDialog.vue'
 import BulkBar from './BulkBar.vue'
+import BulkTagDialog from './BulkTagDialog.vue'
 import { LazyClipModal } from './lazyClipModal'
 import ClipCard from './ClipCard.vue'
 import LibraryFilterFields from './LibraryFilterFields.vue'
 
 const PAGE_SIZE = 48
+// How many pages of nothing but shown clips "Load more…" reads past in one go.
+const MAX_SHOWN_PAGES = 20
 
 const toast = useToastStore()
 const confirm = useConfirm()
@@ -106,6 +109,7 @@ const bulkAnalyzing = ref(false)
 const gdriveConnected = ref(false)
 const showUploadModal = ref(false)
 const showEvidenceDialog = ref(false)
+const showTagDialog = ref(false)
 // Bulk-analyze runs each clip through the same synchronous analyze-now
 // endpoint the per-clip "Analyze Now"/"Re-analyze" buttons use, one at a
 // time — not in parallel like bulkStar. Firing many of
@@ -298,12 +302,19 @@ function clearFilters() {
   library.selectCamera('all')
 }
 
-function buildFilters(page: number): ClipFilters {
+/** Where the next page starts in the server's list: after the clips shown that
+ *  still match. Counting pages instead skipped a clip for each one deleted and
+ *  repeated one for each that had arrived since (BCD-316). */
+function shownCount(): number {
+  return clips.value.filter((c) => !starredOnly.value || c.starred).length
+}
+
+function buildFilters(offset: number): ClipFilters {
   // Archived clips are listed too: a month moving into its ZIP must never make
   // the Library look empty (BCD-61). They play from the ZIP.
   const filters: ClipFilters = {
     limit: PAGE_SIZE,
-    offset: page * PAGE_SIZE,
+    offset,
     sort: sortOrder.value,
     includeArchived: true,
   }
@@ -333,6 +344,55 @@ function buildFilters(page: number): ClipFilters {
 // still the most recently fired request by the time it resolves.
 let requestSeq = 0
 
+/** `result`, a first page just fetched, followed by what "Load more…" had
+ *  already added below it (BCD-62). Null when the two no longer meet: more
+ *  than a page of clips arrived, so keeping the old ones would leave a hole. */
+function mergeFirstPage(result: ClipListItem[]): ClipListItem[] | null {
+  const shownAt = new Map(clips.value.map((c, i) => [c.id, i]))
+  // Everything shown after the last clip of the new page still follows it.
+  // What was above it and is not in the page has been deleted.
+  const last = result.reduce((at, c) => Math.max(at, shownAt.get(c.id) ?? -1), -1)
+  if (last < 0) return null
+  const fresh = new Set(result.map((c) => c.id))
+  return result.concat(clips.value.slice(last + 1).filter((c) => !fresh.has(c.id)))
+}
+
+/** Reads the first page into the list. False when the page counter is to stay
+ *  as it is: a newer load has started, or a refresh was merged in place. */
+async function loadFirstPage(seq: number, silent: boolean): Promise<boolean> {
+  const result = await listClips(buildFilters(0))
+  if (seq !== requestSeq) return false
+  // A background refresh swaps the first page in place; the page counter and
+  // the button stay as they were.
+  const merged = silent && currentPage.value > 0 ? mergeFirstPage(result) : null
+  clips.value = merged ?? result
+  if (merged) return false
+  hasMore.value = result.length === PAGE_SIZE
+  return true
+}
+
+/** Adds the clips that follow the ones shown. False when a newer load has
+ *  started. */
+async function loadNextPage(seq: number): Promise<boolean> {
+  const shown = new Set(clips.value.map((c) => c.id))
+  let offset = shownCount()
+  // A page of nothing but shown clips means a page or more has arrived since,
+  // so read on, or the button would fetch the same ones for ever. Bounded, so
+  // that a server answering every offset alike cannot spin the page.
+  for (let tries = 0; ; tries++) {
+    const result = await listClips(buildFilters(offset))
+    if (seq !== requestSeq) return false
+    const added = result.filter((c) => !shown.has(c.id))
+    const full = result.length === PAGE_SIZE
+    if (added.length || !full || tries === MAX_SHOWN_PAGES) {
+      clips.value = clips.value.concat(added)
+      hasMore.value = full
+      return true
+    }
+    offset += PAGE_SIZE
+  }
+}
+
 async function loadClips(page: number, silent = false) {
   const seq = ++requestSeq
   if (page === 0 && !silent) {
@@ -340,20 +400,8 @@ async function loadClips(page: number, silent = false) {
     clips.value = []
   }
   try {
-    const result = await listClips(buildFilters(page))
-    if (seq !== requestSeq) return
-    if (page === 0 && silent && currentPage.value > 0) {
-      // A background refresh swaps the first page in place and keeps what
-      // "Load more…" had already added (BCD-62). Clips that have since
-      // shifted down into the tail are dropped from it by id, and the page
-      // counter and the button stay as they were.
-      const fresh = new Set(result.map((c) => c.id))
-      clips.value = result.concat(clips.value.slice(PAGE_SIZE).filter((c) => !fresh.has(c.id)))
-      return
-    }
-    clips.value = page === 0 ? result : clips.value.concat(result)
-    hasMore.value = result.length === PAGE_SIZE
-    currentPage.value = page
+    const moved = page > 0 ? await loadNextPage(seq) : await loadFirstPage(seq, silent)
+    currentPage.value = moved ? page : currentPage.value
   } catch {
     if (seq === requestSeq && !silent) toast.show('Failed to load clips', true)
   } finally {
@@ -537,7 +585,7 @@ function selectAllVisible() {
   selectedIds.value = new Set(clips.value.map((c) => c.id))
 }
 
-async function bulkStar() {
+async function bulkStar(starred: boolean) {
   if (!selectedIds.value.size) return
   const ids = [...selectedIds.value]
   // Per-clip, not Promise.all's all-or-nothing: one failed request used to
@@ -546,20 +594,28 @@ async function bulkStar() {
   // the successful half invisible until a manual refresh.
   const results = await Promise.all(
     ids.map((id) =>
-      starClip(id, true).then(
+      starClip(id, starred).then(
         () => true,
         () => false,
       ),
     ),
   )
-  const starred = results.filter(Boolean).length
-  if (starred) toast.show(`Starred ${starred} clip(s)`)
-  if (starred < ids.length) {
-    toast.show(`Could not star ${ids.length - starred} clip(s)`, true)
+  const done = results.filter(Boolean).length
+  if (done) toast.show(`${starred ? 'Starred' : 'Unstarred'} ${done} clip(s)`)
+  if (done < ids.length) {
+    toast.show(`Could not ${starred ? 'star' : 'unstar'} ${ids.length - done} clip(s)`, true)
   }
   toggleSelectMode(false)
   void loadClips(0)
   void loadStats()
+}
+function onTagged({ tagged, missing }: { tagged: string[]; missing: string[] }) {
+  showTagDialog.value = false
+  if (tagged.length) toast.show(`Tagged ${tagged.length} clip(s)`)
+  if (missing.length) toast.show(`${missing.length} clip(s) are no longer in the library`, true)
+  toggleSelectMode(false)
+  void loadClips(0)
+  void loadTags()
 }
 // Long enough to read a message that says what was left out, and why.
 const PARTIAL_TOAST_MS = 8000
@@ -686,6 +742,19 @@ function closeModal() {
   playlist.value = null
   playThrough.value = false
 }
+// Next on the last clip loaded reads the following page first. One at a time,
+// so a held key does not ask for several.
+let loadingNext = false
+async function loadThenStep(from: string) {
+  if (loadingNext || !hasMore.value) return
+  loadingNext = true
+  await loadClips(currentPage.value + 1)
+  loadingNext = false
+  // The viewer may have moved on or been closed while the page was on its way.
+  if (activeClipId.value !== from) return
+  const next = clips.value[clips.value.findIndex((c) => c.id === from) + 1]
+  if (next) activeClipId.value = next.id
+}
 function onNav(dir: number) {
   startAt.value = null
   if (!activeClipId.value) return
@@ -704,6 +773,7 @@ function onNav(dir: number) {
   if (idx < 0) return
   const next = idx + dir
   if (next >= 0 && next < clips.value.length) activeClipId.value = clips.value[next].id
+  else if (dir > 0) void loadThenStep(activeClipId.value)
 }
 async function onDeleted(id: string) {
   const idx = clips.value.findIndex((c) => c.id === id)
@@ -951,6 +1021,13 @@ onUnmounted(() => {
       @uploaded="onUploadComplete"
     />
 
+    <BulkTagDialog
+      v-if="showTagDialog"
+      :clip-ids="[...selectedIds]"
+      :available-tags="tags"
+      @close="showTagDialog = false"
+      @tagged="onTagged"
+    />
     <EvidenceExportDialog
       v-if="showEvidenceDialog"
       :clip-ids="[...selectedIds]"
@@ -967,7 +1044,9 @@ onUnmounted(() => {
       :analyzing="bulkAnalyzing"
       :ai-enabled="aiEnabled"
       :gdrive-enabled="gdriveConnected"
-      @star="bulkStar"
+      @star="bulkStar(true)"
+      @unstar="bulkStar(false)"
+      @tag="showTagDialog = true"
       @delete="bulkDelete"
       @zip="bulkZip"
       @evidence="showEvidenceDialog = true"

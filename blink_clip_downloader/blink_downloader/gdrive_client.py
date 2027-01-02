@@ -685,15 +685,16 @@ class GDriveClient:
     # Folders
     # ------------------------------------------------------------------
 
-    async def list_folders(self, parent_id: str = "root") -> list[DriveFolder]:
+    async def list_folders(self, parent_id: str = "root") -> list[DriveFolder] | None:
         """List the non-trashed folders directly inside *parent_id*.
 
         Defaults to the Drive root, so the folder browser can drill down one
         level at a time (breadcrumb navigation) rather than showing every
-        folder in the account flattened into one list. Empty when the listing
-        could not be read.
+        folder in the account flattened into one list. None when the listing
+        could not be read, so that it is not shown as a folder with nothing in
+        it.
         """
-        return await self._child_folders(parent_id) or []
+        return await self._child_folders(parent_id)
 
     async def _child_folders(self, parent_id: str) -> list[DriveFolder] | None:
         """Every folder directly inside *parent_id*, or None.

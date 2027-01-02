@@ -770,8 +770,9 @@ configuration:
     description: >-
       Risikobewertung (0-100), ab der ein Clip als verdächtig markiert wird,
       auch wenn das KI-Modell ihn als unauffällig eingestuft hat. Der
-      Standardwert 75 deckt nur den kritischen Bereich ab. 0 lässt das Urteil
-      des Modells endgültig sein.
+      Standardwert 75 deckt nur den kritischen Bereich ab. Ein Tier, das ein
+      Fahrzeug nachweislich berührt, wird unabhängig von der Bewertung ebenfalls
+      markiert. 0 lässt das Urteil des Modells endgültig sein.
   ai_routine_door_use_enabled:
     name: Normale Türnutzung als unauffällig behandeln
     description: >-

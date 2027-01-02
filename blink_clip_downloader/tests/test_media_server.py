@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import signal
 import sys
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
@@ -23,6 +24,7 @@ from blink_downloader.analyzer import AnalysisResult
 from blink_downloader.archiver import ClipArchiver
 from blink_downloader.database import ClipDatabase, local_date_bounds
 from blink_downloader.face_enrollment import CANDIDATE_CAPACITY
+from blink_downloader.ffmpeg_output import sampled_frame_time
 from blink_downloader.gdrive_client import (
     DeviceFlowInfo,
     DriveFolder,
@@ -3738,21 +3740,22 @@ async def test_ai_camera_configs_put_clears_removed_custom_prompt(
 def test_is_moondream_installed_inserts_path_when_dir_exists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The packages dir is prepended to sys.path so the import below can find it."""
+    """The packages dir is added to sys.path so the import below can find it, and
+    added last so nothing in it replaces the image's own packages."""
     from blink_downloader.media_server import ai as ms
 
     fake_dir = tmp_path / "moondream_packages"
     fake_dir.mkdir()
     monkeypatch.setattr(ms, "_MOONDREAM_PACKAGES_DIR", fake_dir)
     monkeypatch.delitem(sys.modules, "moondream", raising=False)
-    # A copy, so the in-place sys.path.insert() below mutates only this
+    # A copy, so the in-place sys.path.append() below mutates only this
     # test's copy — monkeypatch restores the original list reference
     # (discarding the copy) at teardown, regardless of what was inserted.
     monkeypatch.setattr(sys, "path", list(sys.path))
 
     assert str(fake_dir) not in sys.path
     ms._is_moondream_installed()
-    assert str(fake_dir) in sys.path
+    assert sys.path[-1] == str(fake_dir)
 
 
 def test_is_moondream_installed_true_when_importable(
@@ -4988,7 +4991,7 @@ async def test_moondream_run_install_success(
     from blink_downloader.media_server import ai as ms
 
     ms._moondream_install_state = {"status": "idle", "log": ""}
-    # A copy, so the install flow's sys.path.insert() mutates only this
+    # A copy, so the install flow's sys.path.append() mutates only this
     # test's copy — monkeypatch restores the original list reference at
     # teardown regardless of what got inserted into the copy.
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -5019,6 +5022,7 @@ async def test_moondream_run_install_success(
         ):
             _ = await captured[0]
         assert ms._moondream_install_state["status"] == "installed"
+        assert sys.path[-1] == str(fake_pkg_dir)
     finally:
         ms._moondream_install_state = {"status": "idle", "log": ""}
 
@@ -5041,7 +5045,7 @@ async def test_moondream_run_install_success_leaves_existing_sys_path_alone(
     fake_pkg_dir = tmp_path / "moondream_packages"
     # Bound to a name and asserted on below instead of reading sys.path
     # back: the list monkeypatch installs *is* the object the code under
-    # test mutates (media_server's `sys.path.insert(0, pkg)`), so the two
+    # test mutates (media_server's `sys.path.append(pkg)`), so the two
     # are equivalent, and this keeps the assertion pointed at the state
     # this test set up rather than at the ambient interpreter's.
     fake_sys_path = [str(fake_pkg_dir), *sys.path]
@@ -5118,11 +5122,51 @@ async def test_moondream_run_install_timeout(
     # A sync (non-coroutine-returning) side_effect raises before wait_for's
     # inner coroutine is ever created, so nothing is left un-awaited.
     mock_proc = MagicMock()
+    mock_proc.pid = 4321
+    mock_proc.wait = AsyncMock()
     mock_proc.communicate = MagicMock(side_effect=asyncio.TimeoutError)
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    spawn = AsyncMock(return_value=mock_proc)
+    with (
+        patch("asyncio.create_subprocess_exec", spawn),
+        patch("os.killpg") as killpg,
+    ):
         _ = await captured[0]
 
     assert ms._moondream_install_state["status"] == "failed"
+    assert "timed out" in ms._moondream_install_state["log"].lower()
+    # pip and everything it started are stopped, not left writing.
+    assert spawn.await_args.kwargs["start_new_session"] is True
+    killpg.assert_called_once_with(4321, signal.SIGKILL)
+    mock_proc.wait.assert_awaited_once()
+    ms._moondream_install_state = {"status": "idle", "log": ""}
+
+
+async def test_moondream_run_install_timeout_after_pip_exited(
+    client: TestClient, hold_back_task: HoldBackTask
+) -> None:
+    from blink_downloader.media_server import ai as ms
+
+    ms._moondream_install_state = {"status": "idle", "log": ""}
+
+    with (
+        patch(
+            "blink_downloader.media_server.ai._is_moondream_installed",
+            return_value=False,
+        ),
+        hold_back_task("_run_install") as captured,
+    ):
+        resp = await client.post("/api/ai/moondream/install")
+    assert resp.status == 200
+
+    mock_proc = MagicMock()
+    mock_proc.wait = AsyncMock()
+    mock_proc.communicate = MagicMock(side_effect=asyncio.TimeoutError)
+    with (
+        patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)),
+        patch("os.killpg", side_effect=ProcessLookupError),
+    ):
+        _ = await captured[0]
+
     assert "timed out" in ms._moondream_install_state["log"].lower()
     ms._moondream_install_state = {"status": "idle", "log": ""}
 
@@ -5967,11 +6011,13 @@ async def test_faces_scan_finds_faces_with_their_time_in_the_clip(
     assert body["clip_id"] == "s1"
     assert body["frames_scanned"] == 3
     assert body["duplicates_hidden"] == 0
-    # Frames are 0.5s apart for a 10s clip; best face first.
+    # Frames are 0.5s apart for a 10s clip, the first of them half a spacing
+    # in (see sampled_frame_time); best face first.
     assert [(f["time"], f["quality"]) for f in body["faces"]] == [
-        (1.0, 0.95),
-        (0.5, 0.8),
+        (round(sampled_frame_time(2, 0.5), 1), 0.95),
+        (round(sampled_frame_time(1, 0.5), 1), 0.8),
     ]
+    assert all(f["time"] > 0.5 for f in body["faces"])
     assert all(call.kwargs == {"thumbnails": True} for call in detect.call_args_list)
 
 
@@ -8193,6 +8239,97 @@ async def test_finetune_delete(db: ClipDatabase, tmp_path: Path) -> None:
         await tc.close()
 
 
+@pytest.mark.parametrize(
+    ("active", "deleted", "after"),
+    [
+        ("moondream3-preview/ft1@50", True, "moondream3-preview"),
+        # Another fine-tune whose id merely starts the same way is kept.
+        ("moondream3-preview/ft10@50", True, "moondream3-preview/ft10@50"),
+        ("moondream3-preview/ft1@50", False, "moondream3-preview/ft1@50"),
+    ],
+)
+async def test_finetune_delete_of_the_model_in_use_reverts_to_the_base_model(
+    db: ClipDatabase, tmp_path: Path, active: str, deleted: bool, after: str
+) -> None:
+    from blink_downloader.analyzer import MoondreamCloudAnalyzer
+
+    analyzer = MoondreamCloudAnalyzer(api_key="md-key", prompt="test")
+    analyzer.set_finetune_model(active)
+    server = _make_finetune_server(db, tmp_path, analyzer=analyzer)
+    state_file = tmp_path / "finetune_state.json"
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        with (
+            patch(
+                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.delete_finetune",
+                new=AsyncMock(return_value=deleted),
+            ),
+            patch(
+                "blink_downloader.media_server.MediaServer._FINETUNE_STATE_FILE",
+                new=state_file,
+            ),
+        ):
+            resp = await tc.delete("/api/ai/finetune/ft1")
+        assert (await resp.json())["deleted"] is deleted
+        assert analyzer.model_name() == after
+        if after == "moondream3-preview":
+            assert json.loads(state_file.read_text()) == {"active_model_id": ""}
+        else:
+            assert not state_file.exists()
+    finally:
+        await tc.close()
+
+
+async def test_finetune_delete_succeeds_when_the_choice_cannot_be_saved(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    from blink_downloader.analyzer import MoondreamCloudAnalyzer
+
+    analyzer = MoondreamCloudAnalyzer(api_key="md-key", prompt="test")
+    analyzer.set_finetune_model("moondream3-preview/ft1@50")
+    server = _make_finetune_server(db, tmp_path, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        with (
+            patch(
+                "blink_downloader.moondream_finetune.MoondreamFineTuneManager.delete_finetune",
+                new=AsyncMock(return_value=True),
+            ),
+            patch(
+                "blink_downloader.media_server.MediaServer._FINETUNE_STATE_FILE",
+                new=tmp_path / "missing" / "finetune_state.json",
+            ),
+        ):
+            resp = await tc.delete("/api/ai/finetune/ft1")
+        assert resp.status == 200
+        assert analyzer.model_name() == "moondream3-preview"
+    finally:
+        await tc.close()
+
+
+async def test_finetune_delete_leaves_another_kind_of_analyzer_alone(
+    db: ClipDatabase, tmp_path: Path
+) -> None:
+    """Only the Moondream Cloud analyzer has a fine-tune to switch away from."""
+    analyzer = MagicMock()
+    analyzer.provider_name = "moondream_cloud"
+    server = _make_finetune_server(db, tmp_path, analyzer=analyzer)
+    tc = TestClient(TestServer(server._build_app()))
+    await tc.start_server()
+    try:
+        with patch(
+            "blink_downloader.moondream_finetune.MoondreamFineTuneManager.delete_finetune",
+            new=AsyncMock(return_value=True),
+        ):
+            resp = await tc.delete("/api/ai/finetune/ft1")
+        assert (await resp.json())["deleted"] is True
+        analyzer.set_finetune_model.assert_not_called()
+    finally:
+        await tc.close()
+
+
 async def test_finetune_delete_not_configured(client: TestClient) -> None:
     resp = await client.delete("/api/ai/finetune/ft1")
     assert resp.status == 400
@@ -9856,6 +9993,21 @@ async def test_gdrive_folders_passes_parent_id(db: ClipDatabase) -> None:
     try:
         await tc.get("/api/storage/gdrive/folders?parent_id=parent-xyz")
         gdrive_client.list_folders.assert_awaited_once_with("parent-xyz")
+    finally:
+        await tc.close()
+
+
+async def test_gdrive_folders_that_could_not_be_read_are_an_error(
+    db: ClipDatabase,
+) -> None:
+    """An empty list would tell the person their Drive has no folders."""
+    gdrive_client = _make_gdrive_client_mock()
+    gdrive_client.list_folders = AsyncMock(return_value=None)
+    server = MediaServer(db=db, port=0, gdrive_client=gdrive_client)
+    tc = await _start_server(server)
+    try:
+        resp = await tc.get("/api/storage/gdrive/folders")
+        assert resp.status == 502
     finally:
         await tc.close()
 
@@ -12445,6 +12597,34 @@ async def test_bulk_deleting_every_clip_of_an_archive_removes_the_zip(
         assert not zip_path.exists()
     finally:
         await tc.close()
+
+
+async def test_bulk_tag_adds_the_tag_and_names_the_clips_that_are_gone(
+    client: TestClient, db: ClipDatabase
+) -> None:
+    await db.add_clip(_make_clip("one"))
+    await db.set_tags("one", ["night"])
+
+    resp = await client.post(
+        "/api/clips/bulk-tag", json={"ids": ["one", "gone"], "tag": " parcel "}
+    )
+
+    assert resp.status == 200
+    assert await resp.json() == {"tagged": ["one"], "missing": ["gone"]}
+    clip = await db.get_clip("one")
+    assert clip is not None
+    assert clip["tags"] == ["night", "parcel"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"ids": ["one"]}, {"ids": ["one"], "tag": "  "}, {"ids": [], "tag": "parcel"}, []],
+)
+async def test_bulk_tag_refuses_a_request_with_nothing_to_do(
+    client: TestClient, body: object
+) -> None:
+    resp = await client.post("/api/clips/bulk-tag", json=body)
+    assert resp.status == 400
 
 
 async def test_a_left_over_archive_is_listed_and_can_be_deleted(

@@ -633,6 +633,8 @@ class StorageRoutesMixin(_MediaServerBase):
             return web.json_response({"folders": []})
         parent_id = request.rel_url.query.get("parent_id") or "root"
         folders = await self._gdrive_client.list_folders(parent_id)
+        if folders is None:
+            raise web.HTTPBadGateway(text="Could not list Google Drive folders")
         return web.json_response(
             {
                 "folders": [

@@ -18,17 +18,20 @@ import asyncio
 import logging
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..atomic_write import write_atomic
 from ..security import (
+    PERSON_LABEL,
     SUBJECT_LABELS,
     VEHICLE_LABELS,
     Box,
     Zone,
     box_gap,
+    relabelled_subject_boxes,
 )
 from ..security.geometry import pixel_gap_to_feet
 from . import imaging, runtime
@@ -201,6 +204,10 @@ _VEHICLE_CLASSES = VEHICLE_LABELS
 
 _SUBJECT_CLASSES = SUBJECT_LABELS
 
+#: A person read this confidently is never renamed to its track's animal name.
+#: The same floor the face-recognition bypass counts people at.
+_SURE_PERSON_CONFIDENCE = 0.5
+
 
 _RELEVANT_CLASSES = (
     SUBJECT_LABELS
@@ -218,6 +225,15 @@ class DetectedObject:
     box: tuple[float, float, float, float]  # x1, y1, x2, y2 in pixel coords
     track_id: int | None
     frame_index: int
+
+
+def drop_relabelled(detections: list[DetectedObject]) -> list[DetectedObject]:
+    """One frame's detections without a person or animal reported twice under
+    two names (see :func:`~..security.tracks.relabelled_subject_boxes`)."""
+    dropped = relabelled_subject_boxes(
+        [(d.label, d.box, d.confidence) for d in detections]
+    )
+    return [d for i, d in enumerate(detections) if i not in dropped]
 
 
 class ObjectDetector:
@@ -341,7 +357,7 @@ class ObjectDetector:
                     frame_index=idx,
                 )
             )
-        return detections
+        return drop_relabelled(detections)
 
     def _detect_sync(self, frames: list[bytes]) -> list[DetectedObject]:
         import cv2  # type: ignore[import-not-found]
@@ -371,7 +387,7 @@ class ObjectDetector:
                 continue
             detections.extend(self._detect_in_frame(img, idx, persist))
             persist = True
-        return detections
+        return _settle_track_labels(detections)
 
     async def detect(self, frames: list[bytes]) -> list[DetectedObject] | None:
         """Detect+track relevant objects across *frames*. None if unavailable."""
@@ -637,6 +653,53 @@ _TRACKING_BRIEF_FRACTION = 0.3
 # Below this many sampled frames, "how many frames did this track appear
 # in" is too noisy a sample to characterize lingering vs. passing through.
 _TRACKING_MIN_FRAMES = 3
+
+
+def _settle_track_labels(
+    detections: list[DetectedObject],
+) -> list[DetectedObject]:
+    """Give a tracked animal the same name in every frame.
+
+    Each frame is labelled on its own, so a dog can come back as a person for
+    one of them, and a track is grouped by id *and* name: that frame would add
+    a person to the clip. Where one animal name covers more than half of a
+    tracker id's sightings, the rest take it. A track holding a person read at
+    :data:`_SURE_PERSON_CONFIDENCE` or more keeps its person sightings, so
+    nobody the face-recognition bypass counts can be renamed away.
+    """
+    by_track: dict[int, list[str]] = {}
+    sure_people: set[int] = set()
+    for d in detections:
+        if d.track_id is None or d.label not in _SUBJECT_CLASSES:
+            continue
+        by_track.setdefault(d.track_id, []).append(d.label)
+        if d.label == PERSON_LABEL and d.confidence >= _SURE_PERSON_CONFIDENCE:
+            sure_people.add(d.track_id)
+    names = {
+        track_id: name
+        for track_id, labels in by_track.items()
+        if (name := _majority_animal(labels))
+    }
+    return [_renamed(d, names, sure_people) for d in detections]
+
+
+def _majority_animal(labels: list[str]) -> str | None:
+    """The animal name covering more than half of *labels*, if there is one."""
+    label, count = Counter(labels).most_common(1)[0]
+    return label if label != PERSON_LABEL and 2 * count > len(labels) else None
+
+
+def _renamed(
+    d: DetectedObject, names: dict[int, str], sure_people: set[int]
+) -> DetectedObject:
+    """*d* under its track's animal name, where :func:`_settle_track_labels`
+    lets it take it."""
+    if d.track_id is None or d.label not in _SUBJECT_CLASSES:
+        return d
+    name = names.get(d.track_id)
+    if name is None or (d.label == PERSON_LABEL and d.track_id in sure_people):
+        return d
+    return DetectedObject(name, d.confidence, d.box, d.track_id, d.frame_index)
 
 
 def _build_tracking_hint(

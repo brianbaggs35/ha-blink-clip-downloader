@@ -768,8 +768,9 @@ configuration:
     description: >-
       Score de risque (0-100) à partir duquel un clip est signalé comme
       suspect même si le modèle d'IA l'a jugé anodin. La valeur par défaut (75)
-      ne couvre que la bande critique. Mettre 0 pour laisser le verdict du
-      modèle définitif.
+      ne couvre que la bande critique. Un animal dont le contact avec un
+      véhicule est confirmé est aussi signalé, quel que soit le score. Mettre 0
+      pour laisser le verdict du modèle définitif.
   ai_routine_door_use_enabled:
     name: Traiter l'usage courant d'une porte comme normal
     description: >-

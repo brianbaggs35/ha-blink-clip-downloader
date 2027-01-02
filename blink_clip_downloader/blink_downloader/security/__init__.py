@@ -34,6 +34,7 @@ from .events import (
     SecurityEvent,
     SecurityEventType,
     Severity,
+    animal_touching_vehicle,
     max_severity,
     severity_rank,
 )
@@ -82,6 +83,7 @@ from .tracks import (
     TrackPoint,
     build_tracks,
     person_tracks,
+    relabelled_subject_boxes,
     subject_tracks,
 )
 from .vehicles import (
@@ -131,6 +133,7 @@ __all__ = [
     "VehicleIdentification",
     "VehicleSignature",
     "Zone",
+    "animal_touching_vehicle",
     "assess_clip",
     "assess_evidence",
     "band_for_score",
@@ -151,6 +154,7 @@ __all__ = [
     "person_tracks",
     "pixel_gap_to_feet",
     "point_in_polygon",
+    "relabelled_subject_boxes",
     "relative_side",
     "resolve_vehicle_asset",
     "routine_door_visit",

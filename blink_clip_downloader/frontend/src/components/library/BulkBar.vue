@@ -12,6 +12,8 @@ defineProps<{
 }>()
 defineEmits<{
   star: []
+  unstar: []
+  tag: []
   delete: []
   zip: []
   evidence: []
@@ -32,6 +34,8 @@ defineEmits<{
          currently loaded in the grid (i.e. matching the active filters). -->
     <Button v-if="count < total" size="small" @click="$emit('selectAll')"> Select all {{ total }} </Button>
     <Button size="small" @click="$emit('star')">★ Star selected</Button>
+    <Button size="small" @click="$emit('unstar')">☆ Unstar selected</Button>
+    <Button size="small" :disabled="!count" @click="$emit('tag')">🏷 Tag selected</Button>
     <Button size="small" :disabled="deleting" @click="$emit('delete')">
       {{ deleting ? '⏳ Deleting…' : '🗑 Delete selected' }}
     </Button>

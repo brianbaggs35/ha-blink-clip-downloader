@@ -319,6 +319,10 @@ describe('long clip', () => {
 })
 
 describe('battery low', () => {
+  it('gives the voltage in volts, from the hundredths the event carries', () => {
+    expect(build('camera-battery-low')).toContain('({{ (trigger.event.data.battery_voltage / 100) | round(2) }} V)')
+  })
+
   it('optionally leaves a persistent notification with a stable id per camera', () => {
     const withIt = load(build('camera-battery-low', { persistent: true })) as { actions: unknown[] }
     expect(withIt.actions).toHaveLength(2)

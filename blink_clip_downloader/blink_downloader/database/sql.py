@@ -212,8 +212,8 @@ def _suspicious_clips_where(period: str | None) -> tuple[str, list[str]]:
     """Shared ``WHERE`` clause + bind params for get_suspicious_clips() and
     count_suspicious_clips(), so the two queries can never drift out of
     sync on which rows count as "suspicious for this period". Both join
-    ``analysis_results ar`` to ``clips c``; the period is when the clip was
-    recorded, however long it then waited to be analyzed."""
+    each clip's latest analysis (as ``ar``) to ``clips c``; the period is when the
+    clip was recorded, however long it then waited to be analyzed."""
     start, end = _suspicious_period_bounds(period)
     where = "WHERE ar.is_suspicious"
     params: list[str] = []

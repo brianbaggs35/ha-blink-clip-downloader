@@ -9,9 +9,12 @@ local Moondream package.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import platform
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -83,7 +86,8 @@ def _moondream_arch_supported() -> bool:
 def _is_moondream_installed() -> bool:
     pkg = str(_MOONDREAM_PACKAGES_DIR)
     if _MOONDREAM_PACKAGES_DIR.exists() and pkg not in sys.path:
-        sys.path.insert(0, pkg)
+        # Last, as in __main__.py (BCD-324).
+        sys.path.append(pkg)
     try:
         import moondream  # noqa: F401  # type: ignore[import-not-found]
 
@@ -415,13 +419,24 @@ class AiRoutesMixin(_MediaServerBase):
                     _MOONDREAM_PIP_SPEC,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
+                    # Its own process group, so a timeout can stop whatever
+                    # pip started as well.
+                    start_new_session=True,
                 )
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=900)
+                try:
+                    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=900)
+                except TimeoutError:
+                    # Left running, it would go on writing into the folder a
+                    # second install then writes into too.
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    await proc.wait()
+                    raise
                 log = stdout.decode(errors="replace") if stdout else ""
                 if proc.returncode == 0:
                     pkg = str(_MOONDREAM_PACKAGES_DIR)
                     if pkg not in sys.path:
-                        sys.path.insert(0, pkg)
+                        sys.path.append(pkg)
                     _moondream_install_state = {"status": "installed", "log": log}
                     _LOGGER.info(
                         "moondream installed successfully to %s",

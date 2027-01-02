@@ -135,6 +135,10 @@ _GPT_61_SOL = "gpt-6.1-sol"
 _GPT_61_TERRA = "gpt-6.1-terra"
 #: GPT-6 Sol, the middle tier of the first GPT-6 release, between Astra and Luna.
 _GPT_6_SOL = "gpt-6-sol"
+#: The GPT-6.2 and 6.3 releases.
+_GPT_62_SOL = "gpt-6.2-sol"
+_GPT_62_ASTRA = "gpt-6.2-astra"
+_GPT_63_ASTRA = "gpt-6.3-astra"
 
 # OpenAI model pricing: (input_$/1M_tokens, output_$/1M_tokens)
 # Source: https://developers.openai.com/api/docs/pricing (standard tier)
@@ -166,10 +170,9 @@ _OPENAI_MODEL_PRICING: dict[str, tuple[float, float]] = {
     "o3": (2.00, 8.00),
     "gpt-4-turbo": (10.00, 30.00),
     # GPT-5.6 (released 2026-07-09): three tiers — Sol (flagship), Terra
-    # (mid), Luna (budget) — replacing the old size-suffix naming. Prices
-    # verified live against the pricing page 2026-09-10, post the 2026-07-30
-    # Luna/Terra price cuts.
-    _GPT_56_SOL: (4.00, 20.00),
+    # (mid), Luna (budget) — replacing the old size-suffix naming. Checked
+    # against the pricing page on 2026-12-30 (standard tier, short context).
+    _GPT_56_SOL: (5.00, 30.00),
     _GPT_56_TERRA: (2.00, 12.00),
     _GPT_56_LUNA: (0.20, 1.20),
     # GPT-6 (Astra). Verified live against the pricing page 2026-09-17.
@@ -186,6 +189,11 @@ _OPENAI_MODEL_PRICING: dict[str, tuple[float, float]] = {
     # input, $5 output, cached input $0.05). Batch and Fast rates are not modelled.
     _GPT_61_SOL: (2.00, 10.00),
     _GPT_61_TERRA: (1.00, 5.00),
+    # GPT-6.2 Sol and Astra, and GPT-6.3 Astra. Checked against the pricing
+    # page on 2026-12-30 (standard tier, short context).
+    _GPT_62_SOL: (2.00, 10.00),
+    _GPT_62_ASTRA: (8.00, 40.00),
+    _GPT_63_ASTRA: (8.00, 40.00),
     "gpt-5.4-nano": (0.20, 1.25),  # NOSONAR
     "gpt-5.4-mini": (0.75, 4.50),  # NOSONAR
     "gpt-5-nano": (0.05, 0.40),
@@ -256,6 +264,9 @@ _OPENAI_STRUCTURED_OUTPUT_SCHEMA: dict[str, Any] = {
 # purely because '-' sorts before '.' in ASCII, which looked like a
 # recommendation for the oldest, most expensive model in the lineup.
 _OPENAI_MODEL_DISPLAY_ORDER: list[str] = [
+    _GPT_63_ASTRA,
+    _GPT_62_ASTRA,
+    _GPT_62_SOL,
     _GPT_61_SOL,
     _GPT_61_TERRA,
     _GPT_6_ASTRA,
@@ -292,6 +303,10 @@ _OPENAI_MODEL_DISPLAY_ORDER: list[str] = [
 # model ids a user needs to paste into the add-on's Configuration tab, in
 # the same newest-to-oldest order as _OPENAI_MODEL_DISPLAY_ORDER above.
 _OPENAI_FALLBACK_MODELS: list[str] = [
+    _GPT_63_ASTRA,
+    _GPT_62_SOL,
+    _GPT_61_TERRA,
+    _GPT_6_LUNA,
     _GPT_6_ASTRA,
     _GPT_56_SOL,
     _GPT_56_TERRA,
@@ -362,6 +377,10 @@ _ANTHROPIC_MODEL_PRICING: dict[str, tuple[float, float]] = {
     # _OPENAI_MODEL_PRICING above) — "claude-fable-5" is itself a substring
     # of "claude-fable-5-1", so the dotted release must be listed first or
     # lookup_model_pricing() would silently match the older entry instead.
+    # Fable 5.2 and Mythos 5.2 are $8/$40, below the releases before them.
+    # Checked against the pricing page on 2026-12-30.
+    "claude-fable-5-2": (8.00, 40.00),
+    "claude-mythos-5-2": (8.00, 40.00),
     "claude-fable-5-1": (10.00, 50.00),
     "claude-mythos-5-1": (10.00, 50.00),
     "claude-fable-5": (10.00, 50.00),
@@ -370,6 +389,8 @@ _ANTHROPIC_MODEL_PRICING: dict[str, tuple[float, float]] = {
     # which is a substring of its id, so lookup_model_pricing() would
     # otherwise price it at Opus 5's rate. Checked against the pricing page
     # on 2026-11-09 (base input $4, output $20).
+    # Opus 5.6 is priced as 5.5 is (checked on 2026-12-30).
+    "claude-opus-5-6": (4.00, 20.00),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-opus-5": (5.00, 25.00),
     "claude-opus-4-8": (5.00, 25.00),
@@ -380,6 +401,7 @@ _ANTHROPIC_MODEL_PRICING: dict[str, tuple[float, float]] = {
     # by substring anyway; it is listed so that a later change to Sonnet 5's
     # price does not silently change this one. Checked against the pricing page
     # on 2026-11-09 (base input $2, output $10).
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     # $2/$10 was announced at launch as introductory pricing through
     # 2026-08-31, originally scheduled to rise to $3/$15 on 2026-09-01 —
@@ -404,6 +426,9 @@ _ANTHROPIC_MODEL_PRICING: dict[str, tuple[float, float]] = {
 # Fallback model list when the Anthropic API cannot be reached — just the
 # bare model ids a user needs to paste into the add-on's Configuration tab.
 _ANTHROPIC_FALLBACK_MODELS: list[str] = [
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-haiku-5-5",
     "claude-opus-5",
     "claude-sonnet-5",
     "claude-sonnet-4-6",
@@ -418,6 +443,24 @@ _ANTHROPIC_FALLBACK_MODELS: list[str] = [
 # the add-on's Configuration tab since it keeps resolving to the latest
 # snapshot rather than pinning to one forever.
 _ANTHROPIC_DATED_SNAPSHOT_RE = re.compile(r"-\d{8}$")
+
+
+# The Claude models that answer without thinking unless a request asks for
+# it: everything before Claude 5. Named by what does not think, so that a
+# model released later is given the room rather than cut off.
+_ANTHROPIC_PRE_THINKING_RE = re.compile(
+    r"claude-(?:[1-4](?!\d)|(?:opus|sonnet|haiku)-[1-4](?!\d))"
+)
+
+
+def anthropic_thinks_by_default(model: str) -> bool:
+    """Whether *model* thinks before answering when a request says nothing.
+
+    Thinking counts against ``max_tokens``, so such a model needs room for it
+    on top of the answer. Claude Opus 5.6 and 5.5 and Sonnet 5.6 cannot have
+    it turned off.
+    """
+    return not _ANTHROPIC_PRE_THINKING_RE.search((model or "").lower())
 
 
 def _anthropic_supports_structured_output(model: str) -> bool:
@@ -545,6 +588,8 @@ class ReplicateInputPlan:
     images_are_list: bool
     system_field: str | None
     max_tokens_field: str | None
+    #: The largest value the model accepts there, or ``None`` if it names none.
+    max_tokens_limit: int | None = None
 
 
 def replicate_input_plan(properties: dict[str, Any]) -> ReplicateInputPlan | None:
@@ -587,12 +632,15 @@ def replicate_input_plan(properties: dict[str, Any]) -> ReplicateInputPlan | Non
     images_field = list_field or single_field
     if images_field is None:
         return None
+    max_tokens_field = first_of(_REPLICATE_MAX_TOKEN_FIELDS)
+    limit = spec_of(max_tokens_field).get("maximum") if max_tokens_field else None
     return ReplicateInputPlan(
         prompt_field="prompt",
         images_field=images_field,
         images_are_list=list_field is not None,
         system_field=first_of(_REPLICATE_SYSTEM_FIELDS),
-        max_tokens_field=first_of(_REPLICATE_MAX_TOKEN_FIELDS),
+        max_tokens_field=max_tokens_field,
+        max_tokens_limit=int(limit) if isinstance(limit, (int, float)) else None,
     )
 
 

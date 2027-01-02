@@ -49,6 +49,7 @@ from ..security import (
     SecurityEventType,
     SecurityOutcome,
     Severity,
+    animal_touching_vehicle,
     assess_clip,
     detect_audio_events,
     door_use_allowed,
@@ -1529,7 +1530,9 @@ class BaseAnalyzer(abc.ABC):
         # Computed before the bypass below so the two can't contradict each
         # other: a clip the deterministic layer rates high enough to force an
         # alert must not also be reported as having had its flag cleared.
-        risk_forces_alert = self._risk_forces_alert(security)
+        risk_forces_alert = self._risk_forces_alert(
+            security, household_only=bypass_condition_met
+        )
 
         verdict = self._adjust_verdict(
             _Verdict(is_suspicious, confidence, summary),
@@ -1704,7 +1707,15 @@ class BaseAnalyzer(abc.ABC):
             is_suspicious = True
             risk_override_applied = True
             confidence = max(confidence, _RISK_OVERRIDE_CONFIDENCE)
-            summary = self._risk_override_summary(summary, security)
+            summary = self._risk_override_summary(
+                summary,
+                security,
+                # Below the threshold the animal's touch is what raised it,
+                # so that is what the summary must lead with.
+                animal_touching_vehicle(security.events)
+                if security.risk_score < self._risk_alert_threshold
+                else None,
+            )
             _LOGGER.info(
                 "Risk override flagged clip=%r camera=%r: score %.0f/100 (%s) "
                 "despite the model reporting nothing unusual",
@@ -1841,8 +1852,16 @@ class BaseAnalyzer(abc.ABC):
         primary = security.assessment.primary_event if security else None
         return str(primary.event_type) if primary else ""
 
-    def _risk_forces_alert(self, security: SecurityOutcome | None) -> bool:
-        """Whether the deterministic score alone justifies flagging this clip.
+    def _risk_forces_alert(
+        self, security: SecurityOutcome | None, *, household_only: bool = False
+    ) -> bool:
+        """Whether the deterministic layer alone justifies flagging this clip.
+
+        It does when the score reaches ``ai_risk_alert_threshold``, or when an
+        animal was confirmed touching a vehicle, whatever the clip scores.
+        The second is left to the face bypass when everyone seen is an
+        approved household member (*household_only*), and both are off with
+        the threshold at 0.
 
         The override is one-directional by design: a high score can raise a
         verdict the model missed, but nothing here can lower one it made.
@@ -1852,21 +1871,27 @@ class BaseAnalyzer(abc.ABC):
         overlooking someone at a car window is a real, observed failure
         rather than a hypothetical one.
         """
-        return (
-            security is not None
-            and self._risk_alert_threshold > 0
-            and security.risk_score >= self._risk_alert_threshold
+        if security is None or self._risk_alert_threshold <= 0:
+            return False
+        if security.risk_score >= self._risk_alert_threshold:
+            return True
+        return not household_only and (
+            animal_touching_vehicle(security.events) is not None
         )
 
     @staticmethod
-    def _risk_override_summary(summary: str, security: SecurityOutcome) -> str:
+    def _risk_override_summary(
+        summary: str,
+        security: SecurityOutcome,
+        raised_by: SecurityEvent | None = None,
+    ) -> str:
         """Prefix the model's description with what actually raised the flag.
 
         Without this the clip appears in the library flagged as suspicious
         alongside a summary saying nothing happened, which reads as a bug
         rather than as the two independent judgements it really is.
         """
-        primary = security.assessment.primary_event
+        primary = raised_by or security.assessment.primary_event
         detail = primary.detail if primary else "Unusual activity was detected."
         return f"{detail} {summary}".strip() if summary else detail
 

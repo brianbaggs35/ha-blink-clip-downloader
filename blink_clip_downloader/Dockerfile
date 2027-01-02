@@ -314,7 +314,7 @@ RUN ( \
             # add-on's usage here is exactly that surface, never
             # trust_remote_code (which stays at its safe default of False).
             "transformers==5.27.1" \
-            "ultralytics==8.4.265" \
+            "ultralytics==8.4.272" \
         && pip3 install --no-cache-dir --only-binary :all: --no-deps "facenet-pytorch==2.6.0" \
         2>&1 | tail -20 \
     ) || echo "INFO: computer-vision pipeline install failed; ai_object_detection_enabled \
@@ -396,7 +396,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --start-interval=5s
 # here lets code-only releases reuse the large Python/CV layers and lets
 # Supervisor pull only the changed application layer.
 ARG BUILD_ARCH
-ARG BUILD_VERSION=6.3.1
+ARG BUILD_VERSION=6.3.2
 
 LABEL \
     org.opencontainers.image.title="Blink Clip Downloader" \

@@ -395,7 +395,8 @@ class ContextBuilder:
                 f"- {self._clean(camera, 60)}: {self._clean(row.get('battery_state'), 20)}"
                 + (f", level {_percent(level)}" if level is not None else "")
                 + (
-                    f", {row['battery_voltage']} V"
+                    # Blink reports hundredths of a volt: 165 is 1.65 V.
+                    f", {row['battery_voltage'] / 100:.2f} V"
                     if row.get("battery_voltage") is not None
                     else ""
                 )

@@ -101,8 +101,8 @@ async function remove(id: string) {
   if (!(await confirm('Delete this fine-tune and all its checkpoints? This cannot be undone.', 'Delete fine-tune?')))
     return
   try {
-    await deleteFinetune(id)
-    toast.show('Fine-tune deleted')
+    const r = await deleteFinetune(id)
+    toast.show(r.deleted ? 'Fine-tune deleted' : 'Failed to delete fine-tune', !r.deleted)
     await load()
   } catch {
     toast.show('Failed to delete fine-tune', true)

@@ -205,8 +205,8 @@ CDN in front of Home Assistant is told not to keep them, and deleting a clip als
 copy made to play it from a ZIP. Deleting a whole monthly archive also removes its clips'
 thumbnails.
 
-**Select** lets you star, delete, analyze or download several clips at once. A ZIP holds up to
-100 of them, archived ones included, and a bulk download or delete says how many worked and
+**Select** lets you star or unstar, tag, delete, analyze or download several clips at once. A ZIP
+holds up to 100 of them, archived ones included, and a bulk download or delete says how many worked and
 why any did not.
 
 A network drop or a Blink outage doesn't sign you out. The add-on keeps your saved sign-in
@@ -245,6 +245,9 @@ Runs a vision model on a machine inside your network — no cloud fees.
    - `ai_provider: ollama`
    - `ollama_url: http://<your-ollama-host>:11434`
    - `ollama_model: llama3.2-vision` (or use **Fetch Models** in the web UI to pick one)
+4. Raise Ollama's context length (`OLLAMA_CONTEXT_LENGTH=16384`, or the slider in the Ollama
+   app). Its default of 4,096 tokens on smaller GPUs can be too little for a clip's prompt and
+   frames; see [the documentation](blink_clip_downloader/DOCS.md#ollama-locallan--ollama).
 
 Some local models write their verdict as a word: `"yes"` or `"true"` flags the clip,
 `"no"` or `"false"` does not.
@@ -273,7 +276,9 @@ cloud vision model.
    - `ai_provider: moondream_cloud`
    - `moondream_api_key: <your-api-key>`
 
-No model selection is needed; the cloud always uses the latest Moondream model.
+No model selection is needed; the cloud always uses the latest Moondream model. To use a
+model you have fine-tuned, **Activate** it on the AI tab's Fine-Tuning panel (the
+`moondream_finetune_model` option applies only until you first do).
 
 Moondream is asked about each frame in turn. A frame it could not be asked about, or
 whose answer was cut off before its verdict, cannot be cleared by the other frames: the

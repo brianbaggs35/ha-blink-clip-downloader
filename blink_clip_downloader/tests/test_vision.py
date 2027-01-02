@@ -88,6 +88,7 @@ from blink_downloader.vision.detection import (
     _car_zone_reference,
     _detection_distance_pair,
     _proximity_label,
+    _settle_track_labels,
     _ZoneReference,
 )
 from blink_downloader.vision.face_models import FACENET, OPENCV_SFACE
@@ -1012,6 +1013,59 @@ def test_tracking_hint_ignores_non_person_labels() -> None:
         DetectedObject("car", 0.9, (0, 0, 1, 1), 9, frame_idx) for frame_idx in range(4)
     ]
     assert _build_tracking_hint(detections, total_frames=5) is None
+
+
+def _named(*sightings: tuple[str, float, int | None]) -> list[str]:
+    """The names *sightings* of (label, confidence, track id) end up with."""
+    return [
+        d.label
+        for d in _settle_track_labels(
+            [
+                DetectedObject(label, confidence, (0.0, 0.0, 10.0, 10.0), tid, i)
+                for i, (label, confidence, tid) in enumerate(sightings)
+            ]
+        )
+    ]
+
+
+def test_a_tracked_animal_keeps_the_name_it_has_in_most_frames() -> None:
+    assert (
+        _named(
+            ("dog", 0.7, 1),
+            ("person", 0.3, 1),
+            ("cat", 0.4, 1),
+            ("dog", 0.8, 1),
+            ("dog", 0.6, 1),
+        )
+        == ["dog"] * 5
+    )
+
+
+@pytest.mark.parametrize(
+    "sightings",
+    [
+        # As many of one as of the other: nothing to go on.
+        [("dog", 0.7, 1), ("person", 0.3, 1)],
+        # The track is mostly a person, who is never renamed to an animal.
+        [("person", 0.4, 1), ("person", 0.4, 1), ("dog", 0.9, 1)],
+        # No tracker id, so nothing says these are one thing.
+        [("dog", 0.7, None), ("dog", 0.7, None), ("person", 0.3, None)],
+        # Two different tracks.
+        [("dog", 0.7, 1), ("dog", 0.7, 1), ("person", 0.3, 2)],
+        # Vehicles are left to their own rules.
+        [("car", 0.7, 1), ("car", 0.7, 1), ("truck", 0.3, 1)],
+    ],
+)
+def test_other_tracked_names_are_left_as_the_detector_gave_them(
+    sightings: list[tuple[str, float, int | None]],
+) -> None:
+    assert _named(*sightings) == [label for label, _c, _t in sightings]
+
+
+def test_a_person_read_confidently_is_never_renamed() -> None:
+    assert _named(
+        *[("dog", 0.7, 1)] * 4, ("person", 0.5, 1), ("person", 0.3, 1), ("cat", 0.3, 1)
+    ) == [*["dog"] * 4, "person", "person", "dog"]
 
 
 # ------------------------------------------------------------------
@@ -5615,6 +5669,35 @@ async def test_pipeline_records_posture_when_pose_estimation_is_enabled(
     assert "pose estimation" not in hints.unavailable_sources
 
 
+async def test_pipeline_does_not_look_for_a_posture_on_an_animal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _yolo_env(
+        monkeypatch,
+        _FakeBoxes(
+            cls=[16, 2],
+            conf=[0.9, 0.95],
+            xyxy=[(5.0, 5.0, 45.0, 195.0), (60.0, 60.0, 190.0, 150.0)],
+            ids=[1, 2],
+        ),
+        {16: "dog", 2: "car"},
+    )
+    pipeline = VisionPipeline(
+        VisionConfig(enhanced_detection_enabled=True, pose_estimation_enabled=True)
+    )
+    with patch.object(PoseEstimator, "analyze") as analyze:
+        hints = await pipeline.process_clip(
+            [_real_jpeg_bytes(size=(200, 200))],
+            car_description="Silver Kia",
+            car_protection_applies=True,
+            camera="Driveway",
+        )
+    analyze.assert_not_called()
+    assert hints.posture_hint is None
+    assert "pose estimation" in hints.not_applicable_sources
+    assert "pose estimation" not in hints.unavailable_sources
+
+
 async def test_pipeline_reports_pose_unavailable_when_it_finds_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -5827,3 +5910,21 @@ async def test_pipeline_never_enhances_the_frames_the_detector_scans(
     ]
     assert decoded
     assert not any(frame.startswith(b"ENHANCED") for frame in decoded)
+
+
+async def test_object_detector_reports_one_box_named_twice_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _yolo_env(
+        monkeypatch,
+        _FakeBoxes(
+            cls=[0, 16],
+            conf=[0.3, 0.8],
+            xyxy=[(5.0, 5.0, 45.0, 95.0), (5.0, 5.0, 45.0, 95.0)],
+            ids=None,
+        ),
+        {0: "person", 16: "dog"},
+    )
+    found = await ObjectDetector().detect([b"frame"])
+    assert found is not None
+    assert [d.label for d in found] == ["dog"]

@@ -408,6 +408,9 @@ when the clip was recorded, and how many hours later it was analysed. What a
 camera learns about its view and about your car follows recording time, so an
 old clip analysed late does not undo what newer clips taught it. The AI tab's
 Suspicious Activity Feed lists and filters clips by when they were recorded.
+It lists each clip once, by its latest analysis, and the analyzed and
+suspicious counts on the AI and Status tabs count clips the same way, so
+analyzing a clip again does not add it twice.
 
 #### How a clip is never skipped
 
@@ -836,7 +839,8 @@ Each digest covers the time since the previous one (the last 24 hours for the fi
 the clips added to the library in that time, how many of the clips first analyzed then
 are flagged suspicious, and each camera's new clips beside its week. A clip is counted
 when it is downloaded, so one that arrives just after a digest is in the next one. The
-library total includes archived clips.
+library total includes archived clips. A digest Home Assistant does not accept (while it
+is restarting, for example) is tried again on each poll until it does.
 
 ### ZIP Archiving
 
@@ -1069,6 +1073,17 @@ Free and fully private — no data leaves your home.
 | `ollama_url` | `""` | URL of your Ollama server, e.g. `http://192.168.1.10:11434` |
 | `ollama_model` | `""` | Vision model to use (e.g. `llava:7b`, `llama3.2-vision:11b`). Use **Fetch Models** in the web UI to browse available models. |
 
+**Give the model a larger context.** A clip's prompt and its frames can be longer
+than the context Ollama gives a model by default, which is 4,096 tokens with less
+than 24 GiB of video memory. Ollama may then cut the request short without an
+error, so an answer can ignore your camera description or instructions. Raise it
+on the Ollama server: set `OLLAMA_CONTEXT_LENGTH` (for example
+`OLLAMA_CONTEXT_LENGTH=16384 ollama serve`), or move the context length slider in
+the Ollama app's settings. A larger context uses more memory. `ollama ps` shows
+what a loaded model was given. See Ollama's
+[context length](https://github.com/ollama/ollama/blob/main/docs/context-length.mdx)
+page.
+
 The local model picker lists all installed models, with vision-capable models
 first. The Cloud picker lists available vision models only and marks the top
 two recommendations: [Gemma 4 31B](https://ollama.com/library/gemma4) and
@@ -1114,6 +1129,7 @@ suspicious. Cars parking near yours are routine.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `moondream_api_key` | `""` | API key from moondream.ai |
+| `moondream_finetune_model` | `""` | A fine-tuned checkpoint to use instead of the base model. Leave it empty and use **Activate** on the AI tab's [Fine-Tuning](#moondream-fine-tuning) panel: once a checkpoint has been activated there, the add-on uses the panel's choice and ignores this option. |
 
 #### Moondream Local — `moondream_local`
 
@@ -1137,6 +1153,11 @@ Uses the Anthropic Claude API for high-quality vision analysis. Billed per token
 | `anthropic_api_key` | `""` | API key from [console.anthropic.com](https://console.anthropic.com) |
 | `anthropic_model` | `"claude-haiku-4-5"` | Claude model to use. Use **Fetch Models** in the web UI to browse available models. |
 
+Claude 5 models (Opus, Sonnet, Haiku 5.5, Fable) think before they answer, and that
+thinking is billed as output tokens. The add-on leaves them extra room for it, so a
+clip the model thinks hard about still gets its verdict; only tokens the model actually
+uses are billed.
+
 Claude models receive a dedicated system prompt that separates role/format instructions
 from user content, improving JSON compliance. `claude-haiku-4-5` is the default as
 the most cost-effective option.
@@ -1156,6 +1177,10 @@ GPT models use `response_format: json_object` to guarantee valid JSON output, an
 as the most cost-effective option. The o1/o3/o4-mini reasoning models and the entire
 GPT-5 family use `max_completion_tokens` instead of the legacy `max_tokens` parameter;
 this is handled automatically based on the model name.
+
+Reasoning models think before they answer, and that thinking is billed as output
+tokens. The add-on leaves them extra room for it, so a harder clip still gets its
+verdict; only tokens the model actually uses are billed.
 
 #### Hugging Face — `huggingface`
 
@@ -1178,6 +1203,10 @@ the serving provider lists for the model. When the balance runs out, requests
 fail with HTTP 402; the add-on reports that plainly, stops working through the
 queue, and keeps the clips queued so topping up resumes them. Terms change, so
 check the pricing page rather than relying on this paragraph.
+
+**Models that think first.** The answer limit leaves room for a model's thinking,
+which is billed as output tokens only when used. A provider that refuses the
+larger limit is asked again with a smaller one.
 
 **Notes**
 
@@ -1696,8 +1725,10 @@ behaviour, per camera, in two ways:
   false-positive alerts for a camera gradually raise that camera's effective
   confidence threshold for sending a *notification* — clips are still analysed and
   the description is still stored either way, only whether it's worth interrupting
-  you is affected. The adjustment decays automatically as old corrections age out of
-  the trailing window, so it never needs a manual reset.
+  you is affected. It only ever raises the threshold, by up to 0.15 and no further
+  than 0.95, and never below your own `ai_min_confidence`. The adjustment decays
+  automatically as old corrections age out of the trailing window, so it never needs
+  a manual reset.
 - **Prompt guidance.** Corrections with a note are folded into that camera's prompt
   as bounded few-shot context ("a past clip on this camera was marked suspicious, but
   a human reviewer said this was WRONG: ..."), so the same mistake — in either
@@ -1719,9 +1750,9 @@ proximity/zone/anomaly hints described above.
 
 For `moondream_cloud`, the AI tab's **Fine-Tuning** panel manages Moondream's cloud
 fine-tuning API directly from the web UI: create a fine-tune, list checkpoints, and
-**Activate** one to use for live inference instead of the base model — this sets
-`moondream_finetune_model` live without a restart (save it in `config.yaml` too if you
-want it to persist across restarts).
+**Activate** one to use for live inference instead of the base model. It takes effect
+without a restart and is remembered across restarts. Deleting the fine-tune in use goes
+back to the base model.
 
 **Training from your feedback.** Every 👍/👎 you give a clip's AI verdict (see
 "Feedback on AI analysis" above) is stored, and the panel's **Train from Feedback**
@@ -1762,7 +1793,7 @@ you'll see them report unavailable there.
 
 | Option | Default | What it adds |
 |---|---|---|
-| `ai_enhanced_detection_enabled` | `false` | Frame preprocessing (CLAHE contrast enhancement + light denoising, OpenCV), object detection + tracking (YOLO + ByteTrack, via Ultralytics), monocular depth estimation (Depth Anything V2, via transformers), and pixel-level contact segmentation (SAM2, via transformers) — one switch for all four. Depth estimation and contact segmentation have always required object detection to run at all, and there was no real value in toggling preprocessing/detection independently, so earlier versions' four separate settings just multiplied untested on/off combinations without a matching benefit. Adds a code-computed **OBJECT DETECTION** hint (what was detected — people, vehicles, and animals — and how close a detected person or animal is to a detected vehicle), a **TRACKING** hint (lingering/casing vs. briefly passing through, via ByteTrack's frame-to-frame continuity), a **DEPTH ESTIMATE** hint ("overlapping in the 2D frame" vs. "actually at the same distance from the camera" — catches the case where a person or animal only *looks* close to the protected vehicle because of the camera angle), and a **CONTACT ANALYSIS** hint (refining a bounding-box overlap into an actual touching-or-not judgment, e.g. a dog jumping on the car vs. merely standing nearby, using each object's real visible outline). Vehicle-distance/depth/contact language only ever applies on a camera actually designated to view the protected vehicle (`ai_car_cameras`) — other cameras stay isolated even if they happen to detect an unrelated car. Detected objects also show up as a compact chip summary (e.g. "🧍 2 people 🚗 1 car") in the Library clip modal's AI panel — a quick at-a-glance count, not a bounding-box overlay, so it stays out of the way for anyone with this feature off. Each chip's number is how many distinct ones **appeared in the clip**, not how many boxes the detector stored: it runs over every sampled frame, so one parked car across a twelve-frame clip is one car, not twelve. They are counted by the tracker's own identities, the same ones the security layer groups its events by — so the chips and a "2 separate people were tracked" event can never disagree — which also means the count is only as good as the tracking, and tracking is only as good as the number of frames analyzed. One correction is made for anything that is not a person: the tracker can lose a parked car for a few frames and give it a new identity when it sees it again, so two identities whose boxes sit in the same place and were never in the same frame count as one (this is what showed 8 cars for a clip with 6). People are always counted by the tracker's identities, with one exception: a person the detector boxed twice in the same frame (the upper body inside the whole body, which the tracker can give an identity of its own) is one person, in these chips and in the "separate people" event alike — a box counts as the same person when at least 70% of it lies inside a more confident person box in that frame. Two people standing apart, or one partly in front of another, are still two. Hover a chip for the raw box total behind it and the detector's best confidence. Frames are sampled seconds apart, so someone who has moved between two of them cannot be matched to their earlier box; they are still detected and counted in every frame they appear in, but a box that could not be matched carries no tracker identity (and so does not count toward the TRACKING hint or "separate people" events). |
+| `ai_enhanced_detection_enabled` | `false` | Frame preprocessing (CLAHE contrast enhancement + light denoising, OpenCV), object detection + tracking (YOLO + ByteTrack, via Ultralytics), monocular depth estimation (Depth Anything V2, via transformers), and pixel-level contact segmentation (SAM2, via transformers) — one switch for all four. Depth estimation and contact segmentation have always required object detection to run at all, and there was no real value in toggling preprocessing/detection independently, so earlier versions' four separate settings just multiplied untested on/off combinations without a matching benefit. Adds a code-computed **OBJECT DETECTION** hint (what was detected — people, vehicles, and animals — and how close a detected person or animal is to a detected vehicle), a **TRACKING** hint (lingering/casing vs. briefly passing through, via ByteTrack's frame-to-frame continuity), a **DEPTH ESTIMATE** hint ("overlapping in the 2D frame" vs. "actually at the same distance from the camera" — catches the case where a person or animal only *looks* close to the protected vehicle because of the camera angle), and a **CONTACT ANALYSIS** hint (refining a bounding-box overlap into an actual touching-or-not judgment, e.g. a dog jumping on the car vs. merely standing nearby, using each object's real visible outline). Vehicle-distance/depth/contact language only ever applies on a camera actually designated to view the protected vehicle (`ai_car_cameras`) — other cameras stay isolated even if they happen to detect an unrelated car. Detected objects also show up as a compact chip summary (e.g. "🧍 2 people 🚗 1 car") in the Library clip modal's AI panel — a quick at-a-glance count, not a bounding-box overlay, so it stays out of the way for anyone with this feature off. Each chip's number is how many distinct ones **appeared in the clip**, not how many boxes the detector stored: it runs over every sampled frame, so one parked car across a twelve-frame clip is one car, not twelve. They are counted by the tracker's own identities, the same ones the security layer groups its events by — so the chips and a "2 separate people were tracked" event can never disagree — which also means the count is only as good as the tracking, and tracking is only as good as the number of frames analyzed. One correction is made for anything that is not a person: the tracker can lose a parked car for a few frames and give it a new identity when it sees it again, so two identities whose boxes sit in the same place and were never in the same frame count as one (this is what showed 8 cars for a clip with 6). People are always counted by the tracker's identities, with one exception: a person the detector boxed twice in the same frame (the upper body inside the whole body, which the tracker can give an identity of its own) is one person, in these chips and in the "separate people" event alike — a box counts as the same person when at least 70% of it lies inside a more confident person box in that frame. Two people standing apart, or one partly in front of another, are still two. When the detector reports one spot as both a person and an animal, only the name it is more sure of is kept, so a dog is not also counted as somebody being there. Hover a chip for the raw box total behind it and the detector's best confidence. Frames are sampled seconds apart, so someone who has moved between two of them cannot be matched to their earlier box; they are still detected and counted in every frame they appear in, but a box that could not be matched carries no tracker identity (and so does not count toward the TRACKING hint or "separate people" events). |
 | `ai_vision_backend` | `local` | Where the object-detection stage runs: `local` (on this device) or `huggingface` (on Hugging Face's servers, for hardware that cannot run the model). **`huggingface` uploads the sampled clip frames** — read *Running object detection on Hugging Face* below before turning it on. |
 | `ai_remote_detection_model` | `facebook/detr-resnet-50` | The Hugging Face object-detection model used when `ai_vision_backend` is `huggingface`. Its serverless inference currently serves `facebook/detr-resnet-50` and `facebook/detr-resnet-101`. |
 | `ai_object_detection_model` | `yolo26n.pt` | Which Ultralytics model the detection stage above runs. YOLO26 (`yolo26n/s/m/l/x.pt`) is the current generation — end-to-end inference, lighter and more accurate than YOLO11 at every size — and is the default; `yolo11n/s/m/l/x.pt` are **deprecated**: a configuration that still names one keeps starting, but the add-on loads the **YOLO26 model of the same size** instead (`yolo11s.pt` becomes `yolo26s.pt`), downloading it once on first use, and logs a warning naming the option at start-up. Your saved option is not rewritten, so choose the YOLO26 model on the Configuration page to stop the warning; the YOLO11 choices will be removed in a later release. If the YOLO26 file cannot be downloaded or loaded and the YOLO11 file is already on the device, the YOLO11 one keeps running until the add-on is restarted, when the switch is tried again. YOLO27 will be added when Ultralytics publishes weights for it — as of December 2026 it is announced but not released. "n" (nano) is fastest/lightest and the recommended starting point on CPU-only hardware; "s"/"m"/"l"/"x" trade speed for accuracy, with "x" (extra-large) the most accurate and much slower. Small subjects are where the sizes differ most: measured on 75 real dogs rendered into camera clips, a dog about 100px tall in a 1080p frame was found at night 2 times with `yolo26n`, 16 with `yolo26s` and 21 with `yolo26m` (13, 29 and 39 by day), at roughly 2× and 5× nano's detection time, with no more phantom animals in scenes that had none. If a pet or other small animal keeps going unnoticed, try `yolo26s` first. |
@@ -1781,6 +1812,10 @@ None of these packages are required to install or run the add-on normally; if a
 package fails to install in the Docker image (see the Dockerfile) or isn't present
 for any other reason, the corresponding option simply reports itself unavailable at
 runtime and analysis proceeds exactly as if it were disabled.
+
+**A pet keeps one name.** An animal the tracker follows takes the name it had in
+most of its frames, so one frame that calls a dog a cat or a person does not add
+one. A person read with 50% confidence or more is never renamed.
 
 **When a model cannot be loaded.** The first clip that needs a stage's model loads
 it. If that fails — a download the network blocked, a package that is missing, a CPU
@@ -2017,7 +2052,7 @@ detection off, it simply produces nothing.
 |---|---|---|
 | `ai_security_events_enabled` | `true` | Turns the whole layer on. Produces the security events, the risk score, the evidence-quality score, the **SECURITY EVIDENCE** and **WHICH VEHICLE IS PROTECTED** prompt sections, and the Security Events tab's timeline. |
 | `ai_temporal_scan_frames` | `12` | How many evenly-spaced frames object detection runs over. This is the one knob that trades detection cost against how much of a clip's *behaviour* can be seen. It does **not** change how many frames the AI model itself receives (that is still `ai_max_frames` and `ai_max_frames_long_clips`). `0` disables the wider scan — detection then runs only over the frames the model itself sees, which are chosen by motion rather than evenly spaced, so every reported duration becomes unreliable. |
-| `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. `0` disables the override and leaves the model's verdict final. |
+| `ai_risk_alert_threshold` | `75` | Risk score at or above which a clip is flagged suspicious **even when the AI model judged it unremarkable**. The default covers the "critical" band only. An animal confirmed touching a vehicle also flags the clip, whatever it scores. `0` disables both and leaves the model's verdict final. |
 | `ai_routine_door_use_enabled` | `false` | Lets a clip the model flagged *while unsure of itself* be cleared when the whole clip is one person's brief trip through a door marked on the Assets tab. Aimed at a front door whose owner unlocks it with their back to the camera. Learns from your *Not a threat* verdicts on that camera's door visits. **Off by default** — unlike the face bypass it does not know who the person was. Needs `ai_enhanced_detection_enabled`, `ai_security_events_enabled` and `ai_temporal_scan_frames` above `0`. See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). |
 
 `ai_risk_alert_threshold` and `ai_routine_door_use_enabled` can also be changed in
@@ -2054,6 +2089,10 @@ approximations, and a 2D overlap is not contact — so where the evidence only
 supports "possible", the event says possible. Events that would need pose
 estimation or action recognition (striking, kicking, climbing) are deliberately
 absent rather than guessed at.
+
+`object_removed` and `object_added` are about a backpack, handbag or suitcase
+that was seen standing on its own. A bag only ever seen on somebody is treated
+as theirs and reports nothing.
 
 #### Running it on a low-powered device
 
@@ -2154,8 +2193,8 @@ Rows sit on a rail under a heading for the day they were recorded ("Today",
 "Yesterday", then the date), each carrying a dot and a card edge coloured by
 its severity band, so a bad afternoon is visible before a word of it is
 read. The summary card at the top of the tab counts the last seven days by
-band, including the zeroes — a confirmed "0 critical" being the thing most
-people open this tab for.
+band, each clip once under its most severe event, including the zeroes — a
+confirmed "0 critical" being the thing most people open this tab for.
 
 Each row also shows **what the AI model concluded about the same clip**, and
 marks the rows where the two disagreed. That marker is the most useful thing
@@ -2242,10 +2281,19 @@ overlaps it exactly like a person leaning on it. Three things separate them:
 Depth, contact segmentation and pose each examine **one subject per clip**:
 whoever stands nearest the car's ground line, at the moment their outline
 overlaps it most. A person within about 3 feet of the car is examined ahead
-of any animal. Only a person's contact can raise a clip to suspicious or
-critical, and only a person has a pose to read, so a dog at a stranger's feet
-must not take the checks that would confirm the stranger's touch. A dog up
+of any animal. Only a person's contact can lead to a possible impact, and only
+a person has a pose to read, so a dog at a stranger's feet must not take the
+checks that would confirm the stranger's touch. A dog up
 on the car while its owner stands further off is still the one examined.
+
+An animal that only stands within a foot of the car, or settles beside it, is
+recorded as **noteworthy**, not suspicious. An animal **confirmed touching**
+the car, or a vehicle marked on the Assets tab, is **suspicious**: the clip is
+rated at least suspicious and is flagged even if the AI model saw nothing
+unusual. The exceptions are a clip in which everyone seen is an approved
+household member, which is left to the face recognition bypass, and
+`ai_risk_alert_threshold` set to `0`. An outline overlap that no depth or
+segmentation stage backed is not a confirmed touch.
 
 A **possible impact** needs a confirmed contact plus something abrupt: a raised
 arm, the car's own image region changing, or a sharp speed-up at the car. The
@@ -2278,7 +2326,8 @@ cannot support:
 
 It runs on exactly one frame per clip — the moment the depth and contact
 stages already examine — so the cost is one small-model inference, not one
-per frame.
+per frame. When the one examined there is an animal, it does not run: the pose
+model reads people only.
 
 #### Detection overlays in the clip viewer
 
@@ -2460,6 +2509,9 @@ extra notification. When the override fires, the clip's summary leads with the
 event that raised it, so a flagged clip never appears next to a description
 saying nothing happened.
 
+It also fires, whatever the score, for an animal confirmed touching a vehicle,
+unless everyone seen is an approved household member.
+
 #### Biometrics Tab — face-recognition enrollment and the suspicious-flag bypass
 
 Once `ai_face_recognition_enabled` is on, enroll household members from the
@@ -2576,7 +2628,7 @@ without a restart; clips already analyzed keep their verdict.
 | Clear a brief, uncertain trip through a marked door | the add-on option (off) | See [Routine door use](#routine-door-use--coming-and-going-through-a-marked-door). The window says what else it needs when something is missing. |
 | Name recognized people in summaries | on | Off: notifications say "A person". |
 | Send an alert when the AI is at least this sure | the add-on option (50%) | `ai_min_confidence`. Your Correct / Incorrect answers still adjust it for each camera. |
-| Flag a clip anyway at this security score | the add-on option (75) | `ai_risk_alert_threshold`; 0 turns it off. |
+| Flag a clip anyway at this security score | the add-on option (75) | `ai_risk_alert_threshold`. An animal confirmed touching a vehicle is flagged too. 0 turns both off. |
 
 The four settings that also have an add-on option follow that option until you
 change them here. A changed one says so, with a button that goes back to the
@@ -3238,7 +3290,8 @@ token used by automations cannot reach it.
   so old usage doesn't keep piling into the total — without touching per-clip
   analysis history. The [Monthly AI budget](#monthly-ai-budget) is set on the same
   tab.
-- **Bulk select** — star, delete, export multiple clips as a ZIP archive,
+- **Bulk select** — star or unstar, add a tag to, delete, export multiple clips
+  as a ZIP archive,
   **analyze** them all with AI at once (behind a confirmation dialog stating the
   exact count, since analysis spends real provider tokens; capped at 25 clips per
   batch and processed one at a time rather than all in parallel), or **upload**
@@ -3250,6 +3303,9 @@ token used by automations cannot reach it.
   cannot be included is counted in the message and listed in `not-included.txt`
   inside the ZIP. A bulk delete reports how many clips were really deleted; one
   whose video file cannot be removed stays in the library and stays selected.
+  **Tag selected** adds one tag to every selected clip and keeps the tags each
+  already has. Type a new one or pick one the library already uses; it is stored
+  the way a tag typed on a clip is (lower case, dashes for spaces).
 - **Evidence export** — package selected clips for the police or an insurer; see
   [Evidence export](#evidence-export) above.
 - **Readable in both themes** — status colours, labels and buttons keep a contrast
@@ -3280,6 +3336,9 @@ The reminder of these keys under the picture is not shown on touch screens.
 | `L` | Toggle loop |
 | `Esc` | Close player or help overlay |
 | `?` | Show / hide keyboard shortcut help |
+
+**Next** on the last clip on the page reads the next page of the Library first, so
+stepping (or autoplay-next) carries on past **Load more…**.
 
 ---
 
@@ -3547,14 +3606,17 @@ the clip. The add-on therefore reads each question on this machine, without a mo
 and at no cost, and adds a **Clips matching your question** section to the report:
 
 - **What it looks for.** A camera whose full name appears in the question, a time
-  phrase (*today*, *yesterday*, *last night* or *overnight*, *this morning*, or
-  *last 3 days*, *this week*, *this month*, never more than 30 days), whether you asked for *flagged* or
+  phrase (*today*, *yesterday*, *last night* or *overnight*, *tonight*, *this
+  morning*, *this afternoon*, *this evening*, or *last 3 days*, *last few days*,
+  *this week*, *this month*, never more than 30 days), whether you asked for *flagged* or
   *starred* clips, and the plain words that describe what happened (*package*,
   *car*, *dog*).
 - **What it searches.** The AI's stored description of each analyzed clip and the
   labels the object detector stored for it (person, car, dog and so on). Nothing
   reads video or pictures, and the words are passed to the database as values, never
-  as query text.
+  as query text. A word is matched from the start of a word in the description
+  (*deliver* finds "delivery"), and a word of three letters has to match the whole
+  word or its plural, so *cat* does not find "indicates".
 - **It says what it searched.** The section opens with the cameras, time and words it
   used, so an empty result reads as "no analyzed clip matched this search", not
   "nothing happened". A clip that was never analyzed, or whose description uses
@@ -4050,12 +4112,13 @@ your Blink verification code, or just after, avoids that.
 
 ### Sensors
 
-The add-on writes three sensors, once at startup and once per poll cycle:
+The add-on writes these sensors, once at startup and once per poll cycle, so they come
+back after Home Assistant or the add-on restarts:
 
 | Entity | State | Key attributes |
 |---|---|---|
 | `sensor.blink_downloader_status` | Total clips downloaded (lifetime) | `total_downloaded`, `session_downloads`, `used_mb`, `free_gb`, `last_download` |
-| `sensor.blink_local_storage` | Percent of the local clip library in use | `basis`, `percent_used`, `clips_used_gb`, `clips_used_mb`, `quota_gb`, `disk_free_gb`, `disk_total_gb` |
+| `sensor.blink_local_storage` | Percent of the local clip library in use | `basis`, `percent_used`, `clips_used_gb`, `clips_used_mb`, `quota_gb`, `disk_free_gb`, `disk_total_gb` (the disk that holds the download folder, a network share included) |
 | `sensor.blink_cloud_storage` | Percent of the cloud backup account in use | `provider`, `configured`, `connected`, `unlimited`, `used_gb`, `drive_files_gb`, `total_gb`, `free_gb`, `pending_uploads`, `failed_uploads`, `uploaded_clips`, `uploads_paused`, `pause_reason` |
 | `sensor.blink_camera_health` | Number of cameras and Sync Modules offline or with weak Wi-Fi (see [Camera Health Alerts](#camera-health-alerts)) | `offline`, `weak_wifi`, `sync_modules_offline` |
 
@@ -4208,7 +4271,8 @@ template sensors and the Generic Camera platform live in
   "pause Blink alerts" `input_boolean` (with an automation that un-pauses it
   so a forgotten toggle cannot silently disable your alerts), a script that
   pauses those alerts for a set number of minutes and un-pauses itself,
-  `input_datetime` helpers for quiet hours you can edit from a dashboard,
+  `input_datetime` helpers for quiet hours you can edit from a dashboard (set the
+  times once after adding them; Home Assistant then keeps them across restarts),
   template sensors that turn the two storage percentages into an
   ok/warning/critical state, a script that arms or disarms the Sync Module
   (so presence or a dashboard button can), one that runs the archiver on
@@ -4322,7 +4386,7 @@ Downloaded clips are saved under the `share` folder, accessible via:
 | `/data/arming_schedules.json` | The Sync Module tab's scheduled arm/disarm list (part of a backup) |
 | `/data/arming_schedule_state.json` | What each schedule last did, so a restart does not run one twice (left out of a backup) |
 | `/data/vehicle_zone_snapshots/` | One reference frame (JPEG) per camera with a saved car zone — the exact image the zone was drawn on, so the Vehicles tab's preview never silently shows a different, newer frame |
-| `/data/moondream_packages/` | The `moondream` Python package itself, installed here via the AI tab's **Install** button so it persists across restarts |
+| `/data/moondream_packages/` | The `moondream` Python package itself, installed here via the AI tab's **Install** button so it persists across restarts. The add-on's own packages come first, so what an earlier version installed here cannot replace them |
 | `/data/model_cache/` | Downloaded computer-vision models (YOLO, Depth Anything V2, SAM2, facenet-pytorch; the OpenCV face backend's two models are in its `opencv_faces/` subfolder) — see **Disk Space** above |
 | `/data/google_drive_settings.json` | Google OAuth client ID/secret and backup policy, set via the Storage tab. Saved readable by the add-on only (mode `0600`) |
 | `/data/google_drive_credentials.json` | Cached Google Drive OAuth token, selected backup folder, and whether Google has rejected the sign-in (do not edit). Saved readable by the add-on only (mode `0600`) |

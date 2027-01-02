@@ -295,6 +295,28 @@ test('declining the analyze confirmation analyzes nothing', async ({ page }) => 
   expect(calls).toBe(0)
 })
 
+test('Next on the last clip loaded reads the following page and carries on', async ({ page }) => {
+  const all = await scriptLibrary(page, { total: PAGE_SIZE + 2 })
+  await page.route(/\/api\/clips\/mock-clip-\d+$/, (route) => {
+    const id = route.request().url().split('/').pop()!
+    return json(
+      route,
+      all.find((c) => c.id === id),
+    )
+  })
+  await page.route(/\/api\/clips\/[^/]+\/stream/, (route) => route.fulfill({ status: 404, body: '' }))
+  await page.goto('/?tab=library')
+
+  await page.locator(`.clip-card[data-id="mock-clip-0${PAGE_SIZE - 1}"]`).click()
+  const modal = page.locator('.modal-bg.open')
+  const next = page.waitForRequest((request) => request.url().includes(`offset=${PAGE_SIZE}`))
+  await modal.getByTitle('Next (↓)').click()
+  await next
+  await expect(page.locator('.clip-card')).toHaveCount(PAGE_SIZE + 2)
+  // Clip 48 is on the second page, and is a Garage one where 47 is a Porch one.
+  await expect(modal.locator('.modal-title')).toContainText('Mock Garage')
+})
+
 test('the modal steps through the list and a deleted clip hands over to its neighbour', async ({ page }) => {
   const all = await scriptLibrary(page, { total: 3, stats: { starred_count: 1 } })
   await page.route(/\/api\/clips\/mock-clip-\d+$/, (route) => {

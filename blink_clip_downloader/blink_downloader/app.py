@@ -1430,11 +1430,6 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
     async def _finish_startup(self) -> None:
         """Mark connected, publish status, and start event/analysis background tasks."""
         self._tracker.increment_session_count()
-        await self._notifier.update_sensor(
-            "sensor.blink_downloader_status",
-            "connected",
-            {"friendly_name": "Blink Clip Downloader", "status": "connected"},
-        )
 
         # Expose connection status (and initial disk stats) to the media server
         # status endpoint so the Storage card is populated right away.
@@ -1444,6 +1439,11 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             "account_id": self._downloader.account_id,
             "disk": disk,
         }
+        if self._tracker.last_download:
+            self._media_server.extra_status["last_download"] = (
+                self._tracker.last_download
+            )
+        await self._publish_status_sensor(disk)
         # Same reasoning: a threshold automation written against these
         # sensors should not have to wait out a whole poll interval after a
         # restart before they exist again.
@@ -1733,6 +1733,12 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
         await step("disk usage", self._refresh_disk_stats)
         await step("stats file", self._write_stats)
         await step(
+            "status sensor",
+            lambda: self._publish_status_sensor(
+                self._media_server.extra_status["disk"]
+            ),
+        )
+        await step(
             "storage sensors",
             lambda: self._publish_storage_sensors(
                 self._media_server.extra_status["disk"]
@@ -2007,6 +2013,27 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             if await self._notifier.dismiss(f"{_USB_DRIVE_NOTIFICATION_ID}_{sync_id}"):
                 self._downloader.usb_drive_warning_dismissed(sync_id)
 
+    async def _publish_status_sensor(self, disk: dict[str, Any]) -> None:
+        """Write ``sensor.blink_downloader_status``, the lifetime clip count.
+
+        Written at startup, after downloads and once per poll cycle: a state
+        set through the REST API is gone when Home Assistant restarts.
+        """
+        total = self._tracker.stats.get("total_downloaded", 0)
+        attributes = {
+            "friendly_name": "Blink Clip Downloader",
+            "unit_of_measurement": "clips",
+            "total_downloaded": total,
+            "session_downloads": self._session_downloads,
+            "used_mb": disk.get("used_mb", 0),
+            "free_gb": disk.get("free_gb", 0),
+        }
+        if self._tracker.last_download:
+            attributes["last_download"] = self._tracker.last_download
+        await self._notifier.update_sensor(
+            "sensor.blink_downloader_status", str(total), attributes
+        )
+
     async def _publish_storage_sensors(self, disk: dict[str, Any]) -> None:
         """Write the local/cloud storage percentage sensors to HA.
 
@@ -2059,25 +2086,14 @@ class BlinkClipDownloaderApp:  # pylint: disable=too-many-instance-attributes,to
             await self._handle_downloaded_clip(clip, analyze=analyze)
             self._health.beat()
 
-        tracker_stats = self._tracker.stats
         disk = await asyncio.to_thread(self._storage.disk_stats)
         last_dl = datetime.now(UTC).isoformat()
+        self._tracker.set_last_download(last_dl)
+        self._save_tracker()
         self._media_server.extra_status["last_download"] = last_dl
         # Keep disk stats fresh so the Storage card in the web UI is accurate.
         self._media_server.extra_status["disk"] = disk
-        await self._notifier.update_sensor(
-            "sensor.blink_downloader_status",
-            str(tracker_stats.get("total_downloaded", 0)),
-            {
-                "friendly_name": "Blink Clip Downloader",
-                "unit_of_measurement": "clips",
-                "total_downloaded": tracker_stats.get("total_downloaded", 0),
-                "session_downloads": self._session_downloads,
-                "used_mb": disk.get("used_mb", 0),
-                "free_gb": disk.get("free_gb", 0),
-                "last_download": last_dl,
-            },
-        )
+        await self._publish_status_sensor(disk)
 
     def _backlog_to_skip(self, clips: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The old clips of a batch to leave out of automatic analysis.

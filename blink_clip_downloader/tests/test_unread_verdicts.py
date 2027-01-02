@@ -141,7 +141,8 @@ async def test_a_later_real_verdict_leaves_the_history_alone(
     await _add_verdict(db, "c1", at=_LATER, **_real())
 
     assert await db.drop_unread_verdicts() == 0
-    assert (await db.get_analysis_stats())["total_analyzed"] == 2
+    assert db._pool is not None
+    assert await db._pool.fetchval("SELECT COUNT(*) FROM analysis_results") == 2
 
 
 @pytest.mark.parametrize(

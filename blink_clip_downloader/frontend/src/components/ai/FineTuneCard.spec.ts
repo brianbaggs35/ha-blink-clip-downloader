@@ -176,6 +176,27 @@ describe('FineTuneCard', () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/ai/finetune/ft1', expect.objectContaining({ method: 'DELETE' }))
   })
 
+  it('says the delete failed when the service refuses it', async () => {
+    mockFetch({
+      '/api/ai/finetune': { enabled: true, finetunes: [{ finetune_id: 'ft1', name: 'Tune' }] },
+      '/api/ai/feedback/untrained-count': { count: 0 },
+      '/api/ai/finetune/ft1': { deleted: false },
+    })
+    const wrapper = mount(FineTuneCard)
+    await flushPromises()
+    const toast = vi.spyOn(useToastStore(), 'show')
+    const clickPromise = wrapper
+      .findAll('button')
+      .find((b) => b.text() === '🗑')!
+      .trigger('click')
+    await flushPromises()
+    useConfirmStore().settle(true)
+    await clickPromise
+    await flushPromises()
+    expect(toast).toHaveBeenCalledWith('Failed to delete fine-tune', true)
+    expect(toast).not.toHaveBeenCalledWith('Fine-tune deleted')
+  })
+
   it('views checkpoints and activates one, emitting activated', async () => {
     mockFetch({
       '/api/ai/finetune': { enabled: true, finetunes: [{ finetune_id: 'ft1', name: 'Tune' }] },

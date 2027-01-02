@@ -137,6 +137,7 @@ describe('yaml helpers', () => {
     expect(slugify('Front Door')).toBe('front_door')
     expect(slugify("Mom's Car!")).toBe('mom_s_car')
     expect(slugify('***')).toBe('camera')
+    expect(slugify('Entrée Côté Jardin')).toBe('entree_cote_jardin')
   })
 })
 

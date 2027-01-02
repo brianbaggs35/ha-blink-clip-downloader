@@ -110,6 +110,7 @@ class LibraryRoutesMixin(StorageRoutesMixin):
         app.router.add_post("/api/clips/export-zip", self._handle_export_zip)
         app.router.add_post("/api/clips/export-evidence", self._handle_export_evidence)
         app.router.add_post("/api/clips/bulk-delete", self._handle_bulk_delete)
+        app.router.add_post("/api/clips/bulk-tag", self._handle_bulk_tag)
         app.router.add_post("/api/download-now", self._handle_download_now)
 
     async def _handle_list_clips(self, request: web.Request) -> web.Response:
@@ -204,6 +205,21 @@ class LibraryRoutesMixin(StorageRoutesMixin):
                 "missing": missing,
                 "failed": failed,
                 "drive_failed": drive_failed,
+            }
+        )
+
+    async def _handle_bulk_tag(self, request: web.Request) -> web.Response:
+        """Add one tag to several clips."""
+        body = await _json_object(request, _INVALID_REQUEST_BODY)
+        clip_ids = _selected_ids(body)
+        tag = str(body.get("tag") or "").strip()
+        if not tag:
+            raise web.HTTPBadRequest(text="No tag provided")
+        found = set(await self._db.add_tag(clip_ids, tag))
+        return web.json_response(
+            {
+                "tagged": [c for c in clip_ids if c in found],
+                "missing": [c for c in clip_ids if c not in found],
             }
         )
 

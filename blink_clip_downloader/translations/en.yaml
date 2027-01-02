@@ -679,8 +679,9 @@ configuration:
       Risk score (0-100) at or above which a clip is flagged suspicious even
       when the AI model judged it unremarkable. The default (75) covers the
       critical band only — possible contact or impact with the protected
-      vehicle, backed by depth or segmentation evidence. Set to 0 to leave the
-      model's verdict final. This can only raise a flag the model missed, never
+      vehicle, backed by depth or segmentation evidence. An animal confirmed
+      touching a vehicle is flagged too, whatever the score. Set to 0 to leave
+      the model's verdict final. This can only raise a flag the model missed, never
       clear one it raised.
   ai_routine_door_use_enabled:
     name: Treat Routine Door Use as Normal

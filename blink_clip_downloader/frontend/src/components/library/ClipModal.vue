@@ -5,6 +5,7 @@ import '@videojs/html/video/skin'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import { clipStreamUrl, clipThumbUrl, getClip, setClipTags, starClip } from '../../api/clips'
+import { normalizeTag } from './clipTags'
 import { fmtDur, fmtRelative, fmtSize, fmtTs } from '../../api/constants'
 import type { ClipDetail } from '../../api/types'
 import { useConfirm } from '../../composables/useConfirm'
@@ -286,11 +287,7 @@ async function saveTags(previous: string[]) {
 }
 
 async function addTag(raw: string) {
-  const v = raw
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9_-]/g, '')
+  const v = normalizeTag(raw)
   if (v && !currentTags.value.includes(v)) {
     const previous = [...currentTags.value]
     currentTags.value.push(v)

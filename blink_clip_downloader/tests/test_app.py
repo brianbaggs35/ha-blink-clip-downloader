@@ -880,6 +880,36 @@ async def test_on_clips_downloaded_updates_sensor(app):
     assert entity_id == "sensor.blink_downloader_status"
 
 
+async def test_status_sensor_keeps_counts_and_last_download_after_a_restart(app):
+    """A REST state is gone when Home Assistant or the add-on restarts, so the
+    whole sensor is written at startup, not only after the next download."""
+    app._tracker.mark_downloaded("1", size_bytes=5)
+    app._tracker.set_last_download("2026-12-30T01:02:03+00:00")
+
+    await app._publish_status_sensor({"used_mb": 7, "free_gb": 9})
+
+    entity_id, state, attributes = app._notifier.update_sensor.call_args[0]
+    assert (entity_id, state) == ("sensor.blink_downloader_status", "1")
+    assert attributes["total_downloaded"] == 1
+    assert attributes["last_download"] == "2026-12-30T01:02:03+00:00"
+    assert (attributes["used_mb"], attributes["free_gb"]) == (7, 9)
+
+
+async def test_startup_and_every_poll_write_the_status_sensor(app):
+    app._tracker.set_last_download("2026-12-30T01:02:03+00:00")
+    app._publish_status_sensor = AsyncMock()
+
+    await app._finish_startup()
+
+    app._publish_status_sensor.assert_awaited_once()
+    assert (
+        app._media_server.extra_status["last_download"] == "2026-12-30T01:02:03+00:00"
+    )
+    app._downloader.download_new_clips = AsyncMock(return_value=[])
+    await app._poll_cycle()
+    assert app._publish_status_sensor.await_count == 2
+
+
 async def test_on_clips_downloaded_calls_webhook(app):
     clips = [
         {"id": "1", "camera": "C", "path": "/p", "timestamp": "t", "size_bytes": 5}

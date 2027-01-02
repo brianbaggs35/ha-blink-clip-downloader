@@ -15,7 +15,11 @@ from blink_downloader.security.detector import (
     _feet_phrase,
     _round_evidence,
 )
-from blink_downloader.security.events import SecurityEventType, Severity
+from blink_downloader.security.events import (
+    SecurityEventType,
+    Severity,
+    animal_touching_vehicle,
+)
 from blink_downloader.security.geometry import Box, Zone
 from blink_downloader.security.tracks import ObjectTrack, TrackPoint
 from blink_downloader.security.vehicles import VehicleCandidate, VehicleIdentification
@@ -639,18 +643,34 @@ def test_without_a_named_track_the_closest_subject_gets_the_verdict() -> None:
     assert [c.track_id for c in contacts] == [1]
 
 
-def test_an_animal_touching_the_car_is_reported_as_an_animal_interaction() -> None:
+@pytest.mark.parametrize(
+    ("depth_similar", "severity"),
+    [(True, Severity.SUSPICIOUS), (None, Severity.NOTEWORTHY)],
+    ids=["confirmed by depth", "outlines only"],
+)
+def test_an_animal_touching_the_car_is_suspicious_only_when_confirmed(
+    depth_similar: bool | None, severity: Severity
+) -> None:
     dog = _track(
         [(0, 200, 20, 280), (350, 240, 390, 280), (352, 240, 392, 280)], label="dog"
     )
     events = SecurityEventDetector().detect(
-        _ctx([dog], asset=_asset(), depth_similar=True)
+        _ctx([dog], asset=_asset(), depth_similar=depth_similar)
     )
     assert SecurityEventType.ANIMAL_ASSET_INTERACTION in _types(events)
     assert SecurityEventType.CONTACT_CANDIDATE not in _types(events)
-    assert (
-        _of(events, SecurityEventType.ANIMAL_ASSET_INTERACTION).severity
-        is Severity.NOTEWORTHY
+    assert _of(events, SecurityEventType.ANIMAL_ASSET_INTERACTION).severity is severity
+    assert (animal_touching_vehicle(events) is not None) is (depth_similar is True)
+
+
+def test_an_animal_touching_a_marked_asset_that_is_not_a_vehicle_stays_noteworthy() -> (
+    None
+):
+    assert SecurityEventDetector._contact_severity(0.8, True, False) is (
+        Severity.NOTEWORTHY
+    )
+    assert SecurityEventDetector._contact_severity(0.8, False, False) is (
+        Severity.SUSPICIOUS
     )
 
 
@@ -663,6 +683,21 @@ def test_an_animal_never_produces_an_impact_candidate() -> None:
             _ctx([dog], asset=_asset(), depth_similar=True, appearance_change=0.9)
         )
     )
+
+
+@pytest.mark.parametrize(
+    ("label", "severity"),
+    [("person", Severity.SUSPICIOUS), ("cat", Severity.NOTEWORTHY)],
+)
+def test_only_a_person_close_to_the_asset_for_long_is_suspicious(
+    label: str, severity: Severity
+) -> None:
+    subject = _track([(330, 200, 370, 280)] * 8, label=label)
+    events = SecurityEventDetector().detect(
+        _ctx([subject], asset=_asset(), depth_similar=True)
+    )
+    assert _of(events, SecurityEventType.ASSET_PROXIMITY).severity is severity
+    assert _of(events, SecurityEventType.LOITERING).severity is severity
 
 
 def test_rushing_at_the_asset_during_contact_is_an_impact_candidate() -> None:
@@ -877,6 +912,26 @@ def test_an_object_vanishing_with_nobody_around_is_not_reported() -> None:
     assert SecurityEventType.OBJECT_REMOVED not in _types(
         SecurityEventDetector().detect(_ctx([bag], frame_count=6))
     )
+
+
+@pytest.mark.parametrize("frames", [[0, 1, 2], [5, 6, 7]])
+def test_a_bag_only_ever_seen_on_a_person_is_neither_removed_nor_added(
+    frames: list[int],
+) -> None:
+    walker = _track([(0, 0, 80, 200)] * 3, frames=frames)
+    bag = _track([(10, 40, 50, 100)] * 3, label="backpack", track_id=2, frames=frames)
+    events = SecurityEventDetector().detect(_ctx([walker, bag], frame_count=8))
+    assert not {
+        SecurityEventType.OBJECT_ADDED,
+        SecurityEventType.OBJECT_REMOVED,
+    } & _types(events)
+
+
+def test_a_parcel_picked_up_and_carried_off_is_still_a_removal() -> None:
+    thief = _track([(300, 100, 360, 300)] * 2 + [(90, 150, 150, 340)], frames=[1, 2, 3])
+    parcel = _track([(100, 300, 130, 330)] * 4, label="suitcase", track_id=2)
+    events = SecurityEventDetector().detect(_ctx([thief, parcel], frame_count=10))
+    assert SecurityEventType.OBJECT_REMOVED in _types(events)
 
 
 def test_carryable_rules_need_enough_frames_to_have_a_before_and_after() -> None:
