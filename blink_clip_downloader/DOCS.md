@@ -1722,8 +1722,10 @@ behaviour, per camera, in two ways:
   false-positive alerts for a camera gradually raise that camera's effective
   confidence threshold for sending a *notification* — clips are still analysed and
   the description is still stored either way, only whether it's worth interrupting
-  you is affected. The adjustment decays automatically as old corrections age out of
-  the trailing window, so it never needs a manual reset.
+  you is affected. It only ever raises the threshold, by up to 0.15 and no further
+  than 0.95, and never below your own `ai_min_confidence`. The adjustment decays
+  automatically as old corrections age out of the trailing window, so it never needs
+  a manual reset.
 - **Prompt guidance.** Corrections with a note are folded into that camera's prompt
   as bounded few-shot context ("a past clip on this camera was marked suspicious, but
   a human reviewer said this was WRONG: ..."), so the same mistake — in either
